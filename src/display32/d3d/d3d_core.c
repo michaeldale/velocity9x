@@ -57,6 +57,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_ffvs.h"
+#include "d3d_tnl_cpu.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
 #include "velocity9x/diagpaths.h"
@@ -394,8 +395,29 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
  * programs keep the HAL device. The code behind it stays built and
  * host-tested; setting this to 1 offers the device again.
  * docs/decisions/2026-10-27-haswell-tnl-step6-d3d-device.md.
+ *
+ * 2026-12-18, the M4800 (docs\decisions\2026-12-17-hd4600m-tiled-render-
+ * targets.md): offered to DDI 8 as well, with object-space vertices fetched
+ * as they lie (draw_tnl_fvf), 3DMark 2001 SE picks hardware T&L and scores
+ * 13098 against 16277 on the runtime's T&L; Dragothic is faster, Lobby and
+ * Nature slower, and draws under a cube map or projected coordinates are
+ * refused under T&L, so objects go missing. Still not offered.
  */
 #define V9X_D3D_TNL_DEVICE_OFFERED 0
+
+/*
+ * Every object-space DDI 8 draw through the CPU path (d3d_tnl_cpu.h)
+ * instead of the vertex kernels: a measurement switch, 0 in every build
+ * that is not one. Draws under a pixel shader or the stages' own program
+ * take the CPU path whatever it says.
+ */
+#define V9X_D3D_TNL_ALL_CPU 0
+
+/* The CPU path's draws and triangles in and out, for the T&L summary at
+ * ContextDestroy (V9XD7.LOG tnl-cpu). */
+static DWORD v9x_d3d_cpu_draws;
+static DWORD v9x_d3d_cpu_in;
+static DWORD v9x_d3d_cpu_out;
 
 /*
  * Whether a DDI 9 object answers GETDDIVERSION with DX9_DDI_VERSION (step
@@ -441,6 +463,37 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context);
 static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl);
 static void v9x_d3d_zcensus_vertices_of(const V9X_D3DTLVERTEX *vertices,
                                         DWORD count);
+struct v9x_d3d_dp2_user;
+static int v9x_d3d_tnl_cpu_needed(const struct v9x_d3d_dp2_user *user);
+static void v9x_d3d_tnl_cpu_prim(struct v9x_d3d_dp2_user *user,
+                                 const v9x_u8 *a, const v9x_u8 *b,
+                                 const v9x_u8 *c);
+
+/*
+ * The T&L census (measurement builds only): what object-space draws carry
+ * that the T&L device does not do yet - vertex blending, coordinate
+ * generation, texture transforms, stages under a shader - into
+ * C:\V9XDIAG\V9XTNL.LOG. 0 in every build that is not a measurement.
+ */
+#define V9X_D3D_TNL_CENSUS 0
+#if V9X_D3D_TNL_CENSUS
+static void v9x_d3d_census_once(const char *tag, DWORD what, DWORD value);
+#define V9X_D3D_PST_SEEN(why, what) v9x_d3d_census_once("pst", (why), (what))
+#else
+#define V9X_D3D_PST_SEEN(why, what) ((void)0)
+#endif
+/* ps_tnl_draw's declines, each counted by the census. */
+#define V9X_D3D_PST_NO(why) \
+    do { V9X_D3D_PST_SEEN((DWORD)(why), 0ul); return 0; } while (0)
+#if V9X_D3D_TNL_CENSUS
+static void v9x_d3d_census_transform(DWORD type);
+static void v9x_d3d_census_line(const char *tag, DWORD a, DWORD b, DWORD c,
+                                DWORD d);
+static void v9x_d3d_census_rs(DWORD rs, DWORD value);
+static void v9x_d3d_census_tss(DWORD stage, DWORD state, DWORD value);
+static void v9x_d3d_census_draw(DWORD fvf, DWORD kind, DWORD blend,
+                                DWORD cubes);
+#endif
 
 /*
  * The list builder's staging for v9x_d3d_draw_list, which is 6 KB and is
@@ -2597,6 +2650,74 @@ void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface)
 
 /* A surface's DDSCAPS2 bits, from its DDRAWI_DDRAWSURFACE_MORE
  * (V9X_DD_SURFACE_MORE_CAPS2); zero when that is not readable. */
+static void v9x_d3d_log_line(const char *path, const char *tag, DWORD a,
+                             DWORD b, DWORD c, DWORD d);
+static DWORD v9x_d3d_surface_caps2_of(const V9X_DD_SURFACE_LCL *lcl);
+
+/* Driver vertex buffers, measuring (2026-12-18): what the runtime asks of
+ * the execute-buffer callbacks, into C:\V9XDIAG\V9XEXB.LOG. */
+static DWORD v9x_d3d_exebuf_lines;
+
+void v9x_d3d_exebuf_note(const char *tag, const V9X_DD_SURFACE_LCL *lcl,
+                         DWORD a, DWORD b)
+{
+    /* The census's alone: off in every build that is not a measurement. */
+    if (!V9X_D3D_TNL_CENSUS || v9x_d3d_exebuf_lines >= 800ul) {
+        return;
+    }
+    ++v9x_d3d_exebuf_lines;
+    v9x_d3d_log_line("C:\\V9XDIAG\\V9XEXB.LOG", tag,
+                     lcl != 0 ? lcl->ddsCaps : 0ul,
+                     lcl != 0 ? v9x_d3d_surface_caps2_of(lcl) : 0ul,
+                     lcl != 0 && lcl->lpGbl != 0 ? (DWORD)lcl->lpGbl->lPitch
+                                                 : 0ul,
+                     a);
+    v9x_d3d_log_line("C:\\V9XDIAG\\V9XEXB.LOG", "  +", b,
+                     lcl != 0 && lcl->lpGbl != 0 ? lcl->lpGbl->fpVidMem
+                                                 : 0ul,
+                     (DWORD)lcl, 0ul);
+}
+
+/*
+ * An execute buffer's lock or destruction, for an engine that keeps vertex
+ * buffers on the GPU (ops->vertex_buffer): DirectDraw's static vertex
+ * buffers alone - DDSCAPS2_VERTEXBUFFER without HINTDYNAMIC - whose
+ * memory DirectDraw allocated and the callbacks declined.
+ */
+#define V9X_D3D_CAPS2_HINTDYNAMIC  0x00000004ul
+#define V9X_D3D_CAPS2_VERTEXBUFFER 0x00000020ul
+
+/* Whether the execute-buffer callbacks are this engine's for its GPU
+ * copies of static vertex buffers (ddhal_core.c's shared heap). */
+int v9x_d3d_exebuf_claimed(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops != 0 && ops->vertex_buffer != 0;
+}
+
+void v9x_d3d_exebuf_event(DWORD event, const V9X_DD_SURFACE_LCL *lcl,
+                          DWORD lpDD, DWORD flags)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+    DWORD caps2;
+
+    if (ops == 0 || ops->vertex_buffer == 0 || lcl == 0 ||
+        lcl->lpGbl == 0 || lcl->lpGbl->fpVidMem == 0ul) {
+        return;
+    }
+    if (event == V9X_D3D_VB_LOCK) {
+        caps2 = v9x_d3d_surface_caps2_of(lcl);
+        if ((caps2 & V9X_D3D_CAPS2_VERTEXBUFFER) == 0ul ||
+            (caps2 & V9X_D3D_CAPS2_HINTDYNAMIC) != 0ul ||
+            lcl->lpGbl->lPitch <= 0l) {
+            return;
+        }
+    }
+    ops->vertex_buffer(event, lcl->lpGbl->fpVidMem,
+                       (DWORD)lcl->lpGbl->lPitch, lpDD, flags);
+}
+
 static DWORD v9x_d3d_surface_caps2_of(const V9X_DD_SURFACE_LCL *lcl)
 {
     const BYTE *more;
@@ -3007,7 +3128,10 @@ static int v9x_d3d_points_sized(const V9X_D3D_CONTEXT *context)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
-    return context->ddi9 != 0ul && ops != 0 && ops->limits != 0 &&
+    return (context->ddi9 != 0ul ||
+            (V9X_D3D_TNL_DEVICE_OFFERED && context->ddi8 != 0ul &&
+             context->tnl != 0)) &&
+           ops != 0 && ops->limits != 0 &&
            (ops->limits->dx9_features & V9X_D3D_DX9_POINT) != 0ul;
 }
 
@@ -3821,6 +3945,11 @@ static int v9x_d3d_set_target_raw(V9X_D3D_CONTEXT *context,
 #define V9X_D3D_TNL_BATCH_VERTICES 400ul
 #define V9X_D3D_TNL_BATCH_INDICES  1200ul
 #define V9X_D3D_TNL_CACHE          64ul
+/* The gathered-by-index batch's bounds: its indices, and the bytes of
+ * vertices its index range spans, inside the Haswell slot's vertex area
+ * less the T&L tail (54 KB) with its indices. */
+#define V9X_D3D_TNL_RAW_INDICES    3072ul
+#define V9X_D3D_TNL_RAW_BYTES      0xc000ul
 
 typedef struct v9x_d3d_tnl_block {
     V9X_D3D_TNL_STATE state;
@@ -3847,6 +3976,27 @@ typedef struct v9x_d3d_tnl_block {
     DWORD triangles;
     DWORD declined;
     DWORD undrawn;
+    /* For an engine that fetches object-space vertices as they lie
+     * (draw_tnl_fvf, 2026-12-18): the batch as indices into the call's
+     * own vertices, counted from raw_ref, which may lie below it, and
+     * their bounds - no vertex converted. */
+    /* The key and constants last built, kept while the T&L state and
+     * the format are unchanged (state_serial counts the state's changes);
+     * constants_serial names them for the engine. */
+    DWORD state_serial;
+    DWORD key_serial;
+    int key_valid;
+    V9X_D3D_TNL_LAYOUT key_layout;
+    DWORD constants_serial;
+    const v9x_u8 *raw_ref;
+    long raw_low;
+    long raw_high;
+    DWORD raw_count;
+    /* The GPU-held vertex buffer the batch's draws all come from
+     * (ops->vertex_resident), 0 for a batch the engine copies. */
+    DWORD raw_vb;
+    long raw_index[V9X_D3D_TNL_RAW_INDICES];
+    v9x_u16 raw_list[V9X_D3D_TNL_RAW_INDICES];
 } V9X_D3D_TNL_BLOCK;
 
 static V9X_D3D_TNL_BLOCK *v9x_d3d_tnl_block_new(void)
@@ -4212,6 +4362,8 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         v9x_d3d_ddi7_log("tnl-summary", block->batches, block->triangles,
                          block->declined,
                          block->undrawn | (block->state.ignored << 16));
+        v9x_d3d_ddi7_log("tnl-cpu", v9x_d3d_cpu_draws, v9x_d3d_cpu_in,
+                         v9x_d3d_cpu_out, block->state.ignored_reasons);
         (void)VirtualFree(block, 0ul, MEM_RELEASE);
     }
     /* The state blocks' summary and store, on the same rule. */
@@ -6929,6 +7081,9 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
 
     v9x_d3d_drawlog_state(user->context, (DWORD)state, (DWORD)value);
     v9x_d3d_dp2_note_state(user, 0xfffffffful, (DWORD)state);
+#if V9X_D3D_TNL_CENSUS
+    v9x_d3d_census_rs((DWORD)state, (DWORD)value);
+#endif
     /* The T&L device's own states (lighting, material sources, vertex
      * fog): a change draws the batch gathered under the old value first,
      * since they are not in the context the snapshot compares. */
@@ -6936,9 +7091,11 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
         V9X_D3D_TNL_STATE *tnl =
             &((V9X_D3D_TNL_BLOCK *)user->context->tnl)->state;
 
-        if (v9x_d3d_tnl_render_state(tnl, state, value, 0) &&
-            v9x_d3d_tnl_pending(user->context)) {
-            v9x_d3d_dp2_draw_run();
+        if (v9x_d3d_tnl_render_state(tnl, state, value, 0)) {
+            ++((V9X_D3D_TNL_BLOCK *)user->context->tnl)->state_serial;
+            if (v9x_d3d_tnl_pending(user->context)) {
+                v9x_d3d_dp2_draw_run();
+            }
         }
         (void)v9x_d3d_tnl_render_state(tnl, state, value, 1);
     }
@@ -7213,6 +7370,23 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
     if (stage != 0ul && v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.dp2_stage1_states;
     }
+#if V9X_D3D_TNL_CENSUS
+    v9x_d3d_census_tss((DWORD)stage, (DWORD)state, (DWORD)value);
+#endif
+    /* The T&L device's stage states (coordinate generation and texture
+     * transforms), as its render states are: a change draws the batch
+     * gathered under the old value first. */
+    if (context->tnl != 0) {
+        V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+
+        if (v9x_d3d_tnl_stage_state(&block->state, stage, state, value, 0)) {
+            ++block->state_serial;
+            if (v9x_d3d_tnl_pending(context)) {
+                v9x_d3d_dp2_draw_run();
+            }
+        }
+        (void)v9x_d3d_tnl_stage_state(&block->state, stage, state, value, 1);
+    }
     /* What a state block's CAPTURE reads back (d3d_sblock.h). */
     if (context->sblock != 0) {
         v9x_d3d_sb_note_stage((V9X_D3D_SB_STORE *)context->sblock, stage,
@@ -7413,7 +7587,178 @@ static int v9x_d3d_tnl_pending(const V9X_D3D_CONTEXT *context)
 {
     return context != 0 && context->tnl != 0 &&
            context->pid == GetCurrentProcessId() &&
-           ((const V9X_D3D_TNL_BLOCK *)context->tnl)->index_count != 0ul;
+           (((const V9X_D3D_TNL_BLOCK *)context->tnl)->index_count != 0ul ||
+            ((const V9X_D3D_TNL_BLOCK *)context->tnl)->raw_count != 0ul);
+}
+
+/*
+ * count indices into object-space vertices in `layout` at base, under the
+ * context's T&L state now, to the engine's draw_tnl_fvf: the key and
+ * constants built, the draw described. low and high the indices' bounds,
+ * low V9X_D3D_FVF_NONE when not known. The engine's answer: -1 declined,
+ * nothing drawn.
+ */
+/* The T&L constants' serial (V9X_D3D_FVF_SOURCE): one counter for every
+ * context, since contexts share the engine's batches. */
+static DWORD v9x_d3d_tnl_constants_serial;
+static int v9x_d3d_tnl_same_layout(const V9X_D3D_TNL_LAYOUT *x,
+                                   const V9X_D3D_TNL_LAYOUT *y);
+
+/* A point list's key and constants while v9x_d3d_tnl_point_draw sends it
+ * (fvf_send draws a point list under them); null otherwise. */
+static const V9X_R3D_TNL_KEY *v9x_d3d_point_key;
+static const V9X_R3D_TNL_CONSTANTS *v9x_d3d_point_constants;
+static DWORD v9x_d3d_point_psize;
+static DWORD v9x_d3d_point_sprite;
+
+static int v9x_d3d_tnl_fvf_send(const V9X_D3D_ENGINE_OPS *ops,
+                                V9X_D3D_CONTEXT *context,
+                                V9X_D3D_TNL_BLOCK *block,
+                                const V9X_D3D_TNL_LAYOUT *layout, int two,
+                                const v9x_u8 *base, const v9x_u16 *words,
+                                DWORD count, DWORD low, DWORD high,
+                                const v9x_u16 *gather)
+{
+    V9X_D3D_FVF_SOURCE source;
+    V9X_R3D_DRAW draw;
+    V9X_R3D_TNL tnl;
+    DWORD unit;
+
+    if (!block->key_valid || block->key_serial != block->state_serial ||
+        !v9x_d3d_tnl_same_layout(&block->key_layout, layout)) {
+        v9x_d3d_tnl_key(&block->state, layout, &block->key,
+                        &block->constants);
+        block->key_valid = 1;
+        block->key_serial = block->state_serial;
+        block->key_layout = *layout;
+        if (++v9x_d3d_tnl_constants_serial == 0ul) {
+            v9x_d3d_tnl_constants_serial = 1ul;
+        }
+        block->constants_serial = v9x_d3d_tnl_constants_serial;
+    }
+    v9x_d3d_describe_draw(ops, context, &draw);
+    draw.texcoords1 = 0;
+    if (two) {
+        if (!v9x_d3d_describe_unit1(ops, context, &draw)) {
+            return -1;
+        }
+        draw.texcoords1 = v9x_d3d_fvf_two_marker;
+    } else {
+        draw.texture1.object = 0;
+    }
+    tnl.key = &block->key;
+    tnl.constants = &block->constants;
+    if (block->state.viewport_set != 0ul) {
+        tnl.viewport_x = (float)(long)block->state.viewport[0];
+        tnl.viewport_y = (float)(long)block->state.viewport[1];
+        tnl.viewport_width = (float)(long)block->state.viewport[2];
+        tnl.viewport_height = (float)(long)block->state.viewport[3];
+    } else {
+        tnl.viewport_x = 0.0f;
+        tnl.viewport_y = 0.0f;
+        tnl.viewport_width = (float)(long)context->width;
+        tnl.viewport_height = (float)(long)context->height;
+    }
+    tnl.depth_near = block->state.min_z;
+    tnl.depth_far = block->state.max_z;
+    tnl.cull = context->cull_mode;
+    tnl.provoking = 0ul;
+    tnl.indices = words;
+    tnl.index_count = count;
+    tnl.vertex_count = 0ul;
+    tnl.segments = 0;
+    tnl.segment_count = 0ul;
+    tnl.normals = 0;
+
+    source.vertices = base;
+    source.stride = layout->stride;
+    source.normal = layout->normal != V9X_D3D_TNL_ABSENT &&
+                            (block->key.inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
+                        ? layout->normal : V9X_D3D_FVF_NONE;
+    source.diffuse = layout->diffuse != V9X_D3D_TNL_ABSENT
+                         ? layout->diffuse : V9X_D3D_FVF_NONE;
+    source.specular = layout->specular != V9X_D3D_TNL_ABSENT
+                          ? layout->specular : V9X_D3D_FVF_NONE;
+    for (unit = 0ul; unit < 2ul; ++unit) {
+        DWORD set = unit == 0ul ? context->stage_texcoord
+                                : context->stage1_texcoord;
+
+        source.tex[unit] = V9X_D3D_FVF_NONE;
+        source.tex_floats[unit] = 0ul;
+        if (layout->sets == 0ul) {
+            continue;
+        }
+        if (set >= layout->sets) {
+            set = 0ul;
+        }
+        source.tex[unit] = layout->tex[set];
+        /* Every float: the VF extends the set for its matrix as Direct3D
+         * does (v9x_hsw_fvf_vs_elements). */
+        source.tex_floats[unit] = layout->tex_floats[set];
+    }
+    source.index_low = low;
+    source.index_high = high;
+    source.constants_serial = block->constants_serial;
+    source.project[0] = V9X_D3D_FVF_NONE;
+    source.project[1] = V9X_D3D_FVF_NONE;
+    source.gather = gather;
+    source.tex23[0] = V9X_D3D_FVF_NONE;
+    source.tex23[1] = V9X_D3D_FVF_NONE;
+    source.tex23_floats[0] = 0ul;
+    source.tex23_floats[1] = 0ul;
+    source.points = 0ul;
+    source.psize = V9X_D3D_FVF_NONE;
+    source.sprite = 0ul;
+    if (v9x_d3d_point_key != 0) {
+        tnl.key = v9x_d3d_point_key;
+        tnl.constants = v9x_d3d_point_constants;
+        source.points = 1ul;
+        source.psize = v9x_d3d_point_psize;
+        source.sprite = v9x_d3d_point_sprite;
+        source.constants_serial = 0ul;
+    }
+    return ops->draw_tnl_fvf(&draw, &tnl, &source);
+}
+
+static int v9x_d3d_dp2_readable(DWORD slot, const BYTE *start, DWORD bytes);
+
+/* The gathered-by-index batch to the engine (v9x_d3d_tnl_flush). */
+static void v9x_d3d_tnl_raw_flush(V9X_D3D_CONTEXT *context,
+                                  V9X_D3D_TNL_BLOCK *block)
+{
+    DWORD index;
+    DWORD count = block->raw_count;
+
+    const v9x_u8 *base = block->raw_ref +
+                         block->raw_low * (long)block->layout.stride;
+    DWORD span = (DWORD)(block->raw_high - block->raw_low + 1l) *
+                 block->layout.stride;
+
+    block->raw_count = 0ul;
+    /* Corners from two buffers can put memory that is neither inside the
+     * range: copied only where all of it is readable. */
+    if (!v9x_d3d_dp2_readable(2ul /* V9X_D3D_PROBE_STREAM */, base, span)) {
+        ++block->undrawn;
+        return;
+    }
+    for (index = 0ul; index < count; ++index) {
+        block->raw_list[index] =
+            (v9x_u16)(block->raw_index[index] - block->raw_low);
+    }
+    if (v9x_d3d_tnl_fvf_send(block->ops, context, block, &block->layout,
+                             block->two, base, block->raw_list, count, 0ul,
+                             (DWORD)(block->raw_high - block->raw_low),
+                             0) < 0) {
+        ++block->declined;
+        if (block->declined <= 8ul) {
+            v9x_d3d_ddi7_log("tnl-raw-declined", block->key.flags,
+                             block->key.light_count, count,
+                             block->layout.stride);
+        }
+        return;
+    }
+    ++block->batches;
+    block->triangles += count / 3ul;
 }
 
 /*
@@ -7439,9 +7784,14 @@ static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context)
         return;
     }
     block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    if (block->raw_count != 0ul) {
+        v9x_d3d_tnl_raw_flush(context, block);
+        return;
+    }
     ops = block->ops;
     v9x_d3d_tnl_key(&block->state, &block->layout, &block->key,
                     &block->constants);
+    block->key_valid = 0;
     v9x_d3d_describe_draw(ops, context, &draw);
     if (block->two && v9x_d3d_describe_unit1(ops, context, &draw)) {
         draw.texcoords1 = block->uv1;
@@ -7498,6 +7848,782 @@ static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context)
  * a full batch is drawn and a new one begun. Each pool vertex the cache
  * still holds is named again rather than converted again.
  */
+/* Whether two object-space layouts read the same fields. */
+static int v9x_d3d_tnl_same_layout(const V9X_D3D_TNL_LAYOUT *x,
+                                   const V9X_D3D_TNL_LAYOUT *y)
+{
+    DWORD set;
+
+    if (x->stride != y->stride || x->normal != y->normal ||
+        x->diffuse != y->diffuse || x->specular != y->specular ||
+        x->sets != y->sets) {
+        return 0;
+    }
+    for (set = 0ul; set < x->sets; ++set) {
+        if (x->tex[set] != y->tex[set] ||
+            x->tex_floats[set] != y->tex_floats[set]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * One triangle of object-space vertices into the batch as indices into
+ * the call's own vertices (an engine with draw_tnl_fvf): no vertex
+ * converted. The batch is drawn first when the format, the stage pairing
+ * or the engine changes, when a corner does not lie a whole number of
+ * vertices from the batch's reference, or when the range or the indices
+ * would pass the batch's bounds.
+ */
+static void v9x_d3d_tnl_raw_triangle(V9X_D3D_DP2_USER *user,
+                                     const v9x_u8 *a, const v9x_u8 *b,
+                                     const v9x_u8 *c)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    const V9X_D3D_TNL_LAYOUT *layout = user->tnl_layout;
+    const v9x_u8 *corner[3];
+    long stride = (long)layout->stride;
+    long at[3];
+    long low;
+    long high;
+    DWORD k;
+    DWORD attempt;
+    int two;
+    int fits;
+
+    v9x_d3d_dp2_settle(user);
+    if (user->run->pending != 0ul) {
+        v9x_d3d_dp2_draw_run();
+    }
+    two = v9x_d3d_dp2_two(user);
+    if (block->raw_count != 0ul &&
+        (block->two != two || block->ops != user->ops ||
+         block->raw_vb != 0ul ||
+         !v9x_d3d_tnl_same_layout(&block->layout, layout))) {
+        v9x_d3d_tnl_flush(context);
+    }
+    corner[0] = a;
+    corner[1] = b;
+    corner[2] = c;
+    for (attempt = 0ul; attempt < 2ul; ++attempt) {
+        if (block->raw_count == 0ul) {
+            block->layout = *layout;
+            block->two = two;
+            block->ops = user->ops;
+            block->raw_ref = a;
+            block->raw_vb = 0ul;
+            block->raw_low = 0l;
+            block->raw_high = 0l;
+        }
+        low = block->raw_low;
+        high = block->raw_high;
+        fits = block->raw_count + 3ul <= V9X_D3D_TNL_RAW_INDICES;
+        for (k = 0ul; k < 3ul && fits; ++k) {
+            long bytes = (long)(corner[k] - block->raw_ref);
+
+            if (bytes % stride != 0l) {
+                fits = 0;
+                break;
+            }
+            at[k] = bytes / stride;
+            if (at[k] < low) {
+                low = at[k];
+            }
+            if (at[k] > high) {
+                high = at[k];
+            }
+        }
+        if (fits && high - low < 65535l &&
+            (DWORD)(high - low + 1l) * (DWORD)stride <=
+                V9X_D3D_TNL_RAW_BYTES) {
+            for (k = 0ul; k < 3ul; ++k) {
+                block->raw_index[block->raw_count++] = at[k];
+            }
+            block->raw_low = low;
+            block->raw_high = high;
+            return;
+        }
+        if (block->raw_count == 0ul) {
+            /* One triangle wider than the batch: not drawn, counted. */
+            ++block->undrawn;
+            return;
+        }
+        v9x_d3d_tnl_flush(context);
+    }
+}
+
+/*
+ * A whole DDI 8 draw of object-space vertices - a list, strip or fan,
+ * without indices or with 16-bit ones over a base that is not negative -
+ * into the gathered batch (2026-12-18): one bounds pass, then each
+ * triangle's indices from raw_ref, the batch drawn and started again from
+ * this draw's first vertex whenever the next triangle would not fit it.
+ * v9x_d3d_tnl_raw_triangle took each triangle through the walker with a
+ * divide a corner: 7 % of a T&L 3DMark 2001 SE run's samples, most of
+ * them strips longer than a batch. The walker's own checks are made
+ * here: a draw that fails them is left to it (0).
+ */
+/*
+ * A draw whose triangles' corners lie further apart than a batch spans
+ * (v9x_d3d_tnl_raw_draw) is drawn compacted from the first such triangle
+ * on: each vertex it names copied once into v9x_d3d_tnl_compact, found
+ * again through a remap table stamped per chunk, and the chunk drawn as a
+ * batch of its own when the staging or its indices are full. Until this
+ * those triangles were counted and not drawn.
+ */
+#define V9X_D3D_TNL_COMPACT_BYTES   V9X_D3D_TNL_RAW_BYTES
+#define V9X_D3D_TNL_COMPACT_INDICES 3072ul
+
+/* The vertices a chunk names, as indices from the draw's first: the
+ * engine gathers them as it copies (V9X_D3D_FVF_SOURCE.gather). */
+static v9x_u16 v9x_d3d_tnl_compact_gather[65536];
+static v9x_u16 v9x_d3d_tnl_compact_list[V9X_D3D_TNL_COMPACT_INDICES];
+static v9x_u16 v9x_d3d_tnl_remap[65536];
+static v9x_u16 v9x_d3d_tnl_stamp[65536];
+static v9x_u16 v9x_d3d_tnl_generation;
+
+/* Triangle k's corners, as indices into the draw's vertices. */
+static void v9x_d3d_tnl_corners(DWORD primitive, const v9x_u16 *words,
+                                DWORD k, long *a, long *b, long *c)
+{
+    DWORD ia;
+    DWORD ib;
+    DWORD ic;
+
+    if (primitive == V9X_D3DPT_TRIANGLELIST) {
+        ia = k * 3ul;
+        ib = ia + 1ul;
+        ic = ia + 2ul;
+    } else if (primitive == V9X_D3DPT_TRIANGLESTRIP) {
+        ia = k + (k & 1ul);
+        ib = k + 1ul - (k & 1ul);
+        ic = k + 2ul;
+    } else {
+        ia = 0ul;
+        ib = k + 1ul;
+        ic = k + 2ul;
+    }
+    if (words != 0) {
+        *a = (long)words[ia];
+        *b = (long)words[ib];
+        *c = (long)words[ic];
+    } else {
+        *a = (long)ia;
+        *b = (long)ib;
+        *c = (long)ic;
+    }
+}
+
+/* The next chunk's stamp; the table cleared when the stamps wrap. */
+static void v9x_d3d_tnl_compact_next(void)
+{
+    if (++v9x_d3d_tnl_generation == 0u) {
+        DWORD i;
+
+        for (i = 0ul; i < 65536ul; ++i) {
+            v9x_d3d_tnl_stamp[i] = 0u;
+        }
+        v9x_d3d_tnl_generation = 1u;
+    }
+}
+
+/*
+ * A compacted chunk under a PS 1.x shader (v9x_d3d_ps_tnl_draw sets these
+ * while it compacts a draw): drawn by the engine's draw_shader_tnl under
+ * the wide key, the stages' sets as the shader's stages name them.
+ */
+static const V9X_R3D_SHADER *v9x_d3d_compact_shader;
+static const V9X_R3D_DRAW *v9x_d3d_compact_draw_state;
+static V9X_R3D_TNL_KEY v9x_d3d_compact_key;
+static DWORD v9x_d3d_compact_drawn;
+static DWORD v9x_d3d_compact_declined;
+static DWORD v9x_d3d_ps_tnl_draws;
+/* A chunk of a draw from a GPU-held vertex buffer: indices into the
+ * vertices as they lie, nothing gathered (v9x_d3d_ps_tnl_draw). */
+static int v9x_d3d_ps_tnl_direct;
+
+static void v9x_d3d_ps_tnl_send(V9X_D3D_DP2_USER *user,
+                                V9X_D3D_TNL_BLOCK *block,
+                                const V9X_D3D_TNL_LAYOUT *layout,
+                                const v9x_u8 *p0, DWORD vertices,
+                                DWORD count)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_FVF_SOURCE source;
+    V9X_R3D_TNL tnl;
+    DWORD unit;
+    int result;
+
+    tnl.key = &v9x_d3d_compact_key;
+    tnl.constants = &block->constants;
+    if (block->state.viewport_set != 0ul) {
+        tnl.viewport_x = (float)(long)block->state.viewport[0];
+        tnl.viewport_y = (float)(long)block->state.viewport[1];
+        tnl.viewport_width = (float)(long)block->state.viewport[2];
+        tnl.viewport_height = (float)(long)block->state.viewport[3];
+    } else {
+        tnl.viewport_x = 0.0f;
+        tnl.viewport_y = 0.0f;
+        tnl.viewport_width = (float)(long)context->width;
+        tnl.viewport_height = (float)(long)context->height;
+    }
+    tnl.depth_near = block->state.min_z;
+    tnl.depth_far = block->state.max_z;
+    tnl.cull = context->cull_mode;
+    tnl.provoking = 0ul;
+    tnl.indices = v9x_d3d_tnl_compact_list;
+    tnl.index_count = count;
+    tnl.vertex_count = 0ul;
+    tnl.segments = 0;
+    tnl.segment_count = 0ul;
+    tnl.normals = 0;
+
+    source.vertices = p0;
+    source.stride = layout->stride;
+    source.normal = layout->normal != V9X_D3D_TNL_ABSENT &&
+                            (v9x_d3d_compact_key.inputs &
+                             V9X_R3D_TNL_IN_NORMAL) != 0ul
+                        ? layout->normal : V9X_D3D_FVF_NONE;
+    source.diffuse = layout->diffuse != V9X_D3D_TNL_ABSENT
+                         ? layout->diffuse : V9X_D3D_FVF_NONE;
+    source.specular = layout->specular != V9X_D3D_TNL_ABSENT
+                          ? layout->specular : V9X_D3D_FVF_NONE;
+    for (unit = 0ul; unit < 4ul; ++unit) {
+        DWORD set = context->ddi8_ps_stage[unit].texcoord & 0xfffful;
+        DWORD at = V9X_D3D_FVF_NONE;
+        DWORD floats = 0ul;
+
+        if (layout->sets != 0ul) {
+            if (set >= layout->sets) {
+                set = 0ul;
+            }
+            at = layout->tex[set];
+            floats = layout->tex_floats[set];
+        }
+        if (unit < 2ul) {
+            source.tex[unit] = at;
+            source.tex_floats[unit] = floats;
+        } else {
+            source.tex23[unit - 2ul] = at;
+            source.tex23_floats[unit - 2ul] = floats;
+        }
+    }
+    source.index_low = 0ul;
+    source.index_high = vertices - 1ul;
+    source.constants_serial = block->constants_serial;
+    source.project[0] = V9X_D3D_FVF_NONE;
+    source.project[1] = V9X_D3D_FVF_NONE;
+    source.gather = v9x_d3d_ps_tnl_direct ? 0 : v9x_d3d_tnl_compact_gather;
+    source.points = 0ul;
+    source.psize = V9X_D3D_FVF_NONE;
+    source.sprite = 0ul;
+    result = user->ops->draw_shader_tnl(v9x_d3d_compact_draw_state,
+                                        v9x_d3d_compact_shader, &tnl,
+                                        &source);
+    if (result < 0) {
+        ++v9x_d3d_compact_declined;
+        return;
+    }
+    ++v9x_d3d_compact_drawn;
+    ++block->batches;
+    block->triangles += count / 3ul;
+}
+
+static void v9x_d3d_tnl_compact_send(V9X_D3D_DP2_USER *user,
+                                     V9X_D3D_TNL_BLOCK *block,
+                                     const V9X_D3D_TNL_LAYOUT *layout,
+                                     int two, const v9x_u8 *p0,
+                                     DWORD vertices, DWORD count)
+{
+    if (count == 0ul) {
+        return;
+    }
+    if (v9x_d3d_compact_shader != 0) {
+        v9x_d3d_ps_tnl_send(user, block, layout, p0, vertices, count);
+        return;
+    }
+    if (v9x_d3d_tnl_fvf_send(user->ops, user->context, block, layout, two,
+                             p0, v9x_d3d_tnl_compact_list, count, 0ul,
+                             vertices - 1ul,
+                             v9x_d3d_tnl_compact_gather) < 0) {
+        ++block->declined;
+        return;
+    }
+    ++block->batches;
+    block->triangles += count / 3ul;
+}
+
+/* Triangles `from` to n - 1 of a draw compacted (above). */
+/*
+ * Index loops of the T&L draw path as small functions (2026-12-18): inside
+ * raw_draw's large frame the compiler kept their counters and bounds on
+ * the stack, and the range scan alone was 2 % of a 3DMark 2001 SE run.
+ */
+static void v9x_d3d_u16_range(const v9x_u16 *w, DWORD n, long *lo, long *hi)
+{
+    const v9x_u16 *end = w + n;
+    long l = 0xffffl;
+    long h = 0l;
+
+    /* Without branches: a mesh's indices go up and down at random, and the
+     * compares mispredicted - 6.5 cycles an index on 3DMark 2001 SE's
+     * Dragothic, warm or cold; 3.5 without (2026-12-18). Two chains, even
+     * and odd, were slower: their registers spilled. */
+    while (w != end) {
+        long x = (long)*w++;
+        long dl = x - l;
+        long dh = h - x;
+
+        l += dl & (dl >> 31);
+        h -= dh & (dh >> 31);
+    }
+    *lo = l;
+    *hi = h;
+}
+
+static void v9x_d3d_u16_widen(long *out, const v9x_u16 *w, DWORD n, long off)
+{
+    const v9x_u16 *end = w + n;
+
+    while (w != end) {
+        *out++ = off + (long)*w++;
+    }
+}
+
+static void v9x_d3d_tnl_compact_draw(V9X_D3D_DP2_USER *user,
+                                     V9X_D3D_TNL_BLOCK *block,
+                                     const V9X_D3D_TNL_LAYOUT *layout,
+                                     int two, DWORD primitive,
+                                     const v9x_u16 *words,
+                                     const v9x_u8 *p0, DWORD from, DWORD n)
+{
+    DWORD stride = layout->stride;
+    DWORD cap = V9X_D3D_TNL_COMPACT_BYTES / stride;
+    DWORD vertices = 0ul;
+    DWORD count = 0ul;
+    DWORD k;
+
+    if (cap > 65535ul) {
+        cap = 65535ul;
+    }
+    if (cap < 3ul) {
+        block->undrawn += n - from;
+        return;
+    }
+    v9x_d3d_tnl_compact_next();
+    if (primitive == V9X_D3DPT_TRIANGLELIST && words != 0) {
+        /* A list's corners are its words, three a triangle. */
+        const v9x_u16 *w = words + from * 3ul;
+        v9x_u16 generation = (v9x_u16)v9x_d3d_tnl_generation;
+
+        for (k = from; k < n; ++k) {
+            DWORD v;
+
+            if (count + 3ul > V9X_D3D_TNL_COMPACT_INDICES ||
+                vertices + 3ul > cap) {
+                v9x_d3d_tnl_compact_send(user, block, layout, two, p0,
+                                         vertices, count);
+                v9x_d3d_tnl_compact_next();
+                generation = (v9x_u16)v9x_d3d_tnl_generation;
+                vertices = 0ul;
+                count = 0ul;
+            }
+            for (v = 0ul; v < 3ul; ++v) {
+                DWORD x = (DWORD)*w++;
+
+                if (v9x_d3d_tnl_stamp[x] != generation) {
+                    v9x_d3d_tnl_compact_gather[vertices] = (v9x_u16)x;
+                    v9x_d3d_tnl_stamp[x] = generation;
+                    v9x_d3d_tnl_remap[x] = (v9x_u16)vertices;
+                    ++vertices;
+                }
+                v9x_d3d_tnl_compact_list[count++] = v9x_d3d_tnl_remap[x];
+            }
+        }
+        v9x_d3d_tnl_compact_send(user, block, layout, two, p0, vertices,
+                                 count);
+        return;
+    }
+    for (k = from; k < n; ++k) {
+        long corner[3];
+        DWORD v;
+
+        if (count + 3ul > V9X_D3D_TNL_COMPACT_INDICES ||
+            vertices + 3ul > cap) {
+            v9x_d3d_tnl_compact_send(user, block, layout, two, p0, vertices,
+                                     count);
+            v9x_d3d_tnl_compact_next();
+            vertices = 0ul;
+            count = 0ul;
+        }
+        v9x_d3d_tnl_corners(primitive, words, k, &corner[0], &corner[1],
+                            &corner[2]);
+        for (v = 0ul; v < 3ul; ++v) {
+            DWORD x = (DWORD)corner[v];
+
+            if (v9x_d3d_tnl_stamp[x] != v9x_d3d_tnl_generation) {
+                v9x_d3d_tnl_compact_gather[vertices] = (v9x_u16)x;
+                v9x_d3d_tnl_stamp[x] = v9x_d3d_tnl_generation;
+                v9x_d3d_tnl_remap[x] = (v9x_u16)vertices;
+                ++vertices;
+            }
+            v9x_d3d_tnl_compact_list[count++] = v9x_d3d_tnl_remap[x];
+        }
+    }
+    v9x_d3d_tnl_compact_send(user, block, layout, two, p0, vertices, count);
+}
+
+static int v9x_d3d_tnl_raw_draw(V9X_D3D_DP2_USER *user,
+                                const V9X_DP2_DRAW *draw)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block;
+    const V9X_D3D_TNL_LAYOUT *layout = user->tnl_layout;
+    const v9x_u16 *words = 0;
+    const v9x_u8 *p0;
+    DWORD n = draw->count;
+    DWORD span;
+    DWORD stride;
+    DWORD k;
+    DWORD most;
+    DWORD vb = 0ul;
+    long off = 0l;
+    long lmin = 0l;
+    long lmax = 0l;
+    int two;
+
+    if (user->ops == 0 || user->ops->draw_tnl_fvf == 0 || layout == 0 ||
+        context->tnl == 0 || context->pid != GetCurrentProcessId() ||
+        n == 0ul || draw->vertex_stride != layout->stride ||
+        layout->stride == 0ul || v9x_d3d_tnl_cpu_needed(user)) {
+        return 0;
+    }
+    stride = layout->stride;
+    if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+        span = n * 3ul;
+    } else if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP ||
+               draw->primitive == V9X_D3DPT_TRIANGLEFAN) {
+        span = n + 2ul;
+    } else {
+        return 0;
+    }
+    if (draw->indices == 0) {
+        if (draw->first > draw->vertex_count ||
+            span > draw->vertex_count - draw->first || span > 65536ul) {
+            return 0;
+        }
+        p0 = draw->vertices + draw->first * stride;
+    } else {
+        if (draw->index_bytes != 2ul || draw->base < 0l ||
+            draw->first > draw->index_count ||
+            span > draw->index_count - draw->first ||
+            (DWORD)draw->base >= draw->vertex_count ||
+            ((DWORD)(draw->indices + draw->first * 2ul) & 1ul) != 0ul) {
+            return 0;
+        }
+        words = (const v9x_u16 *)(draw->indices + draw->first * 2ul);
+        p0 = draw->vertices + (DWORD)draw->base * stride;
+        /* From a buffer the engine holds on the GPU: the range is every
+         * vertex a 16-bit index can name there, so the indices need no
+         * scan - the vertex fetch bounds what they read. */
+        vb = 0ul;
+        if (user->ops->vertex_resident != 0) {
+            DWORD reach = draw->vertex_count - (DWORD)draw->base;
+            DWORD vb_size = 0ul;
+
+            if (reach > 65536ul) {
+                reach = 65536ul;
+            }
+            if (user->ops->vertex_resident((DWORD)p0, reach * stride, &vb,
+                                           &vb_size)) {
+                lmin = 0l;
+                lmax = (long)reach - 1l;
+            } else {
+                vb = 0ul;
+            }
+        }
+        if (vb == 0ul) {
+            v9x_d3d_u16_range(words, span, &lmin, &lmax);
+            if ((DWORD)lmax >= draw->vertex_count - (DWORD)draw->base) {
+                return 0;
+            }
+        }
+    }
+    /* The widest range a batch takes, in vertices. */
+    most = V9X_D3D_TNL_RAW_BYTES / stride;
+    if (most > 65535ul) {
+        most = 65535ul;
+    }
+    if (vb != 0ul) {
+        most = 65536ul;
+    }
+    /* Vertices in a buffer the engine holds on the GPU: nothing is
+     * copied, so a batch spans whatever its 16-bit indices reach, and
+     * gathers from that buffer alone. */
+    if (vb == 0ul && words == 0 && user->ops->vertex_resident != 0) {
+        const v9x_u8 *lo_at = p0 + lmin * (long)stride;
+        DWORD reach = words != 0 ? (DWORD)(lmax - lmin + 1l) : span;
+        DWORD vb_size = 0ul;
+
+        if (user->ops->vertex_resident((DWORD)lo_at, reach * stride, &vb,
+                                       &vb_size)) {
+            most = 65536ul;
+        } else {
+            vb = 0ul;
+        }
+    }
+
+    block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    v9x_d3d_dp2_settle(user);
+    if (user->run->pending != 0ul) {
+        v9x_d3d_dp2_draw_run();
+    }
+    two = v9x_d3d_dp2_two(user);
+    if (block->raw_count != 0ul &&
+        (block->two != two || block->ops != user->ops ||
+         block->raw_vb != vb ||
+         !v9x_d3d_tnl_same_layout(&block->layout, layout))) {
+        v9x_d3d_tnl_flush(context);
+    }
+    /* Joining a batch gathered from elsewhere: this draw's first vertex
+     * a whole number of vertices from its reference, or it is drawn. */
+    if (block->raw_count != 0ul) {
+        long bytes = (long)(p0 - block->raw_ref);
+
+        if (bytes % (long)stride != 0l) {
+            v9x_d3d_tnl_flush(context);
+        } else {
+            off = bytes / (long)stride;
+        }
+    }
+    /* Indices spread wider than a batch spans: the draw compacted whole
+     * (v9x_d3d_tnl_compact_draw), after what is gathered. */
+    if (words != 0 && lmax - lmin >= (long)most) {
+        if (block->raw_count != 0ul) {
+            v9x_d3d_tnl_flush(context);
+        }
+        v9x_d3d_tnl_compact_draw(user, block, layout, two, draw->primitive,
+                                 words, p0, 0ul, n);
+        return 1;
+    }
+    if (block->raw_count == 0ul) {
+        block->layout = *layout;
+        block->two = two;
+        block->ops = user->ops;
+        block->raw_ref = p0;
+        block->raw_vb = vb;
+        off = 0l;
+    }
+
+    /*
+     * The common case at speed: an indexed draw whose whole range fits a
+     * batch, or a list or strip, appended in chunks with the chunk's bounds
+     * known without looking at each triangle. The loop below is the rest:
+     * a fan wider than a batch.
+     */
+    if (words != 0 || draw->primitive != V9X_D3DPT_TRIANGLEFAN ||
+        span <= most) {
+        k = 0ul;
+        while (k < n) {
+            DWORD room = (V9X_D3D_TNL_RAW_INDICES - block->raw_count) / 3ul;
+            DWORD chunk = n - k;
+            long low;
+            long high;
+            long *out;
+            DWORD t;
+
+            if (words == 0) {
+                /* Vertices a chunk of a list or strip spans. */
+                DWORD most_tris =
+                    draw->primitive == V9X_D3DPT_TRIANGLELIST
+                        ? most / 3ul : most - 2ul;
+
+                if (chunk > most_tris) {
+                    chunk = most_tris;
+                }
+            }
+            if (chunk > room) {
+                chunk = room;
+            }
+            if (chunk == 0ul) {
+                v9x_d3d_tnl_flush(context);
+                block->layout = *layout;
+                block->two = two;
+                block->ops = user->ops;
+                block->raw_ref = p0;
+                block->raw_vb = vb;
+                off = 0l;
+                continue;
+            }
+            if (words != 0) {
+                low = off + lmin;
+                high = off + lmax;
+            } else if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+                low = off + (long)(k * 3ul);
+                high = off + (long)((k + chunk) * 3ul) - 1l;
+            } else if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+                low = off + (long)k;
+                high = off + (long)(k + chunk + 1ul);
+            } else {
+                low = off;
+                high = off + (long)(k + chunk + 1ul);
+            }
+            if (block->raw_count != 0ul) {
+                long merged_low = low < block->raw_low ? low
+                                                       : block->raw_low;
+                long merged_high = high > block->raw_high ? high
+                                                          : block->raw_high;
+
+                if (merged_high - merged_low >= (long)most) {
+                    v9x_d3d_tnl_flush(context);
+                    block->layout = *layout;
+                    block->two = two;
+                    block->ops = user->ops;
+                    block->raw_ref = p0;
+                    block->raw_vb = vb;
+                    off = 0l;
+                    continue;
+                }
+                low = merged_low;
+                high = merged_high;
+            }
+            out = &block->raw_index[block->raw_count];
+            if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+                DWORD first_index = k * 3ul;
+
+                if (words != 0) {
+                    v9x_d3d_u16_widen(out, words + first_index, chunk * 3ul,
+                                      off);
+                } else {
+                    for (t = 0ul; t < chunk * 3ul; ++t) {
+                        out[t] = off + (long)(first_index + t);
+                    }
+                }
+            } else if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+                for (t = 0ul; t < chunk; ++t) {
+                    DWORD i = k + t;
+                    DWORD swap = i & 1ul;
+
+                    if (words != 0) {
+                        out[t * 3ul] = off + (long)words[i + swap];
+                        out[t * 3ul + 1ul] = off + (long)words[i + 1ul - swap];
+                        out[t * 3ul + 2ul] = off + (long)words[i + 2ul];
+                    } else {
+                        out[t * 3ul] = off + (long)(i + swap);
+                        out[t * 3ul + 1ul] = off + (long)(i + 1ul - swap);
+                        out[t * 3ul + 2ul] = off + (long)(i + 2ul);
+                    }
+                }
+            } else {
+                for (t = 0ul; t < chunk; ++t) {
+                    DWORD i = k + t;
+
+                    if (words != 0) {
+                        out[t * 3ul] = off + (long)words[0];
+                        out[t * 3ul + 1ul] = off + (long)words[i + 1ul];
+                        out[t * 3ul + 2ul] = off + (long)words[i + 2ul];
+                    } else {
+                        out[t * 3ul] = off;
+                        out[t * 3ul + 1ul] = off + (long)(i + 1ul);
+                        out[t * 3ul + 2ul] = off + (long)(i + 2ul);
+                    }
+                }
+            }
+            block->raw_count += chunk * 3ul;
+            block->raw_low = low;
+            block->raw_high = high;
+            k += chunk;
+        }
+        return 1;
+    }
+
+    for (k = 0ul; k < n; ++k) {
+        DWORD ia;
+        DWORD ib;
+        DWORD ic;
+        long a;
+        long b;
+        long c;
+        long tmin;
+        long tmax;
+        long low;
+        long high;
+
+        if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+            ia = k * 3ul;
+            ib = ia + 1ul;
+            ic = ia + 2ul;
+        } else if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+            ia = k + (k & 1ul);
+            ib = k + 1ul - (k & 1ul);
+            ic = k + 2ul;
+        } else {
+            ia = 0ul;
+            ib = k + 1ul;
+            ic = k + 2ul;
+        }
+        if (words != 0) {
+            a = (long)words[ia];
+            b = (long)words[ib];
+            c = (long)words[ic];
+        } else {
+            a = (long)ia;
+            b = (long)ib;
+            c = (long)ic;
+        }
+        tmin = a < b ? a : b;
+        tmin = c < tmin ? c : tmin;
+        tmax = a > b ? a : b;
+        tmax = c > tmax ? c : tmax;
+        if (tmax - tmin >= (long)most) {
+            /* Wider than a batch: the rest of the draw compacted, after
+             * what is gathered, to keep the order. */
+            if (block->raw_count != 0ul) {
+                v9x_d3d_tnl_flush(context);
+            }
+            v9x_d3d_tnl_compact_draw(user, block, layout, two,
+                                     draw->primitive, words, p0, k, n);
+            return 1;
+        }
+        if (block->raw_count == 0ul) {
+            /* A batch of this draw's own, from its first vertex. */
+            block->layout = *layout;
+            block->two = two;
+            block->ops = user->ops;
+            block->raw_ref = p0;
+            block->raw_vb = vb;
+            off = 0l;
+            low = tmin;
+            high = tmax;
+        } else {
+            low = off + tmin < block->raw_low ? off + tmin : block->raw_low;
+            high = off + tmax > block->raw_high ? off + tmax
+                                                : block->raw_high;
+        }
+        if (block->raw_count + 3ul > V9X_D3D_TNL_RAW_INDICES ||
+            high - low >= (long)most) {
+            v9x_d3d_tnl_flush(context);
+            block->layout = *layout;
+            block->two = two;
+            block->ops = user->ops;
+            block->raw_ref = p0;
+            block->raw_vb = vb;
+            off = 0l;
+            low = tmin;
+            high = tmax;
+        }
+        block->raw_index[block->raw_count] = off + a;
+        block->raw_index[block->raw_count + 1ul] = off + b;
+        block->raw_index[block->raw_count + 2ul] = off + c;
+        block->raw_count += 3ul;
+        block->raw_low = low;
+        block->raw_high = high;
+    }
+    return 1;
+}
+
 static void v9x_d3d_tnl_triangle(V9X_D3D_DP2_USER *user, const v9x_u8 *a,
                                  const v9x_u8 *b, const v9x_u8 *c)
 {
@@ -7506,6 +8632,16 @@ static void v9x_d3d_tnl_triangle(V9X_D3D_DP2_USER *user, const v9x_u8 *a,
     const v9x_u8 *corner[3];
     DWORD i;
 
+    /* Blended, or clipped to a user plane: the CPU's. */
+    if (v9x_d3d_tnl_cpu_needed(user)) {
+        v9x_d3d_tnl_cpu_prim(user, a, b, c);
+        return;
+    }
+
+    if (user->ops != 0 && user->ops->draw_tnl_fvf != 0) {
+        v9x_d3d_tnl_raw_triangle(user, a, b, c);
+        return;
+    }
     v9x_d3d_dp2_settle(user);
     if (user->run->pending != 0ul) {
         v9x_d3d_dp2_draw_run();
@@ -7771,6 +8907,47 @@ static DWORD v9x_d3d_dp2_compact(const V9X_D3D_DP2_USER *user,
     return used;
 }
 
+/*
+ * An indexed list of object-space vertices to an engine that transforms
+ * them as they lie (ops->draw_tnl_fvf, 2026-12-18), under the context's
+ * T&L state now: the gathered batch and the pending run drawn first, so
+ * the stream's order holds, then the key and constants built for this
+ * draw. 1 when drawn; 0 declined, nothing drawn, for the gather.
+ */
+static int v9x_d3d_tnl_fvf_draw(V9X_D3D_DP2_USER *user, const v9x_u8 *first,
+                                const v9x_u16 *words, DWORD count)
+{
+    const V9X_D3D_ENGINE_OPS *ops = user->ops;
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block;
+    DWORD low = V9X_D3D_FVF_NONE;
+    DWORD high = 0ul;
+
+    if (ops == 0 || ops->draw_tnl_fvf == 0 || user->tnl_layout == 0 ||
+        context->tnl == 0 || context->pid != GetCurrentProcessId() ||
+        count == 0ul || v9x_d3d_tnl_cpu_needed(user)) {
+        return 0;
+    }
+    block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    v9x_d3d_tnl_flush(context);
+    v9x_d3d_dp2_settle(user);
+    if (user->run->pending != 0ul) {
+        v9x_d3d_dp2_draw_run();
+    }
+    if ((const v9x_u8 *)words == v9x_dp2_range_of) {
+        low = v9x_dp2_range_low;
+        high = v9x_dp2_range_high;
+    }
+    if (v9x_d3d_tnl_fvf_send(ops, context, block, user->tnl_layout,
+                             v9x_d3d_dp2_two(user), first, words, count, low,
+                             high, 0) < 0) {
+        return 0;
+    }
+    ++block->batches;
+    block->triangles += count / 3ul;
+    return 1;
+}
+
 static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
                                     v9x_u32 base, const v9x_u8 *indices,
                                     v9x_u32 triangles)
@@ -7788,8 +8965,12 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
     int two;
 
     (void)base;
-    /* Object-space vertices: the walker's triangle calls, which the T&L
-     * batch takes with its vertex cache. */
+    /* Object-space vertices: as they lie where the engine transforms them
+     * so (v9x_d3d_tnl_fvf_draw), else the walker's triangle calls, which
+     * the T&L batch takes with its vertex cache. */
+    if (first != 0 && user->tnl_layout != 0) {
+        return v9x_d3d_tnl_fvf_draw(user, first, words, triangles * 3ul);
+    }
     if (first == 0 || ops == 0 || !v9x_d3d_takes_indexed(ops) ||
         user->tnl_layout != 0) {
         return 0;
@@ -7804,13 +8985,12 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
         return 0;
     }
     /* An engine that fetches the vertices as they lie (2026-12-18), for
-     * what needs no change to them: no projected stage, D3DCOLOR colours,
-     * no depth cut. Declined, the pool path below converts as before. */
+     * what needs no change to them but a projected stage's divide, which
+     * it does as it copies (source.project): D3DCOLOR colours, no depth
+     * cut. Declined, the pool path below converts as before. */
     if (ops->draw_indexed_fvf != 0 && user->layout != 0 &&
         user->layout->diffuse_floats == 0ul &&
         user->layout->specular_floats == 0ul &&
-        (context->stage_ttff & V9X_DP2_TTFF_PROJECTED) == 0ul &&
-        (!two || (context->stage1_ttff & V9X_DP2_TTFF_PROJECTED) == 0ul) &&
         !v9x_d3d_depth_clipped(context)) {
         const V9X_DP2_FVF *layout = user->layout;
         V9X_D3D_FVF_SOURCE source;
@@ -7818,6 +8998,16 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
 
         source.vertices = first;
         source.stride = layout->stride;
+        source.normal = V9X_D3D_FVF_NONE;
+        source.constants_serial = 0ul;
+        source.gather = 0;
+        source.points = 0ul;
+        source.psize = V9X_D3D_FVF_NONE;
+        source.sprite = 0ul;
+        source.tex23[0] = V9X_D3D_FVF_NONE;
+        source.tex23[1] = V9X_D3D_FVF_NONE;
+        source.tex23_floats[0] = 0ul;
+        source.tex23_floats[1] = 0ul;
         /* The walker's own pass found the list's bounds. */
         source.index_low = V9X_D3D_FVF_NONE;
         source.index_high = 0ul;
@@ -7837,8 +9027,13 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
             DWORD set = unit == 0ul ? context->stage_texcoord
                                     : context->stage1_texcoord;
 
+            DWORD ttff = unit == 0ul ? context->stage_ttff
+                                     : context->stage1_ttff;
+            DWORD count = ttff & V9X_DP2_TTFF_COUNT_MASK;
+
             source.tex[unit] = V9X_D3D_FVF_NONE;
             source.tex_floats[unit] = 0ul;
+            source.project[unit] = V9X_D3D_FVF_NONE;
             if (unit == 0ul && user->fvf == 0) {
                 set = 0ul;
             }
@@ -7851,6 +9046,14 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
                 source.tex[unit] = layout->tex[set];
                 source.tex_floats[unit] =
                     layout->tex_floats[set] >= 2ul ? 2ul : 1ul;
+                /* v9x_dp2_fvf_project's rule: a count of 2 to 4 that the
+                 * set has floats for. */
+                if ((ttff & V9X_DP2_TTFF_PROJECTED) != 0ul &&
+                    count >= 2ul && count <= 4ul &&
+                    layout->tex_floats[set] >= count) {
+                    source.project[unit] =
+                        layout->tex[set] + (count - 1ul) * 4ul;
+                }
             }
         }
         if (user->run->pending != 0ul) {
@@ -7965,6 +9168,136 @@ static void v9x_d3d_dp2_quad(V9X_D3D_DP2_USER *user, V9X_R3D_VERTEX *quad,
 /* v9x_dp2_line_quad's corners come from the ends as A A B A B B. */
 static const v9x_u8 v9x_d3d_dp2_line_corner[6] = { 0u, 0u, 1u, 0u, 1u, 1u };
 
+static void v9x_d3d_dp2_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b);
+static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v);
+static void v9x_d3d_dp2_triangle(void *opaque, const v9x_u8 *a,
+                                 const v9x_u8 *b, const v9x_u8 *c);
+
+/* Whether an object-space draw under the T&L device needs the CPU: it
+ * blends, or it clips to a user plane. */
+static int v9x_d3d_tnl_cpu_needed(const V9X_D3D_DP2_USER *user)
+{
+    const V9X_D3D_TNL_BLOCK *block =
+        (const V9X_D3D_TNL_BLOCK *)user->context->tnl;
+
+    return block != 0 && user->tnl_layout != 0 &&
+           (v9x_d3d_tnl_weights(&block->state, user->tnl_layout) != 0ul ||
+            v9x_d3d_tnl_clips(&block->state));
+}
+
+/*
+ * An object-space point (b null), line (c null) or triangle under the T&L
+ * device, through the walker - DDI 7's DrawPrimitives2, or a DDI 8 draw
+ * the CPU path did not take: transformed on the CPU (d3d_tnl_cpu.h),
+ * clipped to the depth and user planes, and drawn as the pre-transformed
+ * primitive it becomes, its stages reading set s as the CPU path writes
+ * them. The setup is kept while the T&L state, the format and the
+ * viewport are the same. Points and lines were counted undrawn until
+ * 2026-12-18; triangles that blend or clip to a user plane go this way
+ * since then.
+ */
+static void v9x_d3d_tnl_cpu_prim(V9X_D3D_DP2_USER *user, const v9x_u8 *a,
+                                 const v9x_u8 *b, const v9x_u8 *c)
+{
+    static V9X_D3D_TNL_CPU cpu;
+    static const V9X_D3D_TNL_BLOCK *cpu_block;
+    static DWORD cpu_serial;
+    static V9X_D3D_TNL_LAYOUT cpu_layout;
+    static DWORD cpu_size;
+    static v9x_u8 out[3ul * V9X_D3D_TNL_CPU_STRIDE];
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    const V9X_D3D_TNL_LAYOUT *tnl_layout = user->tnl_layout;
+    const V9X_DP2_FVF *saved_fvf = user->fvf;
+    const V9X_DP2_FVF *saved_layout = user->layout;
+    DWORD saved_set0 = context->stage_texcoord;
+    DWORD saved_set1 = context->stage1_texcoord;
+    V9X_D3D_TNL_CPU_VERTEX corner[3];
+    static V9X_D3D_TNL_CPU_VERTEX polygon[V9X_D3D_TNL_CPU_CLIP_MAX];
+    V9X_DP2_FVF layout;
+    DWORD size = (context->width << 16) ^ context->height;
+    DWORD count;
+    DWORD i;
+
+    if (block == 0 || context->pid != GetCurrentProcessId() ||
+        !v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
+        return;
+    }
+    v9x_d3d_dp2_draw_run();
+    if (cpu_block != block || cpu_serial != block->state_serial ||
+        cpu_size != size ||
+        !v9x_d3d_tnl_same_layout(&cpu_layout, tnl_layout)) {
+        if (block->state.viewport_set != 0ul) {
+            v9x_d3d_tnl_cpu_setup(&cpu, &block->state, tnl_layout,
+                                  (float)(long)block->state.viewport[0],
+                                  (float)(long)block->state.viewport[1],
+                                  (float)(long)block->state.viewport[2],
+                                  (float)(long)block->state.viewport[3]);
+        } else {
+            v9x_d3d_tnl_cpu_setup(&cpu, &block->state, tnl_layout, 0.0f,
+                                  0.0f, (float)(long)context->width,
+                                  (float)(long)context->height);
+        }
+        cpu_block = block;
+        cpu_serial = block->state_serial;
+        cpu_layout = *tnl_layout;
+        cpu_size = size;
+    }
+    v9x_d3d_tnl_cpu_vertex(&cpu, a, &corner[0]);
+    if (b != 0) {
+        v9x_d3d_tnl_cpu_vertex(&cpu, b, &corner[1]);
+    }
+    if (c != 0) {
+        v9x_d3d_tnl_cpu_vertex(&cpu, c, &corner[2]);
+        count = v9x_d3d_tnl_cpu_clip(&cpu, &corner[0], &corner[1],
+                                     &corner[2], polygon);
+        if (count < 3ul) {
+            return;
+        }
+    } else if (b != 0) {
+        if (!v9x_d3d_tnl_cpu_clip_line(&cpu, &corner[0], &corner[1],
+                                       polygon)) {
+            return;
+        }
+        count = 2ul;
+    } else {
+        if (!v9x_d3d_tnl_cpu_point_in(&cpu, &corner[0])) {
+            return;
+        }
+        polygon[0] = corner[0];
+        count = 1ul;
+    }
+    context->stage_texcoord = 0ul;
+    context->stage1_texcoord = 1ul;
+    user->fvf = &layout;
+    user->layout = &layout;
+    user->tnl_layout = 0;
+    if (count == 1ul) {
+        v9x_d3d_tnl_cpu_emit(&cpu, &polygon[0], out);
+        v9x_d3d_dp2_point(user, out);
+    } else if (count == 2ul) {
+        v9x_d3d_tnl_cpu_emit(&cpu, &polygon[0], out);
+        v9x_d3d_tnl_cpu_emit(&cpu, &polygon[1], out + V9X_D3D_TNL_CPU_STRIDE);
+        v9x_d3d_dp2_line(user, out, out + V9X_D3D_TNL_CPU_STRIDE);
+    } else {
+        v9x_d3d_tnl_cpu_emit(&cpu, &polygon[0], out);
+        for (i = 1ul; i + 1ul < count; ++i) {
+            v9x_d3d_tnl_cpu_emit(&cpu, &polygon[i],
+                                 out + V9X_D3D_TNL_CPU_STRIDE);
+            v9x_d3d_tnl_cpu_emit(&cpu, &polygon[i + 1ul],
+                                 out + 2ul * V9X_D3D_TNL_CPU_STRIDE);
+            v9x_d3d_dp2_triangle(user, out, out + V9X_D3D_TNL_CPU_STRIDE,
+                                 out + 2ul * V9X_D3D_TNL_CPU_STRIDE);
+        }
+    }
+    v9x_d3d_dp2_draw_run();
+    user->fvf = saved_fvf;
+    user->layout = saved_layout;
+    user->tnl_layout = tnl_layout;
+    context->stage_texcoord = saved_set0;
+    context->stage1_texcoord = saved_set1;
+}
+
 static void v9x_d3d_dp2_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
 {
     V9X_D3D_DP2_USER *user = (V9X_D3D_DP2_USER *)opaque;
@@ -7975,10 +9308,9 @@ static void v9x_d3d_dp2_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
     DWORD corner;
     int two;
 
-    /* Object-space lines are not drawn: their one-pixel quads are built
-     * in pixels, after a transform the T&L path leaves to the engine. */
+    /* Object-space lines: transformed on the CPU first. */
     if (user->tnl_layout != 0) {
-        ++((V9X_D3D_TNL_BLOCK *)user->context->tnl)->undrawn;
+        v9x_d3d_tnl_cpu_prim(user, a, b, 0);
         return;
     }
     v9x_d3d_dp2_settle(user);
@@ -8012,9 +9344,9 @@ static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v)
     int sprite = 0;
     int two;
 
-    /* Object-space points, as lines are: not drawn, counted. */
+    /* Object-space points, as lines are: transformed on the CPU. */
     if (user->tnl_layout != 0) {
-        ++((V9X_D3D_TNL_BLOCK *)user->context->tnl)->undrawn;
+        v9x_d3d_tnl_cpu_prim(user, v, 0, 0);
         return;
     }
     v9x_d3d_dp2_settle(user);
@@ -8046,6 +9378,100 @@ static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v)
     v9x_d3d_dp2_quad(user, quad, two ? pairs : 0,
                      v9x_dp2_sized_point_quad((const v9x_u8 *)&centre, side,
                                               sprite, (v9x_u8 *)quad));
+}
+
+/*
+ * A pre-transformed point list of sized points, whole (2026-12-18): each
+ * point's square as v9x_d3d_dp2_point builds it, appended to the run
+ * V9X_D3D_DP2_POINTS_STAGED triangles at a time rather than two at a
+ * time. Claimed sized points at DDI 8, the runtime handed 3DMark 2001
+ * SE's Point Sprites test over as points, at 1.1 MSprites/s a point at
+ * a time against 13.8 when it drew the squares itself.
+ */
+#define V9X_D3D_DP2_POINTS_STAGED 96ul
+
+static void v9x_d3d_dp2_points(V9X_D3D_DP2_USER *user, const v9x_u8 *first,
+                               DWORD stride, DWORD count)
+{
+    static V9X_R3D_VERTEX staged[V9X_D3D_DP2_POINTS_STAGED * 3ul];
+    static float staged_pairs[V9X_D3D_DP2_POINTS_STAGED * 6ul];
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_R3D_VERTEX centre;
+    V9X_R3D_VERTEX quad[6];
+    float pairs[12];
+    DWORD triangles = 0ul;
+    DWORD i;
+    DWORD corner;
+    int sprite = context->point_sprite != 0ul;
+    int clipped = v9x_d3d_depth_clipped(context);
+    int two;
+
+    v9x_d3d_dp2_settle(user);
+    two = v9x_d3d_dp2_two(user);
+    for (i = 0ul; i < count; ++i, first += stride) {
+        v9x_u32 made;
+        v9x_u32 t;
+
+        v9x_d3d_dp2_vertex(user, first, &centre);
+        if (clipped && !v9x_r3d_depth_inside(&centre, 1ul)) {
+            continue;
+        }
+        if (two) {
+            v9x_d3d_dp2_pair(user, first, &pairs[0]);
+            for (corner = 0ul; corner < 6ul; ++corner) {
+                if (sprite) {
+                    v9x_dp2_point_corner(corner, &pairs[corner * 2ul],
+                                         &pairs[corner * 2ul + 1ul]);
+                } else {
+                    pairs[corner * 2ul] = pairs[0];
+                    pairs[corner * 2ul + 1ul] = pairs[1];
+                }
+            }
+        }
+        made = v9x_dp2_sized_point_quad(
+            (const v9x_u8 *)&centre,
+            v9x_d3d_point_side(context, user->layout, first), sprite,
+            (v9x_u8 *)quad);
+        if (triangles + made > V9X_D3D_DP2_POINTS_STAGED) {
+            v9x_d3d_dp2_append_list(user, staged, two ? staged_pairs : 0,
+                                    triangles);
+            triangles = 0ul;
+        }
+        for (t = 0ul; t < made; ++t) {
+            V9X_R3D_VERTEX *tri = &staged[(triangles + t) * 3ul];
+            float *pair = &staged_pairs[(triangles + t) * 6ul];
+            DWORD k;
+
+            for (k = 0ul; k < 3ul; ++k) {
+                tri[k] = quad[t * 3ul + k];
+                if (two) {
+                    pair[k * 2ul] = pairs[(t * 3ul + k) * 2ul];
+                    pair[k * 2ul + 1ul] = pairs[(t * 3ul + k) * 2ul + 1ul];
+                }
+            }
+            if (v9x_d3d_triangle_culled(context,
+                                        (const V9X_D3DTLVERTEX *)tri)) {
+                V9X_R3D_VERTEX swap = tri[1];
+
+                tri[1] = tri[2];
+                tri[2] = swap;
+                if (two) {
+                    float u = pair[2];
+                    float v = pair[3];
+
+                    pair[2] = pair[4];
+                    pair[3] = pair[5];
+                    pair[4] = u;
+                    pair[5] = v;
+                }
+            }
+        }
+        triangles += made;
+    }
+    if (triangles != 0ul) {
+        v9x_d3d_dp2_append_list(user, staged, two ? staged_pairs : 0,
+                                triangles);
+    }
 }
 
 /*
@@ -8392,6 +9818,181 @@ static void v9x_d3d_log_line(const char *path, const char *tag, DWORD a,
     WriteFile(file, line, length, &written, 0);
     CloseHandle(file);
 }
+
+#if V9X_D3D_TNL_CENSUS
+#define V9X_D3D_CENSUS_LOG "C:\\V9XDIAG\\V9XTNL.LOG"
+#define V9X_D3D_CENSUS_SIGS 160ul
+static DWORD v9x_d3d_census_xf[16];
+static DWORD v9x_d3d_census_stage[4][2];
+static DWORD v9x_d3d_census_seen[64][2];
+static DWORD v9x_d3d_census_seen_n;
+static DWORD v9x_d3d_census_sig[V9X_D3D_CENSUS_SIGS][5];
+static DWORD v9x_d3d_census_sig_n;
+static DWORD v9x_d3d_census_lines;
+
+static void v9x_d3d_census_line(const char *tag, DWORD a, DWORD b, DWORD c,
+                                DWORD d)
+{
+    if (v9x_d3d_census_lines >= 30000ul) {
+        return;
+    }
+    ++v9x_d3d_census_lines;
+    v9x_d3d_log_line(V9X_D3D_CENSUS_LOG, tag, a, b, c, d);
+}
+
+/* A (what, value) pair logged the first time only. */
+static void v9x_d3d_census_once(const char *tag, DWORD what, DWORD value)
+{
+    DWORD i;
+
+    for (i = 0ul; i < v9x_d3d_census_seen_n; ++i) {
+        if (v9x_d3d_census_seen[i][0] == what &&
+            v9x_d3d_census_seen[i][1] == value) {
+            return;
+        }
+    }
+    if (v9x_d3d_census_seen_n < 64ul) {
+        v9x_d3d_census_seen[v9x_d3d_census_seen_n][0] = what;
+        v9x_d3d_census_seen[v9x_d3d_census_seen_n][1] = value;
+        ++v9x_d3d_census_seen_n;
+    }
+    v9x_d3d_census_line(tag, what, value, 0ul, 0ul);
+}
+
+static void v9x_d3d_census_transform(DWORD type)
+{
+    if (type < 512ul &&
+        (v9x_d3d_census_xf[type >> 5] & (1ul << (type & 31ul))) == 0ul) {
+        v9x_d3d_census_xf[type >> 5] |= 1ul << (type & 31ul);
+        v9x_d3d_census_line("xf", type, 0ul, 0ul, 0ul);
+    }
+}
+
+static void v9x_d3d_census_rs(DWORD rs, DWORD value)
+{
+    if (rs == 151ul || rs == 167ul) {
+        v9x_d3d_census_once("rs", rs, value);
+    }
+}
+
+static void v9x_d3d_census_tss(DWORD stage, DWORD state, DWORD value)
+{
+    if (stage < 4ul && (state == 11ul || state == 24ul)) {
+        v9x_d3d_census_stage[stage][state == 24ul ? 1 : 0] = value;
+        v9x_d3d_census_once(state == 24ul ? "ttf" : "tci",
+                            stage, value);
+    }
+}
+
+/* A stage's coordinate index and transform flags, a byte: the TCI's
+ * generation mode (high word) in bits 7:4 and its set in 3:0; the flags'
+ * count in 2:0 and PROJECTED in 3. */
+static DWORD v9x_d3d_census_pack(DWORD stage)
+{
+    DWORD tci = v9x_d3d_census_stage[stage][0];
+    DWORD ttf = v9x_d3d_census_stage[stage][1];
+
+    return ((((tci >> 16) & 0xful) << 4) | (tci & 0xful)) |
+           ((((ttf & 7ul) | ((ttf >> 5) & 8ul))) << 8);
+}
+
+static void v9x_d3d_census_draw(DWORD fvf, DWORD kind, DWORD blend,
+                                DWORD cubes)
+{
+    DWORD w[4];
+    DWORD i;
+    DWORD n;
+
+    w[0] = fvf;
+    w[1] = kind | (blend << 8) | (cubes << 16);
+    w[2] = v9x_d3d_census_pack(0ul) | (v9x_d3d_census_pack(1ul) << 16);
+    w[3] = v9x_d3d_census_pack(2ul) | (v9x_d3d_census_pack(3ul) << 16);
+    for (i = 0ul; i < v9x_d3d_census_sig_n; ++i) {
+        if (v9x_d3d_census_sig[i][0] == w[0] &&
+            v9x_d3d_census_sig[i][1] == w[1] &&
+            v9x_d3d_census_sig[i][2] == w[2] &&
+            v9x_d3d_census_sig[i][3] == w[3]) {
+            break;
+        }
+    }
+    if (i == v9x_d3d_census_sig_n) {
+        if (i == V9X_D3D_CENSUS_SIGS) {
+            return;
+        }
+        ++v9x_d3d_census_sig_n;
+        v9x_d3d_census_sig[i][0] = w[0];
+        v9x_d3d_census_sig[i][1] = w[1];
+        v9x_d3d_census_sig[i][2] = w[2];
+        v9x_d3d_census_sig[i][3] = w[3];
+        v9x_d3d_census_sig[i][4] = 0ul;
+        v9x_d3d_census_line("sig", w[0], w[1], w[2], w[3]);
+    }
+    n = ++v9x_d3d_census_sig[i][4];
+    if (n == 64ul || n == 1024ul || n == 16384ul || n == 262144ul) {
+        v9x_d3d_census_line("n", i, n, w[0], w[1]);
+    }
+    {
+        extern DWORD v9x_d3d_hsw_drains[8];
+        static DWORD draws;
+
+        if ((++draws & 0x3fffful) == 0ul) {
+            v9x_d3d_census_line("drn", draws, v9x_d3d_hsw_drains[0],
+                                v9x_d3d_hsw_drains[1],
+                                v9x_d3d_hsw_drains[2]);
+            v9x_d3d_census_line("drn2", draws, v9x_d3d_hsw_drains[3],
+                                v9x_d3d_hsw_drains[4],
+                                v9x_d3d_hsw_drains[5]);
+            v9x_d3d_census_line("bnc", v9x_d3d_hsw_drains[6],
+                                v9x_d3d_hsw_drains[7], 0ul, 0ul);
+            {
+                extern DWORD v9x_d3d_hsw_vb_stats[4];
+
+                v9x_d3d_census_line("vbs", v9x_d3d_hsw_vb_stats[0],
+                                    v9x_d3d_hsw_vb_stats[1],
+                                    v9x_d3d_hsw_vb_stats[2],
+                                    v9x_d3d_hsw_vb_stats[3]);
+            }
+            {
+                extern DWORD v9x_d3d_hsw_cbench[16][4];
+                static int dumped;
+                DWORD i;
+
+                if (!dumped && draws >= 0x100000ul) {
+                    dumped = 1;
+                    for (i = 0ul; i < 16ul; ++i) {
+                        v9x_d3d_census_line("cbn", v9x_d3d_hsw_cbench[i][0],
+                                            v9x_d3d_hsw_cbench[i][1],
+                                            v9x_d3d_hsw_cbench[i][2],
+                                            v9x_d3d_hsw_cbench[i][3]);
+                    }
+                }
+            }
+            {
+                extern DWORD v9x_d3d_hsw_vreuse[2];
+
+                v9x_d3d_census_line("vre", draws, v9x_d3d_hsw_vreuse[0],
+                                    v9x_d3d_hsw_vreuse[1], 0ul);
+            }
+            {
+                extern DWORD v9x_d3d_hsw_joins[12];
+
+                v9x_d3d_census_line("jn0", v9x_d3d_hsw_joins[0],
+                                    v9x_d3d_hsw_joins[1],
+                                    v9x_d3d_hsw_joins[2],
+                                    v9x_d3d_hsw_joins[3]);
+                v9x_d3d_census_line("jn4", v9x_d3d_hsw_joins[4],
+                                    v9x_d3d_hsw_joins[5],
+                                    v9x_d3d_hsw_joins[6],
+                                    v9x_d3d_hsw_joins[7]);
+                v9x_d3d_census_line("jn8", v9x_d3d_hsw_joins[8],
+                                    v9x_d3d_hsw_joins[9],
+                                    v9x_d3d_hsw_joins[10],
+                                    v9x_d3d_hsw_joins[11]);
+            }
+        }
+    }
+}
+#endif
 
 static void v9x_d3d_ddi7_log(const char *tag, DWORD a, DWORD b, DWORD c,
                              DWORD d)
@@ -10009,8 +11610,20 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_SETMATERIAL:
     case V9X_DP2OP_VIEWPORTINFO:
     case V9X_DP2OP_ZRANGE:
+    case V9X_DP2OP_SETCLIPPLANE:
+#if V9X_D3D_TNL_CENSUS
+        if (op == V9X_DP2OP_SETTRANSFORM) {
+            DWORD k;
+
+            for (k = 0ul; k < count && (k + 1ul) * 68ul <= bytes; ++k) {
+                v9x_d3d_census_transform(
+                    *(const DWORD *)(payload + k * 68ul));
+            }
+        }
+#endif
         if (op != V9X_DP2OP_SETTRANSFORM && op != V9X_DP2OP_SETLIGHT &&
-            op != V9X_DP2OP_CREATELIGHT && op != V9X_DP2OP_SETMATERIAL) {
+            op != V9X_DP2OP_CREATELIGHT && op != V9X_DP2OP_SETMATERIAL &&
+            op != V9X_DP2OP_SETCLIPPLANE) {
             v9x_d3d_drawlog_view(context, op, words, count);
         }
         if (context->tnl != 0) {
@@ -10020,6 +11633,7 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
             (void)v9x_d3d_tnl_record(
                 &((V9X_D3D_TNL_BLOCK *)context->tnl)->state, op, count,
                 payload, bytes);
+            ++((V9X_D3D_TNL_BLOCK *)context->tnl)->state_serial;
         }
         /* And a DDI 8/9 context's own fixed-function state, which the
          * GPU vertex path builds its programs and constants from. These
@@ -11725,6 +13339,641 @@ static v9x_u32 v9x_d3d_ps9_pieces(const V9X_D3D_ENGINE_OPS *ops,
     status = v9x_dp2_draw(draw, sink, result);
     v9x_d3d_ps9_flush();
     return status;
+}
+
+/*
+ * The CPU path's draw (d3d_tnl_cpu.h, 2026-12-18): object-space triangles
+ * as the walker hands them, each corner transformed once while it stays in
+ * a small cache keyed by its address, clipped, and handed on as the
+ * runtime's own pre-transformed vertices would be - to the pixel shader
+ * batch, or to the fixed-function sink - V9X_D3D_CPU_TRIANGLES at a time.
+ * Static, like the list builder's staging: no HAL callback re-enters.
+ */
+#define V9X_D3D_CPU_TRIANGLES 64ul
+#define V9X_D3D_CPU_CACHE     64ul
+
+typedef struct v9x_d3d_cpu_run {
+    V9X_D3D_TNL_CPU cpu;
+    const V9X_DP2_SINK *target;
+    const V9X_D3D_CONTEXT *context;
+    int sized;          /* points take their size (v9x_d3d_points_sized) */
+    DWORD stride;
+    DWORD triangles;
+    const v9x_u8 *cache_source[V9X_D3D_CPU_CACHE];
+    V9X_D3D_TNL_CPU_VERTEX cache[V9X_D3D_CPU_CACHE];
+} V9X_D3D_CPU_RUN;
+
+static V9X_D3D_CPU_RUN v9x_d3d_cpu_run;
+static v9x_u8 v9x_d3d_cpu_staging[V9X_D3D_CPU_TRIANGLES * 3ul *
+                                  V9X_D3D_TNL_CPU_STRIDE];
+static void v9x_d3d_cpu_flush(V9X_D3D_CPU_RUN *run)
+{
+    if (run->triangles != 0ul) {
+        run->target->list(run->target->user, v9x_d3d_cpu_staging,
+                          run->triangles);
+        v9x_d3d_cpu_out += run->triangles;
+        run->triangles = 0ul;
+    }
+}
+
+static void v9x_d3d_cpu_corner(V9X_D3D_CPU_RUN *run, const v9x_u8 *source,
+                               V9X_D3D_TNL_CPU_VERTEX *out)
+{
+    DWORD slot = ((DWORD)source / run->stride) % V9X_D3D_CPU_CACHE;
+
+    if (run->cache_source[slot] != source) {
+        v9x_d3d_tnl_cpu_vertex(&run->cpu, source, &run->cache[slot]);
+        run->cache_source[slot] = source;
+    }
+    *out = run->cache[slot];
+}
+
+static void v9x_d3d_cpu_triangle(void *opaque, const v9x_u8 *a,
+                                 const v9x_u8 *b, const v9x_u8 *c)
+{
+    V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
+    V9X_D3D_TNL_CPU_VERTEX corner[3];
+    static V9X_D3D_TNL_CPU_VERTEX polygon[V9X_D3D_TNL_CPU_CLIP_MAX];
+    DWORD count;
+    DWORD i;
+
+    ++v9x_d3d_cpu_in;
+    v9x_d3d_cpu_corner(run, a, &corner[0]);
+    v9x_d3d_cpu_corner(run, b, &corner[1]);
+    v9x_d3d_cpu_corner(run, c, &corner[2]);
+    count = v9x_d3d_tnl_cpu_clip(&run->cpu, &corner[0], &corner[1], &corner[2],
+                                 polygon);
+    /* The polygon as a fan from its first corner, which keeps the
+     * winding the cull reads. */
+    for (i = 1ul; i + 1ul < count; ++i) {
+        v9x_u8 *out;
+
+        if (run->triangles == V9X_D3D_CPU_TRIANGLES) {
+            v9x_d3d_cpu_flush(run);
+        }
+        out = v9x_d3d_cpu_staging +
+              run->triangles * 3ul * V9X_D3D_TNL_CPU_STRIDE;
+        v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[0], out);
+        v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[i],
+                             out + V9X_D3D_TNL_CPU_STRIDE);
+        v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[i + 1ul],
+                             out + 2ul * V9X_D3D_TNL_CPU_STRIDE);
+        ++run->triangles;
+    }
+}
+
+/* A point or a line, after the triangles staged before it. */
+static void v9x_d3d_cpu_point(void *opaque, const v9x_u8 *v)
+{
+    V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
+    V9X_D3D_TNL_CPU_VERTEX corner;
+    static v9x_u8 out[V9X_D3D_TNL_CPU_STRIDE];
+
+    if (!run->sized) {
+        v9x_d3d_cpu_flush(run);
+    }
+    v9x_d3d_cpu_corner(run, v, &corner);
+    if (!v9x_d3d_tnl_cpu_point_in(&run->cpu, &corner)) {
+        return;
+    }
+    v9x_d3d_tnl_cpu_emit(&run->cpu, &corner, out);
+    if (run->sized) {
+        /*
+         * A sized point straight into the staged triangles, two a point:
+         * its square around the centre, the sprite's coordinates (0, 0) to
+         * (1, 1) in every set under POINTSPRITEENABLE, turned round where
+         * the cull would remove it. Through the draw path's own point
+         * callback a point at a time, 3DMark 2001 SE's Point Sprites test
+         * fell from 13.8 to 1.2 MSprites/s (2026-12-18).
+         */
+        /*
+         * The corners a dword at a time, and the cull asked once a point:
+         * both triangles wind alike (2026-12-18; byte copies and a cull
+         * test per triangle were a quarter of the Point Sprites test).
+         */
+        static const float du[4] = { -0.5f, 0.5f, -0.5f, 0.5f };
+        static const float dv[4] = { -0.5f, -0.5f, 0.5f, 0.5f };
+        static const v9x_u8 order[2][2][3] = {
+            { { 0u, 1u, 2u }, { 1u, 3u, 2u } },
+            { { 0u, 2u, 1u }, { 1u, 2u, 3u } }
+        };
+        const v9x_u32 *from = (const v9x_u32 *)out;
+        float side = corner.psize;
+        float cx = ((const float *)out)[0];
+        float cy = ((const float *)out)[1];
+        int sprite = run->context->point_sprite != 0ul;
+        int flip;
+        DWORD t;
+
+        if (side > V9X_D3D_CAPS9_MAX_POINT_SIZE) {
+            side = V9X_D3D_CAPS9_MAX_POINT_SIZE;
+        }
+        if (!(side > 0.0f)) {
+            side = 1.0f;
+        }
+        if (run->triangles + 2ul > V9X_D3D_CPU_TRIANGLES) {
+            v9x_d3d_cpu_flush(run);
+        }
+        flip = 0;
+        t = 0ul;
+        while (t < 2ul) {
+            v9x_u8 *tri = v9x_d3d_cpu_staging +
+                          run->triangles * 3ul * V9X_D3D_TNL_CPU_STRIDE;
+            DWORD c;
+
+            for (c = 0ul; c < 3ul; ++c) {
+                v9x_u32 *vtx = (v9x_u32 *)(tri + c * V9X_D3D_TNL_CPU_STRIDE);
+                float *f = (float *)vtx;
+                DWORD k = order[flip][t][c];
+                DWORD w;
+
+                for (w = 0ul; w < V9X_D3D_TNL_CPU_STRIDE / 4ul; ++w) {
+                    vtx[w] = from[w];
+                }
+                f[0] = cx + du[k] * side;
+                f[1] = cy + dv[k] * side;
+                if (sprite) {
+                    DWORD set;
+
+                    for (set = 0ul; set < V9X_D3D_TNL_CPU_SETS; ++set) {
+                        f[7ul + set * 4ul] = du[k] + 0.5f;
+                        f[8ul + set * 4ul] = dv[k] + 0.5f;
+                    }
+                }
+            }
+            if (t == 0ul && !flip &&
+                v9x_d3d_triangle_culled(run->context,
+                                        (const V9X_D3DTLVERTEX *)tri)) {
+                /* Turned round: this triangle again the other way. */
+                flip = 1;
+                continue;
+            }
+            ++run->triangles;
+            ++t;
+        }
+        return;
+    }
+    run->target->point(run->target->user, out);
+}
+
+static void v9x_d3d_cpu_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
+{
+    V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
+    V9X_D3D_TNL_CPU_VERTEX corner[2];
+    V9X_D3D_TNL_CPU_VERTEX ends[2];
+    static v9x_u8 out[2ul * V9X_D3D_TNL_CPU_STRIDE];
+
+    v9x_d3d_cpu_flush(run);
+    v9x_d3d_cpu_corner(run, a, &corner[0]);
+    v9x_d3d_cpu_corner(run, b, &corner[1]);
+    if (!v9x_d3d_tnl_cpu_clip_line(&run->cpu, &corner[0], &corner[1], ends)) {
+        return;
+    }
+    v9x_d3d_tnl_cpu_emit(&run->cpu, &ends[0], out);
+    v9x_d3d_tnl_cpu_emit(&run->cpu, &ends[1], out + V9X_D3D_TNL_CPU_STRIDE);
+    run->target->line(run->target->user, out, out + V9X_D3D_TNL_CPU_STRIDE);
+}
+
+static void v9x_d3d_cpu_list(void *opaque, const v9x_u8 *first,
+                             v9x_u32 triangles)
+{
+    V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
+    DWORD stride = run->stride;
+
+    for (; triangles != 0ul; --triangles, first += 3ul * stride) {
+        v9x_d3d_cpu_triangle(opaque, first, first + stride,
+                             first + 2ul * stride);
+    }
+}
+
+static void v9x_d3d_cpu_fan(void *opaque, const v9x_u8 *first,
+                            v9x_u32 vertices)
+{
+    V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
+    DWORD stride = run->stride;
+    v9x_u32 i;
+
+    for (i = 1ul; i + 1ul < vertices; ++i) {
+        v9x_d3d_cpu_triangle(opaque, first, first + i * stride,
+                             first + (i + 1ul) * stride);
+    }
+}
+
+/*
+ * A DDI 8 triangle draw of object-space vertices under a PS 1.x shader on
+ * the vertex stage (ops->draw_shader_tnl, 2026-12-18): compacted chunks
+ * (v9x_d3d_tnl_compact_draw) under the T&L key made wide - sets 2 and 3
+ * passed as they lie, no divide, the shader's kernel dividing a projected
+ * stage. 0, nothing drawn, for what the vertex stage does not do here:
+ * blending, user clip planes, sets 2 or 3 generated or transformed, a
+ * draw the walker would refuse; the CPU path takes those.
+ */
+static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
+                               const V9X_D3D_ENGINE_OPS *ops,
+                               const V9X_D3D_PS_SHADER *shader,
+                               const V9X_DP2_FVF *layout,
+                               const V9X_D3D_TNL_LAYOUT *tnl_layout,
+                               const V9X_DP2_DRAW *draw)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    const V9X_D3D_TNL_STATE *state;
+    const v9x_u16 *words = 0;
+    const v9x_u8 *p0;
+    V9X_DP2_SINK unused;
+    DWORD n = draw->count;
+    DWORD span;
+    DWORD stride = tnl_layout->stride;
+    DWORD k;
+
+    if (ops == 0 || ops->draw_shader_tnl == 0 || block == 0 || n == 0ul ||
+        draw->vertex_stride != stride) {
+        V9X_D3D_PST_NO(1);
+    }
+    state = &block->state;
+    if (v9x_d3d_tnl_weights(state, tnl_layout) != 0ul ||
+        v9x_d3d_tnl_clips(state)) {
+        V9X_D3D_PST_NO(2);
+    }
+    for (k = 2ul; k < 4ul; ++k) {
+        if ((state->texcoord_index[k] >> 16) != 0ul ||
+            (state->transform_flags[k] & V9X_D3D_TNL_TTFF_COUNT_MASK) !=
+                0ul) {
+            V9X_D3D_PST_NO(3);
+        }
+    }
+    if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+        span = n * 3ul;
+    } else if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP ||
+               draw->primitive == V9X_D3DPT_TRIANGLEFAN) {
+        span = n + 2ul;
+    } else {
+        V9X_D3D_PST_NO(4);
+    }
+    if (draw->indices == 0) {
+        if (draw->first > draw->vertex_count ||
+            span > draw->vertex_count - draw->first || span > 65536ul) {
+            V9X_D3D_PST_NO(5);
+        }
+        p0 = draw->vertices + draw->first * stride;
+    } else {
+        DWORD largest = 0ul;
+
+        if (draw->index_bytes != 2ul || draw->base < 0l ||
+            draw->first > draw->index_count ||
+            span > draw->index_count - draw->first ||
+            (DWORD)draw->base >= draw->vertex_count ||
+            ((DWORD)(draw->indices + draw->first * 2ul) & 1ul) != 0ul) {
+            V9X_D3D_PST_NO(6);
+        }
+        words = (const v9x_u16 *)(draw->indices + draw->first * 2ul);
+        for (k = 0ul; k < span; ++k) {
+            if ((DWORD)words[k] > largest) {
+                largest = (DWORD)words[k];
+            }
+        }
+        if (largest >= draw->vertex_count - (DWORD)draw->base) {
+            V9X_D3D_PST_NO(7);
+        }
+        p0 = draw->vertices + (DWORD)draw->base * stride;
+    }
+
+    v9x_d3d_dp2_draw_run();
+    /* The key and constants as fvf_send keeps them; the wide key from
+     * the key. */
+    if (!block->key_valid || block->key_serial != block->state_serial ||
+        !v9x_d3d_tnl_same_layout(&block->key_layout, tnl_layout)) {
+        v9x_d3d_tnl_key(&block->state, tnl_layout, &block->key,
+                        &block->constants);
+        block->key_valid = 1;
+        block->key_serial = block->state_serial;
+        block->key_layout = *tnl_layout;
+        if (++v9x_d3d_tnl_constants_serial == 0ul) {
+            v9x_d3d_tnl_constants_serial = 1ul;
+        }
+        block->constants_serial = v9x_d3d_tnl_constants_serial;
+    }
+    v9x_d3d_compact_key = block->key;
+    v9x_d3d_compact_key.flags |= V9X_R3D_TNL_WIDE;
+    v9x_d3d_compact_key.texture_divide = 0ul;
+
+    v9x_d3d_ps_begin(ops, context, shader, layout, user->sink, &unused);
+    v9x_d3d_compact_draw_state = &v9x_d3d_ps_batch.draw;
+    v9x_d3d_compact_shader = &v9x_d3d_ps_batch.shader;
+    v9x_d3d_compact_drawn = 0ul;
+    v9x_d3d_compact_declined = 0ul;
+    {
+        long lo = 0l;
+        long hi = (long)span - 1l;
+        DWORD vb_base;
+        DWORD vb_size;
+
+        if (words != 0) {
+            v9x_d3d_u16_range(words, span, &lo, &hi);
+        }
+        if (ops->vertex_resident != 0 && hi - lo < 65535l &&
+            ops->vertex_resident((DWORD)(p0 + lo * (long)stride),
+                                 (DWORD)(hi - lo + 1l) * stride, &vb_base,
+                                 &vb_size)) {
+            /* Vertices in a buffer the GPU holds: the draw's own indices,
+             * rebased, in chunks; nothing gathered or copied. */
+            const v9x_u8 *base = p0 + lo * (long)stride;
+            DWORD vertices = (DWORD)(hi - lo + 1l);
+            DWORD count = 0ul;
+
+            v9x_d3d_ps_tnl_direct = 1;
+            for (k = 0ul; k < n; ++k) {
+                long corner[3];
+
+                if (count + 3ul > V9X_D3D_TNL_COMPACT_INDICES) {
+                    v9x_d3d_ps_tnl_send(user, block, tnl_layout, base,
+                                        vertices, count);
+                    count = 0ul;
+                }
+                v9x_d3d_tnl_corners(draw->primitive, words, k, &corner[0],
+                                    &corner[1], &corner[2]);
+                v9x_d3d_tnl_compact_list[count++] = (v9x_u16)(corner[0] - lo);
+                v9x_d3d_tnl_compact_list[count++] = (v9x_u16)(corner[1] - lo);
+                v9x_d3d_tnl_compact_list[count++] = (v9x_u16)(corner[2] - lo);
+            }
+            if (count != 0ul) {
+                v9x_d3d_ps_tnl_send(user, block, tnl_layout, base, vertices,
+                                    count);
+            }
+            v9x_d3d_ps_tnl_direct = 0;
+        } else {
+            v9x_d3d_tnl_compact_draw(user, block, tnl_layout, 0,
+                                     draw->primitive, words, p0, 0ul, n);
+        }
+    }
+    v9x_d3d_compact_shader = 0;
+    v9x_d3d_compact_draw_state = 0;
+    V9X_D3D_PST_SEEN(v9x_d3d_compact_declined != 0ul ? 30ul : 31ul,
+                     draw->primitive);
+    return v9x_d3d_compact_drawn != 0ul || v9x_d3d_compact_declined == 0ul;
+}
+
+/*
+ * A DDI 8 draw of object-space vertices (`tnl_layout`, the stream's
+ * stride) on the CPU, under the context's T&L state now. `layout` is
+ * V9X_D3D_TNL_CPU_FVF's; `shader` the program the stages or the
+ * application bound, or null for the fixed-function stages. Each stage
+ * samples set s of what is written, so the stages' coordinate indices are
+ * s while it draws; what was gathered before is drawn first, and what this
+ * draw gathered before they are put back.
+ */
+static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
+                                const V9X_D3D_ENGINE_OPS *ops,
+                                const V9X_D3D_PS_SHADER *shader,
+                                const V9X_DP2_FVF *layout,
+                                const V9X_D3D_TNL_LAYOUT *tnl_layout,
+                                const V9X_DP2_DRAW *draw,
+                                V9X_DP2_RESULT *result)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    V9X_D3D_CPU_RUN *run = &v9x_d3d_cpu_run;
+    const V9X_DP2_FVF *saved_fvf;
+    const V9X_DP2_FVF *saved_layout = user->layout;
+    const V9X_D3D_TNL_LAYOUT *saved_tnl = user->tnl_layout;
+    DWORD saved_set0 = context->stage_texcoord;
+    DWORD saved_set1 = context->stage1_texcoord;
+    DWORD saved_ps[V9X_D3D_TNL_CPU_SETS];
+    V9X_DP2_SINK target;
+    V9X_DP2_SINK sink;
+    v9x_u32 status;
+    DWORD s;
+
+    V9X_D3D_PST_SEEN(40ul + (shader != 0 ? 1ul : 0ul), draw->primitive);
+    if (shader != 0 && v9x_d3d_ps_tnl_draw(user, ops, shader, layout,
+                                           tnl_layout, draw)) {
+        ++v9x_d3d_ps_tnl_draws;
+        result->triangles += draw->count;
+        return V9X_DP2_OK;
+    }
+    saved_fvf = user->fvf;
+    v9x_d3d_dp2_draw_run();
+    if (block->state.viewport_set != 0ul) {
+        v9x_d3d_tnl_cpu_setup(&run->cpu, &block->state, tnl_layout,
+                              (float)(long)block->state.viewport[0],
+                              (float)(long)block->state.viewport[1],
+                              (float)(long)block->state.viewport[2],
+                              (float)(long)block->state.viewport[3]);
+    } else {
+        v9x_d3d_tnl_cpu_setup(&run->cpu, &block->state, tnl_layout, 0.0f,
+                              0.0f, (float)(long)context->width,
+                              (float)(long)context->height);
+    }
+    run->stride = tnl_layout->stride;
+    run->triangles = 0ul;
+    run->context = context;
+    run->sized = v9x_d3d_points_sized(context);
+    for (s = 0ul; s < V9X_D3D_CPU_CACHE; ++s) {
+        run->cache_source[s] = 0;
+    }
+    ++v9x_d3d_cpu_draws;
+
+    context->stage_texcoord = 0ul;
+    context->stage1_texcoord = 1ul;
+    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+        saved_ps[s] = context->ddi8_ps_stage[s].texcoord;
+        context->ddi8_ps_stage[s].texcoord = s;
+    }
+    if (shader != 0) {
+        v9x_d3d_ps_begin(ops, context, shader, layout, user->sink, &target);
+    } else {
+        user->fvf = layout;
+        user->layout = layout;
+        user->tnl_layout = 0;
+        target = *user->sink;
+    }
+    run->target = &target;
+    sink = target;
+    sink.user = run;
+    sink.list = v9x_d3d_cpu_list;
+    sink.fan = v9x_d3d_cpu_fan;
+    sink.triangle = v9x_d3d_cpu_triangle;
+    /* Points and lines where the draw path has them. */
+    sink.point = target.point != 0 ? v9x_d3d_cpu_point : 0;
+    sink.line = target.line != 0 ? v9x_d3d_cpu_line : 0;
+    sink.record = 0;
+    sink.indexed_list = 0;
+    status = v9x_dp2_draw(draw, &sink, result);
+    v9x_d3d_cpu_flush(run);
+    if (shader != 0) {
+        v9x_d3d_ps_flush();
+    } else {
+        v9x_d3d_dp2_draw_run();
+    }
+
+    user->fvf = saved_fvf;
+    user->layout = saved_layout;
+    user->tnl_layout = saved_tnl;
+    context->stage_texcoord = saved_set0;
+    context->stage1_texcoord = saved_set1;
+    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+        context->ddi8_ps_stage[s].texcoord = saved_ps[s];
+    }
+    return status;
+}
+
+/*
+ * Object-space point lists on the vertex stage (2026-12-18): each point's
+ * width from the kernel (V9X_R3D_TNL_POINT_SIZE: the vertex's PSIZE or
+ * POINTSIZE, scaled under POINTSCALEENABLE, clamped), drawn as the
+ * hardware's square points with POINTSPRITEENABLE's coordinates. Through
+ * the CPU path every point was transformed, made two triangles and
+ * clipped there: 1.1 MSprites/s on 3DMark 2001 SE's Point Sprites test.
+ * Chunks of consecutive points, or of indexed points whose range fits; 0
+ * for a draw it leaves to the CPU path, which nothing of has been drawn.
+ */
+#define V9X_D3D_POINT_CHUNK 4096ul
+
+static v9x_u16 v9x_d3d_point_indices[V9X_D3D_POINT_CHUNK];
+
+static int v9x_d3d_tnl_point_draw(V9X_D3D_DP2_USER *user,
+                                  const V9X_DP2_DRAW *draw,
+                                  const V9X_D3D_TNL_LAYOUT *layout)
+{
+    static V9X_R3D_TNL_KEY key;
+    static V9X_R3D_TNL_CONSTANTS constants;
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
+    const V9X_D3D_ENGINE_OPS *ops = user->ops;
+    DWORD stride = layout->stride;
+    DWORD n = draw->count;
+    DWORD cap;
+    DWORD k;
+    float height;
+    int sized = v9x_d3d_points_sized(context);
+    int two;
+
+    if (ops == 0 || ops->draw_tnl_fvf == 0 || block == 0 || n == 0ul ||
+        context->pid != GetCurrentProcessId() ||
+        draw->vertex_stride != stride || stride == 0ul ||
+        v9x_d3d_tnl_cpu_needed(user)) {
+        return 0;
+    }
+    if (draw->indices == 0) {
+        if (draw->first > draw->vertex_count ||
+            n > draw->vertex_count - draw->first) {
+            return 0;
+        }
+    } else if (draw->index_bytes != 2ul || draw->base < 0l ||
+               draw->first > draw->index_count ||
+               n > draw->index_count - draw->first ||
+               ((DWORD)(draw->indices + draw->first * 2ul) & 1ul) != 0ul) {
+        return 0;
+    }
+    cap = V9X_D3D_TNL_RAW_BYTES / stride;
+    if (cap > V9X_D3D_POINT_CHUNK) {
+        cap = V9X_D3D_POINT_CHUNK;
+    }
+    if (cap == 0ul) {
+        return 0;
+    }
+
+    v9x_d3d_dp2_settle(user);
+    if (user->run->pending != 0ul) {
+        v9x_d3d_dp2_draw_run();
+    }
+    v9x_d3d_tnl_flush(context);
+    two = v9x_d3d_dp2_two(user);
+    if (!block->key_valid || block->key_serial != block->state_serial ||
+        !v9x_d3d_tnl_same_layout(&block->key_layout, layout)) {
+        v9x_d3d_tnl_key(&block->state, layout, &block->key,
+                        &block->constants);
+        block->key_valid = 1;
+        block->key_serial = block->state_serial;
+        block->key_layout = *layout;
+        if (++v9x_d3d_tnl_constants_serial == 0ul) {
+            v9x_d3d_tnl_constants_serial = 1ul;
+        }
+        block->constants_serial = v9x_d3d_tnl_constants_serial;
+    }
+    key = block->key;
+    constants = block->constants;
+    key.flags |= V9X_R3D_TNL_POINT_SIZE;
+    height = block->state.viewport_set != 0ul
+                 ? (float)(long)block->state.viewport[3]
+                 : (float)(long)context->height;
+    if (sized) {
+        float most = block->state.point_max;
+
+        if (most > V9X_D3D_CAPS9_MAX_POINT_SIZE) {
+            most = V9X_D3D_CAPS9_MAX_POINT_SIZE;
+        }
+        constants.point[0] = block->state.point_size;
+        constants.point[1] = block->state.point_min;
+        constants.point[2] = most;
+        if (block->state.point_scale != 0ul) {
+            key.flags |= V9X_R3D_TNL_POINT_SCALE;
+        }
+        if (layout->psize != V9X_D3D_TNL_ABSENT) {
+            key.inputs |= V9X_R3D_TNL_IN_PSIZE;
+        }
+    } else {
+        /* One pixel, as before sizes. */
+        constants.point[0] = 1.0f;
+        constants.point[1] = 1.0f;
+        constants.point[2] = 1.0f;
+    }
+    constants.point[3] = height;
+    constants.point_scale[0] = block->state.point_a;
+    constants.point_scale[1] = block->state.point_b;
+    constants.point_scale[2] = block->state.point_c;
+    constants.point_scale[3] = 0.0f;
+    v9x_d3d_point_psize = (key.inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul
+                              ? layout->psize : V9X_D3D_FVF_NONE;
+    v9x_d3d_point_sprite = sized && context->point_sprite != 0ul ? 1ul : 0ul;
+    v9x_d3d_point_key = &key;
+    v9x_d3d_point_constants = &constants;
+
+    for (k = 0ul; k < n;) {
+        DWORD c = n - k < cap ? n - k : cap;
+        const v9x_u8 *p0;
+        DWORD high = c - 1ul;
+        DWORD i;
+
+        if (draw->indices == 0) {
+            p0 = draw->vertices + (draw->first + k) * stride;
+            for (i = 0ul; i < c; ++i) {
+                v9x_d3d_point_indices[i] = (v9x_u16)i;
+            }
+        } else {
+            const v9x_u16 *w = (const v9x_u16 *)(draw->indices +
+                                                 (draw->first + k) * 2ul);
+            long lo;
+            long hi;
+
+            v9x_d3d_u16_range(w, c, &lo, &hi);
+            if ((DWORD)(hi - lo) >= cap ||
+                (DWORD)hi >= draw->vertex_count - (DWORD)draw->base) {
+                /* Too spread for a chunk: the rest on the CPU path. */
+                break;
+            }
+            p0 = draw->vertices + ((DWORD)draw->base + (DWORD)lo) * stride;
+            high = (DWORD)(hi - lo);
+            for (i = 0ul; i < c; ++i) {
+                v9x_d3d_point_indices[i] = (v9x_u16)((long)w[i] - lo);
+            }
+        }
+        if (v9x_d3d_tnl_fvf_send(ops, context, block, layout, two, p0,
+                                 v9x_d3d_point_indices, c, 0ul, high,
+                                 0) < 0) {
+            break;
+        }
+        k += c;
+    }
+    v9x_d3d_point_key = 0;
+    v9x_d3d_point_constants = 0;
+    if (k == 0ul) {
+        return 0;
+    }
+    if (k < n) {
+        ++block->undrawn;
+    }
+    return 1;
 }
 
 /*
@@ -13503,6 +15752,10 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     V9X_D3D_DIAGNOSTICS *d = &v9x_hal->d3d_diagnostics;
     const V9X_DP2_FVF *saved_fvf = user->fvf;
     const V9X_DP2_FVF *saved_layout = user->layout;
+    const V9X_D3D_TNL_LAYOUT *saved_tnl = user->tnl_layout;
+    V9X_D3D_TNL_LAYOUT tnl_layout;
+    int tnl = 0;
+    int cpu = 0;
     V9X_DP2_FVF layout;
     V9X_DP2_DRAW draw;
     V9X_DP2_RESULT result;
@@ -13563,22 +15816,91 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         V9X_D3D_DDI9_LAYOUT_NONE) {
         layout = v9x_d3d_ddi9_layouts_of(context)->layout[
             v9x_d3d_ddi9_layouts_of(context)->current];
+    } else if (context->ddi8_fvf != 0ul && shader9 == 0 &&
+               context->tnl != 0 &&
+               context->pid == GetCurrentProcessId() &&
+               !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout) &&
+               v9x_d3d_tnl_layout(context->ddi8_fvf, &tnl_layout) &&
+               (shader != 0 || V9X_D3D_TNL_ALL_CPU ||
+                v9x_d3d_tnl_weights(
+                    &((V9X_D3D_TNL_BLOCK *)context->tnl)->state,
+                    &tnl_layout) != 0ul ||
+                v9x_d3d_tnl_clips(
+                    &((V9X_D3D_TNL_BLOCK *)context->tnl)->state)) &&
+               v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
+        /* Object-space vertices under a shader, blended, or clipped to a
+         * user plane: transformed on the CPU (v9x_d3d_cpu_draw); `layout`
+         * is what that writes. */
+        cpu = 1;
+    } else if (context->ddi8_fvf != 0ul && shader == 0 &&
+               context->tnl != 0 &&
+               !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout) &&
+               v9x_d3d_tnl_layout(context->ddi8_fvf, &tnl_layout)) {
+        /* Object-space vertices on the T&L device, as the DDI 7 call's
+         * (V9X_D3D_TNL_DEVICE_OFFERED): the layout empty but for its
+         * stride, the callbacks taking the T&L path. */
+        tnl = 1;
+        layout.stride = tnl_layout.stride;
+        layout.diffuse = V9X_DP2_FVF_ABSENT;
+        layout.specular = V9X_DP2_FVF_ABSENT;
+        layout.tex0 = V9X_DP2_FVF_ABSENT;
+        layout.tex0_floats = 0ul;
+        layout.tex_sets = 0ul;
+        layout.psize = V9X_DP2_FVF_ABSENT;
+        layout.diffuse_floats = 0ul;
+        layout.specular_floats = 0ul;
     } else if (context->ddi8_fvf == 0ul ||
                !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout)) {
         ++d->dp2_refused_fvf;
         d->dp2_fvf_last = context->ddi8_fvf;
         v9x_d3d_ddi7_log("dx8-fvf", context->ddi8_fvf, op, 0ul, 0ul);
         v9x_d3d_fog_probe(user, op, words);
+#if V9X_D3D_TNL_CENSUS
+        v9x_d3d_census_draw(context->ddi8_fvf,
+                            shader != 0 ? (context->ddi8_ps != 0ul ? 0x13ul
+                                                                    : 0x12ul)
+                                        : 0x10ul,
+                            context->tnl != 0
+                                ? ((V9X_D3D_TNL_BLOCK *)context->tnl)
+                                      ->state.vertex_blend
+                                : 0xfful,
+                            (DWORD)v9x_d3d_stage_is_cube(
+                                context, context->ddi8_ps_stage[0].texture) |
+                                ((DWORD)v9x_d3d_stage_is_cube(
+                                     context,
+                                     context->ddi8_ps_stage[1].texture)
+                                 << 1));
+#endif
         return;
     }
+#if V9X_D3D_TNL_CENSUS
+    v9x_d3d_census_draw(context->ddi8_fvf,
+                        shader9 != 0 ? 4ul
+                        : shader != 0 ? (context->ddi8_ps != 0ul ? 3ul : 2ul)
+                        : tnl ? 1ul : 0ul,
+                        context->tnl != 0
+                            ? ((V9X_D3D_TNL_BLOCK *)context->tnl)
+                                  ->state.vertex_blend
+                            : 0xfful,
+                        (DWORD)v9x_d3d_stage_is_cube(
+                            context, context->ddi8_ps_stage[0].texture) |
+                            ((DWORD)v9x_d3d_stage_is_cube(
+                                 context, context->ddi8_ps_stage[1].texture)
+                             << 1));
+#endif
     stride = context->ddi8_stream_stride;
-    if (stride < layout.stride) {
+    if (stride < (cpu ? tnl_layout.stride : layout.stride)) {
         v9x_d3d_ddi7_log("dx8-stride", stride, layout.stride, op, 0ul);
         return;
     }
     /* The stream's stride steps the vertices; the format places the
-     * fields inside each. */
-    layout.stride = stride;
+     * fields inside each. The CPU path's own vertices keep theirs. */
+    if (!cpu) {
+        layout.stride = stride;
+    }
+    if (tnl || cpu) {
+        tnl_layout.stride = stride;
+    }
 
     if (context->ddi8_stream_user != 0ul) {
         stream = user->call_vertices;
@@ -13699,7 +16021,34 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     result.points = 0ul;
     result.lines = 0ul;
     result.undrawn = 0ul;
-    if (shader9 != 0) {
+    /* Object-space point lists on the vertex stage, sized and sprites
+     * (v9x_d3d_tnl_point_draw). */
+    if (tnl && draw.primitive == V9X_D3DPT_POINTLIST) {
+        user->fvf = &layout;
+        user->layout = &layout;
+        user->tnl_layout = &tnl_layout;
+        if (v9x_d3d_tnl_point_draw(user, &draw, &tnl_layout)) {
+            user->fvf = saved_fvf;
+            user->layout = saved_layout;
+            user->tnl_layout = saved_tnl;
+            return;
+        }
+        user->fvf = saved_fvf;
+        user->layout = saved_layout;
+        user->tnl_layout = saved_tnl;
+    }
+    /* Object-space points and lines, which the vertex kernels' path does
+     * not draw: transformed on the CPU (v9x_d3d_cpu_draw), as the
+     * fixed-function stages' own. */
+    if (tnl && draw.primitive < V9X_D3DPT_TRIANGLELIST &&
+        v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
+        tnl = 0;
+        cpu = 1;
+    }
+    if (cpu) {
+        status = v9x_d3d_cpu_draw(user, ops, shader, &layout, &tnl_layout,
+                                  &draw, &result);
+    } else if (shader9 != 0) {
         v9x_d3d_dp2_draw_run();
         v9x_d3d_ps9_begin(ops, context, shader9, &layout, user->sink,
                           &shader_sink);
@@ -13716,12 +16065,31 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         status = v9x_dp2_draw(&draw, &shader_sink, &result);
         v9x_d3d_ps_flush();
     } else {
-        user->fvf = v9x_dp2_fvf_is_tlvertex(&layout) ? 0 : &layout;
+        user->fvf = !tnl && v9x_dp2_fvf_is_tlvertex(&layout) ? 0 : &layout;
         user->layout = &layout;
+        user->tnl_layout = tnl ? &tnl_layout : 0;
         v9x_d3d_ddi8_cpu_reads(context, &draw);
-        status = v9x_dp2_draw(&draw, user->sink, &result);
+        /* Object-space triangles: the whole draw into the gathered batch
+         * where it fits (v9x_d3d_tnl_raw_draw), else through the walker. */
+        if (tnl && v9x_d3d_tnl_raw_draw(user, &draw)) {
+            status = V9X_DP2_OK;
+            result.triangles = draw.count;
+        } else if (!tnl && draw.primitive == V9X_D3DPT_POINTLIST &&
+                   draw.indices == 0 && v9x_d3d_points_sized(context) &&
+                   draw.first <= draw.vertex_count &&
+                   draw.count <= draw.vertex_count - draw.first) {
+            /* Sized pre-transformed points, the list whole. */
+            v9x_d3d_dp2_points(user,
+                               draw.vertices + draw.first * draw.vertex_stride,
+                               draw.vertex_stride, draw.count);
+            status = V9X_DP2_OK;
+            result.points = draw.count;
+        } else {
+            status = v9x_dp2_draw(&draw, user->sink, &result);
+        }
         user->fvf = saved_fvf;
         user->layout = saved_layout;
+        user->tnl_layout = saved_tnl;
     }
 
     d->dp2_triangles += result.triangles;
@@ -14600,6 +16968,8 @@ static void v9x_d3d_dp2_ring_record(void *opaque, v9x_u32 op, v9x_u32 count,
 }
 
 /* Timed as V9X_TIME_D3D_CALLS; the work is in the body. */
+DWORD v9x_d3d_dp2_serial;
+
 DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
 {
     DWORD started = V9X_TIME_BEGIN();
@@ -14608,6 +16978,7 @@ DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
     DWORD records_before = 0ul;
     DWORD triangles_before = 0ul;
 
+    ++v9x_d3d_dp2_serial;
     if (data != 0 && v9x_hal != 0) {
         ring = v9x_dp2_ring_call(v9x_d3d_dp2_capture_armed());
     }
@@ -15121,12 +17492,18 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
         }
     }
     /* The T&L device's lights and vertex processing, for a DDI 7 process
-     * (hardware T&L step 6): no clip planes, no blend matrices, no
-     * texture generation. */
+     * (hardware T&L step 6): no clip planes and no blend matrices (a DDI 7
+     * draw has no CPU path to blend on); texture generation since
+     * 2026-12-18. */
 #if V9X_D3D_TNL_DEVICE_OFFERED
     if (v9x_d3d_dp2_for_process() >= V9X_D3D_DDI7) {
         caps->dwMaxActiveLights = V9X_D3D_TNL_MAX_ACTIVE_LIGHTS;
-        caps->dwVertexProcessingCaps = V9X_D3DVTXPCAPS_MATERIALSOURCE7 |
+        /* Blending and user clip planes on the CPU (v9x_d3d_tnl_cpu_prim,
+         * v9x_d3d_cpu_draw). */
+        caps->wMaxVertexBlendMatrices = 4u;
+        caps->wMaxUserClipPlanes = (WORD)V9X_D3D_TNL_CLIP_PLANES;
+        caps->dwVertexProcessingCaps = V9X_D3DVTXPCAPS_TEXGEN |
+                                       V9X_D3DVTXPCAPS_MATERIALSOURCE7 |
                                        V9X_D3DVTXPCAPS_VERTEXFOG |
                                        V9X_D3DVTXPCAPS_DIRECTIONALLIGHTS |
                                        V9X_D3DVTXPCAPS_POSITIONALLIGHTS |
@@ -15315,6 +17692,50 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
     caps->MaxStreams = 1ul;
     caps->MaxStreamStride = V9X_D3D_CAPS8_MAX_STREAM_STRIDE;
     caps->VertexShaderVersion = V9X_D3DVS_VERSION(0, 0);
+#if V9X_D3D_TNL_DEVICE_OFFERED
+    /* The T&L device's lights and vertex processing, as DDI 7's
+     * (v9x_d3d_extended_caps7), DirectX 8's VERTEXFOG bit left out; and
+     * four blend matrices, which the CPU path blends (v9x_d3d_cpu_draw),
+     * none of them indexed. */
+    if ((caps->DevCaps & V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT) != 0ul) {
+        caps->MaxActiveLights = V9X_D3D_TNL_MAX_ACTIVE_LIGHTS;
+        caps->MaxVertexBlendMatrices = 4ul;
+        caps->MaxVertexBlendMatrixIndex = 0ul;
+        caps->MaxUserClipPlanes = (DWORD)V9X_D3D_TNL_CLIP_PLANES;
+        /* Sized points and sprites, as a DDI 9 context has them on an
+         * engine that draws them (v9x_d3d_points_sized): the CPU path
+         * gives each transformed point its size. */
+        {
+            const V9X_D3D_ENGINE_OPS *point_ops = v9x_d3d_publish_engine();
+
+            if (point_ops != 0 && point_ops->limits != 0 &&
+                (point_ops->limits->dx9_features & V9X_D3D_DX9_POINT) !=
+                    0ul) {
+                caps->MaxPointSize = V9X_D3D_CAPS9_MAX_POINT_SIZE;
+                caps->FVFCaps |= V9X_D3DFVFCAPS_PSIZE;
+                caps->PrimitiveMiscCaps |= V9X_D3DPMISCCAPS_CLIPTLVERTS;
+            }
+            /* Driver-allocated vertex buffers (DDI 8's HWVERTEXBUFFER,
+             * through the execute-buffer callbacks dd16.c gives Haswell
+             * alone; the engine with a shader T&L op is Haswell). */
+            if (point_ops != 0 && point_ops->draw_shader_tnl != 0) {
+                caps->DevCaps |= V9X_D3DDEVCAPS_HWVERTEXBUFFER;
+            }
+        }
+        /* Projected coordinates: under hardware vertex processing the
+         * runtime sends D3DTTFF_PROJECTED only to a driver that claims
+         * it, and otherwise drops it, so the T&L device drew projected
+         * maps undivided (V9XTNLP Projected, 2026-12-18). The kernels
+         * and the CPU path divide per vertex, as the pre-transformed
+         * path does. */
+        caps->TextureCaps |= V9X_D3DPTEXTURECAPS_PROJECTED;
+        caps->VertexProcessingCaps = V9X_D3DVTXPCAPS_TEXGEN |
+                                     V9X_D3DVTXPCAPS_MATERIALSOURCE7 |
+                                     V9X_D3DVTXPCAPS_DIRECTIONALLIGHTS |
+                                     V9X_D3DVTXPCAPS_POSITIONALLIGHTS |
+                                     V9X_D3DVTXPCAPS_LOCALVIEWER;
+    }
+#endif
     caps->PixelShaderVersion = V9X_D3DPS_VERSION(0, 0);
     caps->MaxPixelShaderValue = 1.0f;
     /* An engine that runs PS 1.1 kernels (step 5b); a 1.1 shader may read

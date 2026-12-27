@@ -890,6 +890,33 @@ typedef struct v9x_d3d_fvf_source {
      * (index_low V9X_D3D_FVF_NONE when it does not). */
     DWORD index_low;
     DWORD index_high;
+    /* Object-space vertices only (draw_tnl_fvf): the normal's offset, or
+     * V9X_D3D_FVF_NONE; and the T&L constants' serial, the same while the
+     * key and constants are the same ones (0: never assume so). */
+    DWORD normal;
+    DWORD constants_serial;
+    /* Pre-transformed vertices only (draw_indexed_fvf): for a stage whose
+     * D3DTTFF_PROJECTED divides its coordinates, the byte offset of the
+     * dividing component (the count's last) in the vertex, else
+     * V9X_D3D_FVF_NONE. The engine divides u and v by it per vertex, as
+     * v9x_dp2_fvf_project does, while it copies (APPENDED 2026-12-18). */
+    DWORD project[2];
+    /* Object-space vertices only (draw_tnl_fvf): null, or the vertices
+     * the draw names in the order the indices count them, each the
+     * index of one at `vertices` - index_high + 1 of them, index_low 0.
+     * The engine copies them so, where the core copied them once more
+     * into a staging area of its own (APPENDED 2026-12-18). */
+    const v9x_u16 *gather;
+    /* draw_shader_tnl only: sets 2 and 3, as tex and tex_floats are
+     * (APPENDED 2026-12-18). */
+    DWORD tex23[2];
+    DWORD tex23_floats[2];
+    /* A point list (draw_tnl_fvf, 2026-12-18): `points` 1, its indices
+     * one a point; the vertex's size at `psize` (V9X_D3D_FVF_NONE: the
+     * key's constant); `sprite` 1 under POINTSPRITEENABLE. 0 otherwise. */
+    DWORD points;
+    DWORD psize;
+    DWORD sprite;
 } V9X_D3D_FVF_SOURCE;
 
 typedef struct v9x_d3d_engine_ops {
@@ -1220,6 +1247,50 @@ typedef struct v9x_d3d_engine_ops {
                             const V9X_D3D_FVF_SOURCE *source,
                             const v9x_u16 *indices, DWORD index_count,
                             DWORD cull_mode);
+
+    /*
+     * An indexed list of object-space vertices the engine transforms and
+     * lights, fetched as they lie in the application's format, APPENDED
+     * 2026-12-18 under the same rule: draw_tnl's draw and T&L request
+     * (tnl->indices and index_count; vertex_count and normals unused),
+     * the vertices in `source`. -1 when the engine declines, having drawn
+     * nothing: the core then gathers the triangles as before. Null for an
+     * engine without it.
+     */
+    int (*draw_tnl_fvf)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                        const V9X_D3D_FVF_SOURCE *source);
+
+    /*
+     * An indexed list of object-space vertices under a PS 1.x shader,
+     * APPENDED 2026-12-18: the vertex stage transforms and lights them
+     * under tnl's key - which carries V9X_R3D_TNL_WIDE, sets 2 and 3 from
+     * source->tex23 as they lie - and the shader's kernel draws them, as
+     * draw_shader draws pre-transformed ones. 1 drawn; -1 declined, nothing
+     * drawn; 0 failed after the engine was written. Null for an engine
+     * without it: the core transforms such draws on the CPU.
+     */
+    int (*draw_shader_tnl)(const V9X_R3D_DRAW *draw,
+                           const V9X_R3D_SHADER *shader,
+                           const V9X_R3D_TNL *tnl,
+                           const V9X_D3D_FVF_SOURCE *source);
+    /*
+     * A static vertex buffer's life (2026-12-18), from the execute-buffer
+     * callbacks: V9X_D3D_VB_LOCK when the application locks it (its
+     * memory, DirectDraw's, at `base` for `bytes`; lpDD its object), and
+     * V9X_D3D_VB_DESTROY when it goes. An engine that keeps buffers it
+     * reads in place copies one after each lock instead of every draw.
+     * Null for an engine without.
+     */
+    void (*vertex_buffer)(DWORD event, DWORD base, DWORD bytes, DWORD lpDD,
+                          DWORD flags);
+    /*
+     * Whether [start, start + bytes) lies in a vertex buffer the engine
+     * holds on the GPU, brought up to date now: 1 with that buffer's
+     * memory (base, size), so the core gathers a batch from that buffer
+     * alone, as wide as its indices reach, nothing copied. 0 otherwise.
+     */
+    int (*vertex_resident)(DWORD start, DWORD bytes, DWORD *base,
+                           DWORD *size);
 } V9X_D3D_ENGINE_OPS;
 
 /*
@@ -1349,6 +1420,8 @@ typedef struct v9x_d3d_fetch9 {
     DWORD index_offset;
     DWORD index_32;
 } V9X_D3D_FETCH9;
+#define V9X_D3D_VB_LOCK    1ul
+#define V9X_D3D_VB_DESTROY 2ul
 
 /* The engine for the chip this HAL was handed, or null when it has none. */
 const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);
@@ -1514,5 +1587,9 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_svga;
  */
 V9X_DD_SURFACE_LCL *v9x_d3d_context_texture_surface(
     const V9X_D3D_CONTEXT *context);
+
+/* DrawPrimitives2 calls so far: the runtime's vertex buffers do not
+ * change inside one (v9x_d3d_hsw_vcopy). */
+extern DWORD v9x_d3d_dp2_serial;
 
 #endif

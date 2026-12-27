@@ -26,6 +26,7 @@ static double v9x_d3d_tnl_sqrt(double value);
 #define V9X_D3D_TNL_FVF_RESERVED1     0x020ul
 #define V9X_D3D_TNL_FVF_DIFFUSE       0x040ul
 #define V9X_D3D_TNL_FVF_SPECULAR      0x080ul
+#define V9X_D3D_TNL_FVF_LASTBETA_UBYTE4 0x1000ul
 #define V9X_D3D_TNL_FVF_TEXCOUNT(f)   (((f) >> 8) & 0xful)
 /* D3DFVF_TEXTUREFORMAT1..4 are encoded 3, 0, 1, 2 at bits 16 + 2i. */
 #define V9X_D3D_TNL_FVF_TEXFLOATS(f, i) \
@@ -52,6 +53,7 @@ static double v9x_d3d_tnl_sqrt(double value);
 #define V9X_D3D_TNL_OP_SETLIGHT     34ul
 #define V9X_D3D_TNL_OP_CREATELIGHT  35ul
 #define V9X_D3D_TNL_OP_SETTRANSFORM 36ul
+#define V9X_D3D_TNL_OP_SETCLIPPLANE 44ul
 
 /* D3DLIGHT7's theta and phi are whole cone angles in radians; the cone's
  * half-angles are what the spot test compares against. */
@@ -127,6 +129,13 @@ void v9x_d3d_tnl_init(V9X_D3D_TNL_STATE *state)
     v9x_d3d_tnl_identity(state->world);
     v9x_d3d_tnl_identity(state->view);
     v9x_d3d_tnl_identity(state->projection);
+    for (i = 0ul; i < 3ul; ++i) {
+        v9x_d3d_tnl_identity(state->world_blend[i]);
+    }
+    for (i = 0ul; i < V9X_D3D_TNL_STAGES; ++i) {
+        v9x_d3d_tnl_identity(state->texture[i]);
+        state->texcoord_index[i] = i;
+    }
     state->lighting = 1ul;
     state->color_vertex = 1ul;
     state->local_viewer = 1ul;
@@ -135,6 +144,10 @@ void v9x_d3d_tnl_init(V9X_D3D_TNL_STATE *state)
     state->fog_end = 1.0f;
     state->fog_density = 1.0f;
     state->max_z = 1.0f;
+    state->point_size = 1.0f;
+    state->point_min = 1.0f;
+    state->point_max = 64.0f;
+    state->point_a = 1.0f;
 }
 
 static float v9x_d3d_tnl_bits_float(v9x_u32 value)
@@ -214,6 +227,22 @@ int v9x_d3d_tnl_render_state(V9X_D3D_TNL_STATE *state, v9x_u32 rs,
                                value, apply);
     case V9X_D3D_TNL_RS_VERTEXBLEND:
         return v9x_d3d_tnl_set(&state->vertex_blend, value, apply);
+    case V9X_D3D_TNL_RS_CLIPPLANEENABLE:
+        return v9x_d3d_tnl_set(&state->clip_enable, value, apply);
+    case V9X_D3D_TNL_RS_POINTSIZE:
+        return v9x_d3d_tnl_setf(&state->point_size, value, apply);
+    case V9X_D3D_TNL_RS_POINTSIZE_MIN:
+        return v9x_d3d_tnl_setf(&state->point_min, value, apply);
+    case V9X_D3D_TNL_RS_POINTSIZE_MAX:
+        return v9x_d3d_tnl_setf(&state->point_max, value, apply);
+    case V9X_D3D_TNL_RS_POINTSCALEENABLE:
+        return v9x_d3d_tnl_set(&state->point_scale, value, apply);
+    case V9X_D3D_TNL_RS_POINTSCALE_A:
+        return v9x_d3d_tnl_setf(&state->point_a, value, apply);
+    case V9X_D3D_TNL_RS_POINTSCALE_B:
+        return v9x_d3d_tnl_setf(&state->point_b, value, apply);
+    case V9X_D3D_TNL_RS_POINTSCALE_C:
+        return v9x_d3d_tnl_setf(&state->point_c, value, apply);
     default:
         return 0;
     }
@@ -234,6 +263,98 @@ static void v9x_d3d_tnl_light_data(V9X_D3D_LIGHT7 *light, const v9x_u8 *p)
     light->phi = v9x_d3d_tnl_float(p + 100);
 }
 
+int v9x_d3d_tnl_stage_state(V9X_D3D_TNL_STATE *state, v9x_u32 stage,
+                            v9x_u32 tss, v9x_u32 value, int apply)
+{
+    if (stage >= V9X_D3D_TNL_STAGES) {
+        return 0;
+    }
+    switch (tss) {
+    case V9X_D3D_TNL_TSS_TEXCOORDINDEX:
+        return v9x_d3d_tnl_set(&state->texcoord_index[stage], value, apply);
+    case V9X_D3D_TNL_TSS_TEXTURETRANSFORMFLAGS:
+        return v9x_d3d_tnl_set(&state->transform_flags[stage], value, apply);
+    default:
+        return 0;
+    }
+}
+
+/*
+ * The slot for a light index, V9X_D3D_TNL_LIGHT_SLOTS when there is none:
+ * the slot already holding it; else, when `allocate`, its own number if
+ * that is below the slots and free, any free slot, or the first slot whose
+ * light is disabled (its old index forgotten). 3DMark 2001 SE's Lobby
+ * names lights past 31, which went unlit until 2026-12-18.
+ */
+static v9x_u32 v9x_d3d_tnl_light_slot(V9X_D3D_TNL_STATE *state,
+                                      v9x_u32 index, int allocate)
+{
+    v9x_u32 slot;
+
+    for (slot = 0ul; slot < V9X_D3D_TNL_LIGHT_SLOTS; ++slot) {
+        if ((state->light_used & (1ul << slot)) != 0ul &&
+            state->light_id[slot] == index) {
+            return slot;
+        }
+    }
+    if (!allocate) {
+        return V9X_D3D_TNL_LIGHT_SLOTS;
+    }
+    slot = V9X_D3D_TNL_LIGHT_SLOTS;
+    if (index < V9X_D3D_TNL_LIGHT_SLOTS &&
+        (state->light_used & (1ul << index)) == 0ul) {
+        slot = index;
+    }
+    if (slot == V9X_D3D_TNL_LIGHT_SLOTS) {
+        for (slot = 0ul; slot < V9X_D3D_TNL_LIGHT_SLOTS; ++slot) {
+            if ((state->light_used & (1ul << slot)) == 0ul) {
+                break;
+            }
+        }
+    }
+    if (slot == V9X_D3D_TNL_LIGHT_SLOTS) {
+        for (slot = 0ul; slot < V9X_D3D_TNL_LIGHT_SLOTS; ++slot) {
+            if ((state->light_enabled & (1ul << slot)) == 0ul) {
+                break;
+            }
+        }
+    }
+    if (slot == V9X_D3D_TNL_LIGHT_SLOTS) {
+        return slot;
+    }
+    state->light_used |= 1ul << slot;
+    state->light_id[slot] = index;
+    return slot;
+}
+
+/* SETTRANSFORM's matrix for a type, or null for one not kept. */
+static float (*v9x_d3d_tnl_matrix(V9X_D3D_TNL_STATE *state,
+                                  v9x_u32 type))[4]
+{
+    if (type == V9X_D3D_TNL_WORLD ||
+        type == V9X_D3D_TNL_WORLDMATRIX(0ul)) {
+        return state->world;
+    }
+    if (type == V9X_D3D_TNL_VIEW) {
+        return state->view;
+    }
+    if (type == V9X_D3D_TNL_PROJECTION) {
+        return state->projection;
+    }
+    if (type >= V9X_D3D_TNL_WORLD1 && type < V9X_D3D_TNL_WORLD1 + 3ul) {
+        return state->world_blend[type - V9X_D3D_TNL_WORLD1];
+    }
+    if (type >= V9X_D3D_TNL_WORLDMATRIX(1ul) &&
+        type < V9X_D3D_TNL_WORLDMATRIX(4ul)) {
+        return state->world_blend[type - V9X_D3D_TNL_WORLDMATRIX(1ul)];
+    }
+    if (type >= V9X_D3D_TNL_TEXTURE0 &&
+        type < V9X_D3D_TNL_TEXTURE0 + V9X_D3D_TNL_STAGES) {
+        return state->texture[type - V9X_D3D_TNL_TEXTURE0];
+    }
+    return 0;
+}
+
 int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
                        const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -243,12 +364,8 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
     switch (op) {
     case V9X_D3D_TNL_OP_SETTRANSFORM:
         for (i = 0ul; i < count && at + 68ul <= bytes; ++i, at += 68ul) {
-            v9x_u32 type = v9x_d3d_tnl_dword(payload + at);
-            float(*m)[4] = type == V9X_D3D_TNL_WORLD ||
-                                   type == V9X_D3D_TNL_WORLD9 ? state->world
-                         : type == V9X_D3D_TNL_VIEW ? state->view
-                         : type == V9X_D3D_TNL_PROJECTION ? state->projection
-                         : 0;
+            float(*m)[4] = v9x_d3d_tnl_matrix(
+                state, v9x_d3d_tnl_dword(payload + at));
 
             if (m != 0) {
                 v9x_d3d_tnl_floats(payload + at + 4ul, &m[0][0], 16ul);
@@ -260,34 +377,41 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
         for (i = 0ul; i < count && at + 8ul <= bytes; ++i) {
             v9x_u32 index = v9x_d3d_tnl_dword(payload + at);
             v9x_u32 type = v9x_d3d_tnl_dword(payload + at + 4ul);
+            v9x_u32 slot;
 
             at += 8ul;
+            if (type == V9X_D3D_TNL_LIGHT_DATA && at + 104ul > bytes) {
+                break;
+            }
+            /* Disabling a light that holds no slot changes nothing. */
+            slot = v9x_d3d_tnl_light_slot(
+                state, index, type != V9X_D3D_TNL_LIGHT_DISABLE);
             if (type == V9X_D3D_TNL_LIGHT_DATA) {
-                if (at + 104ul > bytes) {
-                    break;
-                }
-                if (index < V9X_D3D_TNL_LIGHT_SLOTS) {
-                    v9x_d3d_tnl_light_data(&state->light[index],
+                if (slot < V9X_D3D_TNL_LIGHT_SLOTS) {
+                    v9x_d3d_tnl_light_data(&state->light[slot],
                                            payload + at);
                 }
                 at += 104ul;
             }
-            if (index >= V9X_D3D_TNL_LIGHT_SLOTS) {
-                ++state->ignored;
-                state->ignored_reasons |= V9X_D3D_TNL_IGNORED_SLOT;
+            if (slot >= V9X_D3D_TNL_LIGHT_SLOTS) {
+                if (type != V9X_D3D_TNL_LIGHT_DISABLE) {
+                    ++state->ignored;
+                    state->ignored_reasons |= V9X_D3D_TNL_IGNORED_SLOT;
+                }
                 continue;
             }
             if (type == V9X_D3D_TNL_LIGHT_ENABLE) {
-                state->light_enabled |= 1ul << index;
+                state->light_enabled |= 1ul << slot;
             } else if (type == V9X_D3D_TNL_LIGHT_DISABLE) {
-                state->light_enabled &= ~(1ul << index);
+                state->light_enabled &= ~(1ul << slot);
             }
         }
         return 1;
 
     case V9X_D3D_TNL_OP_CREATELIGHT:
         for (i = 0ul; i < count && at + 4ul <= bytes; ++i, at += 4ul) {
-            if (v9x_d3d_tnl_dword(payload + at) >= V9X_D3D_TNL_LIGHT_SLOTS) {
+            if (v9x_d3d_tnl_light_slot(state, v9x_d3d_tnl_dword(payload + at),
+                                       1) >= V9X_D3D_TNL_LIGHT_SLOTS) {
                 ++state->ignored;
                 state->ignored_reasons |= V9X_D3D_TNL_IGNORED_SLOT;
             }
@@ -324,6 +448,18 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
         }
         return 1;
 
+    case V9X_D3D_TNL_OP_SETCLIPPLANE:
+        /* The index, then the plane's four floats. */
+        for (i = 0ul; i < count && at + 20ul <= bytes; ++i, at += 20ul) {
+            v9x_u32 index = v9x_d3d_tnl_dword(payload + at);
+
+            if (index < V9X_D3D_TNL_CLIP_PLANES) {
+                v9x_d3d_tnl_floats(payload + at + 4ul,
+                                   state->clip_plane[index], 4ul);
+            }
+        }
+        return 1;
+
     default:
         return 0;
     }
@@ -332,9 +468,18 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
 int v9x_d3d_tnl_layout(v9x_u32 fvf, V9X_D3D_TNL_LAYOUT *layout)
 {
     v9x_u32 at = 12ul;
+    v9x_u32 position = fvf & V9X_D3D_TNL_FVF_POSITION_MASK;
     v9x_u32 i;
 
-    if ((fvf & V9X_D3D_TNL_FVF_POSITION_MASK) != V9X_D3D_TNL_FVF_XYZ) {
+    /* XYZ, or XYZB1 (6) to XYZB5 (0Eh): one beta per step of two; a last
+     * beta holding indices (DirectX 8's LASTBETA_UBYTE4) is not taken. */
+    if (position == V9X_D3D_TNL_FVF_XYZ) {
+        layout->betas = 0ul;
+    } else if (position >= 0x6ul && position <= 0xeul &&
+               (fvf & V9X_D3D_TNL_FVF_LASTBETA_UBYTE4) == 0ul) {
+        layout->betas = (position - 0x4ul) / 2ul;
+        at += layout->betas * 4ul;
+    } else {
         return 0;
     }
     layout->sets = V9X_D3D_TNL_FVF_TEXCOUNT(fvf);
@@ -344,12 +489,14 @@ int v9x_d3d_tnl_layout(v9x_u32 fvf, V9X_D3D_TNL_LAYOUT *layout)
     layout->normal = V9X_D3D_TNL_ABSENT;
     layout->diffuse = V9X_D3D_TNL_ABSENT;
     layout->specular = V9X_D3D_TNL_ABSENT;
+    layout->psize = V9X_D3D_TNL_ABSENT;
     if ((fvf & V9X_D3D_TNL_FVF_NORMAL) != 0ul) {
         layout->normal = at;
         at += 12ul;
     }
-    /* DX7's reserved DWORD (DX8's point size): skipped. */
+    /* DX7's reserved DWORD, DX8's point size. */
     if ((fvf & V9X_D3D_TNL_FVF_RESERVED1) != 0ul) {
+        layout->psize = at;
         at += 4ul;
     }
     if ((fvf & V9X_D3D_TNL_FVF_DIFFUSE) != 0ul) {
@@ -576,6 +723,35 @@ static v9x_u32 v9x_d3d_tnl_light(const V9X_D3D_TNL_STATE *state,
     return V9X_R3D_TNL_LIGHT_SPOT;
 }
 
+int v9x_d3d_tnl_clips(const V9X_D3D_TNL_STATE *state)
+{
+    return (state->clip_enable &
+            ((1ul << V9X_D3D_TNL_CLIP_PLANES) - 1ul)) != 0ul;
+}
+
+v9x_u32 v9x_d3d_tnl_weights(const V9X_D3D_TNL_STATE *state,
+                            const V9X_D3D_TNL_LAYOUT *layout)
+{
+    v9x_u32 weights = state->vertex_blend;
+
+    if (weights == 0ul || weights > 3ul) {
+        return 0ul;
+    }
+    return weights <= layout->betas ? weights : layout->betas;
+}
+
+void v9x_d3d_tnl_world_view(const V9X_D3D_TNL_STATE *state, v9x_u32 i,
+                            float rows[4][4], float normal[3][4])
+{
+    float world_view[4][4];
+
+    v9x_d3d_tnl_multiply(world_view,
+                         i == 0ul ? state->world : state->world_blend[i - 1ul],
+                         state->view);
+    v9x_d3d_tnl_rows(rows, world_view);
+    v9x_d3d_tnl_normal_rows(normal, rows);
+}
+
 void v9x_d3d_tnl_key(V9X_D3D_TNL_STATE *state,
                      const V9X_D3D_TNL_LAYOUT *layout,
                      V9X_R3D_TNL_KEY *key, V9X_R3D_TNL_CONSTANTS *constants)
@@ -614,12 +790,59 @@ void v9x_d3d_tnl_key(V9X_D3D_TNL_STATE *state,
     v9x_d3d_tnl_rows(constants->model_view_projection, all);
     v9x_d3d_tnl_rows(constants->model_view, world_view);
     v9x_d3d_tnl_normal_rows(constants->normal, constants->model_view);
+
+    /*
+     * Stages 0 and 1's coordinates: generated when the index's high word
+     * says so, through the stage's matrix when its flags give a count,
+     * divided by the count's last component when PROJECTED. A mode the key
+     * has no name for (DirectX 9's sphere map) passes the set and is
+     * counted. The key names a stage it does something to even when the
+     * vertex has fewer sets.
+     */
     for (i = 0ul; i < V9X_R3D_TNL_MAX_TEXTURES; ++i) {
-        constants->texture[i][0][0] = 1.0f;
-        constants->texture[i][1][1] = 1.0f;
-        constants->texture[i][2][2] = 1.0f;
-        constants->texture[i][3][3] = 1.0f;
+        v9x_u32 gen = state->texcoord_index[i] >> 16;
+        v9x_u32 flags = state->transform_flags[i];
+        v9x_u32 count = flags & V9X_D3D_TNL_TTFF_COUNT_MASK;
+
+        if (gen > V9X_R3D_TNL_GEN_REFLECTION) {
+            ++state->ignored;
+            state->ignored_reasons |= V9X_D3D_TNL_IGNORED_TEXGEN;
+            gen = V9X_R3D_TNL_GEN_NONE;
+        }
+        key->texture_gen |= gen << (4ul * i);
+        if (count != 0ul) {
+            key->texture_matrix |= 1ul << i;
+            v9x_d3d_tnl_rows(constants->texture[i], state->texture[i]);
+            if ((flags & V9X_D3D_TNL_TTFF_PROJECTED) != 0ul &&
+                count >= 2ul && count <= 4ul) {
+                key->texture_divide |= (count - 1ul) << (4ul * i);
+            }
+        } else {
+            constants->texture[i][0][0] = 1.0f;
+            constants->texture[i][1][1] = 1.0f;
+            constants->texture[i][2][2] = 1.0f;
+            constants->texture[i][3][3] = 1.0f;
+        }
+        if ((gen != V9X_R3D_TNL_GEN_NONE || count != 0ul) &&
+            key->texture_count < i + 1ul) {
+            key->texture_count = i + 1ul;
+        }
     }
+    /* Generation reads the eye normal, normalised as lighting has it, and
+     * the reflection the viewer, whether the draw is lit or not. */
+    for (i = 0ul; i < key->texture_count; ++i) {
+        v9x_u32 gen = V9X_R3D_TNL_GEN(key->texture_gen, i);
+
+        if (gen == V9X_R3D_TNL_GEN_REFLECTION && state->local_viewer != 0ul) {
+            key->flags |= V9X_R3D_TNL_LOCAL_VIEWER;
+        }
+        if ((gen == V9X_R3D_TNL_GEN_REFLECTION ||
+             gen == V9X_R3D_TNL_GEN_NORMAL) &&
+            state->normalize != 0ul) {
+            key->flags |= V9X_R3D_TNL_NORMALIZE;
+        }
+    }
+    constants->viewer[2] = -1.0f;
 
     /* An absent diffuse is opaque white and an absent specular black. */
     constants->default_color[0][0] = 1.0f;

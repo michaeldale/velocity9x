@@ -1,6 +1,8 @@
 /*
- * The reference T&L evaluator (r3d_tnl_ref.h). Host tests only, so it uses
- * the C library's float maths freely; nothing here is fast or meant to be.
+ * The reference T&L evaluator (r3d_tnl_ref.h). Written for the host tests,
+ * and since 2026-12-18 also the HAL's CPU T&L (d3d_tnl_cpu.c), so it links
+ * no C runtime: square root, 2^x and log2 are the x87's (under Open Watcom,
+ * which builds both), copies are loops. Nothing here is fast.
  *
  * The order of work is the order an engine program follows, so a mismatch
  * on the guest can be located by comparing intermediate values:
@@ -12,10 +14,79 @@
  *      face, with N.L <= 0 giving neither diffuse nor specular (both APIs:
  *      Mesa's TL:173 and the spec note's Direct3D equations).
  */
-#include <math.h>
-#include <string.h>
-
 #include "r3d_tnl_ref.h"
+
+#ifdef __WATCOMC__
+static double v9x_tnl_sqrt(double value);
+#pragma aux v9x_tnl_sqrt = "fsqrt" parm [8087] value [8087];
+/* log2(x) for x > 0: fyl2x with y = 1. */
+static double v9x_tnl_log2(double value);
+#pragma aux v9x_tnl_log2 = "fld1" "fxch st(1)" "fyl2x" \
+    parm [8087] value [8087];
+/* 2^x: the integer part by fscale, the fraction (|f| <= 0.5 after the
+ * round to nearest) by f2xm1. */
+static double v9x_tnl_exp2(double value);
+#pragma aux v9x_tnl_exp2 = "fld st(0)" "frndint" "fsub st(1),st" \
+    "fxch st(1)" "f2xm1" "fld1" "faddp st(1),st" "fscale" "fstp st(1)" \
+    parm [8087] value [8087];
+#else
+#include <math.h>
+#define v9x_tnl_sqrt sqrt
+static double v9x_tnl_log2(double value)
+{
+    return log(value) / log(2.0);
+}
+static double v9x_tnl_exp2(double value)
+{
+    return pow(2.0, value);
+}
+#endif
+
+/* x^y as the lighting equations use it: x >= 0; 0^0 is 1, 0^y 0. Past
+ * +-1000 in the exponent the result is 0 or overflows, as pow's would. */
+static double v9x_tnl_pow(double x, double y)
+{
+    double e;
+
+    if (y == 0.0) {
+        return 1.0;
+    }
+    if (x <= 0.0) {
+        return 0.0;
+    }
+    e = y * v9x_tnl_log2(x);
+    if (e < -1000.0) {
+        return 0.0;
+    }
+    if (e > 1000.0) {
+        e = 1000.0;
+    }
+    return v9x_tnl_exp2(e);
+}
+
+/* e^x. */
+static double v9x_tnl_exp(double x)
+{
+    double e = x * 1.4426950408889634;
+
+    if (e < -1000.0) {
+        return 0.0;
+    }
+    if (e > 1000.0) {
+        e = 1000.0;
+    }
+    return v9x_tnl_exp2(e);
+}
+
+static void v9x_tnl_copy(void *to, const void *from, unsigned int bytes)
+{
+    unsigned char *t = (unsigned char *)to;
+    const unsigned char *f = (const unsigned char *)from;
+
+    while (bytes-- != 0u) {
+        *t++ = *f++;
+    }
+}
 
 static float v9x_tnl_dot3(const float *a, const float *b)
 {
@@ -30,7 +101,7 @@ static float v9x_tnl_dot4(const float *a, const float *b)
 /* Scale a 3-vector to unit length; a zero vector stays zero. */
 static void v9x_tnl_normalize3(float *v)
 {
-    float length = (float)sqrt((double)v9x_tnl_dot3(v, v));
+    float length = (float)v9x_tnl_sqrt((double)v9x_tnl_dot3(v, v));
 
     if (length > 0.0f) {
         v[0] /= length;
@@ -86,7 +157,7 @@ static float v9x_tnl_fog(const V9X_R3D_TNL_KEY *key,
         return 1.0f;
     }
     if (key->fog_distance == V9X_R3D_TNL_FOG_RANGE) {
-        distance = (float)sqrt((double)v9x_tnl_dot3(eye, eye));
+        distance = (float)v9x_tnl_sqrt((double)v9x_tnl_dot3(eye, eye));
     } else {
         distance = eye[2] < 0.0f ? -eye[2] : eye[2];
     }
@@ -97,7 +168,7 @@ static float v9x_tnl_fog(const V9X_R3D_TNL_KEY *key,
     if (key->fog_mode == V9X_R3D_TNL_FOG_EXP2) {
         scaled *= scaled;
     }
-    return v9x_tnl_clamp01((float)exp(-(double)scaled));
+    return v9x_tnl_clamp01((float)v9x_tnl_exp(-(double)scaled));
 }
 
 /*
@@ -113,7 +184,7 @@ static float v9x_tnl_spot(const V9X_R3D_TNL_KEY *key,
         if (rho < light->spot[0]) {
             return 0.0f;
         }
-        return (float)pow((double)rho, (double)light->spot[1]);
+        return (float)v9x_tnl_pow((double)rho, (double)light->spot[1]);
     }
     if (rho > light->spot[0]) {
         return 1.0f;
@@ -121,8 +192,9 @@ static float v9x_tnl_spot(const V9X_R3D_TNL_KEY *key,
     if (rho <= light->spot[1]) {
         return 0.0f;
     }
-    return (float)pow((double)((rho - light->spot[1]) * light->spot[3]),
-                      (double)light->spot[2]);
+    return (float)v9x_tnl_pow(
+        (double)((rho - light->spot[1]) * light->spot[3]),
+        (double)light->spot[2]);
 }
 
 /*
@@ -189,7 +261,7 @@ static void v9x_tnl_light_face(const V9X_R3D_TNL_KEY *key,
             l[0] = light->position[0] - eye[0];
             l[1] = light->position[1] - eye[1];
             l[2] = light->position[2] - eye[2];
-            distance = (float)sqrt((double)v9x_tnl_dot3(l, l));
+            distance = (float)v9x_tnl_sqrt((double)v9x_tnl_dot3(l, l));
             if (distance > light->attenuation[3]) {
                 continue;
             }
@@ -232,7 +304,7 @@ static void v9x_tnl_light_face(const V9X_R3D_TNL_KEY *key,
             v9x_tnl_normalize3(h);
             n_dot_h = v9x_tnl_dot3(normal, h);
             if (n_dot_h > 0.0f) {
-                term = factor * (float)pow((double)n_dot_h,
+                term = factor * (float)v9x_tnl_pow((double)n_dot_h,
                                            (double)material->power[0]);
                 for (k = 0u; k < 3u; ++k) {
                     specular[k] += term * light->specular[k] *
@@ -283,7 +355,14 @@ v9x_status v9x_r3d_tnl_ref_vertex(const V9X_R3D_TNL_KEY *key,
         v9x_r3d_tnl_key_check(key) != V9X_STATUS_OK) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    memset(output, 0, sizeof(*output));
+    {
+        unsigned char *bytes = (unsigned char *)output;
+        unsigned int i;
+
+        for (i = 0u; i < (unsigned int)sizeof(*output); ++i) {
+            bytes[i] = 0u;
+        }
+    }
 
     for (row = 0u; row < 4u; ++row) {
         output->clip[row] = v9x_tnl_dot4(constants->model_view_projection[row],
@@ -291,16 +370,72 @@ v9x_status v9x_r3d_tnl_ref_vertex(const V9X_R3D_TNL_KEY *key,
         eye[row] = v9x_tnl_dot4(constants->model_view[row], input->position);
     }
 
+    /* The eye-space normal: the normal matrix's rows against the input. A
+     * key without normals has a zero normal, which lighting gives ambient
+     * and emissive only - what both APIs do with a normal of length zero. */
+    for (row = 0u; row < 3u; ++row) {
+        normal[row] = (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
+            ? v9x_tnl_dot3(constants->normal[row], input->normal)
+            : 0.0f;
+    }
+    if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
+        v9x_tnl_normalize3(normal);
+    }
+
+    /* Each set: the vertex's or a generated one, through its matrix when
+     * the key says so, then divided by one of its components. */
     for (unit = 0u; unit < (unsigned int)key->texture_count; ++unit) {
+        v9x_u32 gen = V9X_R3D_TNL_GEN(key->texture_gen, unit);
+        v9x_u32 divide = V9X_R3D_TNL_DIVIDE(key->texture_divide, unit);
+        float in[4];
+
+        if (gen == V9X_R3D_TNL_GEN_NORMAL) {
+            in[0] = normal[0];
+            in[1] = normal[1];
+            in[2] = normal[2];
+        } else if (gen == V9X_R3D_TNL_GEN_POSITION) {
+            in[0] = eye[0];
+            in[1] = eye[1];
+            in[2] = eye[2];
+        } else if (gen == V9X_R3D_TNL_GEN_REFLECTION) {
+            float e[3];
+            float twice;
+
+            if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
+                e[0] = -eye[0];
+                e[1] = -eye[1];
+                e[2] = -eye[2];
+                v9x_tnl_normalize3(e);
+            } else {
+                e[0] = constants->viewer[0];
+                e[1] = constants->viewer[1];
+                e[2] = constants->viewer[2];
+            }
+            twice = 2.0f * v9x_tnl_dot3(e, normal);
+            in[0] = twice * normal[0] - e[0];
+            in[1] = twice * normal[1] - e[1];
+            in[2] = twice * normal[2] - e[2];
+        } else {
+            v9x_tnl_copy(in, input->texture[unit], sizeof(in));
+        }
+        if (gen != V9X_R3D_TNL_GEN_NONE) {
+            in[3] = 1.0f;
+        }
         if ((key->texture_matrix & (1ul << unit)) != 0ul) {
             for (row = 0u; row < 4u; ++row) {
                 output->texture[unit][row] =
-                    v9x_tnl_dot4(constants->texture[unit][row],
-                                 input->texture[unit]);
+                    v9x_tnl_dot4(constants->texture[unit][row], in);
             }
         } else {
-            memcpy(output->texture[unit], input->texture[unit],
-                   sizeof(output->texture[unit]));
+            v9x_tnl_copy(output->texture[unit], in,
+                         sizeof(output->texture[unit]));
+        }
+        if (divide != 0ul) {
+            float q = output->texture[unit][divide];
+
+            for (row = 0u; row < (unsigned int)divide; ++row) {
+                output->texture[unit][row] /= q;
+            }
         }
     }
 
@@ -314,20 +449,8 @@ v9x_status v9x_r3d_tnl_ref_vertex(const V9X_R3D_TNL_KEY *key,
     if ((key->flags & V9X_R3D_TNL_LIGHTING) == 0ul) {
         v9x_tnl_clamp4(output->color[0], color0);
         v9x_tnl_clamp4(output->color[1], color1);
-        memcpy(output->back_color, output->color, sizeof(output->color));
+        v9x_tnl_copy(output->back_color, output->color, sizeof(output->color));
         return V9X_STATUS_OK;
-    }
-
-    /* The eye-space normal: the normal matrix's rows against the input. A
-     * key without normals lights a zero normal, which gets ambient and
-     * emissive only - what both APIs do with a normal of length zero. */
-    for (row = 0u; row < 3u; ++row) {
-        normal[row] = (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
-            ? v9x_tnl_dot3(constants->normal[row], input->normal)
-            : 0.0f;
-    }
-    if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
-        v9x_tnl_normalize3(normal);
     }
 
     v9x_tnl_light_face(key, constants, &constants->material[0], normal, eye,
@@ -335,7 +458,7 @@ v9x_status v9x_r3d_tnl_ref_vertex(const V9X_R3D_TNL_KEY *key,
     v9x_tnl_face_out(key, sum, specular, output->color[0], output->color[1]);
 
     if ((key->flags & V9X_R3D_TNL_TWO_SIDED) == 0ul) {
-        memcpy(output->back_color, output->color, sizeof(output->color));
+        v9x_tnl_copy(output->back_color, output->color, sizeof(output->color));
         return V9X_STATUS_OK;
     }
     normal[0] = -normal[0];

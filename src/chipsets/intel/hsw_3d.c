@@ -1616,7 +1616,7 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
     payload[0] = (v9x_u32)depth_format << 12;
     /* A draw in its own vertex format: the half pixel is the viewport
      * transform's (struct v9x_hsw_fvf), DW1 bit 1. */
-    if (v9x_hsw_fvf_next != 0) {
+    if (v9x_hsw_fvf_next != 0 && !v9x_hsw_fvf_next->object) {
         payload[0] |= (v9x_u32)0x00000002ul;
     }
     payload[1] = V9X_HSW_SF_CULL_NONE;
@@ -1685,6 +1685,127 @@ static void v9x_hsw_fvf_elements(const struct v9x_hsw_fvf *fvf,
     }
 }
 
+/* The vertex stage's inputs (v9x_hsw_vs_elements' order) from the draw's
+ * own object-space format: position, diffuse, specular, the two
+ * coordinate pairs, then the normal when there is one. Returns the count. */
+static v9x_u32 v9x_hsw_fvf_vs_elements(const struct v9x_hsw_fvf *fvf,
+                                       struct v9x_hsw_vertex_element *elements)
+{
+    v9x_u32 index;
+    v9x_u32 unit;
+    v9x_u32 count;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        elements[index].buffer = 0u;
+        elements[index].offset = 0u;
+        elements[index].format = V9X_HSW_FMT_R32_FLOAT;
+        elements[index].component[0] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[1] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[2] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[3] = V9X_HSW_VFCOMP_STORE_0;
+    }
+    elements[0].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+    elements[0].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[1] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[2] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+    for (index = 0ul; index < 4ul; ++index) {
+        elements[1].component[index] = V9X_HSW_VFCOMP_STORE_1_FP;
+    }
+    if (fvf->diffuse != V9X_HSW_FVF_ABSENT) {
+        elements[1].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[1].offset = fvf->diffuse;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[1].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+    if (fvf->specular != V9X_HSW_FVF_ABSENT) {
+        elements[2].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[2].offset = fvf->specular;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[2].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+    /* A set of n floats as Direct3D extends it for its texture matrix:
+     * 1 after the last float, 0 past it - (u, 1, 0, 0), (u, v, 1, 0),
+     * (u, v, w, 1). An absent set is (0, 0, 0, 1). */
+    for (unit = 0ul; unit < 2ul; ++unit) {
+        struct v9x_hsw_vertex_element *e = &elements[3ul + unit];
+        v9x_u32 floats = fvf->tex_floats[unit];
+        v9x_u32 k;
+
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+        if (fvf->tex[unit] == V9X_HSW_FVF_ABSENT || floats == 0ul) {
+            continue;
+        }
+        if (floats > 4ul) {
+            floats = 4ul;
+        }
+        e->offset = fvf->tex[unit];
+        e->format = floats == 1ul ? V9X_HSW_FMT_R32_FLOAT
+                  : floats == 2ul ? V9X_HSW_FMT_R32G32_FLOAT
+                  : floats == 3ul ? V9X_HSW_FMT_R32G32B32_FLOAT
+                                  : V9X_HSW_FMT_R32G32B32A32_FLOAT;
+        for (k = 0ul; k < 4ul; ++k) {
+            e->component[k] = k < floats ? V9X_HSW_VFCOMP_STORE_SRC
+                            : k == floats ? V9X_HSW_VFCOMP_STORE_1_FP
+                                          : V9X_HSW_VFCOMP_STORE_0;
+        }
+    }
+    count = (v9x_u32)V9X_HSW_VS_INPUTS;
+    if (fvf->normal != V9X_HSW_FVF_ABSENT) {
+        elements[5].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+        elements[5].offset = fvf->normal;
+        elements[5].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+        elements[5].component[1] = V9X_HSW_VFCOMP_STORE_SRC;
+        elements[5].component[2] = V9X_HSW_VFCOMP_STORE_SRC;
+        ++count;
+    }
+    /* A wide kernel's sets 2 and 3, extended as sets 0 and 1 are. */
+    for (unit = 2ul; fvf->wide && unit < 4ul; ++unit) {
+        struct v9x_hsw_vertex_element *e = &elements[count++];
+        v9x_u32 floats = fvf->tex_floats[unit];
+        v9x_u32 k;
+
+        e->buffer = 0u;
+        e->offset = 0u;
+        e->format = V9X_HSW_FMT_R32_FLOAT;
+        e->component[0] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[1] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[2] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+        if (fvf->tex[unit] == V9X_HSW_FVF_ABSENT || floats == 0ul) {
+            continue;
+        }
+        if (floats > 4ul) {
+            floats = 4ul;
+        }
+        e->offset = fvf->tex[unit];
+        e->format = floats == 1ul ? V9X_HSW_FMT_R32_FLOAT
+                  : floats == 2ul ? V9X_HSW_FMT_R32G32_FLOAT
+                  : floats == 3ul ? V9X_HSW_FMT_R32G32B32_FLOAT
+                                  : V9X_HSW_FMT_R32G32B32A32_FLOAT;
+        for (k = 0ul; k < 4ul; ++k) {
+            e->component[k] = k < floats ? V9X_HSW_VFCOMP_STORE_SRC
+                            : k == floats ? V9X_HSW_VFCOMP_STORE_1_FP
+                                          : V9X_HSW_VFCOMP_STORE_0;
+        }
+    }
+    /* A point size, the last input (V9X_R3D_TNL_IN_PSIZE). */
+    if (fvf->points && fvf->psize != V9X_HSW_FVF_ABSENT) {
+        struct v9x_hsw_vertex_element *e = &elements[count++];
+
+        e->buffer = 0u;
+        e->offset = fvf->psize;
+        e->format = V9X_HSW_FMT_R32_FLOAT;
+        e->component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+        e->component[1] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[2] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+    }
+    return count;
+}
+
 /* DW1: Number of SF Output Attributes 27:22, Vertex URB Entry Read
  * Length 15:11, Read Offset 9:4; DW2-13 swizzles and enables, all 0. */
 v9x_status v9x_intel_hsw_sbe(struct v9x_hsw_batch *batch, v9x_u8 outputs,
@@ -1711,6 +1832,26 @@ v9x_status v9x_intel_hsw_sbe_constant(struct v9x_hsw_batch *batch,
     }
     payload[0] = ((v9x_u32)outputs << 22) | ((v9x_u32)read_length << 11) |
                  ((v9x_u32)read_offset << 4);
+    payload[10] = constant_mask;
+    return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SBE, payload, 13ul);
+}
+
+/* SBE for a point list: DW10 Point Sprite Texture Coordinate Enable, one
+ * bit an attribute, the origin (DW1 bit 20) upper left, Direct3D's. */
+static v9x_status v9x_hsw_sbe_sprite(struct v9x_hsw_batch *batch,
+                                     v9x_u8 outputs, v9x_u8 read_length,
+                                     v9x_u32 constant_mask,
+                                     v9x_u32 sprite_mask)
+{
+    v9x_u32 payload[13];
+    v9x_u32 index;
+
+    for (index = 0ul; index < 13ul; ++index) {
+        payload[index] = 0ul;
+    }
+    payload[0] = ((v9x_u32)outputs << 22) | ((v9x_u32)read_length << 11) |
+                 ((v9x_u32)1u << 4);
+    payload[9] = sprite_mask;
     payload[10] = constant_mask;
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SBE, payload, 13ul);
 }
@@ -2126,6 +2267,10 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             v9x_hsw_vs_elements(draw, elements);
             count = (v9x_u32)V9X_HSW_VS_INPUTS +
                     (vs->normals != 0ul ? 1ul : 0ul);
+            if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->object) {
+                stride = v9x_hsw_fvf_next->stride;
+                count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
+            }
         }
     } else if (wide) {
         /* sx sy sz rhw, w carrying rhw as the TL form's does, then six
@@ -2144,6 +2289,13 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             elements[index].component[2] = V9X_HSW_VFCOMP_STORE_0;
             elements[index].component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
         }
+    }
+    /* The wide form through a wide vertex kernel: the draw's own
+     * object-space vertices in (v9x_intel_hsw_draw_workload_vs_ps). */
+    if (vs != 0 && wide && !wide9 && v9x_hsw_fvf_next != 0 &&
+        v9x_hsw_fvf_next->object && v9x_hsw_fvf_next->wide) {
+        stride = v9x_hsw_fvf_next->stride;
+        count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
     }
 
     if (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) {
@@ -2195,7 +2347,10 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             ((draw->indices + last * 2ul + 0x3ful) & ~(v9x_u32)0x3ful) -
                 1ul);
         v9x_intel_hsw_3dprimitive_indexed(
-            batch, draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
+            batch,
+            vs != 0 && v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->points
+                ? V9X_HSW_PRIM_POINTLIST
+                : draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
             draw->index_count, 0ul);
         if (v9x_hsw_draw_twice && vs == 0) {
             /* Measuring (V9X_HSW_DRAW_TWICE): the same primitive again. */
@@ -2465,7 +2620,13 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             /* Step 3: the stage on, then its push constants, which must
              * follow the VS allocation above and be preceded by the dummy
              * primitive (v9x_intel_hsw_constant_vs). */
-            v9x_intel_hsw_vs(batch, vs->kernel, V9X_HSW_VS_READ_LENGTH);
+            v9x_intel_hsw_vs(batch, vs->kernel,
+                             v9x_hsw_fvf_next != 0 &&
+                                     (v9x_hsw_fvf_next->wide ||
+                                      (v9x_hsw_fvf_next->points &&
+                                       v9x_hsw_fvf_next->psize !=
+                                           V9X_HSW_FVF_ABSENT))
+                                 ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH);
             v9x_intel_hsw_constant_vs(batch, vs->constant_grfs,
                                       vs->constants);
             continue;
@@ -2499,7 +2660,16 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                 draw->cull, draw->depth_offset_constant,
                 draw->depth_offset_scale);
         }
-        if (ps != 0) {
+        if (vs != 0 && v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->points) {
+            /* A point list through the vertex stage: its sprite's
+             * attributes replaced by the point's coordinates. */
+            v9x_hsw_sbe_sprite(batch,
+                               ps != 0 ? V9X_HSW_WIDE_ATTRIBUTES
+                                       : V9X_HSW_SHADE_ATTRIBUTES,
+                               ps != 0 ? 3u : 2u,
+                               draw->flat && ps == 0 ? 3ul : 0ul,
+                               v9x_hsw_fvf_next->sprite);
+        } else if (ps != 0) {
             /* Six attributes, three 256-bit units after the header and
              * position. */
             if (ps->wide9) {
@@ -2763,6 +2933,114 @@ v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
                                 draw->sampler != 0ul ? draw->sampler
                                                      : V9X_HSW_INIT_SAMPLER);
     v9x_hsw_draw_vertices(batch, draw, 0);
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
+
+v9x_status v9x_intel_hsw_draw_workload_vs_ps(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps, v9x_u32 done_address,
+    v9x_u32 done_value)
+{
+    if (draw == 0 || vs == 0 || ps == 0 || ps->wide9 || ps->depth ||
+        vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        (ps->constants & 0x1ful) != 0ul || ps->constant_grfs == 0u ||
+        ps->constant_grfs > 64u || ps->stages > 4u ||
+        draw->attributes != V9X_HSW_WIDE_ATTRIBUTES || draw->tl_vertices ||
+        draw->tl_uv1 || (draw->kernel & 0x3ful) != 0ul ||
+        (draw->binding_table & 0x1ful) != 0ul || draw->width == 0u ||
+        draw->height == 0u || (draw->vertices & 3ul) != 0ul ||
+        state_bytes < V9X_HSW_DRAW_STATE_BYTES || draw->indices == 0ul ||
+        (draw->indices & 1ul) != 0ul || draw->index_count < 3ul ||
+        draw->index_count % 3ul != 0ul ||
+        (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||
+        draw->cull > V9X_HSW_DRAW_CULL_CCW || v9x_hsw_fvf_next == 0 ||
+        !v9x_hsw_fvf_next->wide || !v9x_hsw_fvf_next->object) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (draw->scissor &&
+        (draw->scissor_x1 < draw->scissor_x0 ||
+         draw->scissor_y1 < draw->scissor_y0 ||
+         draw->scissor_x1 >= draw->width ||
+         draw->scissor_y1 >= draw->height)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    return v9x_hsw_workload(batch, state_base, state_bytes, draw, vs, ps,
+                            done_address, done_value);
+}
+
+v9x_status v9x_intel_hsw_draw_workload_vs_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs)
+{
+    v9x_status status;
+
+    if (vs == 0 || vs->segment_count != 0u) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_hsw_leave_open = 1;
+    status = v9x_intel_hsw_draw_workload_vs(batch, state_base, state_bytes,
+                                            draw, vs, 0ul, 0ul);
+    v9x_hsw_leave_open = 0;
+    return status;
+}
+
+v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
+                                        const struct v9x_hsw_draw *draw,
+                                        const struct v9x_hsw_vs_draw *vs)
+{
+    v9x_u8 depth_format;
+
+    if (batch == 0 || draw == 0 || vs == 0 || v9x_hsw_3d_is_ivb() ||
+        vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        draw->attributes != V9X_HSW_SHADE_ATTRIBUTES) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    depth_format = draw->depth_format != 0u ? draw->depth_format
+                                            : V9X_HSW_DEPTH_D32_FLOAT;
+    v9x_intel_hsw_sf_vertex(
+        batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
+        draw->cull, vs->provoking, draw->depth_offset_constant,
+        draw->depth_offset_scale);
+    v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+               draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+    v9x_intel_hsw_ps_simd8(batch, draw->kernel, V9X_HSW_SHADE_BINDING_ENTRIES,
+                           1u, 1u, V9X_HSW_DRAW_SETUP_GRF);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
+                                (draw->blend != 0ul ? draw->blend
+                                                    : V9X_HSW_INIT_BLEND) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
+                                (draw->depth_buffer != 0ul ?
+                                     draw->depth_test :
+                                     V9X_HSW_INIT_DEPTH_STENCIL) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                (draw->cc != 0ul ? draw->cc
+                                                 : V9X_HSW_INIT_CC) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_PS,
+                                draw->binding_table);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
+                                draw->sampler != 0ul ? draw->sampler
+                                                     : V9X_HSW_INIT_SAMPLER);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_CC,
+                                vs->cc_viewport);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
+                                vs->sf_clip_viewport);
+    v9x_intel_hsw_vs(batch, vs->kernel,
+                     v9x_hsw_fvf_next != 0 &&
+                             (v9x_hsw_fvf_next->wide ||
+                              (v9x_hsw_fvf_next->points &&
+                               v9x_hsw_fvf_next->psize != V9X_HSW_FVF_ABSENT))
+                         ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH);
+    v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
+    v9x_hsw_draw_vertices(batch, draw, vs);
     return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
                                  : V9X_STATUS_OK;
 }

@@ -1323,6 +1323,12 @@ static void test_phase_f2_tl(void)
         fvf.tex[1] = V9X_HSW_FVF_ABSENT;
         fvf.tex_floats[0] = 2u;
         fvf.tex_floats[1] = 0u;
+        fvf.object = 0u;
+        fvf.wide = 0u;
+        fvf.points = 0u;
+        fvf.psize = V9X_HSW_FVF_ABSENT;
+        fvf.sprite = 0u;
+        fvf.normal = V9X_HSW_FVF_ABSENT;
         v9x_intel_hsw_fvf_source(&fvf);
         v9x_intel_hsw_batch_init(&batch, dw, 512ul);
         CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul,

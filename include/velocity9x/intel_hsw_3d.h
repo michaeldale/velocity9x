@@ -850,14 +850,46 @@ struct v9x_hsw_fvf {
     v9x_u16 stride;
     v9x_u16 diffuse;
     v9x_u16 specular;
-    v9x_u16 tex[2];
-    v9x_u8 tex_floats[2];
+    /* Sets 2 and 3 are read only when `wide`. */
+    v9x_u16 tex[4];
+    v9x_u8 tex_floats[4];
+    /* Object-space vertices for a wide vertex kernel (V9X_R3D_TNL_WIDE,
+     * 2026-12-18): the four sets in, read length four. 0 otherwise. */
+    v9x_u8 wide;
+    /* Object-space vertices for the vertex stage (2026-12-18): x y z at 0
+     * with w 1.0, the normal at `normal` (V9X_HSW_FVF_ABSENT: none), and
+     * the T&L conversion's defaults - diffuse white, specular and
+     * coordinates 0 - in place of the TL ones. 0 for pre-transformed. */
+    v9x_u8 object;
+    v9x_u16 normal;
+    /* Sized points through the vertex stage (2026-12-18): the vertex's
+     * point size, one float, at `psize` (V9X_HSW_FVF_ABSENT: none), read
+     * as the kernel's last input; `points` draws a point list, each point
+     * the width the kernel wrote; `sprite` the SBE attributes replaced by
+     * the point's (s, t, 0, 1), upper left at (0, 0). 0 otherwise. */
+    v9x_u16 psize;
+    v9x_u8 points;
+    v9x_u8 sprite;
 };
 
 /* The format the next draw's vertices are fetched in, until called again
  * with null: the shared-batch open and append (and the one-batch draw
  * workload) read it for their SF and vertex elements. */
 void v9x_intel_hsw_fvf_source(const struct v9x_hsw_fvf *fvf);
+
+/*
+ * A draw of object-space vertices through a wide vertex kernel
+ * (V9X_R3D_TNL_WIDE) and a PS 1.x kernel (2026-12-18): the vertex
+ * stage's form (struct v9x_hsw_vs_draw; v9x_intel_hsw_fvf_source a wide
+ * format) with the pixel shader's (struct v9x_hsw_ps11_draw, not wide9).
+ * draw->attributes is V9X_HSW_WIDE_ATTRIBUTES, tl_vertices 0; indexed.
+ */
+struct v9x_hsw_ps11_draw;
+v9x_status v9x_intel_hsw_draw_workload_vs_ps(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps, v9x_u32 done_address,
+    v9x_u32 done_value);
 
 /*
  * Hardware T&L, step 3 (docs\plans\hardware-tnl.md): what a draw with the
@@ -1242,6 +1274,16 @@ v9x_status v9x_intel_hsw_draw_workload_open(struct v9x_hsw_batch *batch,
                                             const struct v9x_hsw_draw *draw);
 v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
                                      const struct v9x_hsw_draw *draw);
+/* The same for draws through the vertex stage (2026-12-18): the batch
+ * opened by a T&L draw's whole workload, each further draw sending its
+ * SF, WM, PS, fragment pointers, viewports, 3DSTATE_VS, push constants,
+ * vertices and primitive. A batch holds T&L draws or TL draws, not both. */
+v9x_status v9x_intel_hsw_draw_workload_vs_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs);
+v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
+                                        const struct v9x_hsw_draw *draw,
+                                        const struct v9x_hsw_vs_draw *vs);
 v9x_status v9x_intel_hsw_draw_close(struct v9x_hsw_batch *batch, v9x_u32 cc,
                                     v9x_u32 done_address,
                                     v9x_u32 done_value);

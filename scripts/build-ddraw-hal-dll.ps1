@@ -415,6 +415,11 @@ $sources = @(
     # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.
     "src\display32\d3d\d3d_vbpool.c",
     "src\display32\d3d\d3d_vbres.c",
+    # T&L on the CPU for the draws the vertex kernels do not take, through
+    # the reference evaluator; pure and host-tested in
+    # tests\host\test_d3d_tnl.c.
+    "src\display32\r3d\r3d_tnl_ref.c",
+    "src\display32\d3d\d3d_tnl_cpu.c",
     # A temporary instrument, d3d_dp2_ring.h.
     "src\display32\d3d\d3d_dp2_ring.c",
     "src\display32\d3d\d3d_select.c",

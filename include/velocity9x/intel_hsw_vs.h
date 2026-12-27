@@ -46,9 +46,14 @@
 /* VF inputs without and with a normal. */
 #define V9X_HSW_VSK_INPUTS        ((v9x_u8)5u)
 #define V9X_HSW_VSK_INPUTS_NORMAL ((v9x_u8)6u)
+/* A wide key's two more inputs, sets 2 and 3, after the others. */
+#define V9X_HSW_VSK_INPUTS_WIDE   ((v9x_u8)2u)
+/* A point size's input, after all the others (V9X_R3D_TNL_IN_PSIZE). */
+#define V9X_HSW_VSK_INPUTS_PSIZE  ((v9x_u8)1u)
 /* VUE data GRFs after the URB header: VUE header, position, attributes. */
 #define V9X_HSW_VSK_OUTPUTS          ((v9x_u8)6u)
 #define V9X_HSW_VSK_OUTPUTS_TWO_SIDED ((v9x_u8)8u)
+#define V9X_HSW_VSK_OUTPUTS_WIDE      ((v9x_u8)8u)
 /* The most push-constant GRFs a program reads: the whole block. */
 #define V9X_HSW_VSK_CONSTANT_GRFS_MAX ((v9x_u8)(V9X_R3D_TNL_VEC4S / 2u))
 

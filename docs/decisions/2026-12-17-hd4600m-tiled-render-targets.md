@@ -670,6 +670,239 @@ work. HiZ and the like cannot move the score much; the runtime's T&L
 (D3D8.DLL, 15-30 % of each CPU-bound test) is the largest share left that
 a driver could take on, through a hardware T&L device.
 
+## The hardware T&L device, measured (not offered)
+
+The October T&L device (`V9X_D3D_TNL_DEVICE_OFFERED`) was turned on, and
+offered to DDI 8 too (its caps in D3DCAPS8, object-space DDI 8 draws on
+its path with the stream's stride): 3DMark 2001 SE then picks hardware
+T&L by itself. Every row below has twelve whole-run grabs; the runtime's
+T&L scores 15932 so (16277 / 16219 without grabs).
+
+| Run | Change | Score | CC low / high | Drag. low / high | Lobby low / high | Nature |
+|---|---|---:|---|---|---|---:|
+| idxrange-grab | the runtime's T&L (reference) | 15932 | | | | |
+| tnlon-grab | the October device, each vertex converted and gathered | 10189 | 132.9 / 60.7 | 107.4 / 64.8 | 166.9 / 100.6 | 79.8 |
+| rawtnl-grab | indexed lists fetched as they lie (`draw_tnl_fvf`) | 10312 | | | | |
+| rawgather-grab | the gather keeps indices into the call's vertices; the raw path's normal check fixed (it declined every lit draw) | 13088 | | 177.7 / 101.9 | 173.7 / 106.8 | 84.9 |
+| rawstride-grab | DDI 8's stream stride for the layout | 13098 | | 177.4 / 102.4 | 174.0 / 106.1 | 84.9 |
+| vsjoin-grab | T&L draws share batches | 13901 | | 186.4 / 102.1 | 202.8 / 119.3 | 90.3 |
+| keycache-grab | key and constants kept while the state is unchanged, reused in the batch | **14113** | | 190.9 / 104.9 | 206.2 / 122.6 | 91.1 |
+| tnlstrips-grab | strips handed over as index lists | 14020: not kept | | | | |
+
+With the device, D3D8.DLL fell from 15-30 % of a game test to under 6 %,
+and the GPU's own geometry rate doubled (High Polygon Count 5.9 to
+14.5 MTriangles/s; Environment Bump 148.6 to 752.8 fps). Dragothic is
+faster than on the runtime's T&L (169.4 / 90.6). The rest is slower,
+and parts are wrong or missing, so the device stays off:
+
+- draws under a cube map or projected coordinates are refused under T&L
+  (DDI 8's fixed-function shader path takes only pre-transformed
+  vertices), so objects go missing;
+- vertex blending, texture-coordinate generation and texture transforms
+  are not done: Lobby's characters are missing or drawn as flat shapes,
+  Car Chase's sky is wrong;
+- in Lobby the CPU still spends per draw: the gather, the key, the
+  copy.
+
+Committed behind the switch: 828d7e8a, 67e0ceba, d0db2396.
+
+## The hardware T&L device made right, then fast (2026-12-18, still not offered)
+
+What was wrong with the device was found by measuring it rather than by
+reading 3DMark's frames. Frame grabs land on different frames from run
+to run, so they cannot be compared pixel by pixel. V9XTNLP.EXE
+(`tools\diag\d3d8_tnl_probe_win32.c`) can: it draws the same scenes on
+a DirectX 8 HAL device with software vertex processing (the runtime's
+T&L) and on one with hardware vertex processing (this driver's), and
+compares them. 35 scenes cover:
+
+- lighting, texture transforms, two stages, every coordinate
+  generation mode, projected coordinates, vertex fog, blending,
+  near-plane clipping and a pixel shader;
+- vertex buffers with a base vertex, strips, fans, many draws a frame,
+  meshes spread wider than a batch, and lines and points.
+
+A census of 3DMark's object-space draws (`V9X_D3D_TNL_CENSUS`,
+`V9XTNL.LOG`) said what it uses.
+
+What was wrong, in the order it was found:
+
+| Defect | Seen as | Fix |
+|---|---|---|
+| DirectX 8 hands the world matrix over as 256 (`D3DTS_WORLDMATRIX(0)`); only 1 was kept | Lobby's characters as slabs, objects without their transforms | 256-259, DX7's 4-6 and `TEXTURE0-7` kept (0cf6f78e) |
+| Texture transforms and coordinate generation not done | Car Chase's sky, stage-1 maps | Key fields and VS kernel code, host-tested in the EU model (0cf6f78e) |
+| Draws under a pixel shader or the stages' own program refused | Nature's water, DOT3 and bump tests missing | CPU path through the reference evaluator (0cf6f78e) |
+| The vertex stage's viewport made no half-pixel move | Every T&L picture half a pixel up and left of the runtime's | `draw->centre_offset` in the SF viewport (1337e58e) |
+| `D3DTTFF_PROJECTED` dropped by the runtime, which sends it only to a driver claiming `D3DPTEXTURECAPS_PROJECTED` | Projected maps undivided | Claimed with the device (1337e58e) |
+| Light indices of 32 and more ignored | Lobby's rooms black | Index-to-slot map (1ca5a10a) |
+| Triangles whose corners span more than a batch counted, not drawn | 3DMark's High Polygon Count read 102 MTriangles/s | Spread draws compacted (74dc3d64) |
+| Object-space points and lines counted, not drawn | - | The CPU path (dfac7e29, 7571515c) |
+
+Vertex blending is done on the CPU path. The DDI 8 caps claim four
+matrices, none indexed. Neither 3DMark nor the probe's other scenes
+need it, but the probe's Blend scene passes.
+
+Then the speed. A profile of a T&L run attributed:
+
+- 7 % of samples to the per-triangle gather of strips
+  (`v9x_d3d_tnl_raw_triangle`, a divide a corner);
+- about 10 % to waits on the render engine, most of them from the
+  vertex-kernel cache. It had eight fixed slots, fewer than Lobby has
+  keys, and drained the engine at every miss.
+
+Rows with 12 grabs, except where noted:
+
+| Run | Change | Score | Car Chase | Dragothic | Lobby | Nature | High Poly MT/s |
+|---|---|---:|---|---|---|---:|---:|
+| swproj-grab | runtime's T&L, `PROJECTED` claimed (the same 3DMark workload) | **15804** | 216.3 / 94.4 | 171.3 / 97.7 | 294.5 / 152.1 | 104.9 | 5.9 |
+| keycache-grab | the device before this round | 14113 | | 190.9 / 104.9 | 206.2 / 122.6 | 91.1 | |
+| texsets1 / cpu1 / cpu2 | world 256, texture sets, CPU path | 13866 / 13712 / 13658 | | | | | |
+| tnlfix1-grab | half-pixel viewport, `PROJECTED` claimed | 12269 | | 146.0 / 92.7 | 184.9 / 105.9 | 79.9 | 14.7 |
+| noprojcap-grab | the same without `PROJECTED` | 13689 | | | | | |
+| lightslot-grab | any light index | 11698 | | 146.8 / 90.5 | 165.8 / 103.5 | 80.0 | 14.5 |
+| vsarena-grab | vertex kernels in a 64 KB arena, misses without a drain | 12971 | 186.5 / 87.0 | 145.4 / 90.7 | 202.6 / 123.4 | 80.2 | 14.6 |
+| wide-grab | whole draws of any size gathered, wide triangles drawn | 12627 | | 149.6 / 95.8 | 182.2 / 111.5 | 80.2 | 9.2 |
+| compact-grab | spread indexed draws compacted | **16248** | 229.8 / 97.2 | 220.0 / 123.1 | 268.3 / 139.6 | 93.5 | 37.6 |
+| offered1-clean | the same, points and lines, no grabs | **16729** | | | | | |
+
+The runtime's T&L without `PROJECTED`, clean, is 16219 to 16277, so
+the device is now about 3 % faster. It also draws Dragothic's and DOT3's
+projected maps, which 3DMark leaves out when the cap is not claimed.
+
+Two rows are lower than they look:
+
+- lightslot-grab is lower because it computes the lights it used to
+  drop.
+- A build between vsarena and wide (rawdraw2, 15932) dropped every wide
+  triangle and is not a result.
+
+The release probes on the offered build match the baseline: V9XD32
+PASS (T18 too), V9XGLP PASS, V9XGLIDP FAIL failures=2 (the old two),
+V9XR3DP COMPLETE, V9XWPRS PASS, V9XFBCMP PASS. V9XTNLP passes all 35
+scenes.
+
+Still behind the runtime's T&L: Lobby (268 / 140 against 295 / 152) and
+Nature (93.5 against 104.9).
+
+Not done or not known:
+
+- The CPU path is plain C. It serves Nature's water, the pixel shader
+  tests and bump mapping.
+- DirectX 7's T&L draws have no CPU path for shaders or blending, and
+  claim no blend matrices.
+- User clip planes are not claimed.
+- Point sprites under T&L are drawn one pixel wide.
+- The one all-white frame and one green shape in Lobby, in
+  compact-grab's frames, are not checked against the runtime's.
+
+`V9X_D3D_TNL_DEVICE_OFFERED` stays 0 until the decision is made to
+offer it.
+
+## The T&L device past the runtime's (2026-12-18, still not offered)
+
+Every run below is a clean one: 3DMark 2001 SE's default benchmark,
+no grabs, T&L offered (`V9X_D3D_TNL_DEVICE_OFFERED` 1 in the build,
+0 in the commits). The runtime's own T&L scores 16219 to 16277 on the
+same machine.
+
+| Run | Commit | What it adds | Score |
+|---|---|---|---|
+| sprite2-clean | | before this section | 17182 |
+| pscen1 | 8a4709d2 | PS 1.x draws on the vertex stage (draw_shader_tnl, wide key) instead of the CPU path | 17283 |
+| kslot1 | a89955ec | fixed-function kernels in any slot: 34,000 full drains a run gone | 17839 |
+| vre1 | a89955ec | a joined draw reuses vertices its batch already copied | 18147 |
+| gat1 | a89955ec | gathered vertices stored a dword at a time | 18536 |
+| idx1 | b0819eb0 | index loops as small functions | 18598 |
+| hold1 | b0819eb0 | indices two to a dword store; completion read every other draw | 18793 |
+| rbench2 | 3b296296 | branchless index range scan | 18971 |
+| cbench1 | 252c768d | cube and volume lookups bounded | 19060 |
+| hwpt1 | 822c2ac1 | hardware point sprites | 18966 |
+| vbsys2 | 02950fdd | driver vertex buffers in the driver's system memory; static ones copied to the GPU once a lock | 20082 |
+| vbres1 | ae24a499 | batches as wide as a GPU-held buffer reaches, nothing compacted | 23729 |
+| vbres2 | f28d7798 | shader T&L reads GPU-held buffers too | 23718 |
+| vbres3 | f28d7798 | no index scan for GPU-held buffers | 24401 |
+
+Losses, not kept:
+
+| Run | What it tried | Score |
+|---|---|---|
+| rbench3 | the range scan as two chains (registers spilled: 4.2 cycles an index against 3.5) | 18953 |
+| cbl1 | branchless compaction | 18904 |
+| vbgpu1 / vbgpu2 | driver vertex buffers left to DirectDraw | 1959 / 1732 |
+| vbsys1 | vertex buffers moved to system memory by their caps | the runtime refused the buffers |
+
+vbres3 by test, against rawfast-clean (17160) at the start of the day:
+
+| Test | rawfast-clean | vbres3 |
+|---|---|---|
+| Car Chase Low / High | 248.6 / 104.7 | 420 (vbres1) / 139 (vbres1) |
+| Dragothic Low / High | 231.9 / 130.8 | 389.2 / 182.5 |
+| Lobby Low / High | 286.6 / 146.4 | 349.8 / 170.1 |
+| Nature | 92.6 | 133.9 |
+| High Polygon Count, 1 / 8 lights | 38.1 | 117.2 / 86.7 MTriangles/s |
+| Pixel Shader | 130.8 | 490.5 |
+| DOT3 Bump Mapping | 75.8 | 324.5 |
+| Point Sprites | 1.2 MSprites/s | 65.9 MSprites/s |
+
+### What each step found
+
+- **Kernel slots.** A fixed-function kernel's slot was a fixed function
+  of its description, and descriptions sharing a slot (stage 1's
+  combines and the fog colour are not in the index) took turns, each a
+  full drain of the render engine. The drain census
+  (`v9x_d3d_hsw_drains`) counted 34,000 in a run, nearly all in Car
+  Chase. Now a kernel is looked for in any slot and a miss takes one no
+  queued batch uses.
+- **The range scan's branches.** A rdtsc census timed the scan at 6.5
+  cycles an index on Dragothic, warm or cold: mispredicted compares,
+  not memory. Without branches it takes 3.5.
+- **The copy's cost.** A one-time benchmark wrote 256 KiB into the
+  reserve in 48k cycles, against 116k into cached memory; timed in the
+  run, large vertex copies took 0.15 to 1.3 cycles a byte, cold reads
+  the larger part. So the copy's cost is reading the application's
+  buffers, and only buffers the GPU reads in place could remove it.
+- **Point sprites.** Claiming point sizes moved every sized point to the
+  CPU path, at 1.1 MSprites/s (13.8 before, one pixel wide). The vertex
+  kernel now writes each point's width to its VUE header (`POINT_SIZE`,
+  `POINT_SCALE` and a PSIZE input in the key), SBE replaces both units'
+  coordinates under POINTSPRITEENABLE, and the list is drawn as the
+  hardware's points. V9XTNLP's Sprites scene lights 2176 pixels against
+  the runtime's 2216: the hardware's edges at fractional widths.
+- **Driver vertex buffers.** The DirectX 8 runtime asks the driver for
+  its vertex buffers only when the device claims HWVERTEXBUFFER, the
+  execute-buffer callbacks are in DDHALINFO, and `ddCaps.ddsCaps` has
+  DDSCAPS_EXECUTEBUFFER; without the last, DirectDraw never called them.
+  The trace (V9XEXB.LOG) showed static vertex buffers as
+  VERTEXBUFFER | HINTSTATIC, write-only, every lock reaching the driver
+  with no range. Declined, DirectDraw put them in the aperture, and
+  reading them for the per-draw copy took 81 % of the run (1732).
+  Moving them by their caps made the runtime refuse them. The driver
+  now allocates every execute buffer from a HEAP_SHARED heap, marked in
+  `dwReserved1` and freed at destruction; a static vertex buffer is
+  copied whole into DirectDraw's heap at the first T&L draw after a
+  lock (up to 12 MiB; one locked eight times is treated as dynamic).
+- **Wide batches.** With nothing copied, a batch from a GPU-held buffer
+  spans every vertex its 16-bit indices can name in that buffer:
+  nothing is compacted, and since vbres3 nothing is scanned.
+
+### Where the time goes now
+
+profres1 (vbres1 under the profiler), game tests 20-300 s: V9XHAL 28 %,
+WINMM 27 %, KERNEL32 20 %, D3D8 7 %. The two timer modules, 3DMark's own
+calls, are now the largest share. In the HAL nothing is above 3 %: the
+range scan (since removed for GPU-held buffers), the completion and
+blitter reads, the batch's index passes, the T&L key.
+
+### Not done
+
+- Index buffers stay the runtime's: a batch's indices are widened,
+  rebased and stored three times.
+- The texture pool is not on the M4800, so the vertex copies come from
+  stolen memory; the 12 MiB cap was not reached here (6.5 MiB).
+- DirectX 7's vertex buffers go through the same callbacks, untested
+  beyond V9XD32.
+- `V9X_D3D_TNL_DEVICE_OFFERED` stays 0.
+
 ## Not yet done
 
 - The other machines that run `d3d_hsw.c`: Ivy Bridge and Sandy Bridge

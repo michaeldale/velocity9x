@@ -2322,6 +2322,78 @@ DWORD __stdcall V9xHalUnlock(V9X_DDHAL_UNLOCKDATA *data)
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
+void v9x_d3d_exebuf_note(const char *tag, const V9X_DD_SURFACE_LCL *lcl,
+                         DWORD a, DWORD b);
+void v9x_d3d_exebuf_event(DWORD event, const V9X_DD_SURFACE_LCL *lcl,
+                          DWORD lpDD, DWORD flags);
+int v9x_d3d_exebuf_claimed(void);
+/*
+ * Execute buffers in the driver's own system memory (2026-12-18). Declined,
+ * DirectDraw made them in video memory - the write-combined aperture -
+ * once the driver advertised vertex buffers (HWVERTEXBUFFER), and every CPU
+ * read of a vertex or a command crawled: 3DMark 2001 SE fell from 18966 to
+ * 1732. Moving them by their caps made the runtime refuse the buffer. So
+ * the driver allocates each one itself, from a heap in the shared arena
+ * (HEAP_SHARED, Windows 9x's 0x04000000, as DirectDraw's own system-memory
+ * surfaces are), marks it in dwReserved1, and frees it at destruction;
+ * lpVidMemHeap stays null, so DirectDraw never frees it. The engine keeps
+ * GPU copies of the static vertex buffers (ops->vertex_buffer).
+ */
+#define V9X_EXEBUF_HEAP_SHARED 0x04000000ul
+#define V9X_EXEBUF_MAGIC       0x56394542ul
+
+static HANDLE v9x_exebuf_heap;
+
+static int v9x_exebuf_ours(const V9X_DD_SURFACE_LCL *lcl)
+{
+    return lcl != 0 && lcl->lpGbl != 0 && lcl->lpGbl->fpVidMem != 0ul &&
+           lcl->lpGbl->dwReserved1 ==
+               (lcl->lpGbl->fpVidMem ^ V9X_EXEBUF_MAGIC);
+}
+
+static void v9x_exebuf_free(V9X_DD_SURFACE_LCL *lcl)
+{
+    if (!v9x_exebuf_ours(lcl)) {
+        return;
+    }
+    (void)HeapFree(v9x_exebuf_heap, 0ul, (LPVOID)lcl->lpGbl->fpVidMem);
+    lcl->lpGbl->fpVidMem = 0ul;
+    lcl->lpGbl->dwReserved1 = 0ul;
+}
+
+/* Every buffer of the list in the heap, or none of them. */
+static int v9x_exebuf_alloc(V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    DWORD index;
+
+    if (list == 0 || data->dwSCnt == 0ul) {
+        return 0;
+    }
+    if (v9x_exebuf_heap == 0) {
+        v9x_exebuf_heap = HeapCreate(V9X_EXEBUF_HEAP_SHARED, 0x10000ul, 0ul);
+        if (v9x_exebuf_heap == 0) {
+            return 0;
+        }
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        V9X_DD_SURFACE_LCL *lcl = list[index];
+        LPVOID memory;
+
+        if (lcl == 0 || lcl->lpGbl == 0 || lcl->lpGbl->lPitch <= 0l ||
+            (memory = HeapAlloc(v9x_exebuf_heap, 0ul,
+                                (DWORD)lcl->lpGbl->lPitch)) == 0) {
+            while (index-- != 0ul) {
+                v9x_exebuf_free(list[index]);
+            }
+            return 0;
+        }
+        lcl->lpGbl->fpVidMem = (DWORD)memory;
+        lcl->lpGbl->dwReserved1 = (DWORD)memory ^ V9X_EXEBUF_MAGIC;
+    }
+    return 1;
+}
+
 DWORD __stdcall V9xExeBufCanCreate(V9X_DDHAL_CANCREATESURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_EXEBUF_CANCREATE,
@@ -2341,6 +2413,30 @@ DWORD __stdcall V9xExeBufCreate(V9X_DDHAL_CREATESURFACEDATA *data)
 
     v9x_trace_enter(V9X_TRACE_EXEBUF_CREATE,
                     data != 0 ? data->dwSCnt : 0ul);
+    /* An engine with resident buffers places them itself (d3d_vbres.c);
+     * one that keeps GPU copies of static buffers has them in the shared
+     * heap below. */
+    if (data != 0 && !v9x_d3d_vbres_claimed() && v9x_d3d_exebuf_claimed() &&
+        v9x_exebuf_alloc(data)) {
+        v9x_d3d_exebuf_note("exc+",
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0],
+                            data->dwSCnt,
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                ->lpGbl->fpVidMem);
+        data->ddRVal = V9X_DD_OK;
+        v9x_trace_exit(V9X_TRACE_EXEBUF_CREATE, V9X_DD_OK);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    if (data != 0 && data->lplpSList != 0 && data->dwSCnt != 0ul) {
+        v9x_d3d_exebuf_note("exc",
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0],
+                            data->dwSCnt,
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                    ->lpGbl != 0
+                                ? ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                      ->lpGbl->fpVidMem
+                                : 0ul);
+    }
     if (data != 0) {
         handled = v9x_d3d_vbres_create(data);
     }
@@ -2352,8 +2448,23 @@ DWORD __stdcall V9xExeBufCreate(V9X_DDHAL_CREATESURFACEDATA *data)
 DWORD __stdcall V9xExeBufDestroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_EXEBUF_DESTROY, 0ul);
+    if (data != 0) {
+        v9x_d3d_exebuf_note("exd",
+                            (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+                            0ul, 0ul);
+        v9x_d3d_exebuf_event(2ul /* V9X_D3D_VB_DESTROY */,
+                             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+                             data->lpDD, 0ul);
+    }
     v9x_d3d_dp2_flush_pending();
     v9x_d3d_dp2_forget_probes();
+    if (data != 0 &&
+        v9x_exebuf_ours((const V9X_DD_SURFACE_LCL *)data->lpDDSurface)) {
+        v9x_exebuf_free((V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        data->ddRVal = V9X_DD_OK;
+        v9x_trace_exit(V9X_TRACE_EXEBUF_DESTROY, V9X_DD_OK);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     if (data != 0) {
         v9x_d3d_vbres_destroy(data);
         data->ddRVal = V9X_DD_OK;
@@ -2368,6 +2479,15 @@ DWORD __stdcall V9xExeBufLock(V9X_DDHAL_LOCKDATA *data)
 
     v9x_trace_enter(V9X_TRACE_EXEBUF_LOCK,
                     data != 0 ? data->dwFlags : 0ul);
+    if (data != 0) {
+        v9x_d3d_exebuf_note("exl", data->lpDDSurface, data->dwFlags,
+                            data->bHasRect != 0ul
+                                ? ((DWORD)data->rArea[0] & 0xfffful) |
+                                      ((DWORD)data->rArea[2] << 16)
+                                : 0xfffffffful);
+        v9x_d3d_exebuf_event(1ul /* V9X_D3D_VB_LOCK */, data->lpDDSurface,
+                             data->lpDD, data->dwFlags);
+    }
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
         handled = v9x_d3d_vbres_lock(data);
@@ -3783,7 +3903,7 @@ DWORD __stdcall DriverInit(DWORD context)
      * factor of ten. dd16.c hands DDRAW16 the table; with no flags it
      * names no callback.
      */
-    if (v9x_d3d_vbres_claimed()) {
+    if (v9x_d3d_vbres_claimed() || v9x_d3d_exebuf_claimed()) {
         shared->info.ddCaps.ddsCaps |= V9X_DDSCAPS_EXECUTEBUFFER;
     } else {
         shared->execute_buffer_callbacks.dwFlags = 0ul;

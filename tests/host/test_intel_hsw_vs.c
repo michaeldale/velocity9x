@@ -9,6 +9,7 @@
  * not show the EU's precision, nor that the reading of the ISA the model
  * encodes is the hardware's. The step 4 gate on the 4570 is what does.
  */
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -440,6 +441,232 @@ static void test_gl_lights(void)
     vs_run("gl colour material, fog", &key, &program);
 }
 
+/* Direct3D's coordinate generation and projected sets: each mode, with
+ * and without the set's matrix, a local viewer, lighting alongside, and a
+ * key with no normals (a zero one). */
+static void test_d3d_texgen(void)
+{
+    V9X_R3D_TNL_KEY key;
+    struct v9x_hsw_vs_program program;
+
+    vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+    key.inputs |= V9X_R3D_TNL_IN_NORMAL;
+    key.texture_gen = V9X_R3D_TNL_GEN_NORMAL |
+                      (V9X_R3D_TNL_GEN_POSITION << 4);
+    vs_run("d3d gen normal, position", &key, &program);
+
+    key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION |
+                      (V9X_R3D_TNL_GEN_REFLECTION << 4);
+    key.texture_matrix = 2ul;
+    vs_run("d3d gen reflection, infinite viewer", &key, &program);
+    key.flags = V9X_R3D_TNL_LOCAL_VIEWER | V9X_R3D_TNL_NORMALIZE;
+    vs_run("d3d gen reflection, local viewer", &key, &program);
+
+    key.texture_gen = V9X_R3D_TNL_GEN_POSITION;
+    key.texture_matrix = 3ul;
+    key.texture_divide = 2ul | (3ul << 4);
+    vs_run("d3d gen position, projected", &key, &program);
+
+    key.texture_gen = 0ul;
+    key.texture_divide = 1ul;
+    key.texture_matrix = 1ul;
+    vs_run("d3d projected set 0", &key, &program);
+
+    key.flags = V9X_R3D_TNL_LIGHTING | V9X_R3D_TNL_SPECULAR |
+                V9X_R3D_TNL_LOCAL_VIEWER;
+    key.light_count = 2ul;
+    key.light_types = V9X_R3D_TNL_LIGHT_POINT |
+                      (V9X_R3D_TNL_LIGHT_DIRECTIONAL << 2);
+    key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION << 4;
+    key.texture_divide = 0ul;
+    vs_run("d3d lit, gen reflection", &key, &program);
+
+    key.inputs = V9X_R3D_TNL_IN_COLOR0;
+    key.texture_gen = V9X_R3D_TNL_GEN_NORMAL;
+    vs_run("d3d gen normal without normals", &key, &program);
+
+    /* OpenGL keys do not generate, and a set past the count is not
+     * named. */
+    vs_key(&key, V9X_R3D_TNL_MODEL_GL11);
+    key.texture_gen = V9X_R3D_TNL_GEN_NORMAL;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+    vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+    key.texture_count = 1u;
+    key.texture_divide = 1ul << 4;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+    key.texture_divide = 4ul;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+}
+
+/* A wide key (V9X_R3D_TNL_WIDE): sets 2 and 3 out as they came in, after
+ * the other attributes, with and without a normal; the first four outputs
+ * as the narrow key's. */
+static void test_wide(void)
+{
+    static struct v9x_hsw_sim sim;
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS constants;
+    V9X_R3D_TNL_INPUT in[2];
+    V9X_R3D_TNL_OUTPUT expected[2];
+    struct v9x_hsw_vs_program program;
+    v9x_u32 packed[V9X_R3D_TNL_VEC4S * 4u];
+    float extra[2][2][4];
+    unsigned int pass;
+    unsigned int v;
+    unsigned int g;
+    unsigned int u;
+
+    for (pass = 0u; pass < 2u; ++pass) {
+        vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+        key.flags = V9X_R3D_TNL_WIDE;
+        if (pass == 1u) {
+            key.flags |= V9X_R3D_TNL_LIGHTING;
+            key.inputs |= V9X_R3D_TNL_IN_NORMAL;
+            key.light_count = 1ul;
+            key.light_types = V9X_R3D_TNL_LIGHT_DIRECTIONAL;
+        }
+        memset(&program, 0, sizeof(program));
+        VCHECK(v9x_intel_hsw_vs_kernel_build(&key, vs_words, VS_WORDS,
+                                             &program) == V9X_STATUS_OK);
+        VCHECK(program.outputs == V9X_HSW_VSK_OUTPUTS_WIDE);
+        VCHECK(program.inputs == (pass == 0u ? V9X_HSW_VSK_INPUTS + 2u
+                                             : V9X_HSW_VSK_INPUTS_NORMAL + 2u));
+        vs_constants(&constants, key.model);
+        v9x_intel_hsw_vs_constants(&program, &constants, packed);
+        memset(&sim, 0, sizeof(sim));
+        sim.grf[0][0] = 0x11u;
+        sim.grf[0][1] = 0x22u;
+        sim.grf[0][5] = 0x5u;
+        for (g = 0u; g < (unsigned int)program.constant_grfs * 8u; ++g) {
+            sim.grf[1u + g / 8u][g % 8u] = packed[g];
+        }
+        for (v = 0u; v < 2u; ++v) {
+            unsigned int base = 1u + program.constant_grfs;
+            unsigned int wide = base + (pass == 0u ? 5u : 6u);
+
+            vs_input(&in[v]);
+            vs_put(&sim, base + 0u, v, in[v].position);
+            vs_put(&sim, base + 1u, v, in[v].color[0]);
+            vs_put(&sim, base + 2u, v, in[v].color[1]);
+            vs_put(&sim, base + 3u, v, in[v].texture[0]);
+            vs_put(&sim, base + 4u, v, in[v].texture[1]);
+            if (pass == 1u) {
+                vs_put(&sim, base + 5u, v, in[v].normal);
+            }
+            for (u = 0u; u < 2u; ++u) {
+                vs_set4(extra[v][u], vs_random(-3.0f, 3.0f),
+                        vs_random(-3.0f, 3.0f), vs_random(0.0f, 1.0f),
+                        1.0f);
+                vs_put(&sim, wide + u, v, extra[v][u]);
+            }
+            VCHECK(v9x_r3d_tnl_ref_vertex(&key, &constants, &in[v],
+                                          &expected[v]) == V9X_STATUS_OK);
+        }
+        VCHECK(v9x_hsw_sim_run(&sim, vs_words, program.dwords) == 1);
+        VCHECK(sim.message_length == 1u + program.outputs);
+        for (v = 0u; v < 2u; ++v) {
+            VCHECK(vs_match(&sim, 2u, v, expected[v].clip, 4u));
+            VCHECK(vs_match(&sim, 5u, v, expected[v].texture[0], 4u));
+            VCHECK(vs_match(&sim, 6u, v, expected[v].texture[1], 4u));
+            VCHECK(vs_match(&sim, 7u, v, extra[v][0], 4u));
+            VCHECK(vs_match(&sim, 8u, v, extra[v][1], 4u));
+        }
+    }
+    vs_key(&key, V9X_R3D_TNL_MODEL_GL11);
+    key.flags = V9X_R3D_TNL_WIDE;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+}
+
+/* Sized points: the width in the VUE header's fourth dword, the vertex's
+ * size or the block's, scaled by the eye distance and clamped - the CPU
+ * path's formula (d3d_tnl_cpu.c), on the simulator. */
+static void test_points(void)
+{
+    static struct v9x_hsw_sim sim;
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS constants;
+    V9X_R3D_TNL_INPUT in[2];
+    struct v9x_hsw_vs_program program;
+    v9x_u32 packed[V9X_R3D_TNL_VEC4S * 4u];
+    float size[2][4];
+    unsigned int pass;
+    unsigned int v;
+    unsigned int g;
+
+    for (pass = 0u; pass < 3u; ++pass) {
+        vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+        key.flags = V9X_R3D_TNL_POINT_SIZE;
+        if (pass != 0u) {
+            key.flags |= V9X_R3D_TNL_POINT_SCALE;
+        }
+        if (pass == 2u) {
+            key.inputs |= V9X_R3D_TNL_IN_PSIZE;
+        }
+        memset(&program, 0, sizeof(program));
+        VCHECK(v9x_intel_hsw_vs_kernel_build(&key, vs_words, VS_WORDS,
+                                             &program) == V9X_STATUS_OK);
+        VCHECK(program.inputs == (pass == 2u ? V9X_HSW_VSK_INPUTS + 1u
+                                             : V9X_HSW_VSK_INPUTS));
+        vs_constants(&constants, key.model);
+        vs_set4(constants.point, 6.0f, 2.0f, 40.0f, 480.0f);
+        vs_set4(constants.point_scale, 0.5f, 0.1f, 0.02f, 0.0f);
+        v9x_intel_hsw_vs_constants(&program, &constants, packed);
+        memset(&sim, 0, sizeof(sim));
+        sim.grf[0][0] = 0x11u;
+        sim.grf[0][1] = 0x22u;
+        sim.grf[0][5] = 0x5u;
+        for (g = 0u; g < (unsigned int)program.constant_grfs * 8u; ++g) {
+            sim.grf[1u + g / 8u][g % 8u] = packed[g];
+        }
+        for (v = 0u; v < 2u; ++v) {
+            unsigned int base = 1u + program.constant_grfs;
+            float psize[4];
+            float e[3];
+            float s;
+            unsigned int r;
+
+            vs_input(&in[v]);
+            vs_put(&sim, base + 0u, v, in[v].position);
+            vs_put(&sim, base + 1u, v, in[v].color[0]);
+            vs_put(&sim, base + 2u, v, in[v].color[1]);
+            vs_put(&sim, base + 3u, v, in[v].texture[0]);
+            vs_put(&sim, base + 4u, v, in[v].texture[1]);
+            vs_set4(psize, v == 0u ? 0.01f : 0.3f, 0.0f, 0.0f, 1.0f);
+            if (pass == 2u) {
+                vs_put(&sim, base + 5u, v, psize);
+            }
+            s = pass == 2u ? psize[0] : constants.point[0];
+            if (pass != 0u) {
+                float de;
+                float q;
+
+                for (r = 0u; r < 3u; ++r) {
+                    e[r] = constants.model_view[r][0] * in[v].position[0] +
+                           constants.model_view[r][1] * in[v].position[1] +
+                           constants.model_view[r][2] * in[v].position[2] +
+                           constants.model_view[r][3];
+                }
+                de = (float)sqrt((double)(e[0] * e[0] + e[1] * e[1] +
+                                          e[2] * e[2]));
+                q = constants.point_scale[0] + constants.point_scale[1] * de +
+                    constants.point_scale[2] * de * de;
+                s = constants.point[3] * s * (float)sqrt(1.0 / (double)q);
+            }
+            if (s < constants.point[1]) {
+                s = constants.point[1];
+            }
+            if (s > constants.point[2]) {
+                s = constants.point[2];
+            }
+            vs_set4(size[v], 0.0f, 0.0f, 0.0f, s);
+        }
+        VCHECK(v9x_hsw_sim_run(&sim, vs_words, program.dwords) == 1);
+        for (v = 0u; v < 2u; ++v) {
+            VCHECK(vs_match(&sim, 1u, v, size[v], 4u));
+        }
+    }
+}
+
 /* The largest key: eight lights, every flag OpenGL allows, fog and both
  * texture matrices. It must build and fit the whole block. */
 static void test_largest(void)
@@ -450,8 +677,10 @@ static void test_largest(void)
     unsigned int i;
 
     vs_key(&key, V9X_R3D_TNL_MODEL_GL11);
-    key.flags = V9X_R3D_TNL_FLAGS_ALL;
-    key.inputs = V9X_R3D_TNL_IN_ALL;
+    key.flags = V9X_R3D_TNL_FLAGS_ALL &
+                ~(V9X_R3D_TNL_WIDE | V9X_R3D_TNL_POINT_SIZE |
+                  V9X_R3D_TNL_POINT_SCALE);
+    key.inputs = V9X_R3D_TNL_IN_ALL & ~V9X_R3D_TNL_IN_PSIZE;
     key.texture_matrix = 3ul;
     key.light_count = V9X_R3D_TNL_MAX_LIGHTS;
     for (i = 0u; i < V9X_R3D_TNL_MAX_LIGHTS; ++i) {
@@ -486,6 +715,9 @@ unsigned int v9x_run_intel_hsw_vs_tests(void)
     test_fog_and_texture();
     test_d3d_lights();
     test_gl_lights();
+    test_d3d_texgen();
+    test_wide();
+    test_points();
     test_largest();
     return vs_failures;
 }

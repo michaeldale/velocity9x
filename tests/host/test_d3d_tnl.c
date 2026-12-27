@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../../src/display32/d3d/d3d_tnl.h"
+#include "../../src/display32/d3d/d3d_tnl_cpu.h"
 #include "../../src/display32/r3d/r3d_tnl_ref.h"
 
 static unsigned int d3d_tnl_failures;
@@ -111,9 +112,13 @@ static void test_layout(void)
            layout.specular == V9X_D3D_TNL_ABSENT && layout.sets == 2ul &&
            layout.tex[0] == 28ul && layout.tex[1] == 36ul &&
            layout.stride == 44ul);
-    /* XYZRHW and XYZB1 are not taken. */
+    /* XYZRHW is not taken, nor a last beta of indices; XYZB1 is, its
+     * beta before the rest. */
     DCHECK(v9x_d3d_tnl_layout(0x0144ul, &layout) == 0);
-    DCHECK(v9x_d3d_tnl_layout(0x0106ul, &layout) == 0);
+    DCHECK(v9x_d3d_tnl_layout(0x1108ul, &layout) == 0);
+    DCHECK(v9x_d3d_tnl_layout(0x0116ul, &layout) == 1);
+    DCHECK(layout.betas == 1ul && layout.normal == 16ul &&
+           layout.tex[0] == 28ul && layout.stride == 36ul);
 
     /* The vertex: w 1, the colour, set 1 for stage 0 and set 0 for 1. */
     memset(source, 0, sizeof(source));
@@ -155,11 +160,11 @@ static void test_records(void)
     put32(3ul); put32(2ul);
     put_light(3ul, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
     put32(3ul); put32(0ul);
-    put32(40ul); put32(0ul);                 /* past the slots */
+    put32(40ul); put32(0ul);                 /* past 31: slot 0 */
     DCHECK(v9x_d3d_tnl_record(&s, 34ul, 3ul, rec, rec_used) == 1);
     DCHECK(s.light[3].type == 3ul && s.light[3].direction[2] == 1.0f &&
-           s.light[3].theta == 0.5f && s.light_enabled == 0x8ul &&
-           s.ignored == 1ul);
+           s.light[3].theta == 0.5f && s.light_enabled == 0x9ul &&
+           s.light_id[0] == 40ul && s.ignored == 0ul);
 
     rec_used = 0u;
     putf(1.0f); putf(0.5f); putf(0.25f); putf(1.0f);     /* diffuse */
@@ -359,6 +364,248 @@ static void test_fog(void)
            key.fog_distance == V9X_R3D_TNL_FOG_DEPTH);
 }
 
+/* DirectX 8's world matrix (256), a texture matrix with its flags, a
+ * projected count, and generation; the sets' key and constants. */
+static void test_texture_sets(void)
+{
+    V9X_D3D_TNL_STATE s;
+    V9X_D3D_TNL_LAYOUT layout;
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS c;
+    V9X_R3D_TNL_INPUT in;
+    V9X_R3D_TNL_OUTPUT out;
+
+    v9x_d3d_tnl_init(&s);
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_LIGHTING, 0ul, 1);
+    rec_used = 0u;
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(0ul), 1.0f, 2.0f, 3.0f);
+    put_transform(V9X_D3D_TNL_TEXTURE0 + 1ul, 0.25f, 0.5f, 0.0f);
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(2ul), 7.0f, 0.0f, 0.0f);
+    DCHECK(v9x_d3d_tnl_record(&s, 36ul, 3ul, rec, rec_used) == 1);
+    DCHECK(s.world[3][0] == 1.0f && s.world[3][2] == 3.0f);
+    DCHECK(s.texture[1][3][1] == 0.5f && s.world_blend[1][3][0] == 7.0f);
+
+    /* XYZ | TEX1: nothing named for the sets yet. */
+    DCHECK(v9x_d3d_tnl_layout(0x0102ul, &layout) == 1);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(key.texture_count == 1ul && key.texture_matrix == 0ul &&
+           key.texture_gen == 0ul && key.texture_divide == 0ul);
+    DCHECK(c.model_view[0][3] == 1.0f && c.model_view[2][3] == 3.0f);
+
+    /* Stage 1 transformed with COUNT2: the key names set 1, and its rows
+     * are the matrix's columns - (u, v, 1, 0) picks up row 3's
+     * translation only through w, so 2D scrolls use row 2 (_31, _32). */
+    DCHECK(v9x_d3d_tnl_stage_state(&s, 1ul, 24ul, 2ul, 0) == 1);
+    DCHECK(v9x_d3d_tnl_stage_state(&s, 1ul, 24ul, 2ul, 1) == 1);
+    DCHECK(v9x_d3d_tnl_stage_state(&s, 1ul, 24ul, 2ul, 1) == 0);
+    DCHECK(v9x_d3d_tnl_stage_state(&s, 8ul, 24ul, 2ul, 1) == 0);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(key.texture_count == 2ul && key.texture_matrix == 2ul &&
+           key.texture_divide == 0ul);
+    DCHECK(c.texture[1][0][3] == 0.25f && c.texture[1][1][3] == 0.5f &&
+           c.texture[1][0][0] == 1.0f && c.texture[0][2][2] == 1.0f);
+    DCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_OK);
+
+    /* Stage 0 projected over three: divided by z. */
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 24ul, 0x103ul, 1);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(key.texture_matrix == 3ul &&
+           V9X_R3D_TNL_DIVIDE(key.texture_divide, 0u) == 2ul &&
+           V9X_R3D_TNL_DIVIDE(key.texture_divide, 1u) == 0ul);
+    memset(&in, 0, sizeof(in));
+    in.position[3] = 1.0f;
+    in.texture[0][0] = 3.0f;
+    in.texture[0][1] = 6.0f;
+    in.texture[0][2] = 1.5f;
+    in.texture[0][3] = 1.0f;
+    DCHECK(v9x_r3d_tnl_ref_vertex(&key, &c, &in, &out) == V9X_STATUS_OK);
+    DCHECK(out.texture[0][0] == 2.0f && out.texture[0][1] == 4.0f);
+
+    /* Stage 0 generates the reflection: unlit, it still names the local
+     * viewer Direct3D defaults to; a sphere map is counted, not named. */
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 24ul, 0ul, 1);
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 11ul, 0x30000ul, 1);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(V9X_R3D_TNL_GEN(key.texture_gen, 0u) ==
+               V9X_R3D_TNL_GEN_REFLECTION &&
+           (key.flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul &&
+           (key.flags & V9X_R3D_TNL_LIGHTING) == 0ul);
+    DCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_OK);
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 11ul, 0x40000ul, 1);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(key.texture_gen == 0ul &&
+           (s.ignored_reasons & V9X_D3D_TNL_IGNORED_TEXGEN) != 0ul);
+}
+
+/* The CPU path: one vertex through world, a perspective projection and
+ * the viewport; its colour, a set chosen by index, a generated set through
+ * a matrix; and a triangle clipped at the near plane. */
+static void test_cpu(void)
+{
+    V9X_D3D_TNL_STATE s;
+    V9X_D3D_TNL_LAYOUT layout;
+    V9X_D3D_TNL_CPU cpu;
+    V9X_D3D_TNL_CPU_VERTEX v[3];
+    V9X_D3D_TNL_CPU_VERTEX clipped[V9X_D3D_TNL_CPU_CLIP_MAX];
+    v9x_u8 source[3][36];
+    v9x_u8 out[V9X_D3D_TNL_CPU_STRIDE];
+    float value;
+    v9x_u32 n;
+    v9x_u32 i;
+
+    v9x_d3d_tnl_init(&s);
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_LIGHTING, 0ul, 1);
+    rec_used = 0u;
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(0ul), 0.0f, 0.0f, 5.0f);
+    /* Texture 1: (u, v, 1, 0) picks up row 2 as a translation. */
+    put32(V9X_D3D_TNL_TEXTURE0 + 1ul);
+    for (i = 0u; i < 16u; ++i) {
+        putf(i == 0u || i == 5u || i == 10u || i == 15u ? 1.0f
+             : i == 8u ? 0.5f : i == 9u ? -0.25f : 0.0f);
+    }
+    DCHECK(v9x_d3d_tnl_record(&s, 36ul, 2ul, rec, rec_used) == 1);
+    /* zn 1, zf 11: z' = 1.1 z - 1.1, w = z. */
+    s.projection[2][2] = 1.1f;
+    s.projection[2][3] = 1.0f;
+    s.projection[3][2] = -1.1f;
+    s.projection[3][3] = 0.0f;
+    /* Stage 0 samples set 1; stage 1 set 0 through its matrix. */
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 11ul, 1ul, 1);
+    (void)v9x_d3d_tnl_stage_state(&s, 1ul, 11ul, 0ul, 1);
+    (void)v9x_d3d_tnl_stage_state(&s, 1ul, 24ul, 2ul, 1);
+
+    /* XYZ | DIFFUSE | TEX2: 12 + 4 + 8 + 8. */
+    DCHECK(v9x_d3d_tnl_layout(0x0242ul, &layout) == 1);
+    DCHECK(layout.stride == 32ul);
+    memset(source, 0, sizeof(source));
+    value = 1.0f; memcpy(source[0], &value, 4);
+    value = 2.0f; memcpy(source[0] + 4, &value, 4);
+    source[0][14] = 0xffu;             /* red */
+    source[0][15] = 0x80u;             /* alpha */
+    value = 0.5f; memcpy(source[0] + 16, &value, 4);
+    value = 0.125f; memcpy(source[0] + 20, &value, 4);
+    value = 0.25f; memcpy(source[0] + 24, &value, 4);
+    value = 0.75f; memcpy(source[0] + 28, &value, 4);
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 1.0f) && d3d_near(v[0].clip[1], 2.0f) &&
+           d3d_near(v[0].clip[2], 4.4f) && d3d_near(v[0].clip[3], 5.0f));
+    DCHECK(v[0].set[0][0] == 0.25f && v[0].set[0][1] == 0.75f &&
+           v[0].set[0][2] == 1.0f && v[0].set[0][3] == 0.0f);
+    DCHECK(d3d_near(v[0].set[1][0], 1.0f) &&
+           d3d_near(v[0].set[1][1], -0.125f) &&
+           d3d_near(v[0].set[1][2], 1.0f));
+    v9x_d3d_tnl_cpu_emit(&cpu, &v[0], out);
+    memcpy(&value, out, 4);
+    DCHECK(d3d_near(value, 384.0f));
+    memcpy(&value, out + 4, 4);
+    DCHECK(d3d_near(value, 144.0f));
+    memcpy(&value, out + 8, 4);
+    DCHECK(d3d_near(value, 0.88f));
+    memcpy(&value, out + 12, 4);
+    DCHECK(d3d_near(value, 0.2f));
+    memcpy(&value, out + 16, 4);
+    DCHECK(value == 1.0f);                    /* POINTSIZE */
+    DCHECK(out[20] == 0u && out[21] == 0u && out[22] == 0xffu &&
+           out[23] == 0x80u);
+    memcpy(&value, out + 28, 4);
+    DCHECK(value == 0.25f);
+
+    /* Generated: stage 0 the eye position. */
+    (void)v9x_d3d_tnl_stage_state(&s, 0ul, 11ul, 0x20000ul, 1);
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].set[0][0], 1.0f) && d3d_near(v[0].set[0][2], 5.0f) &&
+           v[0].set[0][3] == 1.0f);
+
+    /* A triangle with one corner behind the eye (world z -5 + 5 = 0.5 -
+     * ... ): clipped to four corners, all at z >= 0. */
+    value = 0.0f;
+    for (i = 1u; i < 3u; ++i) {
+        memcpy(source[i], source[0], 32u);
+    }
+    value = -4.5f; memcpy(source[1] + 8, &value, 4);   /* z 0.5: behind zn */
+    value = 3.0f; memcpy(source[2], &value, 4);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[1], &v[1]);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[2], &v[2]);
+    DCHECK(v[1].clip[2] < 0.0f);
+    n = v9x_d3d_tnl_cpu_clip(&cpu, &v[0], &v[1], &v[2], clipped);
+    DCHECK(n == 4ul);
+    for (i = 0u; i < n; ++i) {
+        DCHECK(clipped[i].clip[2] >= -1.0e-5f &&
+               clipped[i].clip[2] <= clipped[i].clip[3]);
+    }
+    /* All behind: nothing; all inside: the corners as they are. */
+    n = v9x_d3d_tnl_cpu_clip(&cpu, &v[1], &v[1], &v[1], clipped);
+    DCHECK(n == 0ul);
+    n = v9x_d3d_tnl_cpu_clip(&cpu, &v[0], &v[2], &v[0], clipped);
+    DCHECK(n == 3ul && clipped[1].clip[0] == v[2].clip[0]);
+
+    /* Blending: XYZB1, world x + 2 and WORLD1 x + 4 weighted 0.25 and
+     * 0.75, so x + 3.5; one weight only when VERTEXBLEND says so. */
+    v9x_d3d_tnl_init(&s);
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_LIGHTING, 0ul, 1);
+    rec_used = 0u;
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(0ul), 2.0f, 0.0f, 0.0f);
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(1ul), 4.0f, 0.0f, 0.0f);
+    DCHECK(v9x_d3d_tnl_record(&s, 36ul, 2ul, rec, rec_used) == 1);
+    DCHECK(v9x_d3d_tnl_layout(0x0006ul, &layout) == 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 0ul);
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_VERTEXBLEND, 1ul, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 1ul);
+    memset(source, 0, sizeof(source));
+    value = 1.0f; memcpy(source[0], &value, 4);
+    value = 0.25f; memcpy(source[0] + 12, &value, 4);
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 4.5f) && d3d_near(v[0].clip[3], 1.0f));
+}
+
+/* Light indices past the slots: each gets a slot of its own, and a light
+ * disabled frees its slot for a new index when every slot is taken. */
+static void test_light_ids(void)
+{
+    V9X_D3D_TNL_STATE s;
+    V9X_D3D_TNL_LAYOUT layout;
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS c;
+    v9x_u32 i;
+
+    v9x_d3d_tnl_init(&s);
+    rec_used = 0u;
+    put32(1000ul); put32(2ul);
+    put_light(3ul, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    put32(1000ul); put32(0ul);
+    put32(70000ul); put32(2ul);
+    put_light(1ul, 1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 1.0f);
+    put32(70000ul); put32(0ul);
+    DCHECK(v9x_d3d_tnl_record(&s, 34ul, 4ul, rec, rec_used) == 1);
+    DCHECK(s.ignored == 0ul && s.light_enabled == 0x3ul);
+    DCHECK(v9x_d3d_tnl_layout(0x0012ul, &layout) == 1);
+    v9x_d3d_tnl_key(&s, &layout, &key, &c);
+    DCHECK(key.light_count == 2ul &&
+           V9X_R3D_TNL_LIGHT_TYPE(key.light_types, 0u) ==
+               V9X_R3D_TNL_LIGHT_DIRECTIONAL &&
+           V9X_R3D_TNL_LIGHT_TYPE(key.light_types, 1u) ==
+               V9X_R3D_TNL_LIGHT_POINT);
+
+    /* Light 1000 disabled; 32 more indices fill the slots, the last one
+     * into 1000's. */
+    rec_used = 0u;
+    put32(1000ul); put32(1ul);
+    DCHECK(v9x_d3d_tnl_record(&s, 34ul, 1ul, rec, rec_used) == 1);
+    rec_used = 0u;
+    for (i = 0u; i < 31u; ++i) {
+        put32(2000ul + i);
+    }
+    DCHECK(v9x_d3d_tnl_record(&s, 35ul, 31ul, rec, rec_used) == 1);
+    DCHECK(s.ignored == 0ul && s.light_used == 0xfffffffful);
+    rec_used = 0u;
+    put32(3000ul);
+    DCHECK(v9x_d3d_tnl_record(&s, 35ul, 1ul, rec, rec_used) == 1);
+    DCHECK(s.ignored == 0ul && s.light_id[0] == 3000ul);
+}
+
 unsigned int v9x_run_d3d_tnl_tests(void)
 {
     d3d_tnl_failures = 0u;
@@ -368,5 +615,8 @@ unsigned int v9x_run_d3d_tnl_tests(void)
     test_transforms();
     test_spot();
     test_fog();
+    test_texture_sets();
+    test_cpu();
+    test_light_ids();
     return d3d_tnl_failures;
 }

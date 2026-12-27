@@ -721,6 +721,9 @@ void v9x_hsw_scanout_note_dd(DWORD lpDD);
 int v9x_d3d_place_raw(DWORD lpDD, DWORD row_bytes, DWORD rows, DWORD align,
                       DWORD *block_out, DWORD *offset_out);
 void v9x_d3d_place_raw_free(DWORD lpDD, DWORD block);
+int v9x_d3d_place_pool_raw(DWORD lpDD, DWORD bytes, DWORD *block_out,
+                           DWORD *offset_out);
+void v9x_d3d_place_pool_raw_free(DWORD lpDD, DWORD block);
 int v9x_hsw_flip_pending(void);
 void v9x_hsw_note_flip_done(void);
 DWORD v9x_hsw_displayed_offset(void);

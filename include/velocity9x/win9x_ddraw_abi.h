@@ -556,6 +556,10 @@ typedef struct v9x_ddhalinfo {
 #define V9X_D3DDEVCAPS_FLOATTLVERTEX      0x00000001ul
 #define V9X_D3DDEVCAPS_SORTEXACT          0x00000008ul
 #define V9X_D3DDEVCAPS_EXECUTESYSTEMMEMORY 0x00000010ul
+/* DDI 8 (d3dhal.h): the driver allocates vertex buffers, and index
+ * buffers, through its execute-buffer callbacks. */
+#define V9X_D3DDEVCAPS_HWVERTEXBUFFER     0x02000000ul
+#define V9X_D3DDEVCAPS_HWINDEXBUFFER      0x04000000ul
 #define V9X_D3DDEVCAPS_TLVERTEXSYSTEMMEMORY 0x00000040ul
 #define V9X_D3DDEVCAPS_DRAWPRIMTLVERTEX  0x00000400ul
 /* D3DDEVCAPS_TEXTURESYSTEMMEMORY, DDK D3DCAPS.H. The software engine
@@ -805,6 +809,7 @@ typedef struct v9x_ddhalinfo {
  * vertex and index buffers in video memory. */
 #define V9X_D3DDEVCAPS_HWVERTEXBUFFER      0x02000000ul
 #define V9X_D3DDEVCAPS_HWINDEXBUFFER       0x04000000ul
+#define V9X_D3DVTXPCAPS_TEXGEN             0x00000001ul
 #define V9X_D3DVTXPCAPS_MATERIALSOURCE7    0x00000002ul
 #define V9X_D3DVTXPCAPS_VERTEXFOG          0x00000004ul
 #define V9X_D3DVTXPCAPS_DIRECTIONALLIGHTS  0x00000008ul

@@ -30,9 +30,25 @@ v9x_status v9x_r3d_tnl_key_check(const V9X_R3D_TNL_KEY *key)
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
-    /* Direct3D has no two-sided lighting (spec note, section 4). */
+    /* Direct3D has no two-sided lighting (spec note, section 4), and
+     * OpenGL no pixel shader's four sets. */
     if ((key->flags & V9X_R3D_TNL_TWO_SIDED) != 0ul &&
         key->model != V9X_R3D_TNL_MODEL_GL11) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if ((key->flags & V9X_R3D_TNL_WIDE) != 0ul &&
+        key->model != V9X_R3D_TNL_MODEL_D3D7) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* Sized points are Direct3D's, and the scale and the vertex's own
+     * size are only for a key that writes one. */
+    if ((key->flags & V9X_R3D_TNL_POINT_SIZE) != 0ul &&
+        key->model != V9X_R3D_TNL_MODEL_D3D7) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if ((key->flags & V9X_R3D_TNL_POINT_SIZE) == 0ul &&
+        ((key->flags & V9X_R3D_TNL_POINT_SCALE) != 0ul ||
+         (key->inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
@@ -73,7 +89,26 @@ v9x_status v9x_r3d_tnl_key_check(const V9X_R3D_TNL_KEY *key)
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
-    for (index = 0ul; index < 6ul; ++index) {
+    /* Generation, division and blending are Direct3D's; a set past the
+     * engine's is not named, and a division is by y, z or w. */
+    if ((key->texture_gen | key->texture_divide | key->blend) != 0ul &&
+        key->model != V9X_R3D_TNL_MODEL_D3D7) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if ((key->texture_gen >> (4u * key->texture_count)) != 0ul ||
+        (key->texture_divide >> (4u * key->texture_count)) != 0ul ||
+        key->blend > (v9x_u32)V9X_R3D_TNL_BLEND_MAX) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    for (index = 0ul; index < V9X_R3D_TNL_MAX_TEXTURES; ++index) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, index) >
+                V9X_R3D_TNL_GEN_REFLECTION ||
+            V9X_R3D_TNL_DIVIDE(key->texture_divide, index) > 3ul) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    for (index = 0ul; index < 3ul; ++index) {
         if (key->reserved[index] != 0ul) {
             return V9X_STATUS_INVALID_ARGUMENT;
         }

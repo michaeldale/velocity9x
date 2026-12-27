@@ -356,7 +356,8 @@ function Get-V9xHostSourceNames {
         'src\display32\r3d\r3d_clear.c',
         'src\display32\r3d\r3d_validate.c',
         # Fixed-function T&L: the key rule, and the reference evaluator
-        # (host only; docs\plans\hardware-tnl.md, step 2).
+        # (docs\plans\hardware-tnl.md, step 2; in the HAL too since
+        # 2026-12-18, for d3d_tnl_cpu.c).
         'src\display32\r3d\r3d_tnl.c',
         'src\display32\r3d\r3d_tnl_ref.c',
         'src\opengl\gl_state.c',
@@ -449,6 +450,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_svga_ps.c',
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
+        'src\display32\d3d\d3d_tnl_cpu.c',
         'tests\host\test_d3d_tnl.c',
         # Hardware vertex processing's chip-neutral front end.
         'src\display32\d3d\d3d_vp.c',
