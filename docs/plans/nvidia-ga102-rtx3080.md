@@ -2,10 +2,9 @@
 
 Date: 2026-12-27
 
-Status: **Phases 1 and 2 done but for one game; the copy engine works
-from a probe, and the driver's part of Phase 3 is written but has not
-run on the card.** The card runs the
-generic `vbe` package at up to 1920x1080x32, no acceleration
+Status: **Phases 1 to 3 done but for one game.** DirectDraw's fills and
+copies run on the copy engine under the `nvidia` package. Before that the
+card ran the generic `vbe` package at up to 1920x1080x32, unaccelerated
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are read from nouveau and NVIDIA's class headers, not from
 the running chip.
@@ -150,7 +149,9 @@ them after a Windows restart. A 512x512 copy inside video memory takes
 ([record](../decisions/2026-12-27-ga102-driver-copy-engine.md)): the
 `nvidia` row, DirectDraw fills and copies at 8 and 32 bpp, CPU drawing
 if any start-up step fails. GDI stays on the CPU, in the screen shadow.
-Owed: its first boot on the card.
+On the card the same day: 458 operations byte-exact, one channel start
+through seven mode sets, right again after a restart. **Phase 3 passes.**
+Owed: a Have Disk install of the package.
 
 ### Phase 4: flips and native modes
 

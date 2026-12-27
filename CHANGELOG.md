@@ -33,10 +33,11 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-27-gf108-first-boot.md)).
 - **`nvidia` package: GeForce RTX 3080 (`10DE:2216`, GA102) recognised.**
   DirectDraw fills and copies at 8 and 32 bpp run on one of the card's
-  copy engines, which needs no NVIDIA firmware. 16 bpp modes are the
-  converted ones below, drawn by the CPU. No page flips and no hardware
-  Direct3D: that would need firmware NVIDIA does not let us ship. Not run
-  on the card yet; the `vbe` package stays the one to use
+  copy engines, which needs no NVIDIA firmware: copying a 512x512 picture
+  inside video memory takes 0.07 ms where the CPU takes 352 ms. 16 bpp
+  modes are the converted ones below, drawn by the CPU. No page flips and
+  no hardware Direct3D: that would need firmware NVIDIA does not let us
+  ship. Tested with our own programs on one owner's card; no game yet
   ([record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md)).
 - **`vbe` package: 16 bpp modes on a card whose BIOS has none**, such as the
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode

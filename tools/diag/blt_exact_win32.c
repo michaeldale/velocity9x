@@ -474,6 +474,9 @@ static void bx_copy(int op, LONG sx, LONG sy, LONG dx, LONG dy, LONG w, LONG h)
  * driver need not keep. */
 static DWORD bx_colour(DWORD value)
 {
+    if (bx_bpp == 8ul) {
+        return value & 0x000000fful;
+    }
     return (bx_bpp == 16ul) ? (value & 0x0000fffful) : (value & 0x00fffffful);
 }
 
@@ -626,7 +629,7 @@ void WINAPI V9xBltExactEntry(void)
     bx_key_dec("Report", "Pitch", bx_destination.pitch);
     bx_key_hex("Report", "SourceAddress", bx_source.address);
     bx_key_hex("Report", "DestinationAddress", bx_destination.address);
-    if (bx_bpp != 16ul && bx_bpp != 32ul) {
+    if (bx_bpp != 8ul && bx_bpp != 16ul && bx_bpp != 32ul) {
         WritePrivateProfileStringA("Report", "Result", "DEPTH-NOT-TESTED",
                                    BX_INI);
         ExitProcess(4u);
