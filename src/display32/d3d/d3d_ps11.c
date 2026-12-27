@@ -1,5 +1,5 @@
 /*
- * The PS 1.0/1.1 parser; include\velocity9x\ps11.h says what it accepts.
+ * The PS 1.0-1.3 parser; include\velocity9x\ps11.h says what it accepts.
  * Every rule is ddi8-on-win9x.md section 6's; held to
  * tests\host\test_d3d_ps11.c.
  */
@@ -8,6 +8,7 @@
 /* Version, end and comment tokens, d3d8types.h. */
 #define V9X_PS11_VERSION_1_0  0xffff0100ul
 #define V9X_PS11_VERSION_1_1  0xffff0101ul
+#define V9X_PS11_VERSION_1_3  0xffff0103ul
 #define V9X_PS11_TOKEN_END    0x0000fffful
 #define V9X_PS11_TOKEN_COMMENT 0xfffeul
 #define V9X_PS11_COISSUE      0x40000000ul
@@ -20,18 +21,29 @@
 #define V9X_PS11_D3D_MAD          4ul
 #define V9X_PS11_D3D_MUL          5ul
 #define V9X_PS11_D3D_DP3          8ul
+#define V9X_PS11_D3D_DP4          9ul
 #define V9X_PS11_D3D_LRP          18ul
 #define V9X_PS11_D3D_TEXCOORD     64ul
 #define V9X_PS11_D3D_TEXKILL      65ul
 #define V9X_PS11_D3D_TEX          66ul
 #define V9X_PS11_D3D_TEXBEM       67ul
 #define V9X_PS11_D3D_TEXBEML      68ul
+#define V9X_PS11_D3D_TEXREG2AR    69ul
+#define V9X_PS11_D3D_TEXREG2GB    70ul
+#define V9X_PS11_D3D_TEXM3X2PAD   71ul
+#define V9X_PS11_D3D_TEXM3X2TEX   72ul
 #define V9X_PS11_D3D_TEXM3X3PAD   73ul
 #define V9X_PS11_D3D_TEXM3X3TEX   74ul
 #define V9X_PS11_D3D_TEXM3X3SPEC  76ul
 #define V9X_PS11_D3D_TEXM3X3VSPEC 77ul
 #define V9X_PS11_D3D_CND          80ul
 #define V9X_PS11_D3D_DEF          81ul
+#define V9X_PS11_D3D_TEXREG2RGB   82ul
+#define V9X_PS11_D3D_TEXDP3TEX    83ul
+#define V9X_PS11_D3D_TEXM3X2DEPTH 84ul
+#define V9X_PS11_D3D_TEXDP3       85ul
+#define V9X_PS11_D3D_TEXM3X3      86ul
+#define V9X_PS11_D3D_CMP          88ul
 
 /* Swizzles 1.1 allows: identity, alpha replicate, blue replicate (into
  * alpha only). */
@@ -47,10 +59,35 @@
 /* The shift field's values: 1 _x2, 2 _x4, 15 _d2. */
 #define V9X_PS11_SHIFT_D2 15ul
 
-/* An opcode's operation and source count, or 0 for one not accepted. */
-static int v9x_ps11_op(v9x_u32 d3d, v9x_u8 *op, v9x_u8 *sources)
+/* An opcode's operation and source count, or 0 for one not accepted.
+ * *since is the version that brought it in (0x0100 for 1.0's and 1.1's). */
+static int v9x_ps11_op(v9x_u32 d3d, v9x_u8 *op, v9x_u8 *sources,
+                       v9x_u32 *since)
 {
+    *since = 0x0100ul;
     switch (d3d) {
+    case V9X_PS11_D3D_DP4:  *op = V9X_PS11_DP4;  *sources = 2u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_CMP:  *op = V9X_PS11_CMP;  *sources = 3u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_TEXREG2AR:  *op = V9X_PS11_TEXREG2AR;  *sources = 1u;
+        return 1;
+    case V9X_PS11_D3D_TEXREG2GB:  *op = V9X_PS11_TEXREG2GB;  *sources = 1u;
+        return 1;
+    case V9X_PS11_D3D_TEXM3X2PAD: *op = V9X_PS11_TEXM3X2PAD; *sources = 1u;
+        return 1;
+    case V9X_PS11_D3D_TEXM3X2TEX: *op = V9X_PS11_TEXM3X2TEX; *sources = 1u;
+        return 1;
+    case V9X_PS11_D3D_TEXREG2RGB: *op = V9X_PS11_TEXREG2RGB; *sources = 1u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_TEXDP3TEX:  *op = V9X_PS11_TEXDP3TEX;  *sources = 1u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_TEXDP3:     *op = V9X_PS11_TEXDP3;     *sources = 1u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_TEXM3X3:    *op = V9X_PS11_TEXM3X3;    *sources = 1u;
+        *since = 0x0102ul; return 1;
+    case V9X_PS11_D3D_TEXM3X2DEPTH: *op = V9X_PS11_TEXM3X2DEPTH;
+        *sources = 1u; *since = 0x0103ul; return 1;
     case V9X_PS11_D3D_NOP:  *op = V9X_PS11_NOP;  *sources = 0u; return 1;
     case V9X_PS11_D3D_MOV:  *op = V9X_PS11_MOV;  *sources = 1u; return 1;
     case V9X_PS11_D3D_ADD:  *op = V9X_PS11_ADD;  *sources = 2u; return 1;
@@ -115,6 +152,11 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
     v9x_u32 pads = 0ul;
     v9x_u32 pad_stage = 0ul;
     v9x_u32 pad_source = 0ul;
+    /* Which sequence the pads open: 2 for texm3x2, 3 for texm3x3. */
+    v9x_u32 pad_rows = 0ul;
+    /* The register texm3x2depth wrote, which nothing may read after it;
+     * 4 for none. */
+    v9x_u32 depth_reg = 4ul;
 
     for (index = 0ul; index < (v9x_u32)sizeof(*program); ++index) {
         bytes[index] = 0u;
@@ -123,8 +165,8 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
     if (dwords == 0ul) {
         return V9X_PS11_MALFORMED;
     }
-    if (tokens[0] != V9X_PS11_VERSION_1_0 &&
-        tokens[0] != V9X_PS11_VERSION_1_1) {
+    if (tokens[0] < V9X_PS11_VERSION_1_0 ||
+        tokens[0] > V9X_PS11_VERSION_1_3) {
         return V9X_PS11_VERSION;
     }
     program->version = tokens[0] & 0xfffful;
@@ -135,6 +177,7 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
         v9x_u32 d3d;
         v9x_u32 dst;
         v9x_u32 s;
+        v9x_u32 since;
 
         *where = at;
         if (at >= dwords) {
@@ -179,8 +222,28 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
             return V9X_PS11_INVALID;
         }
         inst = &program->inst[program->count];
-        if (!v9x_ps11_op(d3d, &inst->op, &inst->sources)) {
+        if (!v9x_ps11_op(d3d, &inst->op, &inst->sources, &since)) {
             return V9X_PS11_UNSUPPORTED;
+        }
+        if (since > program->version) {
+            return V9X_PS11_INVALID;
+        }
+        switch (inst->op) {
+        case V9X_PS11_DP4:
+        case V9X_PS11_CMP:
+        case V9X_PS11_TEXREG2AR:
+        case V9X_PS11_TEXREG2GB:
+        case V9X_PS11_TEXREG2RGB:
+        case V9X_PS11_TEXM3X2PAD:
+        case V9X_PS11_TEXM3X2TEX:
+        case V9X_PS11_TEXDP3:
+        case V9X_PS11_TEXDP3TEX:
+        case V9X_PS11_TEXM3X3:
+        case V9X_PS11_TEXM3X2DEPTH:
+            program->extended = 1ul;
+            break;
+        default:
+            break;
         }
         inst->coissue = (token & V9X_PS11_COISSUE) != 0ul ? 1u : 0u;
         if (inst->op == V9X_PS11_NOP) {
@@ -223,7 +286,9 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
             operand->swizzle = (v9x_u8)((src >> 16) & 0xfful);
             operand->mod = (v9x_u8)((src >> 24) & 0xful);
             if (!v9x_ps11_register(operand->file, operand->reg) ||
-                operand->mod > V9X_PS11_SRC_COMP) {
+                operand->mod > V9X_PS11_SRC_COMP ||
+                (operand->file == V9X_PS11_FILE_TEXTURE &&
+                 operand->reg == depth_reg)) {
                 return V9X_PS11_INVALID;
             }
             if (operand->file == V9X_PS11_FILE_INPUT) {
@@ -275,30 +340,66 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
                 program->samples |= 1ul << stage;
                 program->coords |= 1ul << stage;
                 break;
+            case V9X_PS11_TEXREG2AR:
+            case V9X_PS11_TEXREG2GB:
+            case V9X_PS11_TEXREG2RGB:
+                /* A lookup at the source's channels: no coordinate set. */
+                program->samples |= 1ul << stage;
+                break;
+            case V9X_PS11_TEXDP3:
+                program->coords |= 1ul << stage;
+                break;
+            case V9X_PS11_TEXDP3TEX:
+                program->samples |= 1ul << stage;
+                program->coords |= 1ul << stage;
+                break;
+            case V9X_PS11_TEXM3X2PAD:
             case V9X_PS11_TEXM3X3PAD:
-                /* Two pads, on consecutive stages with one source, then
-                 * the lookup on the third. */
+            {
+                /* texm3x3: two pads, on consecutive stages with one
+                 * source, then the last row on the third; texm3x2: one
+                 * pad, then the last row on the next stage. */
+                v9x_u32 rows = inst->op == V9X_PS11_TEXM3X2PAD ? 2ul : 3ul;
+
                 if (pads == 0ul) {
                     pad_stage = stage;
                     pad_source = inst->src[0].reg;
-                } else if (pads != 1ul || stage != pad_stage + 1ul ||
+                    pad_rows = rows;
+                } else if (rows != pad_rows || pads + 1ul >= rows ||
+                           stage != pad_stage + pads ||
                            inst->src[0].reg != pad_source) {
                     return V9X_PS11_INVALID;
                 }
                 ++pads;
                 program->coords |= 1ul << stage;
                 break;
+            }
             default:
-                if (pads != 2ul || stage != pad_stage + 2ul ||
+            {
+                /* The last row: texm3x2tex or texm3x2depth, or texm3x3
+                 * and its lookups. */
+                v9x_u32 rows = inst->op == V9X_PS11_TEXM3X2TEX ||
+                                       inst->op == V9X_PS11_TEXM3X2DEPTH
+                                   ? 2ul : 3ul;
+
+                if (pad_rows != rows || pads != rows - 1ul ||
+                    stage != pad_stage + pads ||
                     inst->src[0].reg != pad_source) {
                     return V9X_PS11_INVALID;
                 }
                 pads = 0ul;
-                program->samples |= 1ul << stage;
+                if (inst->op == V9X_PS11_TEXM3X2DEPTH) {
+                    program->depth = 1ul;
+                    depth_reg = stage;
+                } else if (inst->op != V9X_PS11_TEXM3X3) {
+                    program->samples |= 1ul << stage;
+                }
                 program->coords |= 1ul << stage;
                 break;
             }
-            if (inst->op != V9X_PS11_TEXM3X3PAD && pads != 0ul) {
+            }
+            if (inst->op != V9X_PS11_TEXM3X3PAD &&
+                inst->op != V9X_PS11_TEXM3X2PAD && pads != 0ul) {
                 return V9X_PS11_INVALID;
             }
         } else {
@@ -312,6 +413,7 @@ v9x_u32 v9x_ps11_parse(const v9x_u32 *tokens, v9x_u32 dwords,
                 return V9X_PS11_INVALID;
             }
             if (inst->op == V9X_PS11_DP3 &&
+                program->version < 0x0102ul &&
                 inst->dst_mask == V9X_PS11_MASK_A) {
                 return V9X_PS11_INVALID;
             }

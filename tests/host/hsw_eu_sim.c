@@ -109,7 +109,35 @@ static v9x_u32 v9x_hsw_sim_source(struct v9x_hsw_sim *sim,
             value = (op->imm >> (4u * (c % 8u))) & 0xfu;
             return (value & 0x8u) != 0u ? (value | 0xfffffff0ul) : value;
         }
+        if (op->type == V9X_HSW_EU_TYPE_IMM_UV) {
+            return (op->imm >> (4u * (c % 8u))) & 0xfu;
+        }
         return op->imm;
+    }
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        v9x_s32 address;
+
+        /* VxH, a dword type: one address subregister a channel. */
+        if (inst->align16 || op->vstride != V9X_HSW_EU_VSTRIDE_VXH ||
+            op->width != V9X_HSW_EU_WIDTH_1 || size != 4u) {
+            sim->error = 1;
+            return 0u;
+        }
+        /* The immediate's register part and byte part apart, as the
+         * HD 4600 adds them (V9XTNLP's VsBoneCol3, 2026-12-19): a byte
+         * part that carries past the register's end wraps inside it. */
+        {
+            v9x_s32 base = (v9x_s32)(sim->a0[(op->subnr + c) & 7u] & 0xffffu);
+            v9x_s32 imm = (v9x_s32)op->imm;
+
+            address = ((base & ~31) + (imm & ~31)) | ((base + imm) & 31);
+        }
+        if (address < 0 || (address & 3) != 0 ||
+            address >= (v9x_s32)(V9X_HSW_SIM_GRFS * 32u)) {
+            sim->error = 1;
+            return 0u;
+        }
+        return *v9x_hsw_sim_element(sim, 0u, (v9x_u32)address / 4u);
     }
     if (op->file != V9X_HSW_EU_FILE_GRF) {
         return 0u;  /* null */
@@ -434,6 +462,9 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_hsw_sim_mad(sim, inst);
         return;
     }
+    if (inst->opcode == V9X_HSW_EU_OP_NOP) {
+        return;
+    }
     if (channels > 16u) {
         sim->error = 1;
         return;
@@ -470,6 +501,13 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         case V9X_HSW_EU_OP_MOV:
             if (is_float) {
                 r = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
+            } else if (inst->src0.type == V9X_HSW_EU_TYPE_F &&
+                       inst->src0.file != V9X_HSW_EU_FILE_IMM) {
+                /* Float to integer: toward zero (the vertex shaders'
+                 * a0 addresses, whole numbers already). */
+                a = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
+                bits = (v9x_u32)(v9x_s32)a;
+                keep = 0;
             } else {
                 bits = v9x_hsw_sim_source(sim, inst, &inst->src0, c);
                 keep = 0;
@@ -586,6 +624,20 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_u32 *dst;
 
         if (!writes[c]) {
+            continue;
+        }
+        /* The address register: Align1, a word type. */
+        if (inst->dst.file == V9X_HSW_EU_FILE_ARF &&
+            inst->dst.nr == V9X_HSW_EU_ARF_A0) {
+            v9x_u32 sub = inst->dst.subnr / 2u +
+                          c * v9x_hsw_sim_hstride(inst->dst.hstride);
+
+            if (inst->align16 || v9x_hsw_sim_size(inst->dst.type) != 2u ||
+                sub >= 8u) {
+                sim->error = 1;
+                return;
+            }
+            sim->a0[sub] = results[c] & 0xfffful;
             continue;
         }
         /* A word destination (vPos's add): the low 16 bits into its

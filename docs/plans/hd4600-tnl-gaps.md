@@ -37,13 +37,17 @@ What works: everything above, plus PS 1.x draws on the vertex stage
 (`draw_shader_tnl`), hardware point sprites, GPU-held static vertex
 buffers, and a CPU path for what the vertex stage does not do.
 
-- **No vertex shaders.** `VertexShaderVersion` 0: programs run vertex
-  shaders on the runtime's software vertex processing. 3DMark 2001 SE's
-  Vertex Shader test and Nature's trees take this path. (read)
-- **One stream.** `MaxStreams` 1: a program that needs more streams on
-  hardware vertex processing (tweening, separate position and colour
-  streams) gets software vertex processing or fails to create its
-  device. (read)
+- **Vertex shaders 1.1** (2026-12-19, `V9X_D3D_VS11_CLAIMED`): 96
+  constants, c[a0.x + n] included. Triangles run on the vertex stage
+  (`hsw_vs11.c` kernels, joining the shared batches); points, lines,
+  projected stages, user clip planes and declarations the vertex fetch
+  does not take (a stream past 0, UBYTE4, SHORT2/4) run the interpreter
+  on the CPU path. A declaration without a function draws as the FVF it
+  matches, else not at all. (measured: V9XTNLP's VsBase, VsLit, VsSkin,
+  VsMath, VsDefault; 3DMark 2001 SE)
+- **One stream.** `MaxStreams` 1 still: the CPU path reads a shader's
+  other streams, but fixed-function declarations over several streams
+  are not drawn, so they are not invited. (read)
 - **Indexed vertex blending not claimed.** `MaxVertexBlendMatrixIndex`
   0: the CPU path blends by index, but 3DMark 2001 SE's Lobby is
   faster on the runtime's own skinning (see the bigger features, 3).
@@ -248,12 +252,21 @@ with fifteen batches queued, about 3 % of the game tests together.
 
 Next, the bigger features, in this order unless decided otherwise:
 
-1. **Hardware vertex shaders** (DirectX 8): run on Haswell's vertex
-   stage instead of the runtime's software processing - the largest
-   remaining win for 3DMark 2001 SE's Vertex Shader test and Nature. A
-   major project.
-2. **Multiple vertex streams** (`MaxStreams` 1 now): tweening and split
-   streams get software vertex processing.
+1. **Hardware vertex shaders** (DirectX 8): done (2026-12-19). 3DMark
+   2001 SE 25417 to 29080 on the M4800: Car Chase 462/150 to 463/171,
+   Dragothic 412/186 to 433/267, Lobby 362/179 to 386/205, Nature 134.5
+   to 169.5, Vertex Shader 193 to 347, Advanced Pixel Shader 86 to 256.
+   Every VS batch's URB entries now take sixteen inputs. Two faults the
+   first build had (2026-12-20), both now in V9XTNLP: an address
+   immediate that is not whole registers does not carry on the HD 4600
+   (a0 at byte 16 of a register plus 16 read the same register's byte 0:
+   Lobby's and the Vertex Shader test's skinned agents torn apart,
+   VsBoneCol3), so a0 is reloaded for such offsets; and a PS 1.x draw
+   fetched its vertices by the FVF's elements, not the shader's (the
+   Advanced Pixel Shader test all black, VsPs).
+2. **Multiple vertex streams**: a shader's streams past 0 are read on
+   the CPU path; the vertex stage and fixed-function declarations take
+   stream 0 only, and `MaxStreams` stays 1.
 3. **Indexed vertex blending**, DirectX 8 (DirectX 7 has none). Done in
    the CPU path, not claimed (2026-12-19): `INDEXEDVERTEXBLENDENABLE`,
    `WORLDMATRIX(0..255)`, 0WEIGHTS to 3WEIGHTS. DirectX 8's runtime
@@ -285,6 +298,126 @@ Next, the bigger features, in this order unless decided otherwise:
    scored 41645, as before. 3DMark99 MAX and Final Reality are DirectX 6
    programs with no DirectX 7 vertex buffers, and Need for Speed: Porsche
    2000 asks for its CD.
+
+Next (2026-12-20, in this order):
+
+1. **Index buffers on the GPU** (`HWINDEXBUFFER`): the CPU widens,
+   rebases and stores every T&L batch's indices, 1.69 % of a 3DMark
+   2001 SE profile. Done 2026-12-20: claimed (`V9X_D3D_HW_INDEX_BUFFERS`),
+   the runtime then creates index buffers through the execute-buffer
+   callbacks (caps2 0x04000004 dynamic, 0x04000008 static) and the
+   static ones are kept on the GPU as static vertex buffers are; a
+   fixed-function T&L draw whose indices lie in one, with its vertices in
+   a resident vertex buffer, points the index buffer state at them and
+   copies nothing (`v9x_d3d_hsw_ib_gfx`). M4800: 3DMark 2001 SE 28237 ->
+   28974; Car Chase 462.3/170.4, Dragothic 423.4/264.1, Lobby
+   387.6/206.9, Nature 170.8; everything drawn as before.
+2. **Pixel shaders 1.2 and 1.3 at DirectX 8** (DDI 8 claims 1.1).
+   Done 2026-12-20: the PS 1.x parser (`d3d_ps11.c`) takes versions 1.2
+   and 1.3 and the instructions 1.1 still refused (texreg2ar,
+   texreg2gb, texm3x2pad, texm3x2tex) with 1.2's and 1.3's (dp4, cmp,
+   texreg2rgb, texdp3, texdp3tex, texm3x3), marking such a program
+   `extended`; the reference interpreter and Haswell's kernels
+   (`hsw_ps11.c`) run them, held to each other in the host EU model.
+   Only an engine with `ps11_extended` (Haswell) keeps an extended
+   program, and DirectX 8 is told PixelShaderVersion 1.3 there.
+   texm3x2depth since the same day too: the kernel sends the depth (pad /
+   row, 1 where the row is 0, saturated) after the colour and the WM is
+   told the shader computes depth, through both draw paths (draw_shader
+   and draw_shader_tnl); Sandy Bridge's kernel refuses it. V9XTNLP's
+   PsDepth and PsDepthSw (a D16 buffer cleared to 0.5, LESS) match
+   texkill on both devices. V9XTNLP's pixel shader pairs (PsDp4Cmp, PsReg2Rgb,
+   PsM3x2Tex, PsDp3Tex, PsM3x3, PsDp3) draw each against a program of
+   the first instructions on the M4800 and match.
+3. **More vertex shader draws on the vertex stage**: points and sprites
+   (oPts), user clip planes, a second stream.
+   Points done 2026-12-20: a point list under a vertex shader without a
+   pixel shader goes to draw_vs11 (`v9x_d3d_vs_gpu_draw`), the kernel
+   writing the width - oPts.x, or POINTSIZE where the program does not
+   write it, clamped to POINTSIZE_MIN and _MAX - into the VUE header
+   (`v9x_hsw_vs11_options.points`), drawn through the fixed-function
+   points' SF and SBE, sprites included. V9XTNLP's VsPoints, VsSprites
+   and VsPtsState match the software device's pixel for pixel. Under a
+   pixel shader such points stay on the CPU (the PS 1.x wide path draws
+   no points).
+   Streams done 2026-12-20: DirectX 8 is told `MaxStreams` 16 where vertex
+   shaders are claimed (DirectX 9 keeps 1). A vertex shader reading
+   stream 1 draws on the vertex stage, its elements fetched from vertex
+   buffer 1 (`v9x_hsw_fvf.stream1`), the stream's vertices copied after
+   the indices, each such draw a batch of its own; streams past 1 stay on
+   the CPU path, which reads all sixteen. A declaration alone over several
+   streams, or out of FVF order, is gathered at each draw into one FVF
+   vertex (`v9x_d3d_vs_repack_draw`, 256 KB at a time) and drawn as that
+   FVF. V9XTNLP's VsStream2, VsStream2Ps and FfStream2 match the software
+   device; the first two count on the vertex stage.
+   User clip planes done 2026-12-20: under a vertex shader (where
+   Direct3D gives them in clip space) the kernel writes oPos . plane into
+   the two VUE slots after the position (`v9x_hsw_vs11_options.clip`),
+   the attributes a 256-bit unit later (SBE read offset 2), and the
+   clipper tests those distances (3DSTATE_CLIP DW2 23:16,
+   `v9x_intel_hsw_clip_vertex_ucp`); each such draw a batch of its own.
+   V9XTNLP's VsClip and VsClipPs (two planes) match the software device
+   on the vertex stage. Fixed-function clip planes (world space) and
+   clipped vertex shader points stay on the CPU.
+4. **A DirectX 5 or 6 game or two**, beyond 3DMark99 and Final Reality.
+   Waiting for one (2026-12-20): the M4800 has none installed - C:\SIERRA
+   holds DOS games (Silpheed, King's Quest IV), Need for Speed: Porsche
+   2000 (DirectX 7) wants its CD, and the rest are 3DMark 99 Max, 2000,
+   2001 SE, Final Reality and the probes.
+
+To do, not scheduled:
+
+- ~~Software vertex processing, a stage's texture matrix under a PS 1.x
+  shader~~ (found 2026-12-20 by V9XTNLP's pairs; settled the same day,
+  not a driver fault): the runtime's software vertex processing
+  transforms only the stages before the first whose COLOROP is DISABLE,
+  pixel shader or not, and sends the rest of the sets raw, the
+  TEXTURETRANSFORMFLAGS still as set. Stage 1's COLOROP was DISABLE in the
+  probe; with it MODULATE the software device matches (V9XTNLP PsTexMat,
+  PsTexMat2). Every driver gets the same vertices from the runtime, so
+  nothing here can or should change it.
+- **Need for Speed: Porsche Unleashed's car shadows** (reported
+  2026-12-20) fought the road: the game draws through Glide 3 (its
+  "Voodoo4" device, W-buffer), and `grDepthBiasLevel` (-1 to -229 for
+  the shadows) was ignored. Fixed the same day: Glide 2 and 3 apply the
+  bias to each vertex's depth, in the W-buffer's 4.12 float steps or
+  the Z-buffer's 16-bit units (glide_vertex.c); confirmed in the game.
+  Direct3D's ZBIAS also takes a slope term now (Wine's legacy depth
+  bias), which the game does not use. Switched to its Direct3D renderer
+  (3DSetup, "D3D Device") the game draws right, shadows included, but
+  filled the 4,096-entry CreateSurfaceEx handle table (each mip level
+  is a handle): about 400 surfaces went unregistered and 590 draws named
+  unknown handles. The table is 16,384 a process now; a 60-second race
+  logs neither.
+
+- **3DMark03 broken again** (reported 2026-12-20): with the driver of
+  3202f0f4 nothing sensible renders and it crashes partway; on
+  2026-12-11 (the 4570) it completed, 766 3DMarks. Suspect first: the
+  DirectX 9 caps are built from DirectX 8's, which now claim vertex
+  shaders 1.1 (`V9X_D3D_VS11_CLAIMED`), so a DirectX 9 program may take
+  hardware vertex shaders that DDI 9 sends through records (vertex
+  declarations, SETVERTEXSHADERDECL/FUNC) this path does not take.
+  Not yet looked at.
+- Pixel shader 1.4 at DirectX 8 (DDI 8); DirectX 9 has it.
+- Indexed vertex blending claimed once the vertex kernels blend from a
+  palette (bigger features, 3).
+- Fixed-function tweening (two positions or normals from two streams,
+  D3DVSDE_POSITION2/NORMAL2): refused by the gathering (no FVF has them).
+- Vertex shader draws the CPU still takes: projected stages, streams
+  past 1, UBYTE4 and SHORT2/4 inputs, point lists under a pixel shader.
+- A vertex shader's second stream joined into the open batch (each such
+  draw is a batch of its own now).
+- Dynamic vertex buffers in the aperture (measured ~0.7 %).
+- W-buffer; multisample antialiasing; curved-surface patches (none
+  claimed).
+- DirectX 3 and 5 execute buffers: the HAL draws only their triangle
+  lists and returns every other instruction to the runtime; how much
+  that costs is not measured.
+- DirectX 9: hardware vertex shaders (vs_2_0, vs_3_0), declarations
+  with object-space positions on the T&L path, ps_2_0/3_0 with
+  object-space vertices.
+- The rendering errors deferred earlier in Final Reality and 3DMark99
+  (not seen on 2026-12-20; cause not found).
 
 Later, if wanted (estimates, not measured):
 

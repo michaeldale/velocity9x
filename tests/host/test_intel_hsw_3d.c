@@ -1317,6 +1317,8 @@ static void test_phase_f2_tl(void)
         struct v9x_hsw_fvf fvf;
 
         fvf.stride = 28u;
+        fvf.elements = 0;
+        fvf.element_count = 0u;
         fvf.diffuse = 16u;
         fvf.specular = V9X_HSW_FVF_ABSENT;
         fvf.tex[0] = 20u;
@@ -1928,10 +1930,10 @@ static void test_vs_workload(void)
     CHECK(at < batch.used && dw[at + 1ul] == 0x1540ul);
     at = v9x_find_command(dw, batch.used, 0x78230000ul);
     CHECK(at < batch.used && dw[at + 1ul] == 0x1580ul);
-    /* URB_VS: two 64-byte rows (field 1) hold the five inputs and the six
-     * outputs. */
+    /* URB_VS: four 64-byte rows (field 3), as every batch with the vertex
+     * stage on has since 2026-12-19: a vertex shader's sixteen inputs. */
     at = v9x_find_command(dw, batch.used, 0x78300000ul);
-    CHECK(at < batch.used && ((dw[at + 1ul] >> 16) & 0x1fful) == 1ul);
+    CHECK(at < batch.used && ((dw[at + 1ul] >> 16) & 0x1fful) == 3ul);
     /* Five elements, two dwords each: DW0 length 9; the first is the
      * position, every component stored from the source (STORE_SRC 1 at
      * 30:28, 26:24, 22:20, 18:16 of its second dword). */

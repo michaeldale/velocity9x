@@ -1,16 +1,20 @@
 /*
- * DirectX 8 pixel shaders, versions 1.0 and 1.1, read into a list a
+ * DirectX 8 pixel shaders, versions 1.0 to 1.3, read into a list a
  * translator can walk (step 4 of docs\plans\haswell-ddi8-pixel-shaders.md).
  *
  * The token format and the instructions' meaning are
  * docs\specifications\ddi8-on-win9x.md section 6. What is accepted is what
  * a translator here can run: the arithmetic instructions, and of the
  * texture instructions tex, texcoord, texkill, texbem, texbeml and the
- * texm3x3 family (pad, tex, spec, vspec). texreg2ar, texreg2gb and the
- * texm3x2 pair are refused, as is anything from 1.2 on: no shader 3DMark
- * 2001 SE uses needs them (docs\decisions\
- * 2026-10-29-haswell-ddi8-step3-what-nature-asks.md), and a refused shader
- * fails CreatePixelShader rather than drawing wrong.
+ * texm3x3 family (pad, tex, spec, vspec). Since 2026-12-20 also the rest
+ * of 1.1 (texreg2ar, texreg2gb, texm3x2pad, texm3x2tex) and 1.2 and 1.3
+ * (dp4, cmp, texreg2rgb, texdp3, texdp3tex, texm3x3): a program using any
+ * of those is marked `extended`, and only an engine that says it runs them
+ * (V9X_D3D_ENGINE_OPS.ps11_extended, Haswell's kernels) keeps it.
+ * texm3x2depth (1.3) since 2026-12-20 too, extended as well: it sets
+ * `depth`, and the pixel's depth is then the shader's (z / w of its two
+ * rows, 1 where w is 0, held to [0, 1]); its register may not be read
+ * after it. A refused shader is not drawn rather than drawn wrong.
  *
  * Pure: the parser is src\display32\d3d\d3d_ps11.c, host-tested in
  * tests\host\test_d3d_ps11.c. The reference interpreter (v9x_ps11_run,
@@ -34,6 +38,8 @@
 #define V9X_PS11_LRP          6u
 #define V9X_PS11_DP3          7u
 #define V9X_PS11_CND          8u
+#define V9X_PS11_DP4          9u    /* 1.2 */
+#define V9X_PS11_CMP          10u   /* 1.2: src0 >= 0 ? src1 : src2 */
 #define V9X_PS11_TEX          16u
 #define V9X_PS11_TEXCOORD     17u
 #define V9X_PS11_TEXKILL      18u
@@ -43,6 +49,15 @@
 #define V9X_PS11_TEXM3X3TEX   22u
 #define V9X_PS11_TEXM3X3SPEC  23u
 #define V9X_PS11_TEXM3X3VSPEC 24u
+#define V9X_PS11_TEXREG2AR    25u   /* lookup at (src.a, src.r)        */
+#define V9X_PS11_TEXREG2GB    26u   /* lookup at (src.g, src.b)        */
+#define V9X_PS11_TEXREG2RGB   27u   /* 1.2: at (src.r, src.g[, src.b]) */
+#define V9X_PS11_TEXM3X2PAD   28u
+#define V9X_PS11_TEXM3X2TEX   29u   /* lookup at (pad, row)            */
+#define V9X_PS11_TEXDP3       30u   /* 1.2: the row, all four channels */
+#define V9X_PS11_TEXDP3TEX    31u   /* 1.2: lookup at (row, 0)         */
+#define V9X_PS11_TEXM3X3      32u   /* 1.2: (pad, pad, row, 1)         */
+#define V9X_PS11_TEXM3X2DEPTH 33u   /* 1.3: the depth pad / row        */
 #define V9X_PS11_IS_TEXTURE(op) ((op) >= V9X_PS11_TEX)
 
 /* Register files, as the tokens number them. */
@@ -84,7 +99,7 @@ typedef struct v9x_ps11_inst {
 } V9X_PS11_INST;
 
 typedef struct v9x_ps11_program {
-    v9x_u32 version;            /* 0x0100 or 0x0101 */
+    v9x_u32 version;            /* 0x0100 to 0x0103 */
     v9x_u32 count;
     V9X_PS11_INST inst[V9X_PS11_MAX_INSTRUCTIONS];
     /* def: constants the shader sets itself, as IEEE float bits, and
@@ -97,12 +112,17 @@ typedef struct v9x_ps11_program {
     /* v0 and v1 are read (bit 0, bit 1). */
     v9x_u32 inputs;
     v9x_u32 has_kill;
+    /* An instruction beyond the 1.0/1.1 set the first translators run
+     * (see the top): only an engine with ps11_extended draws it. */
+    v9x_u32 extended;
+    /* texm3x2depth: the shader gives the pixel its depth. */
+    v9x_u32 depth;
 } V9X_PS11_PROGRAM;
 
 /* How a parse ended. */
 #define V9X_PS11_OK          0u
 #define V9X_PS11_MALFORMED   1u  /* tokens past the length, no end token */
-#define V9X_PS11_VERSION     2u  /* not ps.1.0 or ps.1.1                 */
+#define V9X_PS11_VERSION     2u  /* not ps.1.0 to ps.1.3                 */
 #define V9X_PS11_UNSUPPORTED 3u  /* an instruction this cannot run       */
 #define V9X_PS11_INVALID     4u  /* a register, mask, modifier or order
                                     1.1 does not allow                  */
@@ -153,5 +173,12 @@ typedef void (*v9x_ps11_sample_fn)(void *user, v9x_u32 stage, v9x_u32 count,
 int v9x_ps11_run(const V9X_PS11_PROGRAM *program, const V9X_PS11_ENV *env,
                  const V9X_PS11_PIXEL *pixel, v9x_ps11_sample_fn sample,
                  void *user, float out[4]);
+
+/* The same, and *depth the depth a texm3x2depth gave the pixel; left as
+ * it was when the program writes none. */
+int v9x_ps11_run_depth(const V9X_PS11_PROGRAM *program,
+                       const V9X_PS11_ENV *env, const V9X_PS11_PIXEL *pixel,
+                       v9x_ps11_sample_fn sample, void *user, float out[4],
+                       float *depth);
 
 #endif

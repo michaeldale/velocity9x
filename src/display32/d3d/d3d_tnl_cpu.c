@@ -192,6 +192,7 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     v9x_u32 r;
     v9x_u32 c;
 
+    cpu->vs = 0;
     v9x_d3d_tnl_key(state, layout, &cpu->key, &cpu->constants);
     /* The coordinates are this file's; the evaluator does the rest. */
     cpu->key.texture_count = 0ul;
@@ -284,6 +285,121 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     }
 }
 
+void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
+                              const V9X_D3D_TNL_STATE *state,
+                              const V9X_VS11_PROGRAM *program,
+                              const float (*constants)[4],
+                              const v9x_u8 *const *bases,
+                              const v9x_u32 *strides, float x, float y,
+                              float width, float height)
+{
+    v9x_u32 s;
+    v9x_u32 i;
+
+    cpu->vs = program;
+    cpu->vs_constants = constants;
+    for (s = 0ul; s < V9X_VS11_STREAMS; ++s) {
+        cpu->vs_base[s] = bases[s];
+        cpu->vs_stride[s] = strides[s];
+    }
+    cpu->layout.stride = strides[0];
+    cpu->weights = 0ul;
+    cpu->blending = 0;
+    cpu->indexed = 0;
+    cpu->vertex_fog = state->fog_enable != 0ul &&
+                      state->fog_table_mode == 0ul;
+    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+        cpu->gen[s] = 0ul;
+        cpu->set[s] = state->texcoord_index[s] & 7ul;
+        cpu->count[s] = 0ul;
+    }
+    cpu->view_x = x;
+    cpu->view_y = y;
+    cpu->half_width = width * 0.5f;
+    cpu->half_height = height * 0.5f;
+    cpu->z_min = state->min_z;
+    cpu->z_range = state->max_z - state->min_z;
+    cpu->view_height = height;
+    cpu->point_size = state->point_size;
+    cpu->point_min = state->point_min;
+    cpu->point_max = state->point_max;
+    cpu->point_scale = 0;
+    cpu->planes = 0ul;
+    for (i = 0ul; i < V9X_D3D_TNL_CLIP_PLANES; ++i) {
+        if ((state->clip_enable & (1ul << i)) != 0ul) {
+            for (s = 0ul; s < 4ul; ++s) {
+                cpu->plane[cpu->planes][s] = state->clip_plane[i][s];
+            }
+            ++cpu->planes;
+        }
+    }
+}
+
+static float v9x_d3d_tnl_cpu_sat(float x)
+{
+    if (!(x > 0.0f)) {
+        return 0.0f;
+    }
+    return x > 1.0f ? 1.0f : x;
+}
+
+static void v9x_d3d_tnl_cpu_vs_vertex(const V9X_D3D_TNL_CPU *cpu,
+                                      const v9x_u8 *source,
+                                      V9X_D3D_TNL_CPU_VERTEX *out)
+{
+    const V9X_VS11_PROGRAM *p = cpu->vs;
+    float v[V9X_VS11_INPUTS][4];
+    V9X_VS11_OUTPUT o;
+    v9x_u32 index = 0ul;
+    v9x_u32 i;
+    v9x_u32 k;
+
+    if (cpu->vs_stride[0] != 0ul && cpu->vs_base[0] != 0 &&
+        source >= cpu->vs_base[0]) {
+        index = (v9x_u32)(source - cpu->vs_base[0]) / cpu->vs_stride[0];
+    }
+    for (i = 0ul; i < V9X_VS11_INPUTS; ++i) {
+        v[i][0] = 0.0f;
+        v[i][1] = 0.0f;
+        v[i][2] = 0.0f;
+        v[i][3] = 1.0f;
+    }
+    for (i = 0ul; i < p->elements; ++i) {
+        const V9X_VS11_ELEMENT *e = &p->element[i];
+        const v9x_u8 *at = e->stream == 0ul
+            ? source
+            : cpu->vs_base[e->stream] != 0
+                  ? cpu->vs_base[e->stream] + index * cpu->vs_stride[e->stream]
+                  : 0;
+
+        if (at != 0) {
+            v9x_vs11_fetch(e->type, at + e->offset, v[e->reg]);
+        }
+    }
+    v9x_vs11_run(p, cpu->vs_constants, (const float (*)[4])v, &o);
+    for (k = 0ul; k < 4ul; ++k) {
+        out->clip[k] = o.position[k];
+        out->color[0][k] = v9x_d3d_tnl_cpu_sat(o.color[0][k]);
+        out->color[1][k] = v9x_d3d_tnl_cpu_sat(o.color[1][k]);
+    }
+    if (cpu->vertex_fog) {
+        out->color[1][3] = v9x_d3d_tnl_cpu_sat(o.fog);
+    }
+    for (i = 0ul; i < V9X_D3D_TNL_CPU_SETS; ++i) {
+        for (k = 0ul; k < 4ul; ++k) {
+            out->set[i][k] = o.texture[cpu->set[i] & 7ul][k];
+        }
+    }
+    out->psize = (p->outputs & V9X_VS11_WRITES_PTS) != 0ul ? o.point_size
+                                                           : cpu->point_size;
+    if (out->psize < cpu->point_min) {
+        out->psize = cpu->point_min;
+    }
+    if (out->psize > cpu->point_max) {
+        out->psize = cpu->point_max;
+    }
+}
+
 /* Set `set` of the source, extended: 1 after the last float, 0 past it;
  * (0, 0, 0, 1) when the vertex has no such set. */
 static void v9x_d3d_tnl_cpu_source_set(const V9X_D3D_TNL_LAYOUT *layout,
@@ -328,6 +444,10 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
     int need_eye = 0;
     int need_normal = 0;
 
+    if (cpu->vs != 0) {
+        v9x_d3d_tnl_cpu_vs_vertex(cpu, source, out);
+        return;
+    }
     for (i = 0ul; i < 3ul; ++i) {
         eye[i] = 0.0f;
         normal[i] = 0.0f;

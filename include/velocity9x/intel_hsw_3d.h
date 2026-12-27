@@ -313,6 +313,12 @@ v9x_status v9x_intel_hsw_constant_vs(struct v9x_hsw_batch *batch,
 v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
                                      v9x_u8 provoking);
 
+/* The same with user clip distance tests: bit k of `planes` (0-7) tests
+ * the VUE's clip distance k, which the VS wrote into the two slots after
+ * the position (DW2 23:16, UserClipDistanceClipTestEnableBitmask). */
+v9x_status v9x_intel_hsw_clip_vertex_ucp(struct v9x_hsw_batch *batch,
+                                         v9x_u8 provoking, v9x_u8 planes);
+
 /* 3DSTATE_SF as v9x_intel_hsw_sf_screen_cull, with the viewport transform
  * on (DW1 bit 1; with clip-space vertices it must be) and `provoking` for
  * triangle lists and fans (DW3 30:29 and 26:25). offset_constant
@@ -870,6 +876,21 @@ struct v9x_hsw_fvf {
     v9x_u16 psize;
     v9x_u8 points;
     v9x_u8 sprite;
+    /* A vertex shader's inputs (2026-12-19): element_count elements as
+     * given, vertex buffer 0 at `stride`, in place of the ones above; the
+     * VS reads them all (read length half the count, rounded up). Null
+     * and 0 otherwise. */
+    const struct v9x_hsw_vertex_element *elements;
+    v9x_u8 element_count;
+    /* With elements: those of buffer 1 read vertex buffer 1 at stream1 (a
+     * graphics address), stream1_pitch bytes a vertex, numbered as buffer
+     * 0's (a vertex shader's second stream, 2026-12-20). 0 for none. */
+    v9x_u32 stream1;
+    v9x_u16 stream1_pitch;
+    /* With elements: the VS wrote user clip distances into the two slots
+     * after the position, bit k tested for plane k (2026-12-20): the
+     * attributes are read a 256-bit unit later. 0 for none. */
+    v9x_u8 clip;
 };
 
 /* The format the next draw's vertices are fetched in, until called again
@@ -989,8 +1010,9 @@ struct v9x_hsw_vs_segment {
  * V9X_HSW_WIDE9_ATTRIBUTES. stages may then be 0-16: entry 1 + s and
  * sampler s for sampler s. The VUE is 52 dwords, four 512-bit rows, so the
  * VS URB takes two 8 KB units. depth: the write carries oDepth, and the
- * WM is told the pixel shader computes depth (wide9 only). Callers
- * that build the PS 1.1 form set wide9 and depth 0.
+ * WM is told the pixel shader computes depth: a 2.0 kernel's, or since
+ * 2026-12-20 a PS 1.x kernel with texm3x2depth (the PS 1.1 form, wide9
+ * 0, here and through the vertex shader draws).
  *
  * fetch, null but for a wide9 draw whose vertices are the application's own
  * (velocity9x\intel_hsw_fetch.h): the thirteen elements that read the

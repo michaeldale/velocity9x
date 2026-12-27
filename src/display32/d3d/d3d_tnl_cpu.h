@@ -29,6 +29,7 @@
 #define VELOCITY9X_D3D_TNL_CPU_H
 
 #include "d3d_tnl.h"
+#include "velocity9x/r3d_vs11.h"
 
 /* The stages whose coordinates are written: a pixel shader 1.x's four. */
 #define V9X_D3D_TNL_CPU_SETS 4u
@@ -97,6 +98,14 @@ typedef struct v9x_d3d_tnl_cpu {
     float half_height;
     float z_min;
     float z_range;
+    /* A vertex shader's draw (v9x_d3d_tnl_cpu_setup_vs), null for fixed
+     * function: the program, its constants, and each stream's base and
+     * stride. A vertex's index is its distance from stream 0's base, the
+     * memory the walker steps. */
+    const V9X_VS11_PROGRAM *vs;
+    const float (*vs_constants)[4];
+    const v9x_u8 *vs_base[V9X_VS11_STREAMS];
+    v9x_u32 vs_stride[V9X_VS11_STREAMS];
 } V9X_D3D_TNL_CPU;
 
 /*
@@ -108,6 +117,23 @@ typedef struct v9x_d3d_tnl_cpu {
 void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
                            const V9X_D3D_TNL_LAYOUT *layout, float x,
                            float y, float width, float height);
+
+/*
+ * The setup for a vertex shader's draw: the program run on each vertex
+ * (v9x_vs11_run) with constants, its inputs fetched from the streams by
+ * its declaration (an input it does not declare is (0, 0, 0, 1)). oPos is
+ * the clip position; the colours are saturated, colour 1's alpha oFog
+ * under vertex fog; stage s reads oT of its TEXCOORDINDEX's low bits; the
+ * point size is oPts where written, else POINTSIZE; the user planes are
+ * in clip space, as DirectX 8 gives them under a shader.
+ */
+void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
+                              const V9X_D3D_TNL_STATE *state,
+                              const V9X_VS11_PROGRAM *program,
+                              const float (*constants)[4],
+                              const v9x_u8 *const *bases,
+                              const v9x_u32 *strides, float x, float y,
+                              float width, float height);
 
 /* One source vertex of the setup's layout through the setup. */
 void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,

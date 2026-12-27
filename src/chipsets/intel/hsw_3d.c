@@ -132,6 +132,11 @@ static int v9x_hsw_tex_tile_y;
 static int v9x_hsw_leave_open;
 /* The next draw's own vertex format (v9x_intel_hsw_fvf_source), or null. */
 static const struct v9x_hsw_fvf *v9x_hsw_fvf_next;
+
+/* 3DSTATE_VS's URB read length for the next draw's vertices: a vertex
+ * shader's elements, half their count rounded up; the wide or sized
+ * point form's four; else the T&L kernel's. */
+static v9x_u8 v9x_hsw_vs_read_length(void);
 /* V9X_HSW_PS_SIMD16: the fixed-function kernels run 16 wide. */
 static int v9x_hsw_ps16;
 
@@ -2267,7 +2272,15 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             v9x_hsw_vs_elements(draw, elements);
             count = (v9x_u32)V9X_HSW_VS_INPUTS +
                     (vs->normals != 0ul ? 1ul : 0ul);
-            if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->object) {
+            if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0 &&
+                v9x_hsw_fvf_next->element_count != 0u &&
+                v9x_hsw_fvf_next->element_count <= 16u) {
+                stride = v9x_hsw_fvf_next->stride;
+                count = v9x_hsw_fvf_next->element_count;
+                for (index = 0ul; index < count; ++index) {
+                    elements[index] = v9x_hsw_fvf_next->elements[index];
+                }
+            } else if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->object) {
                 stride = v9x_hsw_fvf_next->stride;
                 count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
             }
@@ -2295,7 +2308,17 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
     if (vs != 0 && wide && !wide9 && v9x_hsw_fvf_next != 0 &&
         v9x_hsw_fvf_next->object && v9x_hsw_fvf_next->wide) {
         stride = v9x_hsw_fvf_next->stride;
-        count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
+        if (v9x_hsw_fvf_next->elements != 0 &&
+            v9x_hsw_fvf_next->element_count != 0u &&
+            v9x_hsw_fvf_next->element_count <= 16u) {
+            /* A vertex shader's own inputs (2026-12-19). */
+            count = v9x_hsw_fvf_next->element_count;
+            for (index = 0ul; index < count; ++index) {
+                elements[index] = v9x_hsw_fvf_next->elements[index];
+            }
+        } else {
+            count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
+        }
     }
 
     if (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) {
@@ -2324,6 +2347,15 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
                                     vs->normals +
                                         vertices * V9X_HSW_VS_NORMAL_BYTES -
                                         1ul);
+    } else if (vs != 0 && v9x_hsw_fvf_next != 0 &&
+               v9x_hsw_fvf_next->elements != 0 &&
+               v9x_hsw_fvf_next->stream1 != 0ul) {
+        /* A vertex shader's second stream (2026-12-20). */
+        v9x_intel_hsw_vertex_buffer(
+            batch, 1u, v9x_hsw_fvf_next->stream1_pitch,
+            v9x_hsw_fvf_next->stream1,
+            v9x_hsw_fvf_next->stream1 +
+                vertices * (v9x_u32)v9x_hsw_fvf_next->stream1_pitch - 1ul);
     }
     v9x_intel_hsw_vertex_elements(batch, elements, (v9x_u8)count);
     if (draw->indices != 0ul) {
@@ -2547,6 +2579,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     v9x_u32 sampler;
     v9x_u16 vue_rows;
     v9x_u8 depth_format;
+    v9x_u8 ucp;
     int shade;
     v9x_u32 omit;
     v9x_u32 invalidate;
@@ -2572,6 +2605,17 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                                                   V9X_HSW_INIT_SAMPLER;
     /* The wide vertex's eight slots are 32 dwords: two rows as well. */
     vue_rows = ps != 0 && ps->wide9 ? 3u : (shade || ps != 0 ? 1u : 0u);
+    /* With the vertex stage on, four rows (2026-12-19): a vertex
+     * shader's sixteen inputs fit, so its draws join any shared batch
+     * (as the DirectX 9 wide vertex's entries, measured on the 4570). */
+    if (vs != 0) {
+        vue_rows = 3u;
+    }
+    /* A vertex shader's user clip distances (v9x_hsw_fvf.clip). */
+    ucp = vs != 0 && v9x_hsw_fvf_next != 0 &&
+                  v9x_hsw_fvf_next->elements != 0 &&
+                  v9x_hsw_fvf_next->element_count != 0u
+              ? v9x_hsw_fvf_next->clip : (v9x_u8)0u;
     depth_format = draw != 0 && draw->depth_format != 0u ?
                        draw->depth_format : V9X_HSW_DEPTH_D32_FLOAT;
 
@@ -2620,13 +2664,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             /* Step 3: the stage on, then its push constants, which must
              * follow the VS allocation above and be preceded by the dummy
              * primitive (v9x_intel_hsw_constant_vs). */
-            v9x_intel_hsw_vs(batch, vs->kernel,
-                             v9x_hsw_fvf_next != 0 &&
-                                     (v9x_hsw_fvf_next->wide ||
-                                      (v9x_hsw_fvf_next->points &&
-                                       v9x_hsw_fvf_next->psize !=
-                                           V9X_HSW_FVF_ABSENT))
-                                 ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH);
+            v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
             v9x_intel_hsw_constant_vs(batch, vs->constant_grfs,
                                       vs->constants);
             continue;
@@ -2643,8 +2681,9 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * offset 1, in 256-bit units, two attributes per unit. Setup data
          * follows r0, r1 and the SIMD8 barycentrics r2-r3. */
         if (vs != 0) {
-            /* Clip-space vertices: the clipper clips, SF transforms. */
-            v9x_intel_hsw_clip_vertex(batch, vs->provoking);
+            /* Clip-space vertices: the clipper clips, SF transforms;
+             * against a vertex shader's user clip distances too. */
+            v9x_intel_hsw_clip_vertex_ucp(batch, vs->provoking, ucp);
             v9x_intel_hsw_sf_vertex(
                 batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
                 draw->cull, vs->provoking, draw->depth_offset_constant,
@@ -2667,21 +2706,24 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                                ps != 0 ? V9X_HSW_WIDE_ATTRIBUTES
                                        : V9X_HSW_SHADE_ATTRIBUTES,
                                ps != 0 ? 3u : 2u,
-                               draw->flat && ps == 0 ? 3ul : 0ul,
+                               ps == 0 ? (v9x_u32)draw->flat : 0ul,
                                v9x_hsw_fvf_next->sprite);
         } else if (ps != 0) {
             /* Six attributes, three 256-bit units after the header and
-             * position. */
+             * position (and the clip distances' unit). */
             if (ps->wide9) {
                 /* Eleven attributes, six 256-bit units. */
                 v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES, 1u, 6u);
             } else {
-                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES, 1u, 3u);
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES,
+                                  ucp != 0u ? 2u : 1u, 3u);
             }
         } else if (shade) {
-            /* Flat: diffuse and specular are attributes 0 and 1. */
-            v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES, 1u,
-                                       2u, (v9x_u32)draw->flat);
+            /* Flat: diffuse and specular are attributes 0 and 1, after the
+             * clip distances' unit where there is one. */
+            v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES,
+                                       ucp != 0u ? 2u : 1u, 2u,
+                                       (v9x_u32)draw->flat);
         } else {
             v9x_intel_hsw_sbe(batch, 1u, 1u, 1u);
         }
@@ -2943,7 +2985,7 @@ v9x_status v9x_intel_hsw_draw_workload_vs_ps(
     const struct v9x_hsw_ps11_draw *ps, v9x_u32 done_address,
     v9x_u32 done_value)
 {
-    if (draw == 0 || vs == 0 || ps == 0 || ps->wide9 || ps->depth ||
+    if (draw == 0 || vs == 0 || ps == 0 || ps->wide9 ||
         vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
@@ -3033,12 +3075,7 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
                                 vs->cc_viewport);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
-    v9x_intel_hsw_vs(batch, vs->kernel,
-                     v9x_hsw_fvf_next != 0 &&
-                             (v9x_hsw_fvf_next->wide ||
-                              (v9x_hsw_fvf_next->points &&
-                               v9x_hsw_fvf_next->psize != V9X_HSW_FVF_ABSENT))
-                         ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH);
+    v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
     v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
     v9x_hsw_draw_vertices(batch, draw, vs);
     return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
@@ -3071,7 +3108,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
         (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
-        ps->wide9 || ps->depth || (ps->constants & 0x1ful) != 0ul ||
+        ps->wide9 || (ps->constants & 0x1ful) != 0ul ||
         ps->constant_grfs == 0u || ps->constant_grfs > 64u ||
         ps->stages > 4u || (draw->kernel & 0x3ful) != 0ul ||
         (draw->binding_table & 0x1ful) != 0ul ||
@@ -3087,7 +3124,8 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
         draw->cull, vs->provoking, draw->depth_offset_constant,
         draw->depth_offset_scale);
     v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-               ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+               (ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul) |
+               (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
     v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
                      (v9x_u8)((ps->stages + 3u) / 4u), 1u,
                      V9X_HSW_DRAW_SETUP_GRF, V9X_HSW_PS_PUSH_CONSTANTS);
@@ -3113,7 +3151,9 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
                                 vs->cc_viewport);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
-    v9x_intel_hsw_vs(batch, vs->kernel, (v9x_u8)4u);
+    v9x_intel_hsw_vs(batch, vs->kernel,
+                     v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0
+                         ? v9x_hsw_vs_read_length() : (v9x_u8)4u);
     v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
     v9x_hsw_constant(batch, V9X_HSW_CMD_CONSTANT_PS, ps->constant_grfs,
                      ps->constants);
@@ -3214,7 +3254,7 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
 {
     if (draw == 0 || ps == 0 || (ps->constants & 0x1ful) != 0ul ||
         ps->constant_grfs == 0u || ps->constant_grfs > V9X_HSW_PS11_GRFS_MAX ||
-        ps->stages > (ps->wide9 ? 16u : 4u) || (ps->depth && !ps->wide9)) {
+        ps->stages > (ps->wide9 ? 16u : 4u)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* The application's vertices: a triangle topology, a stride the packet
@@ -3275,6 +3315,17 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
 #define V9X_IVB_VS_MAX_THREADS_SHIFT     25u
 #define V9X_HSW_VS_STATISTICS        ((v9x_u32)0x00000400ul)
 #define V9X_HSW_VS_ENABLE            ((v9x_u32)0x00000001ul)
+
+static v9x_u8 v9x_hsw_vs_read_length(void)
+{
+    const struct v9x_hsw_fvf *f = v9x_hsw_fvf_next;
+
+    if (f != 0 && f->elements != 0 && f->element_count != 0u) {
+        return (v9x_u8)((f->element_count + 1u) / 2u);
+    }
+    return f != 0 && (f->wide || (f->points && f->psize != V9X_HSW_FVF_ABSENT))
+               ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH;
+}
 
 v9x_status v9x_intel_hsw_vs(struct v9x_hsw_batch *batch, v9x_u32 kernel,
                             v9x_u8 read_length)
@@ -3357,6 +3408,12 @@ static v9x_status v9x_hsw_constant(struct v9x_hsw_batch *batch,
 v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
                                      v9x_u8 provoking)
 {
+    return v9x_intel_hsw_clip_vertex_ucp(batch, provoking, 0u);
+}
+
+v9x_status v9x_intel_hsw_clip_vertex_ucp(struct v9x_hsw_batch *batch,
+                                         v9x_u8 provoking, v9x_u8 planes)
+{
     v9x_u32 payload[3];
 
     if (provoking > 2u) {
@@ -3367,8 +3424,8 @@ v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
      * vertex for lists at 5:4 and fans at 1:0. */
     payload[1] = V9X_HSW_CLIP_ENABLE | V9X_HSW_CLIP_API_D3D |
                  V9X_HSW_CLIP_TEST_XY | V9X_HSW_CLIP_TEST_Z |
-                 V9X_HSW_CLIP_TEST_GUARD | ((v9x_u32)provoking << 4) |
-                 (v9x_u32)provoking;
+                 V9X_HSW_CLIP_TEST_GUARD | ((v9x_u32)planes << 16) |
+                 ((v9x_u32)provoking << 4) | (v9x_u32)provoking;
     payload[2] = (V9X_HSW_CLIP_POINT_MIN << 17) |
                  (V9X_HSW_CLIP_POINT_MAX << 6) | V9X_HSW_CLIP_FORCE_ZERO_RTA;
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_CLIP, payload, 3ul);

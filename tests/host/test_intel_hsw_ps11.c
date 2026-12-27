@@ -62,6 +62,17 @@ static unsigned int failures;
 #define OP_TEXM3X3TEX   74ul
 #define OP_TEXM3X3SPEC  76ul
 #define OP_TEXM3X3VSPEC 77ul
+#define OP_DP4          9ul
+#define OP_CMP          88ul
+#define OP_TEXREG2AR    69ul
+#define OP_TEXREG2GB    70ul
+#define OP_TEXM3X2PAD   71ul
+#define OP_TEXM3X2TEX   72ul
+#define OP_TEXREG2RGB   82ul
+#define OP_TEXDP3TEX    83ul
+#define OP_TEXDP3       85ul
+#define OP_TEXM3X3      86ul
+#define OP_TEXM3X2DEPTH 84ul
 
 #define CONST_GRF  ((v9x_u8)4u)
 #define SETUP_GRF  ((v9x_u8)11u)
@@ -219,6 +230,7 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
         float b1 = v9x_hsw_sim_float(sim.grf[2][channel]);
         float b2 = v9x_hsw_sim_float(sim.grf[3][channel]);
         float out[4];
+        float depth = -1.0f;
         int kept;
 
         for (a = 0ul; a < V9X_HSW_PS11_ATTRIBUTES; ++a) {
@@ -235,8 +247,8 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
                 }
             }
         }
-        kept = v9x_ps11_run(&program, env, &pixel, interpreter_texel, 0,
-                            out);
+        kept = v9x_ps11_run_depth(&program, env, &pixel, interpreter_texel,
+                                  0, out, &depth);
         if (!kept) {
             ++killed;
         }
@@ -270,18 +282,34 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
                 bad = 1;
             }
         }
+        /* texm3x2depth: the depth, the register after the colour. */
+        if (program.depth != 0ul) {
+            float got = v9x_hsw_sim_float(sim.message[4][channel]);
+
+            if (!(depth >= 0.0f && depth <= 1.0f) ||
+                fabs((double)(got - depth)) > (double)TOLERANCE) {
+                printf("FAIL %s: pixel %lu depth: kernel %f, interpreter "
+                       "%f\n", name, (unsigned long)channel, (double)got,
+                       (double)depth);
+                bad = 1;
+            }
+        }
     }
     if (expect_killed_some && (killed == 0ul || killed == 8ul)) {
         printf("FAIL %s: the inputs killed %lu of 8; the test needs some "
                "of each\n", name, (unsigned long)killed);
         bad = 1;
     }
-    CHECK(sim.message_length == 4ul);
+    CHECK(sim.message_length == (program.depth != 0ul ? 5ul : 4ul));
     if (bad) {
         ++failures;
     }
-    failures += v9x_check_hsw_ps20_ps11(name, words, used, env,
-                                        fog_on != 0u);
+    /* The DirectX 9 path draws 1.x but not the instructions only the
+     * PS 1.1 kernels run (`extended`, velocity9x\ps11.h). */
+    if (!program.extended) {
+        failures += v9x_check_hsw_ps20_ps11(name, words, used, env,
+                                            fog_on != 0u);
+    }
 }
 
 static void zero_env(V9X_PS11_ENV *env)
@@ -406,6 +434,119 @@ static void cases(void)
     put(SRC(T, 0, XYZW, 0));
     put(END);
     check_case("texm3x3tex", &env, 0ul);
+
+    /* 1.1's texreg2ar and texreg2gb (2026-12-20): tex t0; texreg2ar t1,
+     * t0; texreg2gb t2, t0; texreg2ar t3, t0 (a cube: b third);
+     * mul r0, t1, t2; mad r0, t3, c0, r0 */
+    zero_env(&env);
+    env.cube = 0x8ul;
+    env.c[0][0] = 0.5f; env.c[0][1] = -0.25f; env.c[0][2] = 0.75f;
+    env.c[0][3] = 0.3f;
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXREG2AR); put(DST(T, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXREG2GB); put(DST(T, 2, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXREG2AR); put(DST(T, 3, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_MUL); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 1, XYZW, 0));
+    put(SRC(T, 2, XYZW, 0));
+    put(OP_MAD); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 3, XYZW, 0));
+    put(SRC(C, 0, XYZW, 0)); put(SRC(R, 0, XYZW, 0));
+    put(END);
+    check_case("texreg2ar texreg2gb", &env, 0ul);
+
+    /* texm3x2: tex t0; texm3x2pad t1, t0_bx2; texm3x2tex t2, t0_bx2;
+     * mov r0, t2 */
+    zero_env(&env);
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXM3X2PAD); put(DST(T, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 4));
+    put(OP_TEXM3X2TEX); put(DST(T, 2, ALL, 0, 0)); put(SRC(T, 0, XYZW, 4));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 2, XYZW, 0));
+    put(END);
+    check_case("texm3x2tex", &env, 0ul);
+
+    /* 1.3's texm3x2depth: texcoord t0; texm3x2pad t1, t0;
+     * texm3x2depth t2, t0; mov r0, v0 - and with t0_bx2, some depths
+     * held at 0 or 1 - and under a texkill. */
+    zero_env(&env);
+    for (k = 0ul; k < 3ul; ++k) {
+        used = 0ul;
+        put(VER(1ul, 3ul));
+        put(OP_TEXCOORD); put(DST(T, 0, ALL, 0, 0));
+        if (k == 2ul) {
+            put(OP_TEXKILL); put(DST(T, 3, ALL, 0, 0));
+        }
+        put(OP_TEXM3X2PAD); put(DST(T, 1, ALL, 0, 0));
+        put(SRC(T, 0, XYZW, k == 1ul ? 4 : 0));
+        put(OP_TEXM3X2DEPTH); put(DST(T, 2, ALL, 0, 0));
+        put(SRC(T, 0, XYZW, k == 1ul ? 4 : 0));
+        put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(V, 0, XYZW, 0));
+        put(END);
+        check_case(k == 0ul ? "ps.1.3 texm3x2depth" :
+                   k == 1ul ? "ps.1.3 texm3x2depth bx2" :
+                              "ps.1.3 texm3x2depth texkill", &env, 0ul);
+    }
+
+    /* 1.2: tex t0; texreg2rgb t1, t0; texdp3tex t2, t0; texdp3 t3, t0;
+     * dp4 r0, t1, t2; cmp r1, r0_bias, t3, v0; add r0, r1, r0 */
+    zero_env(&env);
+    used = 0ul;
+    put(VER(1ul, 2ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXREG2RGB); put(DST(T, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXDP3TEX); put(DST(T, 2, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXDP3); put(DST(T, 3, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_DP4); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 1, XYZW, 0));
+    put(SRC(T, 2, XYZW, 0));
+    put(OP_CMP); put(DST(R, 1, ALL, 0, 0)); put(SRC(R, 0, XYZW, 2));
+    put(SRC(T, 3, XYZW, 0)); put(SRC(V, 0, XYZW, 0));
+    put(OP_ADD); put(DST(R, 0, ALL, 0, 0)); put(SRC(R, 1, XYZW, 0));
+    put(SRC(R, 0, XYZW, 0));
+    put(END);
+    check_case("ps.1.2 texreg2rgb texdp3 dp4 cmp", &env, 0ul);
+
+    /* The same on a cube stage 1 (texreg2rgb's three coordinates). */
+    env.cube = 0x2ul;
+    check_case("ps.1.2 texreg2rgb cube", &env, 0ul);
+
+    /* 1.2's texm3x3: texcoord t0; texm3x3pad t1, t0; texm3x3pad t2, t0;
+     * texm3x3 t3, t0; dp3 r0, t3, c1; cmp r0.a, v0.a_bias... as
+     * mov r0.a, t3.a */
+    zero_env(&env);
+    env.c[1][0] = 0.4f; env.c[1][1] = 0.5f; env.c[1][2] = -0.6f;
+    used = 0ul;
+    put(VER(1ul, 3ul));
+    put(OP_TEXCOORD); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXM3X3PAD); put(DST(T, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXM3X3PAD); put(DST(T, 2, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_TEXM3X3); put(DST(T, 3, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_DP3); put(DST(R, 0, RGB, 0, 0)); put(SRC(T, 3, XYZW, 0));
+    put(SRC(C, 1, XYZW, 0));
+    put(OP_CMP | COISSUE); put(DST(R, 0, A, 0, 0)); put(SRC(V, 0, AAAA, 2));
+    put(SRC(T, 3, XYZW, 0)); put(SRC(C, 1, XYZW, 0));
+    put(END);
+    check_case("ps.1.3 texm3x3", &env, 0ul);
+
+    /* cmp on a def constant, as V9XTNLP's PsDp4Cmp: def c0 0.25;
+     * def c1 (1, -1, 1, -1); tex t0; dp4 r1, t0, c0; cmp r0, c1, r1, t0 */
+    zero_env(&env);
+    used = 0ul;
+    put(VER(1ul, 2ul));
+    put(OP_DEF); put(DST(C, 0, ALL, 0, 0));
+    put(0x3e800000ul); put(0x3e800000ul); put(0x3e800000ul);
+    put(0x3e800000ul);
+    put(OP_DEF); put(DST(C, 1, ALL, 0, 0));
+    put(0x3f800000ul); put(0xbf800000ul); put(0x3f800000ul);
+    put(0xbf800000ul);
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_DP4); put(DST(R, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(SRC(C, 0, XYZW, 0));
+    put(OP_CMP); put(DST(R, 0, ALL, 0, 0)); put(SRC(C, 1, XYZW, 0));
+    put(SRC(R, 1, XYZW, 0)); put(SRC(T, 0, XYZW, 0));
+    put(END);
+    check_case("ps.1.2 cmp on def", &env, 0ul);
 
     /* Every arithmetic instruction and modifier, a def among them. */
     zero_env(&env);

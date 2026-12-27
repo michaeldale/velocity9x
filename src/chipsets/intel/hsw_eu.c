@@ -66,6 +66,12 @@ static int v9x_hsw_eu_file_ok(v9x_u8 file, int gen6)
  * byte. */
 static int v9x_hsw_eu_reg_ok(const struct v9x_hsw_eu_operand *op)
 {
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        v9x_s32 imm = (v9x_s32)op->imm;
+
+        return op->subnr < 8u && imm >= -512l && imm <= 511l &&
+               op->type <= 7u && op->mod <= 3u;
+    }
     if (op->file == V9X_HSW_EU_FILE_GRF && op->nr >= V9X_HSW_EU_GRF_COUNT) {
         return 0;
     }
@@ -125,6 +131,15 @@ static v9x_u32 v9x_hsw_eu_src_bits(const struct v9x_hsw_eu_operand *op,
 
     dw = ((v9x_u32)(op->vstride & 0xfu)) << 21;
     dw |= ((v9x_u32)(op->mod & 3u)) << 13;
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        /* AddrMode, AddrSubRegNum 12:10, AddrImm 9:0 (Align1). */
+        dw |= 1ul << 15;
+        dw |= ((v9x_u32)(op->subnr & 7u)) << 10;
+        dw |= op->imm & 0x3fful;
+        dw |= ((v9x_u32)(op->width & 7u)) << 18;
+        dw |= ((v9x_u32)(op->hstride & 3u)) << 16;
+        return dw;
+    }
     dw |= ((v9x_u32)op->nr) << 5;
     if (align16) {
         dw |= ((v9x_u32)(op->chan >> 4)) << 16;
@@ -223,8 +238,15 @@ static v9x_status v9x_hsw_eu_encode_for(const struct v9x_hsw_eu_inst *inst,
         !v9x_hsw_eu_reg_ok(&inst->dst)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    if (sources >= 1u && (!v9x_hsw_eu_file_ok(inst->src0.file, gen6) ||
-                          !v9x_hsw_eu_reg_ok(&inst->src0))) {
+    if (sources >= 1u && inst->src0.file == V9X_HSW_EU_FILE_GRF_IND) {
+        /* Indirect: an Align1 src0 of a one- or two-source operation. */
+        if (gen6 || inst->align16 || inst->opcode == V9X_HSW_EU_OP_SEND ||
+            !v9x_hsw_eu_reg_ok(&inst->src0)) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    } else if (sources >= 1u &&
+               (!v9x_hsw_eu_file_ok(inst->src0.file, gen6) ||
+                !v9x_hsw_eu_reg_ok(&inst->src0))) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Gen6's MRF is write-only and a send's payload: a destination of
@@ -448,6 +470,17 @@ v9x_status v9x_intel_hsw_eu_decode(const v9x_u32 in[4],
     inst->flag_subreg = (v9x_u8)((in[2] >> 25) & 1ul);
     if (inst->src0.file == V9X_HSW_EU_FILE_IMM) {
         inst->src0.imm = in[3];
+    } else if (!inst->align16 && inst->src0.file == V9X_HSW_EU_FILE_GRF &&
+               ((in[2] >> 15) & 1ul) != 0ul) {
+        v9x_u32 imm = in[2] & 0x3fful;
+
+        inst->src0.file = V9X_HSW_EU_FILE_GRF_IND;
+        inst->src0.vstride = (v9x_u8)((in[2] >> 21) & 0xful);
+        inst->src0.width = (v9x_u8)((in[2] >> 18) & 7ul);
+        inst->src0.hstride = (v9x_u8)((in[2] >> 16) & 3ul);
+        inst->src0.mod = (v9x_u8)((in[2] >> 13) & 3ul);
+        inst->src0.subnr = (v9x_u8)((in[2] >> 10) & 7ul);
+        inst->src0.imm = (imm & 0x200ul) != 0ul ? (imm | 0xfffffc00ul) : imm;
     } else {
         v9x_hsw_eu_src_decode(in[2], inst->align16, &inst->src0);
     }

@@ -33,6 +33,7 @@
 /* d3d_internal.h's draw_shader9_fetch takes one; defined after the ops. */
 struct v9x_d3d_fetch9;
 struct v9x_d3d_vs9;
+#include "velocity9x/r3d_vs11.h"
 
 #define V9X_D3D_CONTEXT_COUNT 16u
 /* Live texture handles across every context. 256 was too few: 3DMark 99's
@@ -939,6 +940,35 @@ typedef struct v9x_d3d_fvf_source {
     DWORD sprite;
 } V9X_D3D_FVF_SOURCE;
 
+/*
+ * A draw through a DirectX 8 vertex shader (draw_vs11): the program and
+ * an id that changes whenever the program does (its table entry's age),
+ * c0-c95, and what the fixed-function stages read - stage s the
+ * program's oT(texture_from[s]), colour 1's alpha oFog under vertex fog.
+ */
+typedef struct v9x_d3d_vs11_draw {
+    const V9X_VS11_PROGRAM *program;
+    DWORD id;
+    const float (*constants)[4];
+    v9x_u8 texture_from[4];
+    v9x_u8 fog;
+    /* A point list (2026-12-20): each point the width oPts.x, or
+     * point[0] where the program does not write it, clamped to point[1]
+     * and point[2] (float bits, read only with points). */
+    v9x_u8 points;
+    /* User clip planes (2026-12-20): bit k plane k, its (a, b, c, d) in
+     * clip space as float bits in plane[k]; 0 for none. */
+    v9x_u8 clip;
+    v9x_u8 reserved;
+    DWORD point[3];
+    DWORD plane[6][4];
+    /* Stream 1 where the declaration reads it (2026-12-20): its memory,
+     * stride1 bytes a vertex, numbered as stream 0's, the draw's vertex
+     * numbers all inside it; null otherwise. */
+    const v9x_u8 *stream1;
+    DWORD stride1;
+} V9X_D3D_VS11_DRAW;
+
 typedef struct v9x_d3d_engine_ops {
     const V9X_D3D_ENGINE_LIMITS *limits;
 
@@ -1311,6 +1341,31 @@ typedef struct v9x_d3d_engine_ops {
      */
     int (*vertex_resident)(DWORD start, DWORD bytes, DWORD *base,
                            DWORD *size);
+    /*
+     * An indexed triangle list of stream 0's vertices through a DirectX 8
+     * vertex shader (2026-12-19): the program's kernel on the vertex
+     * stage, its inputs fetched by its declaration, the fixed-function
+     * stages drawing what it writes - or, with shader, that PS 1.x
+     * program as draw_shader_tnl draws. tnl gives the viewport, depth range,
+     * cull and indices (key and constants unused); source stream 0. 1
+     * drawn; -1 declined, nothing drawn (the core runs the shader on the
+     * CPU); 0 failed after the engine was written. Null for an engine
+     * without.
+     */
+    int (*draw_vs11)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                     const V9X_D3D_FVF_SOURCE *source,
+                     const struct v9x_d3d_vs11_draw *vs,
+                     const V9X_R3D_SHADER *shader);
+    /*
+     * Nonzero when the engine's PS 1.x kernels run the instructions a
+     * program marks `extended` (velocity9x/ps11.h: texreg2ar, texreg2gb,
+     * texm3x2pad and tex, and 1.2's and 1.3's dp4, cmp, texreg2rgb,
+     * texdp3, texdp3tex and texm3x3), APPENDED 2026-12-20: such a program
+     * is kept only then, and DirectX 8 is told PixelShaderVersion 1.3.
+     * Zero for an engine without, which the positional initialisers get by
+     * omission.
+     */
+    DWORD ps11_extended;
 } V9X_D3D_ENGINE_OPS;
 
 /*
