@@ -192,7 +192,9 @@ goes on in a probe, not the driver:
    2026-12-27** ([record](../decisions/2026-12-27-ga102-secure-loader-runs.md)).
 3. `sec2/image`, which then starts the graphics processors with
    `gr/fecs_*`, `gr/gpccs_*` and `gr/NET_img`. Done looks like both
-   reporting ready; it draws nothing.
+   reporting ready; it draws nothing. **Ran, 2026-12-27**
+   ([record](../decisions/2026-12-27-ga102-graphics-processors-run.md), with what
+   is left before a triangle).
 
 ## Package
 

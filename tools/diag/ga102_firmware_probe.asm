@@ -18,7 +18,11 @@
 ;   MMIO write32   - the video decoder's processor (NVDEC0, 848000h), SEC2
 ;                    (840000h) and the GSP (110000h), the registers
 ;                    nouveau's reset, load and start write
-;                    (falcon\gm200.c, gp102.c, ga102.c); nothing else.
+;                    (falcon\gm200.c, gp102.c, ga102.c); SEC2's message
+;                    queues; the graphics engine's registers in the lists
+;                    48 to 51 of gr/NET_img, and the start and command
+;                    registers of its two processors (engine\gr\gf100.c);
+;                    nothing else.
 ;   buffer data    - a run of the request's data area into the buffer.
 ;   buffer ops     - read, fill, read block, inside the buffer.
 ;   video data     - a run of the data area into the BAR1 window.
@@ -26,9 +30,9 @@
 ;   source         - the buffer's physical address + b, >> 8, into the
 ;                    source register of NVDEC0 (a = 0), SEC2 (1) or the
 ;                    GSP (2), and nowhere else.
-;   reset          - one bit of PMC 600h, NVDEC0's or SEC2's in this
-;                    card's device table: off (a = 0) or on (1), and
-;                    the same for SEC2 (2, 3).
+;   reset          - one bit of PMC 600h, from this card's device table:
+;                    NVDEC0's off (a = 0) or on (1), SEC2's (2, 3), the
+;                    graphics engine's (4, 5).
 ;   wait           - an MMIO dword under a mask equal to a value, bounded.
 ;   delay          - a count of PTIMER reads.
 
@@ -75,6 +79,9 @@ GF_PMC_ENGINES          equ 000600h
 GF_NVDEC_BIT            equ 00008000h
 ; SEC2's: 022810h = C0087001 in the same table, bit 1.
 GF_SEC2_BIT             equ 00000002h
+; The graphics engine's: 022804h = C040000C, bit 12.
+GF_GRAPHICS_BIT         equ 00001000h
+GF_RESET_OP_MAX         equ 5
 GF_PTIMER_TIME          equ 9400h
 
 ; Ops.
@@ -88,7 +95,7 @@ GF_OP_WAIT_MMIO         equ 7   ; a offset, b mask, c value; limit fixed
 GF_OP_WAIT_VRAM         equ 8   ; a window offset, b value, c limit
 GF_OP_DELAY             equ 9   ; a PTIMER reads
 GF_OP_SOURCE            equ 10  ; a processor, b buffer offset
-GF_OP_RESET             equ 11  ; a NVDEC 0 off, 1 on; SEC2 2 off, 3 on
+GF_OP_RESET             equ 11  ; a NVDEC 0 off, 1 on; SEC2 2, 3; GR 4, 5
 GF_OP_VIDEO_DATA        equ 12  ; a window offset, b first dword, c dwords
 GF_OP_VIDEO_BLOCK       equ 13  ; a window offset, b dwords -> block area
 GF_DELAY_MAX            equ 2000000
@@ -132,20 +139,43 @@ GFReadWindows label dword
     dd 118234h, 118238h
     dd 1183a4h, 1183a8h ; memory size
     dd 1fa80ch, 1fa838h ; memory protection and its ranges
-    dd 409100h, 409130h ; graphics processors
-    dd 41a100h, 41a130h
+    dd 409000h, 409c00h ; graphics processors
+    dd 41a000h, 41ac00h
     dd 824100h, 824200h ; fuse versions
     dd 840000h, 840700h ; SEC2 processor
     dd 841000h, 841700h
     dd 848000h, 848700h ; NVDEC0 processor
     dd 849c00h, 849f00h
     dd 0b80f40h, 0b80f44h ; BAR1 page table
-GF_READ_WINDOW_COUNT    equ 18
+    dd 100c80h, 100c84h ; memory translation, copied to the GPCs
+    dd 100cc4h, 100cd0h
+    dd 400080h, 40014ch ; graphics engine: its register lists
+    dd 400500h, 400504h
+    dd 404000h, 404604h
+    dd 40583ch, 405be0h
+    dd 406018h, 4064f0h
+    dd 407010h, 40780ch
+    dd 408030h, 408040h
+    dd 40a220h, 40a7e4h
+    dd 418010h, 418f0ch
+    dd 41900ch, 419e68h
+    dd 41bc38h, 41bfe0h
+    dd 481b00h, 481bc8h
+    dd 40060ch, 400610h ; graphics engine: busy
+    dd 400700h, 400704h
+    dd 840ac0h, 840ac8h ; SEC2: its message memory and queues
+    dd 840c00h, 840c40h
+    dd 840c80h, 840cc0h
+GF_READ_WINDOW_COUNT    equ 37
 
 ; Each processor's transfer source register, as GF_OP_SOURCE numbers them.
 GFSources label dword
     dd 848110h, 840110h, 110110h
 GF_SOURCE_COUNT         equ 3
+
+; GF_OP_RESET's bits, two op numbers each.
+GFResetBits label dword
+    dd GF_NVDEC_BIT, GF_SEC2_BIT, GF_GRAPHICS_BIT
 
 ; Writes accepted: start, limit (exclusive).
 GFWriteWindows label dword
@@ -192,7 +222,33 @@ GFWriteWindows label dword
     dd 111198h, 1111a0h
     dd 111210h, 111214h
     dd 111668h, 11166ch
-GF_WRITE_WINDOW_COUNT   equ 43
+    dd 400080h, 40014ch ; graphics engine: its register lists
+    dd 400500h, 400504h
+    dd 404000h, 404604h
+    dd 40583ch, 405be0h
+    dd 406018h, 4064f0h
+    dd 407010h, 40780ch
+    dd 408030h, 408040h
+    dd 40a220h, 40a7e4h
+    dd 418010h, 418f0ch
+    dd 41900ch, 419e68h
+    dd 41bc38h, 41bfe0h
+    dd 481b00h, 481bc8h
+    dd 409100h, 409104h ; FECS: start, transfers off, commands
+    dd 40910ch, 409110h
+    dd 409130h, 409134h
+    dd 409500h, 409508h
+    dd 409800h, 409804h
+    dd 41a100h, 41a104h ; GPCCS: start, transfers off
+    dd 41a10ch, 41a110h
+    dd 41a130h, 41a134h
+    dd 840004h, 840008h ; SEC2: interrupt seen, start, messages
+    dd 840130h, 840134h
+    dd 8401c0h, 8401c8h
+    dd 840ac0h, 840ac8h
+    dd 840c00h, 840c40h
+    dd 840c80h, 840cc0h
+GF_WRITE_WINDOW_COUNT   equ 69
 
 GFResult label dword
     dd GF_MAGIC                 ; 00 magic
@@ -637,13 +693,11 @@ GF_Exec_Not_Wait_Vram:
 GF_Exec_Not_Source:
     cmp     eax, GF_OP_RESET
     jne     short GF_Exec_Not_Reset
-    cmp     edx, 3
+    cmp     edx, GF_RESET_OP_MAX
     ja      GF_Exec_Refused
-    mov     ecx, GF_NVDEC_BIT
-    test    edx, 2
-    jz      short GF_Exec_Reset_Bit
-    mov     ecx, GF_SEC2_BIT
-GF_Exec_Reset_Bit:
+    mov     ecx, edx
+    shr     ecx, 1
+    mov     ecx, GFResetBits[ecx*4]
     mov     ebx, GFMmio
     mov     eax, [ebx+GF_PMC_ENGINES]
     or      eax, ecx

@@ -75,7 +75,8 @@ Evidence, registers only:
 
 ## Not known
 
-- Whether SEC2's program starts, and then the graphics processors.
+- Whether SEC2's program starts, and then the graphics processors
+  ([they do](2026-12-27-ga102-graphics-processors-run.md)).
 - Whether a mode change or a game is disturbed while the region exists:
   only the idle desktop was watched.
 - Any other card. It was run once, and not repeated.

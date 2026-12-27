@@ -107,11 +107,14 @@ card**: it resets the video decoder's processor, loads `SCRUBBER.BIN` from
 its own folder and starts it. `/acr` does that and then runs the secure
 loader on SEC2 and the GSP, with an image `ga102_wpr_image.c` builds from
 nine more files; it also writes 256 KiB of video memory at 128 MiB, and
-leaves a protected region until a restart. The files are NVIDIA's and are
+leaves a protected region until a restart. `/start` does all of that, then
+starts SEC2's program and the graphics engine's two processors and asks
+them for their sizes; restart afterwards. The files are NVIDIA's and are
 not in this repository; do not add them. `/parse` and `/image` check them
 on any machine, `/load` loads the VxD on any Windows 98. See
 [2026-12-27 signed firmware](../../docs/decisions/2026-12-27-ga102-runs-signed-firmware.md)
-and [secure loader](../../docs/decisions/2026-12-27-ga102-secure-loader-runs.md).
+[secure loader](../../docs/decisions/2026-12-27-ga102-secure-loader-runs.md)
+and [graphics processors](../../docs/decisions/2026-12-27-ga102-graphics-processors-run.md).
 
 `ga102_start_probe_win32.c` is `V9XGAFL.EXE`, built by
 `scripts/build-ga102-start-probe.ps1`: whether the GeForce RTX 3080 follows

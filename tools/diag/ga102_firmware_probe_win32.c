@@ -19,6 +19,10 @@
  *            programs can write; ASB.BIN on the GSP then prepares SEC2.
  *            It starts none of the three. Writes the card, and 256 KiB of
  *            video memory at 128 MiB. Once a boot.
+ *   /start   resets the graphics engine, does all of /acr, then starts
+ *            SEC2's program, has it load the graphics engine's two
+ *            processors (FECS and GPCCS) and starts those. Draws nothing.
+ *            Leaves them running: restart afterwards. Once a boot.
  *   /parse   reads the three signed files and reports the last one's
  *            layout. Any machine.
  *   /image   builds the image and prints the sum of each 4 KiB. Any
@@ -152,6 +156,26 @@ typedef char v9x_gafw_header_matches[
 /* Physical addresses, coherent system memory. */
 #define V9X_TARGET_MASK      0x00010007ul
 #define V9X_TARGET_SYSTEM    0x00000005ul
+
+/* The last stage: SEC2's start and queues (engine/sec2/ga102.c), the
+ * graphics engine's processors (engine/gr/gf100.c). */
+#define V9X_SEC2             0x840000ul
+#define V9X_FECS             0x409000ul
+#define V9X_GPCCS            0x41a000ul
+#define V9X_FALCON_FECS      2ul
+#define V9X_FALCON_GPCCS     3ul
+#define V9X_FL_CPUCTL_ALIAS  0x130ul
+#define V9X_FL_ALIAS         0x00000040ul
+#define V9X_SEC2_COMMAND_HEAD 0x840c00ul
+#define V9X_SEC2_MESSAGE_HEAD 0x840c80ul
+#define V9X_SEC2_MESSAGE     0x00000040ul  /* its interrupt */
+#define V9X_SEC2_EMEM        0x01000000ul
+#define V9X_SEC2_UNIT_ACR    7ul
+#define V9X_LOAD_BYTES       24ul
+#define V9X_MESSAGE_WORDS    32u
+#define V9X_POLL_ROUNDS      40ul
+#define V9X_POLL_READS       50ul
+#define V9X_RESET_GRAPHICS   4ul     /* the VxD's reset op; + 1 is on */
 
 #define V9X_FW_MAGIC         0x000010deul
 #define V9X_FW_FILE_MAX      0x10000ul
@@ -1151,14 +1175,429 @@ static void v9x_acr(void)
     if (!v9x_region_set("Asb")) {
         v9x_end("REGION-LOST", 10u);
     }
-    v9x_end("LOADERS-RAN", 0u);
+}
+
+/* ---- The graphics engine's processors. ---- */
+
+/* What the last stage touches, for the report and for a failure. */
+static const struct {
+    DWORD offset;
+    const char *name;
+} v9x_start_state[] = {
+    { 0x840008ul, "Sec2Interrupt" },
+    { 0x840040ul, "Sec2Mailbox0" },
+    { 0x840044ul, "Sec2Mailbox1" },
+    { 0x840100ul, "Sec2Cpuctl" },
+    { 0x840240ul, "Sec2Sctl" },
+    { 0x840c00ul, "Sec2CommandHead" },
+    { 0x840c04ul, "Sec2CommandTail" },
+    { 0x840c80ul, "Sec2MessageHead" },
+    { 0x840c84ul, "Sec2MessageTail" },
+    { 0x000600ul, "PmcEngines" },
+    { 0x400100ul, "GrInterrupt" },
+    { 0x400108ul, "GrTrap" },
+    { 0x400500ul, "Gr400500" },
+    { 0x40060cul, "GrBusy" },
+    { 0x400700ul, "GrStatus" },
+    { 0x4188b0ul, "Gpc4188b0" },
+    { 0x409100ul, "FecsCpuctl" },
+    { 0x409240ul, "FecsSctl" },
+    { 0x409604ul, "FecsUnits" },
+    { 0x409800ul, "Fecs800" },
+    { 0x409804ul, "Fecs804" },
+    { 0x409808ul, "Fecs808" },
+    { 0x40980cul, "Fecs80c" },
+    { 0x409810ul, "Fecs810" },
+    { 0x409814ul, "Fecs814" },
+    { 0x409818ul, "Fecs818" },
+    { 0x40981cul, "Fecs81c" },
+    { 0x41a100ul, "GpccsCpuctl" },
+    { 0x41a240ul, "GpccsSctl" },
+    { 0x41a800ul, "Gpccs800" },
+    { 0x41a804ul, "Gpccs804" }
+};
+
+#define V9X_START_COUNT (sizeof(v9x_start_state) / sizeof(v9x_start_state[0]))
+
+static void v9x_report_start(const char *section)
+{
+    DWORD index;
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_START_COUNT; ++index) {
+        v9x_read(v9x_start_state[index].offset);
+    }
+    v9x_run(section);
+    for (index = 0ul; index < V9X_START_COUNT; ++index) {
+        v9x_key(section, v9x_start_state[index].name, v9x_value(index));
+    }
+}
+
+static void v9x_start_failed(const char *result)
+{
+    v9x_report_start("AfterFailure");
+    v9x_end(result, 10u);
+}
+
+/* Reads until the bits under mask are no longer avoid, about two seconds.
+ * The bus's own error value counts as no answer. Returns whether it came,
+ * and the last value read. */
+static int v9x_poll(const char *stage, DWORD offset, DWORD mask, DWORD avoid,
+                    DWORD *value)
+{
+    DWORD round;
+    DWORD index;
+
+    for (round = 0ul; round < V9X_POLL_ROUNDS; ++round) {
+        v9x_begin();
+        for (index = 0ul; index < V9X_POLL_READS; ++index) {
+            v9x_read(offset);
+            v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
+        }
+        v9x_run(stage);
+        for (index = 0ul; index < V9X_POLL_READS; ++index) {
+            *value = v9x_value(index * 2ul);
+            if ((*value & 0xffff0000ul) != 0xbadf0000ul &&
+                (*value & mask) != avoid) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* SEC2's queues lie in the memory it shares with the host, which its
+ * program addresses from 01000000h, or in its data memory below that
+ * (nvkm_falcon_pio, falcon/base.c). */
+static DWORD v9x_queue_port(DWORD position, DWORD *address)
+{
+    if (position >= V9X_SEC2_EMEM) {
+        *address = position - V9X_SEC2_EMEM;
+        return V9X_SEC2 + 0xac0ul;
+    }
+    *address = position;
+    return V9X_SEC2 + 0x1c0ul;
+}
+
+static void v9x_queue_read(DWORD position, v9x_u32 *to, DWORD count)
+{
+    DWORD address;
+    DWORD port = v9x_queue_port(position, &address);
+    DWORD index;
+
+    v9x_begin();
+    v9x_write(port, 0x02000000ul | address);
+    for (index = 0ul; index < count; ++index) {
+        v9x_read(port + 4ul);
+    }
+    v9x_run("QueueRead");
+    for (index = 0ul; index < count; ++index) {
+        to[index] = v9x_value(index + 1ul);
+    }
+}
+
+static struct {
+    DWORD head;             /* registers */
+    DWORD tail;
+    DWORD offset;           /* where the queue starts */
+    DWORD bytes;
+} v9x_commands, v9x_messages;
+
+static v9x_u32 v9x_message[V9X_MESSAGE_WORDS];
+
+/* One message off SEC2's queue into v9x_message (nvkm_falcon_msgq_read).
+ * The first dword is unit, size, flags and sequence. */
+static void v9x_receive(const char *section)
+{
+    char name[12];
+    DWORD head;
+    DWORD position;
+    DWORD bytes;
+    DWORD index;
+
+    position = v9x_read_now("Message", v9x_messages.tail);
+    if (!v9x_poll("Message", v9x_messages.head, 0xfffffffful, position,
+                  &head)) {
+        v9x_start_failed("SEC2-NO-ANSWER");
+    }
+    if (head < position) {
+        position = v9x_messages.offset;
+    }
+    v9x_key(section, "Position", position);
+    v9x_queue_read(position, v9x_message, 1ul);
+    v9x_key(section, "Header", v9x_message[0]);
+    bytes = (v9x_message[0] >> 8) & 0xfful;
+    if (bytes < 4ul || bytes > sizeof(v9x_message) ||
+        head - position < bytes) {
+        v9x_start_failed("SEC2-MESSAGE-BAD");
+    }
+    bytes = (bytes + 3ul) & ~3ul;
+    v9x_queue_read(position, v9x_message, bytes / 4ul);
+    lstrcpyA(name, "Word");
+    for (index = 1ul; index < bytes / 4ul; ++index) {
+        v9x_decimal(name + 4, index);
+        v9x_key(section, name, v9x_message[index]);
+    }
+    v9x_begin();
+    v9x_write(v9x_messages.tail, position + bytes);
+    v9x_write(V9X_SEC2 + 0x004ul, V9X_SEC2_MESSAGE);
+    v9x_run("Message");
+}
+
+/* nvkm_sec2_init and ga102_sec2_initmsg: starts the program the loader left
+ * in SEC2, and takes from its first message where its queues are. */
+static void v9x_sec2_start(void)
+{
+    DWORD control;
+    DWORD value;
+    DWORD index;
+    DWORD place;
+    DWORD number;
+
+    control = v9x_read_now("Sec2Start", V9X_SEC2 + V9X_FL_CPUCTL);
+    v9x_key("Sec2", "CpuctlBefore", control);
+    v9x_begin();
+    v9x_write(V9X_SEC2 + V9X_FL_IRQMCLR, 0xfffffffful);
+    v9x_write(V9X_SEC2 + ((control & V9X_FL_ALIAS) != 0ul ?
+                          V9X_FL_CPUCTL_ALIAS : V9X_FL_CPUCTL),
+              V9X_FL_START);
+    v9x_run("Sec2Start");
+    if (!v9x_poll("Sec2Start", V9X_SEC2 + 0x008ul, V9X_SEC2_MESSAGE, 0ul,
+                  &value)) {
+        v9x_start_failed("SEC2-SILENT");
+    }
+    v9x_messages.head = V9X_SEC2_MESSAGE_HEAD;
+    v9x_messages.tail = V9X_SEC2_MESSAGE_HEAD + 4ul;
+    v9x_messages.offset = v9x_read_now("Sec2Start", v9x_messages.tail);
+    v9x_receive("Sec2Hello");
+    if ((v9x_message[0] & 0xfffful) != 0x4001ul ||
+        (v9x_message[1] & 0xfful) != 0ul) {
+        v9x_start_failed("SEC2-MESSAGE-BAD");
+    }
+    for (index = 0ul; index < 2ul; ++index) {
+        place = v9x_message[2ul + index * 2ul];
+        value = v9x_message[3ul + index * 2ul];
+        number = (value >> 16) & 0xfful;
+        if (number >= 8ul) {
+            v9x_start_failed("SEC2-MESSAGE-BAD");
+        }
+        if ((value >> 24) == 1ul) {
+            v9x_messages.head = V9X_SEC2_MESSAGE_HEAD + number * 8ul;
+            v9x_messages.tail = v9x_messages.head + 4ul;
+            v9x_messages.offset = place;
+            v9x_messages.bytes = value & 0xfffful;
+        } else {
+            v9x_commands.head = V9X_SEC2_COMMAND_HEAD + number * 8ul;
+            v9x_commands.tail = v9x_commands.head + 4ul;
+            v9x_commands.offset = place;
+            v9x_commands.bytes = value & 0xfffful;
+        }
+    }
+    if (v9x_commands.head == 0ul) {
+        v9x_start_failed("SEC2-MESSAGE-BAD");
+    }
+}
+
+/* ga102_sec2_acr_bootstrap_falcon: SEC2 resets one of the two processors
+ * and loads it from the protected region. */
+static void v9x_sec2_load(const char *section, DWORD falcon, DWORD sequence)
+{
+    DWORD head;
+    DWORD tail;
+    DWORD port;
+    DWORD address;
+
+    v9x_begin();
+    v9x_read(v9x_commands.head);
+    v9x_read(v9x_commands.tail);
+    v9x_run("Command");
+    head = v9x_value(0ul);
+    tail = v9x_value(1ul);
+    v9x_key(section, "CommandAt", head);
+    /* Two commands after a fresh start never reach the queue's end, so
+     * going back to its beginning is not written. */
+    if (head != tail || head < v9x_commands.offset ||
+        head - v9x_commands.offset + V9X_LOAD_BYTES + 4ul >
+            v9x_commands.bytes) {
+        v9x_start_failed("SEC2-QUEUE-WRONG");
+    }
+    port = v9x_queue_port(head, &address);
+    v9x_begin();
+    v9x_write(port, 0x01000000ul | address);
+    /* The unit, the size, answer with status and interrupt, the number. */
+    v9x_write(port + 4ul, V9X_SEC2_UNIT_ACR | (V9X_LOAD_BYTES << 8) |
+                          0x00030000ul | (sequence << 24));
+    v9x_write(port + 4ul, 0ul);         /* load a processor */
+    v9x_write(port + 4ul, 0ul);         /* resetting it */
+    v9x_write(port + 4ul, falcon);
+    v9x_write(port + 4ul, 0ul);
+    v9x_write(port + 4ul, 0ul);
+    v9x_write(v9x_commands.head, head + V9X_LOAD_BYTES);
+    v9x_run("Command");
+    v9x_receive(section);
+    if ((v9x_message[0] & 0xfful) != V9X_SEC2_UNIT_ACR ||
+        (v9x_message[0] >> 24) != sequence ||
+        ((v9x_message[0] >> 8) & 0xfful) < 16ul ||
+        v9x_message[3] != falcon) {
+        v9x_start_failed("SEC2-MESSAGE-BAD");
+    }
+    if (v9x_message[2] != 0ul) {
+        v9x_start_failed("LOAD-REFUSED");
+    }
+    v9x_text(section, "Result", "LOADED");
+}
+
+/* One region of gr/NET_img: address and value pairs. */
+static const v9x_u32 *v9x_net_list(DWORD id, DWORD *pairs)
+{
+    const struct v9x_wpr_file *net = &v9x_part[V9X_WPR_NET];
+    DWORD index;
+    const v9x_u32 *row;
+
+    v9x_need(net->bytes >= 8ul &&
+             net->words[1] <= (net->bytes - 8ul) / 12ul, "netlist");
+    for (index = 0ul; index < net->words[1]; ++index) {
+        row = net->words + 2ul + index * 3ul;
+        if (row[0] == id) {
+            v9x_need((row[2] & 3ul) == 0ul && (row[1] & 7ul) == 0ul &&
+                     v9x_inside(row[2], row[1], net->bytes), "netlist");
+            *pairs = row[1] / 8ul;
+            return net->words + row[2] / 4ul;
+        }
+    }
+    v9x_need(0, "netlist region");
+    return 0;
+}
+
+/* The part of gf100_gr_init that comes before its processors start: the
+ * engine off, the memory translation copied to the GPCs, the four lists.
+ * What nouveau writes after the lists (depth culling, the shader maps,
+ * which errors interrupt) is for drawing and is left out. */
+static void v9x_graphics_prepare(void)
+{
+    static const DWORD copies[4][2] = {
+        { 0x100c80ul, 0x418880ul }, { 0x100cc8ul, 0x4188b4ul },
+        { 0x100cccul, 0x4188b8ul }, { 0x100cc4ul, 0x4188b0ul }
+    };
+    const v9x_u32 *list;
+    DWORD values[4];
+    DWORD pairs;
+    DWORD total = 0ul;
+    DWORD id;
+    DWORD at;
+    DWORD index;
+    DWORD waited;
+
+    v9x_change("GraphicsOff", 0x400500ul, 0x00010001ul, 0ul);
+    v9x_begin();
+    for (index = 0ul; index < 4ul; ++index) {
+        v9x_read(copies[index][0]);
+    }
+    v9x_run("GraphicsMemory");
+    for (index = 0ul; index < 4ul; ++index) {
+        values[index] = v9x_value(index);
+    }
+    values[0] &= 0xf8001ffful;
+    v9x_begin();
+    v9x_write(copies[0][1], values[0]);
+    v9x_write(0x418894ul, 0ul);
+    for (index = 1ul; index < 4ul; ++index) {
+        v9x_write(copies[index][1], values[index]);
+    }
+    v9x_run("GraphicsMemory");
+    for (id = 48ul; id <= 51ul; ++id) {
+        list = v9x_net_list(id, &pairs);
+        for (at = 0ul; at < pairs; ) {
+            v9x_begin();
+            for (index = 0ul; index < 256ul && at < pairs; ++index, ++at) {
+                v9x_write(list[at * 2ul], list[at * 2ul + 1ul]);
+            }
+            v9x_run("GraphicsLists");
+        }
+        total += pairs;
+    }
+    v9x_number("Graphics", "ListWrites", total);
+    v9x_begin();
+    v9x_read(0x400700ul);
+    waited = v9x_wait(0x40060cul, 1ul, 0ul);
+    v9x_write(0x400500ul, 0x00010001ul);
+    v9x_run("GraphicsIdle");
+    v9x_number("Graphics", "IdleWait", v9x_value(waited));
+}
+
+/* nvkm_falcon_v1_start for one of the two. */
+static void v9x_graphics_run(const char *key, DWORD base)
+{
+    DWORD control = v9x_read_now("GraphicsStart", base + V9X_FL_CPUCTL);
+
+    v9x_key("Graphics", key, control);
+    v9x_begin();
+    v9x_write(base + ((control & V9X_FL_ALIAS) != 0ul ?
+                      V9X_FL_CPUCTL_ALIAS : V9X_FL_CPUCTL), V9X_FL_START);
+    v9x_run("GraphicsStart");
+}
+
+static void v9x_fecs_command(DWORD data, DWORD method)
+{
+    v9x_begin();
+    v9x_write(0x409800ul, 0ul);
+    v9x_write(0x409500ul, data);
+    v9x_write(0x409504ul, method);
+    v9x_run("FecsCommand");
+}
+
+/* gf100_gr_init_ctxctl_ext: both processors loaded by SEC2 and started,
+ * then FECS asked how much memory a program's drawing state takes. An
+ * answer shows it runs its program, not only that it started. */
+static void v9x_graphics_start(void)
+{
+    static const struct {
+        DWORD method;
+        const char *name;
+    } sizes[] = {
+        { 0x10ul, "ContextBytes" },
+        { 0x16ul, "DepthCullBytes" },
+        { 0x25ul, "CounterBytes" }
+    };
+    DWORD value;
+    DWORD index;
+
+    v9x_graphics_prepare();
+    v9x_report_start("GraphicsPrepared");
+    v9x_sec2_load("LoadFecs", V9X_FALCON_FECS, 0ul);
+    v9x_sec2_load("LoadGpccs", V9X_FALCON_GPCCS, 1ul);
+    v9x_report_start("GraphicsLoaded");
+    v9x_begin();
+    v9x_write(0x409800ul, 0ul);
+    v9x_write(V9X_GPCCS + V9X_FL_DMACTL, 0ul);
+    v9x_write(V9X_FECS + V9X_FL_DMACTL, 0ul);
+    v9x_run("GraphicsStart");
+    v9x_graphics_run("GpccsCpuctlBefore", V9X_GPCCS);
+    v9x_graphics_run("FecsCpuctlBefore", V9X_FECS);
+    if (!v9x_poll("GraphicsReady", 0x409800ul, 1ul, 0ul, &value)) {
+        v9x_start_failed("GRAPHICS-NOT-READY");
+    }
+    v9x_key("Graphics", "Ready", value);
+    v9x_fecs_command(0x7ffffffful, 0x21ul);     /* its watchdog */
+    for (index = 0ul; index < 3ul; ++index) {
+        v9x_fecs_command(0ul, sizes[index].method);
+        if (!v9x_poll("FecsCommand", 0x409800ul, 0xfffffffful, 0ul,
+                      &value)) {
+            v9x_text("Graphics", "Unanswered", sizes[index].name);
+            v9x_start_failed("FECS-NO-ANSWER");
+        }
+        v9x_key("Graphics", sizes[index].name, value);
+    }
+    v9x_report_start("GraphicsRunning");
 }
 
 void __stdcall V9xGa102FirmwareEntry(void)
 {
-    int acr = v9x_switch_given("/acr");
+    int start = v9x_switch_given("/start");
+    int acr = start || v9x_switch_given("/acr");
     int scrub = acr || v9x_switch_given("/scrub");
     DWORD index;
+    DWORD pairs;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_GAFW_PATH);
@@ -1207,16 +1646,34 @@ void __stdcall V9xGa102FirmwareEntry(void)
                 v9x_end("BAD-FILE", 5u);
             }
             v9x_build_image(0ul);
+            for (index = 48ul; index <= 51ul; ++index) {
+                v9x_net_list(index, &pairs);
+            }
         }
     }
     v9x_open();
     v9x_report_state("Before");
     if (scrub) {
+        if (start && (v9x_read_now("Precheck", V9X_WPR_END_REG) &
+                      0xffffff00ul) == 0ul) {
+            /* nouveau resets every engine before the first file runs. */
+            v9x_begin();
+            v9x_op(V9X_OP_RESET, V9X_RESET_GRAPHICS, 0ul, 0ul);
+            v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
+            v9x_op(V9X_OP_RESET, V9X_RESET_GRAPHICS + 1ul, 0ul, 0ul);
+            v9x_run("GraphicsReset");
+        }
         v9x_scrub();
         if (!acr) {
             v9x_end("UNLOCKED", 0u);
         }
         v9x_acr();
+        if (!start) {
+            v9x_end("LOADERS-RAN", 0u);
+        }
+        v9x_sec2_start();
+        v9x_graphics_start();
+        v9x_end("GRAPHICS-PROCESSORS-RUN", 0u);
     }
     v9x_end("STATE-READ", 0u);
 }
