@@ -861,7 +861,7 @@ static void v9x_hsw_vsg_eye_normal(struct v9x_hsw_vsg *g)
  * dot product in scratch.
  */
 static void v9x_hsw_vsg_texture(struct v9x_hsw_vsg *g, v9x_u32 unit,
-                                v9x_u8 out)
+                                v9x_u32 input, v9x_u8 out)
 {
     const V9X_R3D_TNL_KEY *key = g->key;
     v9x_u32 gen = V9X_R3D_TNL_GEN(key->texture_gen, unit);
@@ -874,8 +874,7 @@ static void v9x_hsw_vsg_texture(struct v9x_hsw_vsg *g, v9x_u32 unit,
     V9X_HSW_VSG_OP in;
 
     if (gen == V9X_R3D_TNL_GEN_NONE) {
-        in = v9x_hsw_vsg_input(g, V9X_HSW_VSG_IN_TEXTURE0 + unit,
-                               V9X_HSW_VSG_XYZW);
+        in = v9x_hsw_vsg_input(g, input, V9X_HSW_VSG_XYZW);
     } else {
         if (gen == V9X_R3D_TNL_GEN_NORMAL) {
             v9x_hsw_vsg_mov(g, gv, V9X_HSW_VSG_M_XYZ, n, 0u);
@@ -915,7 +914,8 @@ static void v9x_hsw_vsg_texture(struct v9x_hsw_vsg *g, v9x_u32 unit,
         in = v9x_hsw_vsg_reg(gv, V9X_HSW_VSG_XYZW);
     }
 
-    if (unit < key->texture_count &&
+    /* A wide key's sets 2 and 3 are named whatever the count says. */
+    if ((unit >= 2ul || unit < key->texture_count) &&
         (key->texture_matrix & (1ul << unit)) != 0ul) {
         v9x_hsw_vsg_transform(g, out, V9X_R3D_TNL_VEC4_TEXTURE(unit), 4ul,
                               in, V9X_HSW_EU_OP_DP4);
@@ -940,6 +940,12 @@ static int v9x_hsw_vsg_generates(const V9X_R3D_TNL_KEY *key, v9x_u32 gen)
     v9x_u32 unit;
 
     for (unit = 0ul; unit < key->texture_count; ++unit) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, unit) == gen) {
+            return 1;
+        }
+    }
+    for (unit = 2ul; (key->flags & V9X_R3D_TNL_WIDE) != 0ul && unit < 4ul;
+         ++unit) {
         if (V9X_R3D_TNL_GEN(key->texture_gen, unit) == gen) {
             return 1;
         }
@@ -1102,6 +1108,13 @@ static void v9x_hsw_vsg_point(struct v9x_hsw_vsg *g)
                      v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
                      v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT,
                                        V9X_HSW_VSG_ZZZZ));
+    /* Half an eighth more (2026-12-19): the width is taken in eighths of a
+     * pixel, the fraction below cut off, so a fractional width came out
+     * narrow - V9XTNLP's Sprites lit 2176 pixels to the runtime's 2216;
+     * rounded to the nearest eighth, 2224. */
+    v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, s, V9X_HSW_VSG_M_XYZW,
+                   v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                   v9x_hsw_vsg_imm(0x3d800000ul), 0u);
     v9x_hsw_vsg_mov(g, V9X_HSW_VSG_VUE_HEADER, V9X_HSW_VSG_M_W,
                     v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XXXX), 0u);
 }
@@ -1171,18 +1184,19 @@ static void v9x_hsw_vsg_kernel(struct v9x_hsw_vsg *g, v9x_u8 outputs)
 
     /* Texture coordinates (v9x_hsw_vsg_texture). */
     for (unit = 0ul; unit < V9X_R3D_TNL_MAX_TEXTURES; ++unit) {
-        v9x_hsw_vsg_texture(g, unit, (v9x_u8)(tex0 + unit));
+        v9x_hsw_vsg_texture(g, unit, V9X_HSW_VSG_IN_TEXTURE0 + unit,
+                            (v9x_u8)(tex0 + unit));
     }
-    /* A wide key's sets 2 and 3, as the vertex has them: after the
-     * normal's input when there is one. */
+    /* A wide key's sets 2 and 3: the vertex's inputs after the normal's
+     * when there is one, generated or through their matrices as the key
+     * says (2026-12-19). */
     if ((key->flags & V9X_R3D_TNL_WIDE) != 0ul) {
         v9x_u32 at = (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
                          ? V9X_HSW_VSG_IN_NORMAL + 1u : V9X_HSW_VSG_IN_NORMAL;
 
-        for (unit = 0ul; unit < 2ul; ++unit) {
-            v9x_hsw_vsg_mov(g, (v9x_u8)(tex0 + 2u + unit), V9X_HSW_VSG_M_XYZW,
-                            v9x_hsw_vsg_input(g, at + unit, V9X_HSW_VSG_XYZW),
-                            0u);
+        for (unit = 2ul; unit < 4ul; ++unit) {
+            v9x_hsw_vsg_texture(g, unit, at + unit - 2ul,
+                                (v9x_u8)(tex0 + unit));
         }
     }
 

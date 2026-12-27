@@ -395,6 +395,32 @@ void v9x_hsw_present_poll(void)
     }
 }
 
+/*
+ * The waiting present's frame drawn, waited for alone, and its copy made
+ * (2026-12-19): 1 when it went, 0 when the render engine did not get
+ * there within the bound, for the engines' own wait to deal with. A Flip
+ * finding the frame before still waiting used to wait for both engines to
+ * go idle - the frame just queued with them - so the render engine had
+ * nothing to do while the next frame's first draws were built: 2 % of
+ * 3DMark 2001 SE's game tests in that wait's status reads (V9XPROF,
+ * v9x_hsw_idle_now).
+ */
+#define V9X_HSW_PRESENT_SPINS 0x00200000ul
+
+static int v9x_hsw_present_reach(void)
+{
+    DWORD spins;
+
+    for (spins = 0ul; spins < V9X_HSW_PRESENT_SPINS; ++spins) {
+        if (v9x_d3d_hsw_render_reached(v9x_hsw_present_after)) {
+            v9x_hsw_present_run();
+            return 1;
+        }
+        V9X_POLL_BACKOFF();
+    }
+    return 0;
+}
+
 /* With the engines idle: a waiting present is copied, and its copy waited
  * for, so whoever waited sees the frame on the copy target. */
 void v9x_hsw_present_flush(void)
@@ -437,12 +463,15 @@ int v9x_hsw_set_display_start_now(DWORD byte_offset)
             DWORD after = v9x_d3d_hsw_render_mark();
 
             /* The frame before still waiting: it goes first, once drawn -
-             * the engines' own bounded wait, which flushes it (and gives a
-             * stuck engine up as every other wait does). Then its copy is
+             * that frame's sequence waited for, not the engines' idle, so
+             * this frame's draws keep the render engine busy
+             * (v9x_hsw_present_reach); past its bound, the engines' own
+             * wait, which flushes it and gives a stuck engine up as every
+             * other wait does. Then its copy is
              * waited for: the page it read is the application's to draw in
              * again from this flip on. */
             v9x_hsw_present_poll();
-            if (v9x_hsw_present_waiting &&
+            if (v9x_hsw_present_waiting && !v9x_hsw_present_reach() &&
                 !v9x_engine32_hsw.wait_idle(1)) {
                 return 0;
             }

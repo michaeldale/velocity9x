@@ -149,6 +149,31 @@ int v9x_hsw_blitter_presenting(DWORD sent)
     return sent != 0ul && sent == v9x_hsw_present_sequence;
 }
 
+/*
+ * The blitter's work this DLL submitted and has not yet seen stored
+ * (2026-12-19). A draw asked the status page, uncached, whether a blit
+ * could still be writing what it reads; the 16-bit driver's GDI blits are
+ * synchronous (gdi_hsw.c), so only this DLL's own can, and it knows when
+ * it sent one. Set at every submission, cleared when a read of the page
+ * shows the sequence it sent stored. A ring open zeroes the page with the
+ * engines idle, so a set flag left from before it costs one read.
+ */
+static int v9x_hsw_bcs_pending;
+static DWORD v9x_hsw_bcs_last;
+
+int v9x_hsw_blitter_quiet(void)
+{
+    return !v9x_hsw_bcs_pending ||
+           v9x_hsw_blitter_presenting(v9x_hsw_bcs_last);
+}
+
+void v9x_hsw_blitter_caught_up(DWORD sent)
+{
+    if ((LONG)(sent - v9x_hsw_bcs_last) >= 0l) {
+        v9x_hsw_bcs_pending = 0;
+    }
+}
+
 /* The blitter's own pair only: a present whose frame the render engine has
  * finished need not wait for the draws queued after it. */
 static int v9x_hsw_blitter_wait(void)
@@ -160,6 +185,7 @@ static int v9x_hsw_blitter_wait(void)
         if (status[0] == status[1]) {
             return 1;
         }
+        V9X_POLL_BACKOFF();
     }
     /* A blitter that never finishes is the engine's timeout, as the idle
      * wait's: recorded once, and the engine given up. */
@@ -392,6 +418,7 @@ static int v9x_hsw_wait_idle(int wait)
                 v9x_hsw_present_flush();
                 return 1;
             }
+            V9X_POLL_BACKOFF();
         }
         if (v9x_hal->engine.idle_timeouts++ == 0ul) {
             v9x_trace_flush_fault(V9X_HSW_FAULT_TAG, v9x_hsw_busy_head());
@@ -454,6 +481,8 @@ static void v9x_hsw_submit(const v9x_u32 *dw, DWORD count)
         ring[tail / 4ul + count + index] = store[index];
     }
     status[1] = sequence;
+    v9x_hsw_bcs_last = sequence;
+    v9x_hsw_bcs_pending = 1;
     tail += total;
     if (tail >= v9x_hal->engine.ring_bytes) {
         tail = 0ul;

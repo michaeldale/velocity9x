@@ -465,6 +465,23 @@ static int v9x_r3d_depth_in_range(float sz)
            stored.bits <= V9X_R3D_FLOAT_ONE_BITS;
 }
 
+/* A vertex behind the eye: rhw below zero, -0 not (2026-12-19). Its
+ * sx sy are mirrored through the centre and no cut in screen space
+ * mends that, so a triangle with one is dropped whole - a projection
+ * done right never sends one. A zero rhw is left alone: programs send
+ * it for 2D. */
+static int v9x_r3d_behind_eye(float rhw)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } stored;
+
+    stored.value = rhw;
+    return (stored.bits & V9X_R3D_FLOAT_SIGN) != 0ul &&
+           (stored.bits & ~V9X_R3D_FLOAT_SIGN) != 0ul;
+}
+
 /* Inside plane 0 (sz >= 0) or plane 1 (sz <= 1); sz finite. */
 static int v9x_r3d_depth_side(float sz, v9x_u32 plane)
 {
@@ -476,7 +493,8 @@ int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count)
     v9x_u32 index;
 
     for (index = 0ul; index < count; ++index) {
-        if (!v9x_r3d_depth_in_range(vertices[index].sz)) {
+        if (!v9x_r3d_depth_in_range(vertices[index].sz) ||
+            v9x_r3d_behind_eye(vertices[index].rhw)) {
             return 0;
         }
     }
@@ -494,7 +512,8 @@ int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
     v9x_u32 index;
 
     for (index = 0ul; index < 3ul; ++index) {
-        if (!v9x_r3d_coordinate_finite(triangle[index].sz)) {
+        if (!v9x_r3d_coordinate_finite(triangle[index].sz) ||
+            v9x_r3d_behind_eye(triangle[index].rhw)) {
             return -1;
         }
         input[index] = triangle[index];
@@ -545,7 +564,8 @@ int v9x_r3d_depth_inside_wide(const float *vertices, v9x_u32 count,
     v9x_u32 index;
 
     for (index = 0ul; index < count; ++index) {
-        if (!v9x_r3d_depth_in_range(vertices[index * floats + 2ul])) {
+        if (!v9x_r3d_depth_in_range(vertices[index * floats + 2ul]) ||
+            v9x_r3d_behind_eye(vertices[index * floats + 3ul])) {
             return 0;
         }
     }
@@ -566,7 +586,8 @@ int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
         return -1;
     }
     for (index = 0ul; index < 3ul; ++index) {
-        if (!v9x_r3d_coordinate_finite(triangle[index * floats + 2ul])) {
+        if (!v9x_r3d_coordinate_finite(triangle[index * floats + 2ul]) ||
+            v9x_r3d_behind_eye(triangle[index * floats + 3ul])) {
             return -1;
         }
         v9x_r3d_copy_wide(input + index * floats, triangle + index * floats,

@@ -1284,6 +1284,18 @@ v9x_status v9x_intel_hsw_draw_workload_vs_open(
 v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
                                         const struct v9x_hsw_draw *draw,
                                         const struct v9x_hsw_vs_draw *vs);
+/* And for T&L draws under a PS 1.x kernel (2026-12-19): the batch opened
+ * by v9x_intel_hsw_draw_workload_vs_ps's workload, each further draw
+ * sending its SF, WM, PS with its push constants, fragment pointers,
+ * viewports, 3DSTATE_VS and its constants, vertices and primitive. Every
+ * draw of such a batch is a wide one. */
+v9x_status v9x_intel_hsw_draw_workload_vs_ps_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps);
+v9x_status v9x_intel_hsw_draw_append_vs_ps(
+    struct v9x_hsw_batch *batch, const struct v9x_hsw_draw *draw,
+    const struct v9x_hsw_vs_draw *vs, const struct v9x_hsw_ps11_draw *ps);
 v9x_status v9x_intel_hsw_draw_close(struct v9x_hsw_batch *batch, v9x_u32 cc,
                                     v9x_u32 done_address,
                                     v9x_u32 done_value);

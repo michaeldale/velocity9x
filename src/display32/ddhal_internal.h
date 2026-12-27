@@ -217,6 +217,29 @@ static void v9x_outpw(unsigned short port, unsigned short value);
 static void v9x_fpu_save(void *area);
 #pragma aux v9x_fpu_save = "fnsave [eax]" parm [eax] modify exact [];
 
+/*
+ * PAUSE (F3 90; REP NOP, a plain no-op before the Pentium 4), and the wait a
+ * status poll that found the engine busy takes before the next read
+ * (2026-12-19). The status page is read through the aperture, uncached:
+ * polled back to back, those reads took memory from the GPU sharing it,
+ * and on the HD 4600 3DMark2000's High Polygon Count lost 23 % when a
+ * faster draw path only reached its waits sooner (98 M triangles a second
+ * to 75 M); at 64 PAUSEs, 5 % once it was faster again (93 M), at 256
+ * none (98.9 M).
+ */
+static void v9x_cpu_pause(void);
+#pragma aux v9x_cpu_pause = 0xf3 0x90 modify exact [];
+
+#define V9X_POLL_BACKOFF_PAUSES 256u
+#define V9X_POLL_BACKOFF()                                              \
+    do {                                                                \
+        unsigned int v9x_poll_k_;                                       \
+        for (v9x_poll_k_ = 0u; v9x_poll_k_ < V9X_POLL_BACKOFF_PAUSES;   \
+             ++v9x_poll_k_) {                                           \
+            v9x_cpu_pause();                                            \
+        }                                                               \
+    } while (0)
+
 static void v9x_fpu_restore(void *area);
 #pragma aux v9x_fpu_restore = "frstor [eax]" parm [eax] modify exact [];
 
@@ -678,6 +701,12 @@ int v9x_hsw_flip_queues(void);
  * present's copy; and a wait for the blitter's own work. */
 int v9x_hsw_blitter_presenting(DWORD sent);
 int v9x_hsw_blitter_settle(void);
+/* And, without reading the status page (2026-12-19): whether nothing this
+ * DLL sent the blitter can still be running but a queued present's copy -
+ * the 16-bit driver's blits finish before it returns - and the note that
+ * the page showed every sequence stored. */
+int v9x_hsw_blitter_quiet(void);
+void v9x_hsw_blitter_caught_up(DWORD sent);
 void v9x_hsw_present_poll(void);
 void v9x_hsw_present_flush(void);
 DWORD v9x_d3d_hsw_render_mark(void);
@@ -1316,6 +1345,13 @@ void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface);
  * destroy those before the context, whose later lookups re-read the
  * target's address (v9x_d3d_contexts_forget_surface, d3d_core.c). */
 void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface);
+/*
+ * Counts every CreateSurface, DestroySurface, AddAttachedSurface and mode
+ * set (2026-12-19), the moments a surface's memory or its chain of
+ * attachments can change: what is worked out from them per draw (d3d_hsw.c's
+ * mip levels) is kept while it stays the same. Shared, as the surfaces are.
+ */
+extern DWORD v9x_surface_generation;
 /*
  * Surface memory an engine lays out itself. CreateSurface asks the engine
  * first and returns what it answers: DRIVER_HANDLED with every surface of

@@ -265,6 +265,9 @@ typedef struct v9x_d3d_context {
      * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
     DWORD depth_bias;
     DWORD slope_bias;
+    /* DirectX 7's and 8's D3DRENDERSTATE_ZBIAS, 0-16 (2026-12-19): drawn
+     * as a DEPTHBIAS of -zbias / 65536 when DEPTHBIAS is 0. */
+    DWORD zbias;
     DWORD stage_lod_bias;
     DWORD stage1_lod_bias;
     /* Slice 5f3: stage 0's ADDRESSU and ADDRESSV apart (0 until stated:
@@ -347,10 +350,19 @@ typedef struct v9x_d3d_context {
     DWORD stage2_alpha_op;
     DWORD stage2_alpha_arg1;
     DWORD stage2_alpha_arg2;
-    /* D3DTSS_COLORARG0 and ALPHAARG0 of stages 0 to 2, raw: read only by
+    /* D3DTSS_COLORARG0 and ALPHAARG0 of the four stages, raw: read only by
      * the stages' pixel program, for MULTIPLYADD (v9x_d3d_ps_fixed).
      * ContextCreate sets CURRENT, Direct3D's default. */
-    DWORD stage_arg0[3][2];
+    DWORD stage_arg0[4][2];
+    /* Stage 3's, for the stages' own program only (DDI 8's fourth blend
+     * stage, 2026-12-19); the units never draw it. ContextCreate sets
+     * DISABLE. */
+    DWORD stage3_color_op;
+    DWORD stage3_color_arg1;
+    DWORD stage3_color_arg2;
+    DWORD stage3_alpha_op;
+    DWORD stage3_alpha_arg1;
+    DWORD stage3_alpha_arg2;
     /* DDI 7 (docs\plans\hardware-tnl.md step 5): set when the context was
      * made for a DDI 7 driver object, which names its surfaces by
      * CreateSurfaceEx handle within dd_local, the DirectDraw local object
@@ -401,6 +413,14 @@ typedef struct v9x_d3d_context {
     float ddi8_ps_const[8][4];
     V9X_D3D_PS_STAGE ddi8_ps_stage[4];
     DWORD ddi8_ps_triangles;
+    /* DDI 7's stages drawn through their own ps.1.1 program (2026-12-19,
+     * v9x_d3d_ddi7_fixed): a count of state changes, and the program as
+     * last decided at count fixed_seen (null: the stages draw as they
+     * are). */
+    DWORD fixed_serial;
+    DWORD fixed_seen;
+    DWORD fixed_generation;
+    const void *fixed_shader;
     /* DDI 9 (step 1 of docs\plans\directx9c-shader-model-3.md): set, beside
      * ddi8, when the context was made for an object whose runtime is
      * DirectX 9. Then SETSTREAMSOURCE2's byte offset into stream 0 (0 after

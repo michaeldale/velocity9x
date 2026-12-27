@@ -406,6 +406,18 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
 #define V9X_D3D_TNL_DEVICE_OFFERED 0
 
 /*
+ * Whether DirectX 8 is told the T&L device blends by index
+ * (MaxVertexBlendMatrixIndex 255, else 0). The CPU path blends by index
+ * (v9x_d3d_tnl_indexed; V9XTNLP's IndexBlend, IndexRow and IndexCol
+ * match the runtime's), but 2026-12-19 on the M4800 3DMark 2001 SE's
+ * Lobby took it when offered and fell from 361.8 to 246.5 fps (179.0 to
+ * 121.0 high), the score from 25280 to 23059: without the cap it skins
+ * on the runtime's own vertex processing, faster than the CPU path.
+ * Claim it once the vertex kernels blend (a palette read by index).
+ */
+#define V9X_D3D_TNL_INDEXED_CLAIMED 0
+
+/*
  * Every object-space DDI 8 draw through the CPU path (d3d_tnl_cpu.h)
  * instead of the vertex kernels: a measurement switch, 0 in every build
  * that is not one. Draws under a pixel shader or the stages' own program
@@ -456,6 +468,8 @@ static int v9x_d3d_ddi_for_object(void);
 static void v9x_d3d_vp_feed(const V9X_D3D_CONTEXT *context, v9x_u32 op,
                             v9x_u32 count, const v9x_u8 *payload,
                             v9x_u32 bytes);
+static int v9x_d3d_dp2_for_process(void);
+static v9x_u32 v9x_d3d_float_bits(float value);
 static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
                             DWORD d);
 static int v9x_d3d_ddi9_for_object(void);
@@ -1720,6 +1734,13 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.blend_factor = context->blend_factor;
     raw.color_write = context->color_write;
     raw.depth_bias = context->depth_bias;
+    /* ZBIAS, nearer for more, a step of a 16-bit depth buffer each - the
+     * same depth whatever the buffer's format (2026-12-19). */
+    if (raw.depth_bias == 0ul && context->zbias != 0ul &&
+        context->zbias <= 16ul) {
+        raw.depth_bias =
+            v9x_d3d_float_bits(-(float)(long)context->zbias / 65536.0f);
+    }
     raw.slope_bias = context->slope_bias;
     raw.texture_lod_bias = context->stage_lod_bias;
     raw.texture_address_u = context->texture_address_u;
@@ -1858,6 +1879,52 @@ static DWORD v9x_d3d_stage_pair(const V9X_D3D_CONTEXT *context,
     (void)v9x_d3d_state_stage2_fold(&stage0, &stage1, &stage2);
     return v9x_d3d_state_stages(&stage0, &stage1, unit0, unit1,
                                 v9x_d3d_engine_modulate2x());
+}
+
+/* Whether stage 2 does something the two units cannot take: stages 1 and
+ * 2 both enabled, and stage 2 not the final multiply by the vertex
+ * colour v9x_d3d_state_stage2_fold moves to stage 0. 3DMark 2001 SE's
+ * Dragothic lights so at stage 2; drawn through the stages' own program
+ * instead of folded it ran at half its rate (192 fps for 391 Low, 62 for
+ * 182 High, the M4800, 2026-12-19). */
+/* Whether DDI 8's fourth blend stage does anything: stages 1 to 3
+ * enabled, the cascade reaching it (2026-12-19). The units never draw it,
+ * and the stages' own program does, as a fourth stage of its own. */ int v9x_d3d_stage3_on(const V9X_D3D_CONTEXT *context)
+{
+    return context->stage1_color_op != V9X_D3DTOP_DISABLE &&
+           context->stage2_color_op != V9X_D3DTOP_DISABLE &&
+           context->stage3_color_op != V9X_D3DTOP_DISABLE;
+}
+
+static int v9x_d3d_stage2_unfolded(const V9X_D3D_CONTEXT *context)
+{
+    V9X_D3D_STATE_STAGE stage0;
+    V9X_D3D_STATE_STAGE stage1;
+    V9X_D3D_STATE_STAGE stage2;
+
+    if (context->stage1_color_op == V9X_D3DTOP_DISABLE ||
+        context->stage2_color_op == V9X_D3DTOP_DISABLE) {
+        return 0;
+    }
+    stage0.color_op = context->stage_color_op;
+    stage0.color_arg1 = context->stage_color_arg1;
+    stage0.color_arg2 = context->stage_color_arg2;
+    stage0.alpha_op = context->stage_alpha_op;
+    stage0.alpha_arg1 = context->stage_alpha_arg1;
+    stage0.alpha_arg2 = context->stage_alpha_arg2;
+    stage1.color_op = context->stage1_color_op;
+    stage1.color_arg1 = context->stage1_color_arg1;
+    stage1.color_arg2 = context->stage1_color_arg2;
+    stage1.alpha_op = context->stage1_alpha_op;
+    stage1.alpha_arg1 = context->stage1_alpha_arg1;
+    stage1.alpha_arg2 = context->stage1_alpha_arg2;
+    stage2.color_op = context->stage2_color_op;
+    stage2.color_arg1 = context->stage2_color_arg1;
+    stage2.color_arg2 = context->stage2_color_arg2;
+    stage2.alpha_op = context->stage2_alpha_op;
+    stage2.alpha_arg1 = context->stage2_alpha_arg1;
+    stage2.alpha_arg2 = context->stage2_alpha_arg2;
+    return v9x_d3d_state_stage2_fold(&stage0, &stage1, &stage2) == 0ul;
 }
 
 /* One axis's D3DTEXTUREADDRESS for a texture's address_u or address_v
@@ -3950,6 +4017,7 @@ static int v9x_d3d_set_target_raw(V9X_D3D_CONTEXT *context,
  * less the T&L tail (54 KB) with its indices. */
 #define V9X_D3D_TNL_RAW_INDICES    3072ul
 #define V9X_D3D_TNL_RAW_BYTES      0xc000ul
+#define V9X_D3D_TNL_RAW_SEGS       64ul
 
 typedef struct v9x_d3d_tnl_block {
     V9X_D3D_TNL_STATE state;
@@ -3997,7 +4065,25 @@ typedef struct v9x_d3d_tnl_block {
     DWORD raw_vb;
     long raw_index[V9X_D3D_TNL_RAW_INDICES];
     v9x_u16 raw_list[V9X_D3D_TNL_RAW_INDICES];
+    /*
+     * A batch of indexed lists kept as the application's own indices
+     * (2026-12-19): raw_segs runs of raw_seg_count indices at
+     * raw_seg_words, each raw_seg_off vertices from raw_ref, and nothing
+     * in raw_index. They were widened into raw_index, rebased into
+     * raw_list at the flush and stored in the slot: three passes, which
+     * are one now for a batch of one draw (the engine stores and rebases
+     * them) and two for more. Any other primitive joining the batch
+     * widens them first (v9x_d3d_tnl_raw_unseg). They lie in the call's
+     * memory, which the batch outlives only until DrawPrimitives2
+     * returns or a BUFFERBLT, both of which draw it first.
+     */
+    DWORD raw_segs;
+    const v9x_u16 *raw_seg_words[V9X_D3D_TNL_RAW_SEGS];
+    DWORD raw_seg_count[V9X_D3D_TNL_RAW_SEGS];
+    long raw_seg_off[V9X_D3D_TNL_RAW_SEGS];
 } V9X_D3D_TNL_BLOCK;
+
+static void v9x_d3d_tnl_raw_unseg(V9X_D3D_TNL_BLOCK *block);
 
 static V9X_D3D_TNL_BLOCK *v9x_d3d_tnl_block_new(void)
 {
@@ -4045,8 +4131,22 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
              * the surfaces read as LCLs (the 4570, boots 89-92).
              */
             int level = v9x_d3d_ddi_for_object();
-            int ddi7 = level >= V9X_D3D_DDI7;
+            int ddi7;
             int targeted;
+
+            /* The object's level is the process's that made it, and
+             * DirectDraw keeps the object for the next program when the
+             * mode does not change: V9XD32 run twice in one boot made its
+             * second run's DirectX 7 contexts at the first run's DDI 8
+             * (its T17 loads D3D8.DLL), and every DDI 7 path - the
+             * stages' own program among them - was skipped (2026-12-19).
+             * A process that has loaded neither D3D8.DLL nor D3D9.DLL
+             * drives a DDI 8 object through the DirectX 7 runtime. */
+            if (level == V9X_D3D_DDI8 &&
+                v9x_d3d_dp2_for_process() == V9X_D3D_DDI7) {
+                level = V9X_D3D_DDI7;
+            }
+            ddi7 = level >= V9X_D3D_DDI7;
 
             if (ddi7) {
                 targeted = v9x_d3d_set_target_lcl(
@@ -4061,6 +4161,10 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             /* DDI 8: no format, stream or indices until the runtime sets
              * them; a slot another context left must not lend its own. */
             context->ddi8 = level == V9X_D3D_DDI8 ? 1ul : 0ul;
+            context->fixed_serial = 1ul;
+            context->fixed_seen = 0ul;
+            context->fixed_generation = 0ul;
+            context->fixed_shader = 0;
             context->ddi8_fvf = 0ul;
             v9x_d3d_ddi9_layouts_of(context)->valid = 0ul;
             v9x_d3d_ddi9_layouts_of(context)->current =
@@ -4256,10 +4360,16 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->stage2_alpha_op = V9X_D3DTOP_DISABLE;
             context->stage2_alpha_arg1 = V9X_D3DTA_TEXTURE;
             context->stage2_alpha_arg2 = V9X_D3DTA_CURRENT;
+            context->stage3_color_op = V9X_D3DTOP_DISABLE;
+            context->stage3_color_arg1 = V9X_D3DTA_TEXTURE;
+            context->stage3_color_arg2 = V9X_D3DTA_CURRENT;
+            context->stage3_alpha_op = V9X_D3DTOP_DISABLE;
+            context->stage3_alpha_arg1 = V9X_D3DTA_TEXTURE;
+            context->stage3_alpha_arg2 = V9X_D3DTA_CURRENT;
             {
                 v9x_u32 s;
 
-                for (s = 0ul; s < 3ul; ++s) {
+                for (s = 0ul; s < 4ul; ++s) {
                     context->stage_arg0[s][0] = V9X_D3DTA_CURRENT;
                     context->stage_arg0[s][1] = V9X_D3DTA_CURRENT;
                 }
@@ -5006,6 +5116,12 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_DEPTHBIAS:
         context->depth_bias = argument;
         break;
+    case V9X_D3DRS_ZBIAS:
+        /* DirectX 9 has no state 47; 7 and 8 send their ZBIAS there. */
+        if (context->ddi9 == 0ul) {
+            context->zbias = argument;
+        }
+        break;
     case V9X_D3DRS_TWOSIDEDSTENCILMODE:
         context->stencil_two_sided = argument != 0ul;
         break;
@@ -5074,6 +5190,7 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     /* And slice 5f2's biases, all 0. */
     context->depth_bias = 0ul;
     context->slope_bias = 0ul;
+    context->zbias = 0ul;
     context->stage_lod_bias = 0ul;
     context->stage1_lod_bias = 0ul;
     /* And slice 5f3's: no per-axis address yet, 1x, stage 1's border
@@ -6925,6 +7042,119 @@ static int v9x_d3d_dp2_capture_armed(void)
  * empty line caps every engine publishes, because the DX5 entry points
  * still refuse lines.
  */
+/*
+ * DDI 7's cube maps and bump formats (2026-12-19), on an engine that runs
+ * pixel shaders, where its stages draw them (v9x_d3d_ddi7_fixed): the
+ * cube bits in the triangle caps, and the texture list with V8U8 and the
+ * engine's luminance bump formats after the engine's own five. Another
+ * process is told the engine's list as before. The list is the DLL's, not
+ * the shared block's, whose five DDI 8 reads (v9x_d3d_formats8).
+ */
+#define V9X_D3D_DDPF_BUMPLUMINANCE 0x00040000ul
+/* The combines v9x_d3d_ps_fixed writes besides those the caps always
+ * claim: MODULATE2X and 4X, ADD, ADDSIGNED and 2X, SUBTRACT, ADDSMOOTH,
+ * the four alpha blends and BLENDTEXTUREALPHAPM, and the four
+ * MODULATE..ADD mixes (D3DTEXOPCAPS 10h-8000h, 20000h-100000h; not
+ * PREMODULATE). */
+#define V9X_D3D_TEXOPCAPS_DDI7_PROGRAM 0x001efff0ul
+#define V9X_D3D_DDPF_BUMPDUDV      0x00080000ul
+#define V9X_D3D_FORMATS7           12ul
+
+static V9X_DDSURFACEDESC v9x_d3d_formats7[V9X_D3D_FORMATS7];
+
+static void v9x_d3d_ddi7_bump_format(DWORD at, DWORD flags, DWORD bits,
+                                     DWORD du, DWORD dv, DWORD luminance)
+{
+    V9X_DDSURFACEDESC *desc = &v9x_d3d_formats7[at];
+    BYTE *bytes = (BYTE *)desc;
+    DWORD i;
+
+    for (i = 0ul; i < sizeof(*desc); ++i) {
+        bytes[i] = 0u;
+    }
+    *desc = v9x_hal->texture_formats[0];
+    desc->ddpfPixelFormat.dwFlags = flags;
+    desc->ddpfPixelFormat.dwFourCC = 0ul;
+    desc->ddpfPixelFormat.dwRGBBitCount = bits;
+    desc->ddpfPixelFormat.dwRBitMask = du;
+    desc->ddpfPixelFormat.dwGBitMask = dv;
+    desc->ddpfPixelFormat.dwBBitMask = luminance;
+    desc->ddpfPixelFormat.dwRGBAlphaBitMask = 0ul;
+}
+
+#define V9X_D3D_DDPF_FOURCC        0x00000004ul
+
+static void v9x_d3d_ddi7_dxt_format(DWORD at, DWORD fourcc)
+{
+    V9X_DDSURFACEDESC *desc = &v9x_d3d_formats7[at];
+
+    *desc = v9x_hal->texture_formats[0];
+    desc->ddpfPixelFormat.dwFlags = V9X_D3D_DDPF_FOURCC;
+    desc->ddpfPixelFormat.dwFourCC = fourcc;
+    desc->ddpfPixelFormat.dwRGBBitCount = 0ul;
+    desc->ddpfPixelFormat.dwRBitMask = 0ul;
+    desc->ddpfPixelFormat.dwGBitMask = 0ul;
+    desc->ddpfPixelFormat.dwBBitMask = 0ul;
+    desc->ddpfPixelFormat.dwRGBAlphaBitMask = 0ul;
+}
+
+static void v9x_d3d_ddi7_formats(int ddi7)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+    V9X_D3DPRIMCAPS *tri = &v9x_hal->d3d_global.hwCaps.dpcTriCaps;
+    DWORD count;
+    DWORD i;
+
+    tri->dwTextureCaps &= ~(V9X_D3DPTEXTURECAPS_CUBEMAP |
+                            V9X_D3DPTEXTURECAPS_MIPCUBEMAP |
+                            V9X_D3DPTEXTURECAPS_CUBEMAP_POW2);
+    v9x_hal->d3d_global.lpTextureFormats = (void *)&v9x_hal->texture_formats[0];
+    if (v9x_hal->d3d_global.dwNumTextureFormats > 5ul) {
+        v9x_hal->d3d_global.dwNumTextureFormats = 5ul;
+    }
+    if (!ddi7 || ops == 0 || ops->limits == 0) {
+        return;
+    }
+    count = v9x_hal->d3d_global.dwNumTextureFormats;
+    for (i = 0ul; i < count; ++i) {
+        v9x_d3d_formats7[i] = v9x_hal->texture_formats[i];
+    }
+    /* DXT1, 3 and 5 where the 16-bit side lists them as FourCC codes
+     * (dd16.c, Haswell alone) and the engine places and samples them. */
+    if (ops->limits->dxt_textures != 0ul &&
+        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+        v9x_d3d_ddi7_dxt_format(count++, V9X_D3DFMT_DXT1);
+        v9x_d3d_ddi7_dxt_format(count++, V9X_D3DFMT_DXT3);
+        v9x_d3d_ddi7_dxt_format(count++, V9X_D3DFMT_DXT5);
+    }
+    if (ops->draw_shader == 0 || ops->limits->texture_stages < 2ul) {
+        v9x_hal->d3d_global.lpTextureFormats = (void *)&v9x_d3d_formats7[0];
+        v9x_hal->d3d_global.dwNumTextureFormats = count;
+        return;
+    }
+    if (v9x_d3d_cubes_claimed()) {
+        tri->dwTextureCaps |= V9X_D3DPTEXTURECAPS_CUBEMAP |
+                              V9X_D3DPTEXTURECAPS_MIPCUBEMAP |
+                              V9X_D3DPTEXTURECAPS_CUBEMAP_POW2;
+    }
+    v9x_d3d_ddi7_bump_format(count++, V9X_D3D_DDPF_BUMPDUDV, 16ul,
+                             0x000000fful, 0x0000ff00ul, 0ul);
+    if ((ops->limits->bump_luminance & V9X_D3D_BUMP_LUM_L6V5U5) != 0ul) {
+        v9x_d3d_ddi7_bump_format(count++, V9X_D3D_DDPF_BUMPDUDV |
+                                              V9X_D3D_DDPF_BUMPLUMINANCE,
+                                 16ul, 0x0000001ful, 0x000003e0ul,
+                                 0x0000fc00ul);
+    }
+    if ((ops->limits->bump_luminance & V9X_D3D_BUMP_LUM_X8L8V8U8) != 0ul) {
+        v9x_d3d_ddi7_bump_format(count++, V9X_D3D_DDPF_BUMPDUDV |
+                                              V9X_D3D_DDPF_BUMPLUMINANCE,
+                                 32ul, 0x000000fful, 0x0000ff00ul,
+                                 0x00ff0000ul);
+    }
+    v9x_hal->d3d_global.lpTextureFormats = (void *)&v9x_d3d_formats7[0];
+    v9x_hal->d3d_global.dwNumTextureFormats = count;
+}
+
 static void v9x_d3d_apply_ddi_level(int ddi6)
 {
     V9X_D3DPRIMCAPS *lines;
@@ -6939,6 +7169,7 @@ static void v9x_d3d_apply_ddi_level(int ddi6)
      * on an engine that runs T&L (v9x_d3d_dp2_for_process), so it can
      * carry the T&L device too (hardware T&L step 6) - once that device
      * beats the runtime's own transform (V9X_D3D_TNL_DEVICE_OFFERED). */
+    v9x_d3d_ddi7_formats(ddi6 >= V9X_D3D_DDI7);
     if (ddi6 >= V9X_D3D_DDI7) {
         v9x_hal->d3d_global.hwCaps.dwDevCaps |=
             V9X_D3DDEVCAPS_DRAWPRIMITIVES2EX;
@@ -7084,6 +7315,7 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
 #if V9X_D3D_TNL_CENSUS
     v9x_d3d_census_rs((DWORD)state, (DWORD)value);
 #endif
+    ++user->context->fixed_serial;
     /* The T&L device's own states (lighting, material sources, vertex
      * fog): a change draws the batch gathered under the old value first,
      * since they are not in the context the snapshot compares. */
@@ -7364,6 +7596,7 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
     V9X_R3D_TEXTURE unit0;
     V9X_R3D_TEXTURE unit1;
 
+    ++context->fixed_serial;
     /* Counting a later stage says whether anyone tried one. Stage 1 is
      * configured only on an engine that draws two stages; any other later
      * stage has nothing to configure. */
@@ -7397,8 +7630,10 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
         stage < 4ul) {
         context->ddi8_stage_texture[stage] = (DWORD)value;
     }
-    /* And what a shader reads of the same four stages (step 5b). */
-    if (context->ddi8 != 0ul && stage < 4ul) {
+    /* And what a shader reads of the same four stages (step 5b); DDI 7's
+     * too, whose bump, DOT3 and cube stages draw through the stages' own
+     * program (v9x_d3d_ddi7_fixed). */
+    if ((context->ddi8 != 0ul || context->ddi7 != 0ul) && stage < 4ul) {
         (void)v9x_d3d_ps_stage_state(&context->ddi8_ps_stage[stage], state,
                                      value);
     }
@@ -7408,13 +7643,34 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
         (void)v9x_d3d_ps_stage_state(
             &v9x_d3d_ps9_state(context)->stage[stage], state, value);
     }
-    if (stage > 2ul || (stage != 0ul && !user->two_stages)) {
-        return;
-    }
     /* The third arguments, which only the stages' program reads. */
     if (state == V9X_D3DTSS_COLORARG0 || state == V9X_D3DTSS_ALPHAARG0) {
-        context->stage_arg0[stage][state - V9X_D3DTSS_COLORARG0] =
-            (DWORD)value;
+        if (stage < 4ul && (stage == 0ul || user->two_stages)) {
+            context->stage_arg0[stage][state - V9X_D3DTSS_COLORARG0] =
+                (DWORD)value;
+        }
+        return;
+    }
+    /* Stage 3's combine, for the stages' own program (2026-12-19). */
+    if (stage == 3ul && user->two_stages) {
+        DWORD *field = 0;
+
+        switch (state) {
+        case V9X_D3DTSS_COLOROP:   field = &context->stage3_color_op;   break;
+        case V9X_D3DTSS_COLORARG1: field = &context->stage3_color_arg1; break;
+        case V9X_D3DTSS_COLORARG2: field = &context->stage3_color_arg2; break;
+        case V9X_D3DTSS_ALPHAOP:   field = &context->stage3_alpha_op;   break;
+        case V9X_D3DTSS_ALPHAARG1: field = &context->stage3_alpha_arg1; break;
+        case V9X_D3DTSS_ALPHAARG2: field = &context->stage3_alpha_arg2; break;
+        default: break;
+        }
+        if (field != 0) {
+            v9x_d3d_dp2_note_state(user, 3ul, (DWORD)state);
+            *field = (DWORD)value;
+        }
+        return;
+    }
+    if (stage > 2ul || (stage != 0ul && !user->two_stages)) {
         return;
     }
     if (stage == 2ul) {
@@ -7728,27 +7984,54 @@ static void v9x_d3d_tnl_raw_flush(V9X_D3D_CONTEXT *context,
 {
     DWORD index;
     DWORD count = block->raw_count;
+    DWORD segs = block->raw_segs;
 
     const v9x_u8 *base = block->raw_ref +
                          block->raw_low * (long)block->layout.stride;
     DWORD span = (DWORD)(block->raw_high - block->raw_low + 1l) *
                  block->layout.stride;
+    const v9x_u8 *send_base = base;
+    const v9x_u16 *send = block->raw_list;
+    DWORD send_low = 0ul;
+    DWORD send_high = (DWORD)(block->raw_high - block->raw_low);
 
     block->raw_count = 0ul;
+    block->raw_segs = 0ul;
     /* Corners from two buffers can put memory that is neither inside the
      * range: copied only where all of it is readable. */
     if (!v9x_d3d_dp2_readable(2ul /* V9X_D3D_PROBE_STREAM */, base, span)) {
         ++block->undrawn;
         return;
     }
-    for (index = 0ul; index < count; ++index) {
-        block->raw_list[index] =
-            (v9x_u16)(block->raw_index[index] - block->raw_low);
+    if (segs == 1ul && block->raw_seg_off[0] == 0l) {
+        /* One draw's indices as they lie: the engine rebases them by the
+         * batch's lowest as it stores them (index_low). */
+        send_base = block->raw_ref;
+        send = block->raw_seg_words[0];
+        send_low = (DWORD)block->raw_low;
+        send_high = (DWORD)block->raw_high;
+    } else if (segs != 0ul) {
+        DWORD s;
+        v9x_u16 *out = block->raw_list;
+
+        for (s = 0ul; s < segs; ++s) {
+            const v9x_u16 *w = block->raw_seg_words[s];
+            const v9x_u16 *end = w + block->raw_seg_count[s];
+            long shift = block->raw_seg_off[s] - block->raw_low;
+
+            while (w != end) {
+                *out++ = (v9x_u16)((long)*w++ + shift);
+            }
+        }
+    } else {
+        for (index = 0ul; index < count; ++index) {
+            block->raw_list[index] =
+                (v9x_u16)(block->raw_index[index] - block->raw_low);
+        }
     }
     if (v9x_d3d_tnl_fvf_send(block->ops, context, block, &block->layout,
-                             block->two, base, block->raw_list, count, 0ul,
-                             (DWORD)(block->raw_high - block->raw_low),
-                             0) < 0) {
+                             block->two, send_base, send, count, send_low,
+                             send_high, 0) < 0) {
         ++block->declined;
         if (block->declined <= 8ul) {
             v9x_d3d_ddi7_log("tnl-raw-declined", block->key.flags,
@@ -7856,7 +8139,8 @@ static int v9x_d3d_tnl_same_layout(const V9X_D3D_TNL_LAYOUT *x,
 
     if (x->stride != y->stride || x->normal != y->normal ||
         x->diffuse != y->diffuse || x->specular != y->specular ||
-        x->sets != y->sets) {
+        x->sets != y->sets || x->betas != y->betas ||
+        x->indices != y->indices || x->psize != y->psize) {
         return 0;
     }
     for (set = 0ul; set < x->sets; ++set) {
@@ -7938,6 +8222,9 @@ static void v9x_d3d_tnl_raw_triangle(V9X_D3D_DP2_USER *user,
         if (fits && high - low < 65535l &&
             (DWORD)(high - low + 1l) * (DWORD)stride <=
                 V9X_D3D_TNL_RAW_BYTES) {
+            if (block->raw_segs != 0ul) {
+                v9x_d3d_tnl_raw_unseg(block);
+            }
             for (k = 0ul; k < 3ul; ++k) {
                 block->raw_index[block->raw_count++] = at[k];
             }
@@ -8190,6 +8477,21 @@ static void v9x_d3d_u16_widen(long *out, const v9x_u16 *w, DWORD n, long off)
     while (w != end) {
         *out++ = off + (long)*w++;
     }
+}
+
+/* A batch kept as the application's indices, widened into raw_index for a
+ * primitive that is not an indexed list to join it. */
+static void v9x_d3d_tnl_raw_unseg(V9X_D3D_TNL_BLOCK *block)
+{
+    DWORD s;
+    DWORD at = 0ul;
+
+    for (s = 0ul; s < block->raw_segs; ++s) {
+        v9x_d3d_u16_widen(&block->raw_index[at], block->raw_seg_words[s],
+                          block->raw_seg_count[s], block->raw_seg_off[s]);
+        at += block->raw_seg_count[s];
+    }
+    block->raw_segs = 0ul;
 }
 
 static void v9x_d3d_tnl_compact_draw(V9X_D3D_DP2_USER *user,
@@ -8489,6 +8791,25 @@ static int v9x_d3d_tnl_raw_draw(V9X_D3D_DP2_USER *user,
                 low = merged_low;
                 high = merged_high;
             }
+            /* An indexed list's chunk kept as its own indices, while the
+             * batch is all such chunks (V9X_D3D_TNL_BLOCK, raw_segs). */
+            if (words != 0 && draw->primitive == V9X_D3DPT_TRIANGLELIST &&
+                (block->raw_count == 0ul || block->raw_segs != 0ul) &&
+                block->raw_segs < V9X_D3D_TNL_RAW_SEGS) {
+                DWORD s = block->raw_segs++;
+
+                block->raw_seg_words[s] = words + k * 3ul;
+                block->raw_seg_count[s] = chunk * 3ul;
+                block->raw_seg_off[s] = off;
+                block->raw_count += chunk * 3ul;
+                block->raw_low = low;
+                block->raw_high = high;
+                k += chunk;
+                continue;
+            }
+            if (block->raw_segs != 0ul) {
+                v9x_d3d_tnl_raw_unseg(block);
+            }
             out = &block->raw_index[block->raw_count];
             if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
                 DWORD first_index = k * 3ul;
@@ -8614,6 +8935,9 @@ static int v9x_d3d_tnl_raw_draw(V9X_D3D_DP2_USER *user,
             low = tmin;
             high = tmax;
         }
+        if (block->raw_segs != 0ul) {
+            v9x_d3d_tnl_raw_unseg(block);
+        }
         block->raw_index[block->raw_count] = off + a;
         block->raw_index[block->raw_count + 1ul] = off + b;
         block->raw_index[block->raw_count + 2ul] = off + c;
@@ -8679,6 +9003,143 @@ static void v9x_d3d_tnl_triangle(V9X_D3D_DP2_USER *user, const v9x_u8 *a,
     }
 }
 
+/*
+ * DDI 7's bump, DOT3 and cube stages (2026-12-19): drawn through the
+ * stages' own ps.1.1 program, as DDI 8's are (v9x_d3d_ps_fixed_shader),
+ * on an engine that runs pixel shaders. Before, a DDI 7 process was not
+ * told of BUMPENVMAP, DOTPRODUCT3 or cube maps, and a cube stage it set
+ * anyway was refused. The program is decided again only after a state
+ * changes, or after the program table took a new program (its slots are
+ * reused round). Pre-transformed vertices go to the shader batch as they
+ * are; object-space ones through the CPU path (v9x_d3d_cpu_draw), which
+ * hands its triangles to the same batch. Points and lines draw as before.
+ */
+static v9x_u32 v9x_d3d_ps_fixed_next;
+static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
+    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context);
+static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
+                                const V9X_D3D_ENGINE_OPS *ops,
+                                const V9X_D3D_PS_SHADER *shader,
+                                const V9X_DP2_FVF *layout,
+                                const V9X_D3D_TNL_LAYOUT *tnl_layout,
+                                const V9X_DP2_DRAW *draw,
+                                V9X_DP2_RESULT *result);
+static void v9x_d3d_ps_begin(const V9X_D3D_ENGINE_OPS *ops,
+                             V9X_D3D_CONTEXT *context,
+                             const V9X_D3D_PS_SHADER *shader,
+                             const V9X_DP2_FVF *layout,
+                             const V9X_DP2_SINK *walk, V9X_DP2_SINK *sink);
+static void v9x_d3d_ps_flush(void);
+static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context);
+
+static const V9X_D3D_PS_SHADER *v9x_d3d_ddi7_fixed(V9X_D3D_DP2_USER *user)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+
+    if (context->ddi7 == 0ul || context->ddi8 != 0ul || user->ops == 0 ||
+        user->ops->draw_shader == 0) {
+        return 0;
+    }
+    if (context->fixed_seen != context->fixed_serial ||
+        (context->fixed_shader != 0 &&
+         context->fixed_generation != v9x_d3d_ps_fixed_next)) {
+        context->fixed_shader = v9x_d3d_ps_fixed_shader(user->ops, context);
+        context->fixed_seen = context->fixed_serial;
+        context->fixed_generation = v9x_d3d_ps_fixed_next;
+    }
+    return (const V9X_D3D_PS_SHADER *)context->fixed_shader;
+}
+
+/* One primitive run of the walker's under that program, indexed by 16-bit
+ * `indices` when they are given; 0 when the stages do not need it, and
+ * the caller draws as before. */
+static int v9x_d3d_ddi7_fixed_run(V9X_D3D_DP2_USER *user, DWORD primitive,
+                                  const v9x_u8 *first, DWORD count,
+                                  DWORD vertices, const v9x_u8 *indices,
+                                  DWORD index_count)
+{
+    const V9X_D3D_PS_SHADER *shader = v9x_d3d_ddi7_fixed(user);
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_DP2_DRAW draw;
+    V9X_DP2_RESULT result;
+
+    if (shader == 0) {
+        return 0;
+    }
+    if (count == 0ul) {
+        return 1;
+    }
+    draw.primitive = primitive;
+    draw.count = count;
+    draw.vertices = first;
+    draw.vertex_count = vertices;
+    draw.vertex_stride = user->tnl_layout != 0 ? user->tnl_layout->stride
+                                               : user->layout->stride;
+    draw.first = 0ul;
+    draw.base = 0l;
+    draw.indices = indices;
+    draw.index_count = index_count;
+    draw.index_bytes = indices != 0 ? 2ul : 0ul;
+    result.triangles = 0ul;
+    result.points = 0ul;
+    result.lines = 0ul;
+    result.undrawn = 0ul;
+    if (user->tnl_layout != 0) {
+        V9X_DP2_FVF cpu_layout;
+
+        if (context->tnl == 0 ||
+            !v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &cpu_layout)) {
+            return 0;
+        }
+        v9x_d3d_tnl_flush(context);
+        (void)v9x_d3d_cpu_draw(user, user->ops, shader, &cpu_layout,
+                               user->tnl_layout, &draw, &result);
+    } else {
+        V9X_DP2_SINK sink;
+
+        v9x_d3d_dp2_draw_run();
+        v9x_d3d_ps_begin(user->ops, context, shader, user->layout,
+                         user->sink, &sink);
+        (void)v9x_dp2_draw(&draw, &sink, &result);
+        v9x_d3d_ps_flush();
+    }
+    return 1;
+}
+
+static int v9x_d3d_ddi7_fixed_draw(V9X_D3D_DP2_USER *user, DWORD primitive,
+                                   const v9x_u8 *first, DWORD count,
+                                   DWORD vertices)
+{
+    return v9x_d3d_ddi7_fixed_run(user, primitive, first, count, vertices,
+                                  0, 0ul);
+}
+
+/* An indexed list under the program whole, as the DDI 8 path takes one
+ * (the T&L kernels or the CPU path); walked a triangle at a time instead,
+ * each a draw of its own, 3DMark 2000's one-pass emboss ran at a quarter
+ * of its two-pass rate. */
+static int v9x_d3d_ddi7_fixed_indexed(V9X_D3D_DP2_USER *user,
+                                      const v9x_u8 *first,
+                                      const v9x_u16 *words,
+                                      DWORD triangles)
+{
+    DWORD largest = 0ul;
+    DWORD k;
+
+    if (first == 0 || words == 0 || triangles == 0ul ||
+        ((DWORD)words & 1ul) != 0ul) {
+        return 0;
+    }
+    for (k = 0ul; k < triangles * 3ul; ++k) {
+        if ((DWORD)words[k] > largest) {
+            largest = (DWORD)words[k];
+        }
+    }
+    return v9x_d3d_ddi7_fixed_run(user, V9X_D3DPT_TRIANGLELIST, first,
+                                  triangles, largest + 1ul,
+                                  (const v9x_u8 *)words, triangles * 3ul);
+}
+
 /* Converted triangles go to the run this many at a time. */
 #define V9X_D3D_DP2_CONVERT 16ul
 
@@ -8704,6 +9165,10 @@ static void v9x_d3d_dp2_list(void *opaque, const v9x_u8 *first,
     float pairs[V9X_D3D_DP2_CONVERT * 3ul * 2ul];
     int two;
 
+    if (v9x_d3d_ddi7_fixed_draw(user, V9X_D3DPT_TRIANGLELIST, first,
+                                triangles, triangles * 3ul)) {
+        return;
+    }
     if (user->tnl_layout != 0) {
         v9x_u32 stride = user->tnl_layout->stride;
 
@@ -8746,6 +9211,12 @@ static void v9x_d3d_dp2_fan(void *opaque, const v9x_u8 *first,
     float pairs[(V9X_D3D_DP2_CONVERT + 2ul) * 2ul];
     v9x_u32 done;
     int two;
+
+    if (v9x_d3d_ddi7_fixed_draw(user, V9X_D3DPT_TRIANGLEFAN, first,
+                                vertices >= 3ul ? vertices - 2ul : 0ul,
+                                vertices)) {
+        return;
+    }
 
     if (user->tnl_layout != 0) {
         v9x_u32 stride = user->tnl_layout->stride;
@@ -8807,6 +9278,27 @@ static void v9x_d3d_dp2_triangle(void *opaque, const v9x_u8 *a,
     V9X_R3D_VERTEX triangle[3];
     float pairs[6];
     int two;
+
+    /* Under DDI 7's stage program: the three corners side by side, as a
+     * one-triangle list. */
+    if (v9x_d3d_ddi7_fixed(user) != 0) {
+        static v9x_u8 corners[3ul * 512ul];
+        DWORD stride = user->tnl_layout != 0 ? user->tnl_layout->stride
+                                             : user->layout->stride;
+        DWORD k;
+
+        if (stride != 0ul && stride <= 512ul) {
+            for (k = 0ul; k < stride; ++k) {
+                corners[k] = a[k];
+                corners[stride + k] = b[k];
+                corners[2ul * stride + k] = c[k];
+            }
+            if (v9x_d3d_ddi7_fixed_draw(user, V9X_D3DPT_TRIANGLELIST,
+                                        corners, 1ul, 3ul)) {
+                return;
+            }
+        }
+    }
 
     if (user->tnl_layout != 0) {
         v9x_d3d_tnl_triangle(user, a, b, c);
@@ -8965,6 +9457,11 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
     int two;
 
     (void)base;
+    /* Under DDI 7's stage program: the list whole, else the walker's
+     * triangle calls. */
+    if (v9x_d3d_ddi7_fixed(user) != 0) {
+        return v9x_d3d_ddi7_fixed_indexed(user, first, words, triangles);
+    }
     /* Object-space vertices: as they lie where the engine transforms them
      * so (v9x_d3d_tnl_fvf_draw), else the walker's triangle calls, which
      * the T&L batch takes with its vertex cache. */
@@ -9181,7 +9678,7 @@ static int v9x_d3d_tnl_cpu_needed(const V9X_D3D_DP2_USER *user)
         (const V9X_D3D_TNL_BLOCK *)user->context->tnl;
 
     return block != 0 && user->tnl_layout != 0 &&
-           (v9x_d3d_tnl_weights(&block->state, user->tnl_layout) != 0ul ||
+           (v9x_d3d_tnl_blends(&block->state, user->tnl_layout) ||
             v9x_d3d_tnl_clips(&block->state));
 }
 
@@ -12436,7 +12933,7 @@ static int v9x_d3d_stage_is_cube(V9X_D3D_CONTEXT *context, DWORD handle)
     return entry != 0 && (entry->caps2 & V9X_DDSCAPS2_CUBEMAP) != 0ul;
 }
 
-/* Stages 0 to 2's combine as the context keeps them, for
+/* The four stages' combine as the context keeps them, for
  * v9x_d3d_ps_fixed. */
 static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
                                V9X_D3D_STATE_STAGE
@@ -12460,6 +12957,12 @@ static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
     stages[2].alpha_op = context->stage2_alpha_op;
     stages[2].alpha_arg1 = context->stage2_alpha_arg1;
     stages[2].alpha_arg2 = context->stage2_alpha_arg2;
+    stages[3].color_op = context->stage3_color_op;
+    stages[3].color_arg1 = context->stage3_color_arg1;
+    stages[3].color_arg2 = context->stage3_color_arg2;
+    stages[3].alpha_op = context->stage3_alpha_op;
+    stages[3].alpha_arg1 = context->stage3_alpha_arg1;
+    stages[3].alpha_arg2 = context->stage3_alpha_arg2;
     {
         v9x_u32 s;
 
@@ -12468,6 +12971,19 @@ static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
             stages[s].alpha_arg0 = context->stage_arg0[s][1];
         }
     }
+}
+
+/* Whether stage 0 alone is a combine the fixed-function path draws
+ * exactly, as ValidateTextureStageState answers it one pass. */
+static int v9x_d3d_stage0_one_unit(const V9X_D3D_ENGINE_OPS *ops,
+                                   V9X_D3D_CONTEXT *context)
+{
+    DWORD op = context->stage_color_op;
+
+    return op == V9X_D3DTOP_DISABLE || op == V9X_D3DTOP_SELECTARG1 ||
+           op == V9X_D3DTOP_SELECTARG2 || op == V9X_D3DTOP_MODULATE ||
+           op == V9X_D3DTOP_BLENDTEXTUREALPHA ||
+           v9x_d3d_context_stage0_modulate2x(ops, context);
 }
 
 /*
@@ -12487,7 +13003,7 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     int two;
 
     if (ops == 0 || ops->draw_shader == 0 || ops->limits == 0 ||
-        context->ddi8 == 0ul) {
+        (context->ddi8 == 0ul && context->ddi7 == 0ul)) {
         return 0ul;
     }
     /* Stages 1 and 2 are kept only on an engine that draws two stages
@@ -12495,9 +13011,26 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     two = ops->limits->texture_stages >= 2ul;
     v9x_d3d_stage_list(context, stages);
 
-    /* DOTPRODUCT3 or a bump stage: all three stages, or nothing. */
-    if (v9x_d3d_ps_fixed_needs(stages, two ? 3ul : 1ul)) {
-        return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
+    /* DOTPRODUCT3 or a bump stage: all four stages, or nothing. */
+    if (v9x_d3d_ps_fixed_needs(stages, two ? 4ul : 1ul)) {
+        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
+    }
+    /* DDI 7 (2026-12-19): a setup the two units do not draw exactly - a
+     * third stage, a pair they refuse, a stage-0 combine they lack - is
+     * the program's when it translates, so the op caps can claim every
+     * combine v9x_d3d_ps_fixed writes. 3DMark 2000's environment bump
+     * test is a base, BUMPENVMAP and an ADDSIGNED environment. DDI 8's
+     * fixed-function stages likewise: its caps are DDI 7's extended ones
+     * (TextureOpCaps 0x00FEFFFF, V9XD32 T19), so they claimed the same
+     * combines while their draws took the two units' nearest. A stage 2
+     * the units fold stays theirs (v9x_d3d_stage2_unfolded). */
+    if (two &&
+        (v9x_d3d_stage2_unfolded(context) ||
+         v9x_d3d_stage3_on(context) ||
+         context->stage_two == V9X_D3D_STAGES_REFUSE ||
+         (context->stage_two != V9X_D3D_STAGES_TWO &&
+          !v9x_d3d_stage0_one_unit(ops, context)))) {
+        return v9x_d3d_ps_fixed(stages, 4ul, specular, tokens);
     }
     if (specular && context->fog_enable != 0ul &&
         ops->limits->specular_fog_program != 0ul &&
@@ -13585,20 +14118,20 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
     DWORD span;
     DWORD stride = tnl_layout->stride;
     DWORD k;
+    long range_lo = 0l;
+    long range_hi = 0l;
 
     if (ops == 0 || ops->draw_shader_tnl == 0 || block == 0 || n == 0ul ||
         draw->vertex_stride != stride) {
         V9X_D3D_PST_NO(1);
     }
     state = &block->state;
-    if (v9x_d3d_tnl_weights(state, tnl_layout) != 0ul ||
+    if (v9x_d3d_tnl_blends(state, tnl_layout) ||
         v9x_d3d_tnl_clips(state)) {
         V9X_D3D_PST_NO(2);
     }
     for (k = 2ul; k < 4ul; ++k) {
-        if ((state->texcoord_index[k] >> 16) != 0ul ||
-            (state->transform_flags[k] & V9X_D3D_TNL_TTFF_COUNT_MASK) !=
-                0ul) {
+        if ((state->texcoord_index[k] >> 16) > V9X_R3D_TNL_GEN_REFLECTION) {
             V9X_D3D_PST_NO(3);
         }
     }
@@ -13617,8 +14150,6 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
         }
         p0 = draw->vertices + draw->first * stride;
     } else {
-        DWORD largest = 0ul;
-
         if (draw->index_bytes != 2ul || draw->base < 0l ||
             draw->first > draw->index_count ||
             span > draw->index_count - draw->first ||
@@ -13627,12 +14158,10 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
             V9X_D3D_PST_NO(6);
         }
         words = (const v9x_u16 *)(draw->indices + draw->first * 2ul);
-        for (k = 0ul; k < span; ++k) {
-            if ((DWORD)words[k] > largest) {
-                largest = (DWORD)words[k];
-            }
-        }
-        if (largest >= draw->vertex_count - (DWORD)draw->base) {
+        /* One pass for the range, kept for the chunks below (it was two:
+         * the largest here, then the range). */
+        v9x_d3d_u16_range(words, span, &range_lo, &range_hi);
+        if ((DWORD)range_hi >= draw->vertex_count - (DWORD)draw->base) {
             V9X_D3D_PST_NO(7);
         }
         p0 = draw->vertices + (DWORD)draw->base * stride;
@@ -13654,8 +14183,7 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
         block->constants_serial = v9x_d3d_tnl_constants_serial;
     }
     v9x_d3d_compact_key = block->key;
-    v9x_d3d_compact_key.flags |= V9X_R3D_TNL_WIDE;
-    v9x_d3d_compact_key.texture_divide = 0ul;
+    (void)v9x_d3d_tnl_wide(state, &v9x_d3d_compact_key);
 
     v9x_d3d_ps_begin(ops, context, shader, layout, user->sink, &unused);
     v9x_d3d_compact_draw_state = &v9x_d3d_ps_batch.draw;
@@ -13669,7 +14197,8 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
         DWORD vb_size;
 
         if (words != 0) {
-            v9x_d3d_u16_range(words, span, &lo, &hi);
+            lo = range_lo;
+            hi = range_hi;
         }
         if (ops->vertex_resident != 0 && hi - lo < 65535l &&
             ops->vertex_resident((DWORD)(p0 + lo * (long)stride),
@@ -13682,7 +14211,28 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
             DWORD count = 0ul;
 
             v9x_d3d_ps_tnl_direct = 1;
-            for (k = 0ul; k < n; ++k) {
+            /* A list's indices rebased in one loop, chunk by chunk. */
+            for (k = 0ul; words != 0 &&
+                          draw->primitive == V9X_D3DPT_TRIANGLELIST &&
+                          k < n * 3ul;) {
+                DWORD take = n * 3ul - k;
+                DWORD i;
+
+                if (take > V9X_D3D_TNL_COMPACT_INDICES) {
+                    take = V9X_D3D_TNL_COMPACT_INDICES -
+                           V9X_D3D_TNL_COMPACT_INDICES % 3ul;
+                }
+                for (i = 0ul; i < take; ++i) {
+                    v9x_d3d_tnl_compact_list[i] =
+                        (v9x_u16)((long)words[k + i] - lo);
+                }
+                v9x_d3d_ps_tnl_send(user, block, tnl_layout, base, vertices,
+                                    take);
+                k += take;
+            }
+            for (k = 0ul; (words == 0 ||
+                           draw->primitive != V9X_D3DPT_TRIANGLELIST) &&
+                          k < n; ++k) {
                 long corner[3];
 
                 if (count + 3ul > V9X_D3D_TNL_COMPACT_INDICES) {
@@ -15822,9 +16372,9 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout) &&
                v9x_d3d_tnl_layout(context->ddi8_fvf, &tnl_layout) &&
                (shader != 0 || V9X_D3D_TNL_ALL_CPU ||
-                v9x_d3d_tnl_weights(
+                v9x_d3d_tnl_blends(
                     &((V9X_D3D_TNL_BLOCK *)context->tnl)->state,
-                    &tnl_layout) != 0ul ||
+                    &tnl_layout) ||
                 v9x_d3d_tnl_clips(
                     &((V9X_D3D_TNL_BLOCK *)context->tnl)->state)) &&
                v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
@@ -17352,13 +17902,29 @@ DWORD __stdcall V9xD3dValidateTextureStageState(
      * program is the whole setup (v9x_d3d_ps_fixed_tokens). */
     {
         v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+        V9X_PS11_PROGRAM parsed;
+        v9x_u32 where;
+        v9x_u32 dwords = v9x_d3d_ps_fixed_tokens(v9x_d3d_engine(), context,
+                                                 1, tokens);
 
-        if (v9x_d3d_ps_fixed_tokens(v9x_d3d_engine(), context, 1, tokens) !=
-            0ul) {
+        /* Only a program PS 1.1 takes: four stages can pass its eight
+         * arithmetic instructions (2026-12-19). */
+        if (dwords != 0ul &&
+            v9x_ps11_parse(tokens, dwords, &parsed, &where) ==
+                V9X_PS11_OK) {
             data->dwNumPasses = 1ul;
             data->ddrval = V9X_DD_OK;
             return V9X_DDHAL_DRIVER_HANDLED;
         }
+    }
+    /* A third stage the program did not take is not drawn: refused, so
+     * the application draws it as a pass of its own (DDI 7's three
+     * stages, 2026-12-19; DDI 8's too). One the units fold is theirs, and
+     * answered with the pair below. */
+    if (v9x_d3d_stage2_unfolded(context) || v9x_d3d_stage3_on(context)) {
+        data->dwNumPasses = 0ul;
+        data->ddrval = 0x88760819ul;
+        return V9X_DDHAL_DRIVER_HANDLED;
     }
     /* With two stages the pair is answered whole: one pass when the
      * engine's two units draw it exactly, refused otherwise; and when
@@ -17378,11 +17944,7 @@ DWORD __stdcall V9xD3dValidateTextureStageState(
         return V9X_DDHAL_DRIVER_HANDLED;
     }
     op = context->stage_color_op;
-    if (op == V9X_D3DTOP_DISABLE || op == V9X_D3DTOP_SELECTARG1 ||
-        op == V9X_D3DTOP_SELECTARG2 || op == V9X_D3DTOP_MODULATE ||
-        op == V9X_D3DTOP_BLENDTEXTUREALPHA ||
-        v9x_d3d_context_stage0_modulate2x(v9x_d3d_publish_engine(),
-                                          context)) {
+    if (v9x_d3d_stage0_one_unit(v9x_d3d_publish_engine(), context)) {
         data->dwNumPasses = 1ul;
         data->ddrval = V9X_DD_OK;
     } else {
@@ -17420,7 +17982,12 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
     caps->dwMaxTextureAspectRatio =
         (v9x_hal->d3d_global.hwCaps.dpcTriCaps.dwTextureCaps &
          V9X_D3DPTEXTURECAPS_SQUAREONLY) != 0ul ? 1ul : 0ul;
-    caps->dwMaxAnisotropy = 1ul;
+    /* 16 where the engine claims anisotropy (the Haswell tri caps,
+     * 2026-12-19), as DirectX 9's caps; 1 elsewhere. */
+    caps->dwMaxAnisotropy =
+        (v9x_hal->d3d_global.hwCaps.dpcTriCaps.dwRasterCaps &
+         V9X_D3DPRASTERCAPS_ANISOTROPY) != 0ul
+            ? V9X_D3D_CAPS9_MAX_ANISOTROPY : 1ul;
     /*
      * The guard band: the engine's own coordinate range, one pixel inside
      * it. Zero told the runtime that nothing off the target may reach the
@@ -17489,6 +18056,31 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
 
         if (ops != 0 && ops->limits != 0 && ops->limits->stencil_bits != 0ul) {
             caps->dwStencilCaps = V9X_D3DSTENCILCAPS_ALL8;
+        }
+    }
+    /* BUMPENVMAP, DOTPRODUCT3 and (where the engine has the format)
+     * BUMPENVMAPLUMINANCE for a DDI 7 process on an engine that runs pixel
+     * shaders, drawn through the stages' own program
+     * (v9x_d3d_ddi7_fixed); three stages, the third an environment-mapped
+     * bump's base, which ValidateTextureStageState refuses when the
+     * program does not draw it (2026-12-19). */
+    if (v9x_d3d_dp2_for_process() >= V9X_D3D_DDI7) {
+        const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+        if (ops != 0 && ops->draw_shader != 0 && ops->limits != 0 &&
+            ops->limits->texture_stages >= 2ul) {
+            caps->dwTextureOpCaps |= V9X_D3DTEXOPCAPS_BUMPENVMAP |
+                                     V9X_D3DTEXOPCAPS_DOTPRODUCT3 |
+                                     V9X_D3D_TEXOPCAPS_DDI7_PROGRAM;
+            if (ops->limits->bump_luminance != 0ul) {
+                caps->dwTextureOpCaps |=
+                    V9X_D3DTEXOPCAPS_BUMPENVMAPLUMINANCE;
+            }
+            caps->wMaxTextureBlendStages = 3u;
+            caps->wMaxSimultaneousTextures = 3u;
+            /* And four coordinate sets, which the program reads by each
+             * stage's TEXCOORDINDEX (dwFVFCaps' low word). */
+            caps->dwFVFCaps = (caps->dwFVFCaps & ~0x0000fffful) | 4ul;
         }
     }
     /* The T&L device's lights and vertex processing, for a DDI 7 process
@@ -17695,12 +18287,15 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 #if V9X_D3D_TNL_DEVICE_OFFERED
     /* The T&L device's lights and vertex processing, as DDI 7's
      * (v9x_d3d_extended_caps7), DirectX 8's VERTEXFOG bit left out; and
-     * four blend matrices, which the CPU path blends (v9x_d3d_cpu_draw),
-     * none of them indexed. */
+     * four blend matrices, which the CPU path blends (v9x_d3d_cpu_draw);
+     * by index among all 256 world matrices only where claimed
+     * (V9X_D3D_TNL_INDEXED_CLAIMED). */
     if ((caps->DevCaps & V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT) != 0ul) {
         caps->MaxActiveLights = V9X_D3D_TNL_MAX_ACTIVE_LIGHTS;
         caps->MaxVertexBlendMatrices = 4ul;
-        caps->MaxVertexBlendMatrixIndex = 0ul;
+        caps->MaxVertexBlendMatrixIndex =
+            V9X_D3D_TNL_INDEXED_CLAIMED
+                ? (DWORD)V9X_D3D_TNL_WORLD_MATRICES - 1ul : 0ul;
         caps->MaxUserClipPlanes = (DWORD)V9X_D3D_TNL_CLIP_PLANES;
         /* Sized points and sprites, as a DDI 9 context has them on an
          * engine that draws them (v9x_d3d_points_sized): the CPU path
@@ -18674,7 +19269,7 @@ typedef char v9x_d3d_assert_r3d_abi_numbers[
  * stages are v9x_d3d_ps_fixed's. */
 typedef char v9x_d3d_assert_r3d_abi_shader[
     (V9X_R3D_ABI_SHADER_FLOATS == V9X_R3D_SHADER_FLOATS &&
-     V9X_R3D_ABI_SHADER_STAGES == V9X_D3D_PS_FIXED_STAGES &&
+     V9X_R3D_ABI_SHADER_STAGES <= V9X_D3D_PS_FIXED_STAGES &&
      V9X_R3D_ABI_SHADER_STAGES <= V9X_R3D_SHADER_STAGES) ? 1 : -1];
 
 /* The current session. Starts at one so a zeroed request is always STALE. */
@@ -19325,12 +19920,15 @@ static DWORD v9x_r3d_draw_shader_body(const V9X_R3D_ABI_SHADER_DRAW *request,
 
     /* The program; stages past the count end the cascade. */
     for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
-        const V9X_R3D_ABI_SHADER_STAGE *from = &request->stages[s];
+        /* The ABI's three stages; the program's fourth (DDI 8's, 2026-12-19)
+         * disabled here. */
+        const V9X_R3D_ABI_SHADER_STAGE *from =
+            &request->stages[s < V9X_R3D_ABI_SHADER_STAGES ? s : 0ul];
 
         /* The interface carries no third argument: Direct3D's default. */
         stages[s].color_arg0 = V9X_D3DTA_CURRENT;
         stages[s].alpha_arg0 = V9X_D3DTA_CURRENT;
-        if (s >= request->stage_count) {
+        if (s >= request->stage_count || s >= V9X_R3D_ABI_SHADER_STAGES) {
             stages[s].color_op = V9X_R3D_ABI_D3DTOP_DISABLE;
             stages[s].color_arg1 = 0ul;
             stages[s].color_arg2 = 0ul;

@@ -207,10 +207,16 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     }
     cpu->layout = *layout;
     cpu->weights = v9x_d3d_tnl_weights(state, layout);
-    if (cpu->weights != 0ul) {
-        for (s = 0ul; s <= cpu->weights; ++s) {
-            v9x_d3d_tnl_world_view(state, s, cpu->blend_rows[s],
-                                   cpu->blend_normal[s]);
+    cpu->indexed = v9x_d3d_tnl_indexed(state, layout);
+    cpu->indices = v9x_d3d_tnl_indices(state, layout);
+    cpu->blending = cpu->weights != 0ul || cpu->indexed;
+    cpu->state = state;
+    if (cpu->blending) {
+        if (!cpu->indexed) {
+            for (s = 0ul; s <= cpu->weights; ++s) {
+                v9x_d3d_tnl_world_view(state, s, cpu->blend_rows[s],
+                                       cpu->blend_normal[s]);
+            }
         }
         /* Eye space in: model-view and normal the identity, the clip
          * position the projection's. */
@@ -343,10 +349,18 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
     }
     /* Blended: position and normal into eye space here, each world
      * matrix's by its weight, the last's by one less the rest. */
-    if (cpu->weights != 0ul) {
+    if (cpu->blending) {
         float position[4];
         float normal_in[3];
         float rest = 1.0f;
+        v9x_u32 indices = 0ul;
+
+        if (cpu->indexed) {
+            indices = (v9x_u32)source[cpu->indices] |
+                      ((v9x_u32)source[cpu->indices + 1ul] << 8) |
+                      ((v9x_u32)source[cpu->indices + 2ul] << 16) |
+                      ((v9x_u32)source[cpu->indices + 3ul] << 24);
+        }
 
         for (i = 0ul; i < 4ul; ++i) {
             position[i] = in.position[i];
@@ -357,6 +371,8 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
             in.normal[i] = 0.0f;
         }
         for (s = 0ul; s <= cpu->weights; ++s) {
+            const float(*rows)[4] = cpu->blend_rows[s];
+            const float(*normal)[4] = cpu->blend_normal[s];
             float w;
 
             if (s < cpu->weights) {
@@ -365,13 +381,20 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
             } else {
                 w = rest;
             }
+            if (cpu->indexed) {
+                v9x_u32 m = (indices >> (s * 8ul)) & 0xfful;
+
+                v9x_d3d_tnl_blend_ready(cpu->state, m);
+                rows = cpu->state->blend_rows[m];
+                normal = cpu->state->blend_normal[m];
+            }
             for (r = 0ul; r < 3ul; ++r) {
-                in.position[r] += w * (cpu->blend_rows[s][r][0] * position[0] +
-                                       cpu->blend_rows[s][r][1] * position[1] +
-                                       cpu->blend_rows[s][r][2] * position[2] +
-                                       cpu->blend_rows[s][r][3]);
-                in.normal[r] += w * v9x_d3d_tnl_cpu_dot3(
-                                        cpu->blend_normal[s][r], normal_in);
+                in.position[r] += w * (rows[r][0] * position[0] +
+                                       rows[r][1] * position[1] +
+                                       rows[r][2] * position[2] +
+                                       rows[r][3]);
+                in.normal[r] += w * v9x_d3d_tnl_cpu_dot3(normal[r],
+                                                         normal_in);
             }
         }
     }

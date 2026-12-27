@@ -132,6 +132,9 @@ void v9x_d3d_tnl_init(V9X_D3D_TNL_STATE *state)
     for (i = 0ul; i < 3ul; ++i) {
         v9x_d3d_tnl_identity(state->world_blend[i]);
     }
+    for (i = 0ul; i < V9X_D3D_TNL_WORLD_MATRICES - 4ul; ++i) {
+        v9x_d3d_tnl_identity(state->world_index[i]);
+    }
     for (i = 0ul; i < V9X_D3D_TNL_STAGES; ++i) {
         v9x_d3d_tnl_identity(state->texture[i]);
         state->texcoord_index[i] = i;
@@ -235,6 +238,8 @@ int v9x_d3d_tnl_render_state(V9X_D3D_TNL_STATE *state, v9x_u32 rs,
         return v9x_d3d_tnl_setf(&state->point_min, value, apply);
     case V9X_D3D_TNL_RS_POINTSIZE_MAX:
         return v9x_d3d_tnl_setf(&state->point_max, value, apply);
+    case V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE:
+        return v9x_d3d_tnl_set(&state->indexed_blend, value, apply);
     case V9X_D3D_TNL_RS_POINTSCALEENABLE:
         return v9x_d3d_tnl_set(&state->point_scale, value, apply);
     case V9X_D3D_TNL_RS_POINTSCALE_A:
@@ -348,6 +353,10 @@ static float (*v9x_d3d_tnl_matrix(V9X_D3D_TNL_STATE *state,
         type < V9X_D3D_TNL_WORLDMATRIX(4ul)) {
         return state->world_blend[type - V9X_D3D_TNL_WORLDMATRIX(1ul)];
     }
+    if (type >= V9X_D3D_TNL_WORLDMATRIX(4ul) &&
+        type < V9X_D3D_TNL_WORLDMATRIX(V9X_D3D_TNL_WORLD_MATRICES)) {
+        return state->world_index[type - V9X_D3D_TNL_WORLDMATRIX(4ul)];
+    }
     if (type >= V9X_D3D_TNL_TEXTURE0 &&
         type < V9X_D3D_TNL_TEXTURE0 + V9X_D3D_TNL_STAGES) {
         return state->texture[type - V9X_D3D_TNL_TEXTURE0];
@@ -370,6 +379,9 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
             if (m != 0) {
                 v9x_d3d_tnl_floats(payload + at + 4ul, &m[0][0], 16ul);
             }
+        }
+        for (i = 0ul; i < V9X_D3D_TNL_WORLD_MATRICES / 32ul; ++i) {
+            state->blend_valid[i] = 0ul;
         }
         return 1;
 
@@ -471,14 +483,18 @@ int v9x_d3d_tnl_layout(v9x_u32 fvf, V9X_D3D_TNL_LAYOUT *layout)
     v9x_u32 position = fvf & V9X_D3D_TNL_FVF_POSITION_MASK;
     v9x_u32 i;
 
-    /* XYZ, or XYZB1 (6) to XYZB5 (0Eh): one beta per step of two; a last
-     * beta holding indices (DirectX 8's LASTBETA_UBYTE4) is not taken. */
+    /* XYZ, or XYZB1 (6) to XYZB5 (0Eh): one beta per step of two, the
+     * last of them the indices with DirectX 8's LASTBETA_UBYTE4. */
+    layout->indices = V9X_D3D_TNL_ABSENT;
     if (position == V9X_D3D_TNL_FVF_XYZ) {
         layout->betas = 0ul;
-    } else if (position >= 0x6ul && position <= 0xeul &&
-               (fvf & V9X_D3D_TNL_FVF_LASTBETA_UBYTE4) == 0ul) {
+    } else if (position >= 0x6ul && position <= 0xeul) {
         layout->betas = (position - 0x4ul) / 2ul;
         at += layout->betas * 4ul;
+        if ((fvf & V9X_D3D_TNL_FVF_LASTBETA_UBYTE4) != 0ul) {
+            --layout->betas;
+            layout->indices = at - 4ul;
+        }
     } else {
         return 0;
     }
@@ -729,27 +745,110 @@ int v9x_d3d_tnl_clips(const V9X_D3D_TNL_STATE *state)
             ((1ul << V9X_D3D_TNL_CLIP_PLANES) - 1ul)) != 0ul;
 }
 
+v9x_u32 v9x_d3d_tnl_indices(const V9X_D3D_TNL_STATE *state,
+                            const V9X_D3D_TNL_LAYOUT *layout)
+{
+    if (layout->indices != V9X_D3D_TNL_ABSENT) {
+        return layout->indices;
+    }
+    if (state->indexed_blend != 0ul && layout->betas != 0ul) {
+        return 12ul + (layout->betas - 1ul) * 4ul;
+    }
+    return V9X_D3D_TNL_ABSENT;
+}
+
 v9x_u32 v9x_d3d_tnl_weights(const V9X_D3D_TNL_STATE *state,
                             const V9X_D3D_TNL_LAYOUT *layout)
 {
     v9x_u32 weights = state->vertex_blend;
+    v9x_u32 betas = layout->betas;
 
     if (weights == 0ul || weights > 3ul) {
         return 0ul;
     }
-    return weights <= layout->betas ? weights : layout->betas;
+    /* The runtime's own LASTBETA_UBYTE4 bit does not reach the driver:
+     * the last beta is the indices while indexed blending is on. */
+    if (layout->indices == V9X_D3D_TNL_ABSENT &&
+        v9x_d3d_tnl_indices(state, layout) != V9X_D3D_TNL_ABSENT) {
+        --betas;
+    }
+    return weights <= betas ? weights : betas;
+}
+
+int v9x_d3d_tnl_indexed(const V9X_D3D_TNL_STATE *state,
+                        const V9X_D3D_TNL_LAYOUT *layout)
+{
+    return state->indexed_blend != 0ul &&
+           v9x_d3d_tnl_indices(state, layout) != V9X_D3D_TNL_ABSENT &&
+           ((state->vertex_blend >= 1ul && state->vertex_blend <= 3ul) ||
+            state->vertex_blend == V9X_D3D_TNL_VBF_0WEIGHTS);
+}
+
+int v9x_d3d_tnl_blends(const V9X_D3D_TNL_STATE *state,
+                       const V9X_D3D_TNL_LAYOUT *layout)
+{
+    return v9x_d3d_tnl_weights(state, layout) != 0ul ||
+           v9x_d3d_tnl_indexed(state, layout);
 }
 
 void v9x_d3d_tnl_world_view(const V9X_D3D_TNL_STATE *state, v9x_u32 i,
                             float rows[4][4], float normal[3][4])
 {
     float world_view[4][4];
+    const float(*world)[4];
 
-    v9x_d3d_tnl_multiply(world_view,
-                         i == 0ul ? state->world : state->world_blend[i - 1ul],
-                         state->view);
+    if (i == 0ul) {
+        world = state->world;
+    } else if (i < 4ul) {
+        world = state->world_blend[i - 1ul];
+    } else {
+        world = state->world_index[(i - 4ul) &
+                                   (V9X_D3D_TNL_WORLD_MATRICES - 1ul)];
+    }
+    v9x_d3d_tnl_multiply(world_view, world, state->view);
     v9x_d3d_tnl_rows(rows, world_view);
     v9x_d3d_tnl_normal_rows(normal, rows);
+}
+
+void v9x_d3d_tnl_blend_ready(V9X_D3D_TNL_STATE *state, v9x_u32 i)
+{
+    v9x_u32 bit = 1ul << (i & 31ul);
+
+    i &= V9X_D3D_TNL_WORLD_MATRICES - 1ul;
+    if ((state->blend_valid[i >> 5] & bit) == 0ul) {
+        v9x_d3d_tnl_world_view(state, i, state->blend_rows[i],
+                               state->blend_normal[i]);
+        state->blend_valid[i >> 5] |= bit;
+    }
+}
+
+int v9x_d3d_tnl_wide(const V9X_D3D_TNL_STATE *state, V9X_R3D_TNL_KEY *key)
+{
+    v9x_u32 i;
+
+    key->flags |= V9X_R3D_TNL_WIDE;
+    key->texture_divide = 0ul;
+    for (i = 2ul; i < 4ul; ++i) {
+        v9x_u32 gen = state->texcoord_index[i] >> 16;
+
+        if (gen > V9X_R3D_TNL_GEN_REFLECTION) {
+            return 0;
+        }
+        key->texture_gen |= gen << (4ul * i);
+        if ((state->transform_flags[i] & V9X_D3D_TNL_TTFF_COUNT_MASK) !=
+            0ul) {
+            key->texture_matrix |= 1ul << i;
+        }
+        if (gen == V9X_R3D_TNL_GEN_REFLECTION && state->local_viewer != 0ul) {
+            key->flags |= V9X_R3D_TNL_LOCAL_VIEWER;
+        }
+        if ((gen == V9X_R3D_TNL_GEN_REFLECTION ||
+             gen == V9X_R3D_TNL_GEN_NORMAL) &&
+            state->normalize != 0ul) {
+            key->flags |= V9X_R3D_TNL_NORMALIZE;
+        }
+    }
+    return 1;
 }
 
 void v9x_d3d_tnl_key(V9X_D3D_TNL_STATE *state,
@@ -826,6 +925,20 @@ void v9x_d3d_tnl_key(V9X_D3D_TNL_STATE *state,
         if ((gen != V9X_R3D_TNL_GEN_NONE || count != 0ul) &&
             key->texture_count < i + 1ul) {
             key->texture_count = i + 1ul;
+        }
+    }
+    /* Sets 2 and 3's matrices, for a wide key (v9x_d3d_tnl_wide): a
+     * stage without a count reads the identity. */
+    for (i = 2ul; i < 4ul; ++i) {
+        if ((state->transform_flags[i] & V9X_D3D_TNL_TTFF_COUNT_MASK) !=
+            0ul) {
+            v9x_d3d_tnl_rows(constants->texture23[i - 2ul],
+                             state->texture[i]);
+        } else {
+            constants->texture23[i - 2ul][0][0] = 1.0f;
+            constants->texture23[i - 2ul][1][1] = 1.0f;
+            constants->texture23[i - 2ul][2][2] = 1.0f;
+            constants->texture23[i - 2ul][3][3] = 1.0f;
         }
     }
     /* Generation reads the eye normal, normalised as lighting has it, and

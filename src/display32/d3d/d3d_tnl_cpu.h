@@ -64,8 +64,14 @@ typedef struct v9x_d3d_tnl_cpu {
     /* Vertex blending (v9x_d3d_tnl_weights): the weights read, and each
      * world matrix's world-view and normal rows. The constants' own
      * matrices are then the identity and the projection, and the vertex
-     * reaches the evaluator in eye space. */
+     * reaches the evaluator in eye space. Blending by index
+     * (v9x_d3d_tnl_indexed) reads the state's rows for the matrices the
+     * vertex names instead. */
     v9x_u32 weights;
+    int blending;
+    int indexed;
+    v9x_u32 indices;            /* v9x_d3d_tnl_indices */
+    V9X_D3D_TNL_STATE *state;
     float blend_rows[4][4][4];
     float blend_normal[4][3][4];
     /* The enabled user clip planes in clip space: a clip-space position's

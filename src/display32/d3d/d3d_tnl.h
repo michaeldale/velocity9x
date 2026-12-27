@@ -52,6 +52,9 @@
 #define V9X_D3D_TNL_RS_POINTSCALE_B     159ul
 #define V9X_D3D_TNL_RS_POINTSCALE_C     160ul
 #define V9X_D3D_TNL_RS_POINTSIZE_MAX    166ul
+#define V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE 167ul
+/* VERTEXBLEND's DirectX 8 value for one matrix by index, weight 1. */
+#define V9X_D3D_TNL_VBF_0WEIGHTS        256ul
 
 /* User clip planes a context keeps (D3DCAPS's MaxUserClipPlanes). */
 #define V9X_D3D_TNL_CLIP_PLANES 6u
@@ -66,6 +69,9 @@
 #define V9X_D3D_TNL_WORLD1     4ul  /* to WORLD3, 6 */
 #define V9X_D3D_TNL_TEXTURE0   16ul /* to TEXTURE7, 23 */
 #define V9X_D3D_TNL_WORLDMATRIX(n) (256ul + (n))
+/* The world matrices indexed blending names (D3DCAPS8's
+ * MaxVertexBlendMatrixIndex + 1): 0 the world, 1 to 3 WORLD1 to 3. */
+#define V9X_D3D_TNL_WORLD_MATRICES 256u
 
 /* Texture stage states the T&L device reads (D3DTEXTURESTAGESTATETYPE),
  * and what they hold. */
@@ -162,6 +168,15 @@ typedef struct v9x_d3d_tnl_state {
      * W-friendly; counted, and which of them as V9X_D3D_TNL_IGNORED_*. */
     v9x_u32 ignored;
     v9x_u32 ignored_reasons;
+    v9x_u32 indexed_blend;      /* INDEXEDVERTEXBLENDENABLE */
+    /* WORLDMATRIX(4) to WORLDMATRIX(255), for indexed blending. */
+    float world_index[V9X_D3D_TNL_WORLD_MATRICES - 4u][4][4];
+    /* World matrix i times the view as v9x_d3d_tnl_world_view gives it,
+     * made when a blend first reads it (v9x_d3d_tnl_blend_ready); a
+     * SETTRANSFORM clears blend_valid. */
+    v9x_u32 blend_valid[V9X_D3D_TNL_WORLD_MATRICES / 32u];
+    float blend_rows[V9X_D3D_TNL_WORLD_MATRICES][4][4];
+    float blend_normal[V9X_D3D_TNL_WORLD_MATRICES][3][4];
 } V9X_D3D_TNL_STATE;
 
 #define V9X_D3D_TNL_IGNORED_SLOT      0x1ul
@@ -199,14 +214,16 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
 /*
  * An untransformed vertex format: D3DFVF_XYZ or XYZB1 to XYZB5, an
  * optional NORMAL, DIFFUSE, SPECULAR and up to eight coordinate sets.
- * XYZRHW, a last beta of packed indices, and point sizes are not taken
- * (0). The betas (blend weights) follow the position.
+ * XYZRHW is not taken (0). The betas (blend weights) follow the
+ * position; with LASTBETA_UBYTE4 the last of them is four matrix indices,
+ * a byte each (indices), and is not counted in betas.
  */
 #define V9X_D3D_TNL_ABSENT 0xfffffffful
 
 typedef struct v9x_d3d_tnl_layout {
     v9x_u32 stride;
-    v9x_u32 betas;              /* floats after the position, 0 to 5 */
+    v9x_u32 betas;              /* weights after the position, 0 to 5 */
+    v9x_u32 indices;            /* the packed indices, or ABSENT */
     v9x_u32 psize;              /* DirectX 8's point size, or ABSENT */
     v9x_u32 normal;             /* byte offsets, or V9X_D3D_TNL_ABSENT */
     v9x_u32 diffuse;
@@ -242,12 +259,47 @@ v9x_u32 v9x_d3d_tnl_weights(const V9X_D3D_TNL_STATE *state,
                             const V9X_D3D_TNL_LAYOUT *layout);
 
 /*
- * World matrix i (0 the world, 1 to 3 WORLD1 to WORLD3) times the view,
+ * Where a vertex of `layout` keeps its four matrix indices under `state`,
+ * or ABSENT: the format's LASTBETA_UBYTE4 beta, or - as DirectX 8's
+ * runtime sends it, the bit taken off the FVF - its last beta while
+ * INDEXEDVERTEXBLENDENABLE is on (V9XTNLP's IndexBlend, 2026-12-19).
+ */
+v9x_u32 v9x_d3d_tnl_indices(const V9X_D3D_TNL_STATE *state,
+                            const V9X_D3D_TNL_LAYOUT *layout);
+
+/*
+ * Whether a draw of `layout` blends by index under `state`: the vertex
+ * carries indices, INDEXEDVERTEXBLENDENABLE is on and VERTEXBLEND is
+ * 1WEIGHTS to 3WEIGHTS or 0WEIGHTS. Weight s then weighs the world matrix
+ * the vertex's index byte s names, and 0WEIGHTS takes byte 0's at 1.
+ */
+int v9x_d3d_tnl_indexed(const V9X_D3D_TNL_STATE *state,
+                        const V9X_D3D_TNL_LAYOUT *layout);
+
+/* Whether a draw of `layout` blends under `state` at all: weights, or by
+ * index. Only the CPU path blends. */
+int v9x_d3d_tnl_blends(const V9X_D3D_TNL_STATE *state,
+                       const V9X_D3D_TNL_LAYOUT *layout);
+
+/* World matrix i's (0 to 255) blend_rows and blend_normal made. */
+void v9x_d3d_tnl_blend_ready(V9X_D3D_TNL_STATE *state, v9x_u32 i);
+
+/*
+ * World matrix i (0 the world, 1 to 3 WORLD1 to WORLD3, then
+ * WORLDMATRIX(i) to 255) times the view,
  * as the constant block's rows for column vectors, and the rows of its
  * normal matrix (the inverse transpose of the upper 3x3).
  */
 void v9x_d3d_tnl_world_view(const V9X_D3D_TNL_STATE *state, v9x_u32 i,
                             float rows[4][4], float normal[3][4]);
+
+/*
+ * A key (from v9x_d3d_tnl_key, under the same state) made wide for a
+ * pixel-shader draw: sets 2 and 3 generated and put through their
+ * matrices as the state says, the constants' texture23 holding those;
+ * nothing divided. 0 for a generation mode the key has no name for.
+ */
+int v9x_d3d_tnl_wide(const V9X_D3D_TNL_STATE *state, V9X_R3D_TNL_KEY *key);
 
 /*
  * The key and constant block for drawing a layout under a state. The

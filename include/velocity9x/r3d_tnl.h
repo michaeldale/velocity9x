@@ -51,9 +51,12 @@
 #define V9X_R3D_TNL_LOCAL_VIEWER 0x00000004ul /* H from the vertex, not a constant */
 #define V9X_R3D_TNL_NORMALIZE    0x00000008ul /* renormalise the eye normal */
 #define V9X_R3D_TNL_TWO_SIDED    0x00000010ul /* OpenGL: back colours too */
-/* Direct3D under a pixel shader: four coordinate sets out, sets 2 and 3
- * as the vertex has them - the six attributes a PS 1.x kernel reads
- * (diffuse, specular, t0-t3; intel_hsw_3d.h's wide form). */
+/* Direct3D under a pixel shader: four coordinate sets out - the six
+ * attributes a PS 1.x kernel reads (diffuse, specular, t0-t3;
+ * intel_hsw_3d.h's wide form). Sets 2 and 3 are the vertex's, or
+ * generated and put through their matrices as sets 0 and 1 are
+ * (texture_gen and texture_matrix name them whatever texture_count
+ * says, 2026-12-19); never divided. */
 #define V9X_R3D_TNL_WIDE         0x00000020ul
 /* Direct3D's sized points (2026-12-18): the kernel writes each vertex's
  * point width, in pixels, to its VUE header - the vertex's own size when
@@ -215,6 +218,9 @@ typedef struct v9x_r3d_tnl_constants {
      * viewport height; A, B, C, 0 of the attenuation. */
     float point[4];
     float point_scale[4];
+    /* A wide key's sets 2 and 3 matrices (V9X_R3D_TNL_WIDE), last so
+     * the block's earlier offsets stay as they were. */
+    float texture23[2][4][4];
 } V9X_R3D_TNL_CONSTANTS;
 
 /*
@@ -227,7 +233,8 @@ typedef struct v9x_r3d_tnl_constants {
 #define V9X_R3D_TNL_VEC4_MVP           0u
 #define V9X_R3D_TNL_VEC4_MODEL_VIEW    4u
 #define V9X_R3D_TNL_VEC4_NORMAL        8u
-#define V9X_R3D_TNL_VEC4_TEXTURE(u)    (11u + 4u * (u))
+#define V9X_R3D_TNL_VEC4_TEXTURE(u)    \
+    ((u) < 2u ? 11u + 4u * (u) : 92u + 4u * ((u) - 2u))
 #define V9X_R3D_TNL_VEC4_SCENE_AMBIENT 19u
 #define V9X_R3D_TNL_VEC4_VIEWER        20u
 #define V9X_R3D_TNL_VEC4_MATERIAL(f)   (21u + 5u * (f))
@@ -236,7 +243,7 @@ typedef struct v9x_r3d_tnl_constants {
 #define V9X_R3D_TNL_VEC4_DEFAULT(c)    (88u + (c))
 #define V9X_R3D_TNL_VEC4_POINT         90u
 #define V9X_R3D_TNL_VEC4_POINT_SCALE   91u
-#define V9X_R3D_TNL_VEC4S              92u
+#define V9X_R3D_TNL_VEC4S              100u
 
 #define V9X_R3D_TNL_MF_AMBIENT  0u
 #define V9X_R3D_TNL_MF_DIFFUSE  1u

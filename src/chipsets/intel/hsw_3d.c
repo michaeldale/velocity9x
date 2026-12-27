@@ -3045,6 +3045,83 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
                                  : V9X_STATUS_OK;
 }
 
+v9x_status v9x_intel_hsw_draw_workload_vs_ps_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps)
+{
+    v9x_status status;
+
+    v9x_hsw_leave_open = 1;
+    status = v9x_intel_hsw_draw_workload_vs_ps(batch, state_base,
+                                               state_bytes, draw, vs, ps,
+                                               0ul, 0ul);
+    v9x_hsw_leave_open = 0;
+    return status;
+}
+
+v9x_status v9x_intel_hsw_draw_append_vs_ps(
+    struct v9x_hsw_batch *batch, const struct v9x_hsw_draw *draw,
+    const struct v9x_hsw_vs_draw *vs, const struct v9x_hsw_ps11_draw *ps)
+{
+    v9x_u8 depth_format;
+
+    if (batch == 0 || draw == 0 || vs == 0 || ps == 0 ||
+        v9x_hsw_3d_is_ivb() || vs->segment_count != 0u ||
+        (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        ps->wide9 || ps->depth || (ps->constants & 0x1ful) != 0ul ||
+        ps->constant_grfs == 0u || ps->constant_grfs > 64u ||
+        ps->stages > 4u || (draw->kernel & 0x3ful) != 0ul ||
+        (draw->binding_table & 0x1ful) != 0ul ||
+        draw->attributes != V9X_HSW_WIDE_ATTRIBUTES ||
+        v9x_hsw_fvf_next == 0 || !v9x_hsw_fvf_next->wide ||
+        !v9x_hsw_fvf_next->object || v9x_hsw_fvf_next->points) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    depth_format = draw->depth_format != 0u ? draw->depth_format
+                                            : V9X_HSW_DEPTH_D32_FLOAT;
+    v9x_intel_hsw_sf_vertex(
+        batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
+        draw->cull, vs->provoking, draw->depth_offset_constant,
+        draw->depth_offset_scale);
+    v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+               ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+    v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
+                     (v9x_u8)((ps->stages + 3u) / 4u), 1u,
+                     V9X_HSW_DRAW_SETUP_GRF, V9X_HSW_PS_PUSH_CONSTANTS);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
+                                (draw->blend != 0ul ? draw->blend
+                                                    : V9X_HSW_INIT_BLEND) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
+                                (draw->depth_buffer != 0ul ?
+                                     draw->depth_test :
+                                     V9X_HSW_INIT_DEPTH_STENCIL) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                (draw->cc != 0ul ? draw->cc
+                                                 : V9X_HSW_INIT_CC) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_PS,
+                                draw->binding_table);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
+                                draw->sampler != 0ul ? draw->sampler
+                                                     : V9X_HSW_INIT_SAMPLER);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_CC,
+                                vs->cc_viewport);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
+                                vs->sf_clip_viewport);
+    v9x_intel_hsw_vs(batch, vs->kernel, (v9x_u8)4u);
+    v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
+    v9x_hsw_constant(batch, V9X_HSW_CMD_CONSTANT_PS, ps->constant_grfs,
+                     ps->constants);
+    v9x_hsw_draw_vertices(batch, draw, vs);
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
+
 v9x_status v9x_intel_hsw_draw_close(struct v9x_hsw_batch *batch, v9x_u32 cc,
                                     v9x_u32 done_address,
                                     v9x_u32 done_value)

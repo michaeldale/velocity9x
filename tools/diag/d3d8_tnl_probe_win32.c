@@ -32,6 +32,11 @@
  *   Blend      XYZB1, two world matrices, VERTEXBLEND 1WEIGHTS
  *   NearClip   the grid through the near plane
  *   Shader     a ps.1.1 (tex t0, mov r0, t0) over object-space vertices
+ *   ...
+ *   IndexBlend XYZB2 | LASTBETA_UBYTE4, one weight, two world matrices
+ *              a vertex picked by index among five (5 to 7, 40, 41), lit
+ *   IndexRow   XYZB1 | LASTBETA_UBYTE4, 0WEIGHTS, matrix 40 or 41 by row
+ *   IndexCol   0WEIGHTS, matrix 5 to 7 by column
  *
  * Writes C:\V9XDIAG\V9XTNLP.TXT. Imports KERNEL32 and USER32 only.
  */
@@ -82,7 +87,7 @@
 #define TNLP_N 8u                       /* quads a side */
 #define TNLP_VERTS ((TNLP_N + 1u) * (TNLP_N + 1u))
 #define TNLP_INDICES (TNLP_N * TNLP_N * 6u)
-#define TNLP_SCENES 37u
+#define TNLP_SCENES 40u
 /* Spread: the mesh's vertex v at 100 v, so each triangle's corners lie
  * a thousand vertices apart. */
 #define TNLP_SPREAD 100u
@@ -272,7 +277,8 @@ static const char *const tnlp_names[TNLP_SCENES] = {
     "Reversed", "Lower", "Down", "Left", "Right", "BaseAgain", "Row0",
     "Flat", "NoTex", "Clamp", "Turned", "Small", "Pushed",
     "VbBase", "VbStrip", "UpStrip", "UpFan", "PerRow", "PerRowLit",
-    "Spread", "Lines", "Points", "ClipPlane", "Sprites"
+    "Spread", "Lines", "Points", "ClipPlane", "Sprites", "IndexBlend",
+    "IndexRow", "IndexCol"
 };
 /* Every pixel not the background, and their channels' sum, per scene and
  * device: lines and points fall between the grid's samples. */
@@ -290,6 +296,7 @@ static DWORD tnlp_drawn[2][TNLP_SCENES];
 static TNLP_VERTEX tnlp_vertices[TNLP_VERTS];
 static WORD tnlp_indices[TNLP_INDICES];
 static DWORD tnlp_has_ps;
+static DWORD tnlp_blend_index;   /* MaxVertexBlendMatrixIndex */
 
 static void tnlp_hex(char *text, DWORD value)
 {
@@ -586,6 +593,7 @@ static void tnlp_defaults(TNLP_OBJECT *d)
     tnlp_rs(d, RS_NORMALIZENORMALS, 1ul);
     tnlp_rs(d, RS_AMBIENT, 0x00303030ul);
     tnlp_rs(d, RS_VERTEXBLEND, 0ul);
+    tnlp_rs(d, 167ul, 0ul);           /* INDEXEDVERTEXBLENDENABLE */
     tnlp_rs(d, 152ul, 0ul);           /* CLIPPLANEENABLE */
     tnlp_rs(d, 156ul, 0ul);           /* POINTSPRITEENABLE */
     tnlp_rs(d, 157ul, 0ul);           /* POINTSCALEENABLE */
@@ -781,6 +789,33 @@ static int tnlp_scene(TNLP_OBJECT *d, DWORD scene, DWORD shader)
                    scene == 16ul ? -0.9f : scene == 17ul ? 0.9f : 0.0f,
                    scene == 15ul ? -0.6f : 0.0f, 3.0f);
         tnlp_transform(d, TS_WORLD, m);
+        return 1;
+    case 37ul:
+        /* Lit as Lit is; the five matrices each a little apart. Skipped
+         * where the hardware device does not blend by index. */
+        if (tnlp_blend_index < 41ul) {
+            return 0;
+        }
+        tnlp_scene(d, 1ul, shader);
+        tnlp_world(m, 0.5f, 0.35f, 0.0f, 0.0f, 3.0f);
+        tnlp_transform(d, TS_WORLD + 5ul, m);
+        tnlp_world(m, 0.7f, 0.25f, 0.2f, 0.1f, 3.2f);
+        tnlp_transform(d, TS_WORLD + 6ul, m);
+        tnlp_world(m, 0.3f, 0.45f, -0.2f, 0.0f, 2.9f);
+        tnlp_transform(d, TS_WORLD + 7ul, m);
+        tnlp_world(m, -0.6f, 0.2f, 0.3f, -0.2f, 3.5f);
+        tnlp_transform(d, TS_WORLD + 40ul, m);
+        tnlp_world(m, 0.5f, 0.6f, 0.0f, 0.3f, 3.3f);
+        tnlp_transform(d, TS_WORLD + 41ul, m);
+        tnlp_rs(d, RS_VERTEXBLEND, 1ul);
+        tnlp_rs(d, 167ul, 1ul);
+        return 1;
+    case 38ul:
+    case 39ul:
+        if (!tnlp_scene(d, 37ul, shader)) {
+            return 0;
+        }
+        tnlp_rs(d, RS_VERTEXBLEND, 256ul);
         return 1;
     case 11ul:
         if (!tnlp_has_ps || shader == 0ul) {
@@ -1033,8 +1068,10 @@ static DWORD tnlp_device(TNLP_OBJECT *d3d, HWND window, DWORD format,
 
     for (scene = 0ul; scene < TNLP_SCENES; ++scene) {
         int blend = scene == 9ul;
+        int by_index = scene >= 37ul;
         const BYTE *first = (const BYTE *)tnlp_vertices;
         static BYTE plain[TNLP_VERTS * 44u];
+        static BYTE indexed[TNLP_VERTS * 52u];
 
         tnlp_drawn[pass][scene] = 0ul;
         tnlp_defaults(device);
@@ -1059,12 +1096,41 @@ static DWORD tnlp_device(TNLP_OBJECT *d3d, HWND window, DWORD format,
             }
             first = plain;
         }
+        /* By index: the weight (IndexBlend only: the others are XYZB1,
+         * no weight), then indices 5 to 7 by column and 40 or 41 by row,
+         * then the rest. */
+        if (by_index) {
+            DWORD v;
+            DWORD w = scene == 37ul ? 4ul : 0ul;
+
+            for (v = 0ul; v < TNLP_VERTS; ++v) {
+                const BYTE *from = (const BYTE *)&tnlp_vertices[v];
+                BYTE *to = indexed + v * (48ul + w);
+                DWORD b;
+
+                for (b = 0ul; b < 12ul + w; ++b) {
+                    to[b] = from[b];
+                }
+                to[12ul + w] = (BYTE)(5ul + (v % (TNLP_N + 1u)) % 3ul);
+                to[13ul + w] = (BYTE)(40ul + (v / (TNLP_N + 1u)) % 2ul);
+                if (scene == 38ul) {
+                    to[12ul + w] = to[13ul + w];
+                }
+                to[14ul + w] = 0u;
+                to[15ul + w] = 0u;
+                for (b = 16ul + w; b < 48ul + w; ++b) {
+                    to[b] = from[b - w];
+                }
+            }
+            first = indexed;
+        }
         ((tnlp_dword_fn)device->vtbl[DEV8_SET_VERTEX_SHADER])(
-            device, blend ? FVF_BLEND : FVF_PLAIN);
+            device, !by_index ? (blend ? FVF_BLEND : FVF_PLAIN)
+                    : scene == 37ul ? 0x1258ul : 0x1256ul);
         ((tnlp_clear_fn)device->vtbl[DEV8_CLEAR])(device, 0ul, 0, 1ul,
                                                   0xff202040ul, 1.0f, 0ul);
         ((tnlp_void_fn)device->vtbl[DEV8_BEGIN_SCENE])(device);
-        if (scene >= 26ul && scene != 35ul) {
+        if (scene >= 26ul && scene != 35ul && !by_index) {
             hr = tnlp_many(device, scene, plain);
         } else if (scene == 12ul) {
             /* The list expanded: the walker's triangles, no indices. */
@@ -1110,7 +1176,8 @@ static DWORD tnlp_device(TNLP_OBJECT *d3d, HWND window, DWORD format,
             }
             hr = ((tnlp_indexed_up_fn)device->vtbl[DEV8_DRAW_INDEXED_UP])(
                 device, 4ul, 0u, TNLP_VERTS, triangles,
-                indices, FMT_INDEX16, first, blend ? 48u : 44u);
+                indices, FMT_INDEX16, first,
+                scene == 37ul ? 52u : blend || by_index ? 48u : 44u);
         }
         ((tnlp_void_fn)device->vtbl[DEV8_END_SCENE])(device);
         if (hr != 0) {
@@ -1243,6 +1310,9 @@ void __stdcall V9xTnlProbeEntry(void)
      * dword 51. */
     tnlp_hx("DevCaps", caps[7]);
     tnlp_hx("PixelShaderVersion", caps[51]);
+    tnlp_hx("BlendMatrices", caps[42]);
+    tnlp_hx("BlendMatrixIndex", caps[43]);
+    tnlp_blend_index = caps[43];
     tnlp_has_ps = (caps[51] & 0xfffful) >= 0x0101ul ? 1ul : 0ul;
     if ((caps[7] & 0x00010000ul) == 0ul) {
         tnlp_release(d3d);
@@ -1321,7 +1391,7 @@ void __stdcall V9xTnlProbeEntry(void)
             }
         }
         /* Lines and points: the pixels they light, all of them. */
-        if (scene >= 33ul && scene != 35ul) {
+        if (scene >= 33ul && scene != 35ul && scene < 37ul) {
             DWORD a = tnlp_lit[0][scene];
             DWORD b = tnlp_lit[1][scene];
             DWORD d = a > b ? a - b : b - a;

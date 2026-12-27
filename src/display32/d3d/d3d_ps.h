@@ -196,8 +196,11 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
  * The texture factor is c0, and c1 holds it signed for DOTPRODUCT3, so no
  * constant takes a modifier; v9x_d3d_ps_fixed_env fills both.
  */
-#define V9X_D3D_PS_FIXED_DWORDS 48u
-#define V9X_D3D_PS_FIXED_STAGES 3u
+/* Four stages since 2026-12-19: DDI 8 tells of four blend stages, and a
+ * fourth was not drawn. A setup past PS 1.1's eight arithmetic
+ * instructions does not parse, and ValidateDevice refuses it. */
+#define V9X_D3D_PS_FIXED_DWORDS 96u
+#define V9X_D3D_PS_FIXED_STAGES 4u
 
 /* stages[0..count-1], count 1 to V9X_D3D_PS_FIXED_STAGES: the stages the
  * caller has state for. */

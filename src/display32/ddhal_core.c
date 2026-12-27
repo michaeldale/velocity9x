@@ -1948,6 +1948,7 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     /* Every DirectDraw program creates a surface: the first one starts
      * the process watch in it (ddhal_watch.c). */
     v9x_watch_note();
+    ++v9x_surface_generation;
     v9x_trace_enter(V9X_TRACE_CREATESURFACE,
                     data != 0 ? data->dwSCnt : 0ul);
     v9x_win16_sample(V9X_WIN16_SITE_CREATESURFACE);
@@ -1968,10 +1969,14 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     return handled;
 }
 
+/* (ddhal_internal.h) */
+DWORD v9x_surface_generation;
+
 DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_DESTROYSURFACE,
                     data != 0 ? data->lpDDSurface : 0ul);
+    ++v9x_surface_generation;
     v9x_win16_sample(V9X_WIN16_SITE_DESTROYSURFACE);
     V9X_DP2_RING_EVENT(V9X_DP2R_DESTROY_SURFACE, data != 0 ? data->lpDDSurface : 0ul, 0ul);
     /* Before the surface goes: a pending DrawPrimitives2 triangle may draw
@@ -2058,6 +2063,7 @@ DWORD __stdcall V9xHalAddAttachedSurface(
 {
     v9x_trace_enter(V9X_TRACE_ADDATTACHEDSURFACE,
                     data != 0 ? data->lpSurfAttached : 0ul);
+    ++v9x_surface_generation;
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
     }
@@ -3660,6 +3666,7 @@ DWORD __stdcall DriverInit(DWORD context)
     /* And the render interface's generation: every surface description an
      * ICD built before this point may name memory the new mode reuses. */
     v9x_d3d_render_new_session();
+    ++v9x_surface_generation;
     /* And the flip buffers the engine placed: the mode change rebuilt the
      * heap their blocks came from (d3d_place.c). */
     v9x_d3d_place_flip_forget();

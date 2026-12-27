@@ -307,6 +307,18 @@ static void cases(void)
     env.cube = 1ul;
     check_case("tex cube", &env, 0ul);
 
+    /* Only t2 sampled, the stages' own program for a texture on stage 2
+     * alone (V9XD32 T18 Stage2, 2026-12-19): tex t2; mov r0, v0;
+     * mov r0.rgb, t2 */
+    zero_env(&env);
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 2, ALL, 0, 0));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(V, 0, XYZW, 0));
+    put(OP_MOV); put(DST(R, 0, RGB, 0, 0)); put(SRC(T, 2, XYZW, 0));
+    put(END);
+    check_case("tex t2 alone", &env, 0ul);
+
     /* tex t0; texkill t1; mov r0, t0: the planes put t1 either side of
      * zero across the eight pixels. */
     zero_env(&env);

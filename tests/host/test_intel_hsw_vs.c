@@ -511,27 +511,63 @@ static void test_wide(void)
     struct v9x_hsw_vs_program program;
     v9x_u32 packed[V9X_R3D_TNL_VEC4S * 4u];
     float extra[2][2][4];
+    float wide_expected[2][2][4];
+    V9X_R3D_TNL_KEY narrow;
+    int normal;
     unsigned int pass;
     unsigned int v;
     unsigned int g;
     unsigned int u;
 
-    for (pass = 0u; pass < 2u; ++pass) {
+    for (pass = 0u; pass < 5u; ++pass) {
         vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
         key.flags = V9X_R3D_TNL_WIDE;
-        if (pass == 1u) {
+        if (pass != 0u) {
             key.flags |= V9X_R3D_TNL_LIGHTING;
             key.inputs |= V9X_R3D_TNL_IN_NORMAL;
             key.light_count = 1ul;
             key.light_types = V9X_R3D_TNL_LIGHT_DIRECTIONAL;
         }
+        /* Sets 2 and 3 generated or through their matrices
+         * (2026-12-19): set 2 reflected, set 3 the vertex's through its
+         * matrix; then the eye position and normal, both transformed. */
+        if (pass == 2u) {
+            key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION << 8;
+            key.texture_matrix = 0x8ul;
+            key.flags |= V9X_R3D_TNL_NORMALIZE;
+        } else if (pass == 3u) {
+            key.texture_gen = (V9X_R3D_TNL_GEN_POSITION << 8) |
+                              (V9X_R3D_TNL_GEN_NORMAL << 12);
+            key.texture_matrix = 0xCul;
+        } else if (pass == 4u) {
+            key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION << 12;
+            key.flags |= V9X_R3D_TNL_LOCAL_VIEWER;
+            key.texture_matrix = 0x4ul;
+            key.inputs &= ~V9X_R3D_TNL_IN_NORMAL;
+            key.flags &= ~V9X_R3D_TNL_LIGHTING;
+            key.light_count = 0ul;
+            key.light_types = 0ul;
+        }
         memset(&program, 0, sizeof(program));
         VCHECK(v9x_intel_hsw_vs_kernel_build(&key, vs_words, VS_WORDS,
                                              &program) == V9X_STATUS_OK);
         VCHECK(program.outputs == V9X_HSW_VSK_OUTPUTS_WIDE);
-        VCHECK(program.inputs == (pass == 0u ? V9X_HSW_VSK_INPUTS + 2u
-                                             : V9X_HSW_VSK_INPUTS_NORMAL + 2u));
+        normal = (key.inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul;
+        VCHECK(program.inputs == (!normal ? V9X_HSW_VSK_INPUTS + 2u
+                                          : V9X_HSW_VSK_INPUTS_NORMAL + 2u));
         vs_constants(&constants, key.model);
+        for (u = 0u; u < 2u; ++u) {
+            unsigned int row;
+            unsigned int col;
+
+            for (row = 0u; row < 4u; ++row) {
+                for (col = 0u; col < 4u; ++col) {
+                    constants.texture23[u][row][col] =
+                        (row == col ? 0.5f : 0.0f) +
+                        0.07f * (float)(3u * row + col + 5u * u);
+                }
+            }
+        }
         v9x_intel_hsw_vs_constants(&program, &constants, packed);
         memset(&sim, 0, sizeof(sim));
         sim.grf[0][0] = 0x11u;
@@ -542,7 +578,7 @@ static void test_wide(void)
         }
         for (v = 0u; v < 2u; ++v) {
             unsigned int base = 1u + program.constant_grfs;
-            unsigned int wide = base + (pass == 0u ? 5u : 6u);
+            unsigned int wide = base + (!normal ? 5u : 6u);
 
             vs_input(&in[v]);
             vs_put(&sim, base + 0u, v, in[v].position);
@@ -550,7 +586,7 @@ static void test_wide(void)
             vs_put(&sim, base + 2u, v, in[v].color[1]);
             vs_put(&sim, base + 3u, v, in[v].texture[0]);
             vs_put(&sim, base + 4u, v, in[v].texture[1]);
-            if (pass == 1u) {
+            if (normal) {
                 vs_put(&sim, base + 5u, v, in[v].normal);
             }
             for (u = 0u; u < 2u; ++u) {
@@ -559,8 +595,33 @@ static void test_wide(void)
                         1.0f);
                 vs_put(&sim, wide + u, v, extra[v][u]);
             }
-            VCHECK(v9x_r3d_tnl_ref_vertex(&key, &constants, &in[v],
+            /* The narrow key's sets 0 and 1 as the reference; sets 2 and
+             * 3 by the reference too, each as a narrow set 0 with its
+             * generation, matrix and input. */
+            narrow = key;
+            narrow.flags &= ~V9X_R3D_TNL_WIDE;
+            narrow.texture_gen &= 0xFFul;
+            narrow.texture_matrix &= 0x3ul;
+            VCHECK(v9x_r3d_tnl_ref_vertex(&narrow, &constants, &in[v],
                                           &expected[v]) == V9X_STATUS_OK);
+            for (u = 0u; u < 2u; ++u) {
+                V9X_R3D_TNL_CONSTANTS shifted = constants;
+                V9X_R3D_TNL_INPUT moved = in[v];
+                V9X_R3D_TNL_OUTPUT out;
+
+                narrow.texture_gen =
+                    V9X_R3D_TNL_GEN(key.texture_gen, 2u + u);
+                narrow.texture_matrix = (key.texture_matrix >> (2u + u)) & 1ul;
+                narrow.texture_divide = 0ul;
+                memcpy(shifted.texture[0], constants.texture23[u],
+                       sizeof(shifted.texture[0]));
+                memcpy(moved.texture[0], extra[v][u],
+                       sizeof(moved.texture[0]));
+                VCHECK(v9x_r3d_tnl_ref_vertex(&narrow, &shifted, &moved,
+                                              &out) == V9X_STATUS_OK);
+                memcpy(wide_expected[v][u], out.texture[0],
+                       sizeof(wide_expected[v][u]));
+            }
         }
         VCHECK(v9x_hsw_sim_run(&sim, vs_words, program.dwords) == 1);
         VCHECK(sim.message_length == 1u + program.outputs);
@@ -568,10 +629,31 @@ static void test_wide(void)
             VCHECK(vs_match(&sim, 2u, v, expected[v].clip, 4u));
             VCHECK(vs_match(&sim, 5u, v, expected[v].texture[0], 4u));
             VCHECK(vs_match(&sim, 6u, v, expected[v].texture[1], 4u));
-            VCHECK(vs_match(&sim, 7u, v, extra[v][0], 4u));
-            VCHECK(vs_match(&sim, 8u, v, extra[v][1], 4u));
+            VCHECK(vs_match(&sim, 7u, v, wide_expected[v][0], 4u));
+            VCHECK(vs_match(&sim, 8u, v, wide_expected[v][1], 4u));
+        }
+        if (pass == 0u) {
+            for (v = 0u; v < 2u; ++v) {
+                VCHECK(vs_match(&sim, 7u, v, extra[v][0], 4u));
+                VCHECK(vs_match(&sim, 8u, v, extra[v][1], 4u));
+            }
         }
     }
+    /* A narrow key names no set past its count; a wide one sets 2 and 3
+     * but divides none of them. */
+    vs_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+    key.texture_matrix = 0x4ul;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+    key.flags = V9X_R3D_TNL_WIDE;
+    VCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_OK);
+    key.texture_matrix = 0x10ul;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+    key.texture_matrix = 0ul;
+    key.texture_gen = V9X_R3D_TNL_GEN_POSITION << 16;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
+    key.texture_gen = 0ul;
+    key.texture_divide = 1ul << 8;
+    VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
     vs_key(&key, V9X_R3D_TNL_MODEL_GL11);
     key.flags = V9X_R3D_TNL_WIDE;
     VCHECK(v9x_r3d_tnl_key_check(&key) != V9X_STATUS_OK);
@@ -658,7 +740,9 @@ static void test_points(void)
             if (s > constants.point[2]) {
                 s = constants.point[2];
             }
-            vs_set4(size[v], 0.0f, 0.0f, 0.0f, s);
+            /* And half an eighth, the hardware's width rounded rather
+             * than cut (hsw_vs.c, 2026-12-19). */
+            vs_set4(size[v], 0.0f, 0.0f, 0.0f, s + 0.0625f);
         }
         VCHECK(v9x_hsw_sim_run(&sim, vs_words, program.dwords) == 1);
         for (v = 0u; v < 2u; ++v) {

@@ -112,13 +112,16 @@ static void test_layout(void)
            layout.specular == V9X_D3D_TNL_ABSENT && layout.sets == 2ul &&
            layout.tex[0] == 28ul && layout.tex[1] == 36ul &&
            layout.stride == 44ul);
-    /* XYZRHW is not taken, nor a last beta of indices; XYZB1 is, its
-     * beta before the rest. */
+    /* XYZRHW is not taken; XYZB1 is, its beta before the rest; a last
+     * beta of indices is not a weight. */
     DCHECK(v9x_d3d_tnl_layout(0x0144ul, &layout) == 0);
-    DCHECK(v9x_d3d_tnl_layout(0x1108ul, &layout) == 0);
     DCHECK(v9x_d3d_tnl_layout(0x0116ul, &layout) == 1);
     DCHECK(layout.betas == 1ul && layout.normal == 16ul &&
-           layout.tex[0] == 28ul && layout.stride == 36ul);
+           layout.tex[0] == 28ul && layout.stride == 36ul &&
+           layout.indices == V9X_D3D_TNL_ABSENT);
+    DCHECK(v9x_d3d_tnl_layout(0x1108ul, &layout) == 1);
+    DCHECK(layout.betas == 1ul && layout.indices == 16ul &&
+           layout.tex[0] == 20ul && layout.stride == 28ul);
 
     /* The vertex: w 1, the colour, set 1 for stage 0 and set 0 for 1. */
     memset(source, 0, sizeof(source));
@@ -559,6 +562,68 @@ static void test_cpu(void)
     v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
     v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
     DCHECK(d3d_near(v[0].clip[0], 4.5f) && d3d_near(v[0].clip[3], 1.0f));
+
+    /* By index: XYZB2 with LASTBETA_UBYTE4, one weight and indices 200
+     * and 7, matrices x + 10 and x + 6: 0.25 * 11 + 0.75 * 7 = 8. Off,
+     * the weight blends the world and WORLD1 again. */
+    rec_used = 0u;
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(200ul), 10.0f, 0.0f, 0.0f);
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(7ul), 6.0f, 0.0f, 0.0f);
+    DCHECK(v9x_d3d_tnl_record(&s, 36ul, 2ul, rec, rec_used) == 1);
+    DCHECK(v9x_d3d_tnl_layout(0x1008ul, &layout) == 1);
+    source[0][16] = 200u;
+    source[0][17] = 7u;
+    DCHECK(!v9x_d3d_tnl_indexed(&s, &layout));
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 4.5f));
+    (void)v9x_d3d_tnl_render_state(
+        &s, V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE, 1ul, 1);
+    DCHECK(v9x_d3d_tnl_indexed(&s, &layout) && v9x_d3d_tnl_blends(&s, &layout));
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 8.0f) && d3d_near(v[0].clip[3], 1.0f));
+    /* 0WEIGHTS: index 0's matrix alone, x + 10; a new matrix 200 is read
+     * anew. Without the indices' format nothing is indexed. */
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_VERTEXBLEND,
+                                   V9X_D3D_TNL_VBF_0WEIGHTS, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 0ul &&
+           v9x_d3d_tnl_blends(&s, &layout));
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 11.0f));
+    rec_used = 0u;
+    put_transform(V9X_D3D_TNL_WORLDMATRIX(200ul), 20.0f, 0.0f, 0.0f);
+    DCHECK(v9x_d3d_tnl_record(&s, 36ul, 1ul, rec, rec_used) == 1);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 21.0f));
+    /* DirectX 8's runtime takes LASTBETA_UBYTE4 off the format it
+     * sends: XYZB2 alone, its last beta the indices while indexed
+     * blending is on, and a weight again once it is off. */
+    DCHECK(v9x_d3d_tnl_layout(0x0008ul, &layout) == 1);
+    DCHECK(v9x_d3d_tnl_indices(&s, &layout) == 16ul &&
+           v9x_d3d_tnl_indexed(&s, &layout));
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 21.0f));
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_VERTEXBLEND, 1ul, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 1ul);
+    v9x_d3d_tnl_cpu_setup(&cpu, &s, &layout, 0.0f, 0.0f, 640.0f, 480.0f);
+    v9x_d3d_tnl_cpu_vertex(&cpu, source[0], &v[0]);
+    DCHECK(d3d_near(v[0].clip[0], 0.25f * 21.0f + 0.75f * 7.0f));
+    (void)v9x_d3d_tnl_render_state(
+        &s, V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE, 0ul, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 1ul &&
+           v9x_d3d_tnl_indices(&s, &layout) == V9X_D3D_TNL_ABSENT);
+    (void)v9x_d3d_tnl_render_state(&s, V9X_D3D_TNL_RS_VERTEXBLEND, 2ul, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 2ul);
+    DCHECK(v9x_d3d_tnl_layout(0x0006ul, &layout) == 1);
+    (void)v9x_d3d_tnl_render_state(
+        &s, V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE, 1ul, 1);
+    DCHECK(v9x_d3d_tnl_weights(&s, &layout) == 0ul &&
+           v9x_d3d_tnl_indexed(&s, &layout));
+    DCHECK(v9x_d3d_tnl_layout(0x0002ul, &layout) == 1);
+    DCHECK(!v9x_d3d_tnl_blends(&s, &layout));
 }
 
 /* Light indices past the slots: each gets a slot of its own, and a light
