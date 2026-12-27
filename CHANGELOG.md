@@ -14,8 +14,8 @@ build identifier so exact guest-tested binaries remain traceable.
   it during that time. The driver now waits, as it already did on Intel,
   Rage 128 and newer Radeon cards. Measured on an
   HD 7570: 120 of 120 such draws reached the screen early with 1.12.0, none
-  with this. Not yet run on an X1300, where it may be the cause of GitHub
-  issue 43
+  with this. On an X1300 its owner reports that it fixes the band across the
+  top of the screen in Final Reality and System Shock 2 (GitHub issue 43)
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
 - **`nvidia` package: GeForce GT 630 (`10DE:0F00`, GF108) recognised.** Page
   flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`

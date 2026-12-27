@@ -1,6 +1,8 @@
 # X1300 (issue 43): an older frame in a band across the top of the screen in Final Reality and System Shock 2
 
-Date: 2026-12-06. Status: **parked (Michael, 2026-12-06); cause not
+Date: 2026-12-06. **Fixed: the owner reports both programs right on test
+build 75e43e19 and closed the issue, 2026-12-27 (last section).** Status
+before that: **parked (Michael, 2026-12-06); cause not
 found. Two hypotheses dead (master update mode, screen shadow); every
 grab whole; the next step needs the owner watching the main benchmark.**
 [GitHub issue 43](https://github.com/michaeldale/velocity9x/issues/43),
@@ -377,3 +379,11 @@ that it causes the band is still not shown.
 
 Only `V9XHAL.DLL` was changed for this; the owner's HAL and setting were put
 back.
+
+### 2026-12-27: the owner says it is fixed
+
+writeguide6667 installed test build 75e43e19 on the X1300 and reports that
+it fixes both System Shock 2 and Final Reality, and closed the issue
+([comment thread](https://github.com/michaeldale/velocity9x/issues/43)). So
+the missing draw wait was the cause of the band, by the owner's eye; no
+trace or photo came with it.
