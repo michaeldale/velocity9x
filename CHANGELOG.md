@@ -21,8 +21,9 @@ build identifier so exact guest-tested binaries remain traceable.
   flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`
   package has 14 MiB and no flips. The CPU draws everything: no 2D engine
   and no hardware Direct3D. Other cards sold as GT 630 have other ids and
-  are not covered. Not run on a card
-  ([plan](docs/plans/nvidia-gf108-gt630.md)).
+  are not covered. Booted once, to a desktop; that PC then stopped answering,
+  cause not known, and flips have not run
+  ([record](docs/decisions/2026-12-27-gf108-first-boot.md)).
 
 ## 1.12.0 - 2026-12-26
 

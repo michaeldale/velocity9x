@@ -2,9 +2,10 @@
 
 Date: 2026-12-27
 
-Status: **Phase 1 run; Phase 2 coded 2026-12-27, not run on the card.**
-Phases 3 to 6 are proposed. The card runs the generic `vbe` package:
-desktop only, no acceleration
+Status: **Phase 1 run; Phase 2 booted once on 2026-12-27, to a desktop
+through BAR1, and the PC then stopped answering, cause not known**
+([record](../decisions/2026-12-27-gf108-first-boot.md)). Flips have not run.
+Phases 3 to 6 are proposed. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless
 Phase 1's record measured them.
@@ -107,7 +108,7 @@ no NVIDIA card), where `/selftest` passes and a plain run ends
   (C000:3113, C000:76EE). That is the G96's sequence.
 - Heap in BAR1, or in the 14 MiB window until Phase 3 owns the tables.
 
-**Coded 2026-12-27, not run on the card.** As built:
+**Coded 2026-12-27; first boot in the record above.** As built:
 
 - An engine type of its own, `GF100`, that claims flips and nothing
   else. The HAL resolves no drawing engine for it, so the GT218's channel
