@@ -474,6 +474,13 @@ static int v9x_d3d_hsw_on_haswell(void)
            (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) == 0ul;
 }
 
+/* Gen7 or Gen7.5: Haswell or Ivy Bridge, whose 3D pipelines take the
+ * same builders (hsw_3d.c picks Ivy Bridge's fields and workarounds). */
+static int v9x_d3d_hsw_on_gen7(void)
+{
+    return v9x_hal != 0 && !v9x_d3d_hsw_on_gen6();
+}
+
 static v9x_status v9x_d3d_hsw_surface(v9x_u32 *out, v9x_u16 format,
                                       v9x_u32 base, v9x_u16 width,
                                       v9x_u16 height, v9x_u32 pitch);
@@ -830,7 +837,7 @@ static int v9x_d3d_hsw_shadow_target(const V9X_R3D_DRAW *draw, DWORD *base,
     DWORD rows;
     DWORD shadow_pitch;
 
-    if (!v9x_d3d_hsw_on_haswell() || v9x_present_gdi_may_draw() ||
+    if (!v9x_d3d_hsw_on_gen7() || v9x_present_gdi_may_draw() ||
         (v9x_hal->hsw_flush_omit & V9X_HSW_NO_SHADOWS) != 0ul ||
         float_target || surface == 0 ||
         (surface->ddsCaps & (V9X_DDSCAPS_TEXTURE | V9X_DDSCAPS_ZBUFFER |
@@ -1207,8 +1214,8 @@ static int v9x_d3d_hsw_wait_slot(struct v9x_hsw_pipe_slot *slot)
     /* The batch about to be built here takes the measurement-only omit
      * mask V9X_DDFLUSHVARIANT last set (zero: the shipped batch). */
     v9x_intel_hsw_set_omit(v9x_hal->hsw_flush_omit |
-                           (v9x_d3d_hsw_on_haswell() ? V9X_HSW_TUNED_HASWELL
-                                                     : 0ul));
+                           (v9x_d3d_hsw_on_gen7() ? V9X_HSW_TUNED_HASWELL
+                                                  : 0ul));
     ++diagnostics->render_drain_waits;
     for (spins = 0ul; spins < V9X_D3D_HSW_SPINS; ++spins) {
         sent = v9x_d3d_hsw_sent(status);
@@ -3643,7 +3650,7 @@ static int v9x_d3d_hsw_join(const V9X_R3D_DRAW *draw,
     } else if (fixed && !v9x_d3d_hsw_kernel_current(&state->desc)) {
         ++v9x_d3d_hsw_joins[1];
     }
-    if (wait_after || !v9x_d3d_hsw_on_haswell() ||
+    if (wait_after || !v9x_d3d_hsw_on_gen7() ||
         (v9x_hal->hsw_flush_omit & V9X_HSW_NO_SHARED_BATCHES) != 0ul ||
         (fixed && !v9x_d3d_hsw_kernel_current(&state->desc))) {
         v9x_d3d_hsw_close_open();
@@ -5753,7 +5760,7 @@ static int v9x_d3d_hsw_draw_indexed_fvf(const V9X_R3D_DRAW *draw,
     volatile v9x_u16 *index_at;
 
     if (draw == 0 || source == 0 || indices == 0 || index_count < 3ul ||
-        index_count % 3ul != 0ul || !v9x_d3d_hsw_on_haswell() ||
+        index_count % 3ul != 0ul || !v9x_d3d_hsw_on_gen7() ||
         !v9x_d3d_hsw_ready()) {
         V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
         return -1;
@@ -8145,7 +8152,7 @@ int v9x_d3d_hsw_color_fill(const V9X_DD_SURFACE_LCL *surface, DWORD format,
     DWORD kernel = 0ul;
     DWORD index;
 
-    if (surface == 0 || surface->lpGbl == 0 || !v9x_d3d_hsw_on_haswell() ||
+    if (surface == 0 || surface->lpGbl == 0 || !v9x_d3d_hsw_on_gen7() ||
         !v9x_d3d_hsw_ready() || x1 < 0l || y1 < 0l || x2 <= x1 ||
         y2 <= y1 || (DWORD)x2 > (DWORD)surface->lpGbl->wWidth ||
         (DWORD)y2 > (DWORD)surface->lpGbl->wHeight) {
@@ -11833,7 +11840,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw_snb = {
     v9x_d3d_hsw_draw_shader
 };
 
-/* Ivy Bridge: the same entry points with its own limits (one stage). */
+/* Ivy Bridge: the same entry points with its own limits. Since
+ * 2026-12-27 Haswell's past draw_shader as well, but DDI 9's: the tiled
+ * shadows' surface_written and surface_access, the draws that fetch the
+ * application's vertices, and the T&L and vertex shader draws, which
+ * their own checks keep to the chips that run them. */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw_ivb = {
     &v9x_d3d_ivb_limits,
     v9x_d3d_hsw_texture_format,
@@ -11849,5 +11860,23 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw_ivb = {
     v9x_d3d_hsw_tnl_available,
     v9x_d3d_hsw_lock_surface,
     v9x_d3d_hsw_unlock_surface,
-    v9x_d3d_hsw_draw_shader
+    v9x_d3d_hsw_draw_shader,
+    v9x_d3d_hsw_surface_written,        /* surface_written: shadows */
+    0ul,                                /* ddi9: not yet on Ivy Bridge */
+    0,                                  /* draw_shader9 */
+    0,                                  /* texture_level */
+    0,                                  /* texture_write_cells */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    0,                                  /* draw_shader9_fetch */
+    0,                                  /* draw_shader9_vs */
+    0,                                  /* buffers */
+    0,                                  /* indexed_available */
+    v9x_d3d_hsw_surface_access,         /* surface_access: tiled targets */
+    v9x_d3d_hsw_draw_indexed_fvf,       /* draw_indexed_fvf: as they lie */
+    v9x_d3d_hsw_draw_tnl_fvf,           /* draw_tnl_fvf */
+    v9x_d3d_hsw_draw_shader_tnl,        /* draw_shader_tnl */
+    v9x_d3d_hsw_vertex_buffer,          /* vertex_buffer: static VBs */
+    v9x_d3d_hsw_vertex_resident,        /* vertex_resident */
+    v9x_d3d_hsw_draw_vs11               /* draw_vs11 */
 };

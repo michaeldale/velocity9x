@@ -1559,6 +1559,9 @@ static v9x_status v9x_hsw_emit_zero(struct v9x_hsw_batch *batch,
 #define V9X_HSW_PS_MAX_THREADS_FIELD ((v9x_u32)63ul)
 /* Ivy Bridge GT1: 48 threads, Mesa's max_wm_threads - 1 (intel_hsw_3d.h). */
 #define V9X_IVB_GT1_PS_MAX_THREADS_FIELD ((v9x_u32)47ul)
+/* Ivy Bridge GT2 with Haswell's tuning (V9X_HSW_PS_THREADS_204): Mesa's
+ * 172, as GT2's 204 is Haswell's. */
+#define V9X_IVB_GT2_PS_MAX_THREADS_FIELD ((v9x_u32)171ul)
 #define V9X_HSW_PS_SAMPLE_MASK_ONE   ((v9x_u32)0x00001000ul) /* 19:12 = 1 */
 #define V9X_HSW_PS_PUSH_CONSTANTS    ((v9x_u32)0x00000800ul) /* 11 */
 #define V9X_HSW_PS_ATTRIBUTE_ENABLE  ((v9x_u32)0x00000400ul)
@@ -1918,12 +1921,12 @@ static v9x_status v9x_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric,
  * PSD's single port dispatch (hsw_wa.c), which cured the HUD's and the
  * foliage's specks, does not stand in for it: with it and the early test
  * the weapon flickered again, 9 pixels a frame at 204 threads. Ivy Bridge
- * is not measured and keeps the early test.
+ * too since it runs 172 threads, not 64 (2026-12-27): the race grows with
+ * the threads, and no game has been run there to say it is absent.
  */
 static v9x_u32 v9x_hsw_wm_kill(const struct v9x_hsw_draw *draw, int kills)
 {
-    return kills || draw->alpha_test ||
-                   (draw->depth_buffer != 0ul && !v9x_hsw_3d_is_ivb())
+    return kills || draw->alpha_test || draw->depth_buffer != 0ul
                ? V9X_HSW_WM_KILL_PIXEL : 0ul;
 }
 
@@ -1994,6 +1997,8 @@ static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
          * Mask. */
         payload[3] = ((v9x_hsw_3d_is_ivb_gt1() ?
                            V9X_IVB_GT1_PS_MAX_THREADS_FIELD :
+                       v9x_hsw_ps_threads_204 ?
+                           V9X_IVB_GT2_PS_MAX_THREADS_FIELD :
                            V9X_HSW_PS_MAX_THREADS_FIELD) << 24) |
                      V9X_HSW_PS_SIMD8;
     } else {
@@ -3043,7 +3048,10 @@ v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
     int shade;
     v9x_u8 depth_format;
 
-    if (batch == 0 || draw == 0 || v9x_hsw_3d_is_ivb()) {
+    /* Ivy Bridge too (2026-12-27): nothing appended here has a workaround
+     * of its own, and pipe_control keeps WaCsStallAtEveryFourthPipecontrol
+     * across the batch (pc_since_cs_stall). */
+    if (batch == 0 || draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     shade = draw->attributes == V9X_HSW_SHADE_ATTRIBUTES;
@@ -3142,7 +3150,7 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
 {
     v9x_u8 depth_format;
 
-    if (batch == 0 || draw == 0 || vs == 0 || v9x_hsw_3d_is_ivb() ||
+    if (batch == 0 || draw == 0 || vs == 0 ||
         vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
@@ -3178,6 +3186,10 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
     v9x_hsw_vs_bindings(batch, vs);
+    /* IVB: the VS workaround before 3DSTATE_VS (crocus), as the workload's. */
+    if (v9x_hsw_3d_is_ivb()) {
+        v9x_hsw_ivb_vs_flush(batch);
+    }
     v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
     v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
     v9x_hsw_draw_vertices(batch, draw, vs);
@@ -3207,7 +3219,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
     v9x_u8 depth_format;
 
     if (batch == 0 || draw == 0 || vs == 0 || ps == 0 ||
-        v9x_hsw_3d_is_ivb() || vs->segment_count != 0u ||
+        vs->segment_count != 0u ||
         (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
@@ -3256,6 +3268,9 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
     v9x_hsw_vs_bindings(batch, vs);
+    if (v9x_hsw_3d_is_ivb()) {
+        v9x_hsw_ivb_vs_flush(batch);
+    }
     v9x_intel_hsw_vs(batch, vs->kernel,
                      v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0
                          ? v9x_hsw_vs_read_length() : (v9x_u8)4u);
