@@ -217,8 +217,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
     8192ul,                     /* indexed_pool_vertices: V9X_D3D_HSW_POOL_MAX */
     1ul,                        /* indexed_two_units */
     /* D24S8 as a Z24X8 with its own W-tiled plane (H5f4,
-     * v9x_d3d_hsw_stencil_offset); Ivy Bridge and Sandy Bridge stop short
-     * of this field and keep none. */
+     * v9x_d3d_hsw_stencil_offset); Ivy Bridge too since 2026-12-27; Sandy
+     * Bridge stops short of this field and keeps none. */
     8ul,                        /* stencil_bits */
     /* H5f of docs\plans\haswell-ps20-ps30-pixel-shaders.md, as each part
      * is drawn and its V9XD9 row passes on the 4570: blending (H5f1),
@@ -300,7 +300,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
     V9X_D3D_HSW_BATCH_TRIANGLES, /* batch_triangles */
     8192ul,                     /* indexed_pool_vertices */
     1ul,                        /* indexed_two_units */
-    0ul,                        /* stencil_bits: none kept, as above */
+    /* D24S8 with its W-tiled plane as Haswell's (2026-12-27), the stencil
+     * buffer packet without Haswell's enable bit (hsw_3d.c). */
+    8ul,                        /* stencil_bits */
     0ul,                        /* dx9_features: DDI 8, PS 1.1 */
     /*
      * Haswell's A8R8G8B8 target, which this draw code keeps the alpha of

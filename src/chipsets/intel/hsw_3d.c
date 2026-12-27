@@ -2906,10 +2906,13 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
         if (draw->stencil_buffer != 0ul) {
             /* H5f4: Haswell's enable 31, the pitch at twice the plane's
              * less one (W tiles hold two rows interleaved, as Mesa's Gen7
-             * code notes from the BSpec), the address. */
+             * code notes from the BSpec), the address. Ivy Bridge has no
+             * enable bit: the depth buffer's stencil write enable and
+             * the stencil test are all it reads (Mesa's gen7 path). */
             v9x_u32 stencil[2];
 
-            stencil[0] = V9X_HSW_STENCIL_BUFFER_ENABLE |
+            stencil[0] = (v9x_hsw_3d_is_ivb() ? 0ul
+                                              : V9X_HSW_STENCIL_BUFFER_ENABLE) |
                          (2ul * draw->stencil_pitch - 1ul);
             stencil[1] = draw->stencil_buffer;
             v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_STENCIL_BUFFER, stencil,
