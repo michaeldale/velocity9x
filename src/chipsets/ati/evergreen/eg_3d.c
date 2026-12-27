@@ -849,7 +849,7 @@ v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
 static v9x_u32 v9x_eg_3d_texel_bytes(v9x_u32 format)
 {
     if (format == V9X_EG_COLOR_5_6_5 || format == V9X_EG_COLOR_1_5_5_5 ||
-        format == V9X_EG_COLOR_4_4_4_4) {
+        format == V9X_EG_COLOR_4_4_4_4 || format == V9X_EG_COLOR_8_8) {
         return 2ul;
     }
     return format == V9X_EG_COLOR_8_8_8_8 ? 4ul : 0ul;
@@ -1211,6 +1211,12 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 #define EG_SAMPLER_DWORDS           3ul
 /* DST_SEL Z Y X W: red, the third byte in memory, into x. */
 #define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
+/* WORD4 for signed texels: every FORMAT_COMP signed, NUM_FORMAT_ALL NORM
+ * and SRF_MODE_ALL zero (ZERO_CLAMP_MINUS_ONE, so -128 is -1 as in
+ * Direct3D; linux evergreend.h, SQ_TEX_RESOURCE_WORD4). An 8_8 has 0 for
+ * blue and 1 for alpha, as vi_3d.c's. */
+#define EG_TEX_SIGNED               0x00000055ul
+#define EG_TEX_SWIZZLE_XY01         ((0ul << 16) | (1ul << 19) | (4ul << 22) | (5ul << 25))
 #define EG_TEX_SWIZZLE_ZYX1         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (5ul << 25))
 
 static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
@@ -1242,6 +1248,9 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
             texture->width == 0ul || texture->height == 0ul ||
             texture->width > EG_SCISSOR_MAX ||
             texture->height > EG_SCISSOR_MAX ||
+            (texture->format == V9X_EG_COLOR_8_8 && texture->snorm == 0ul) ||
+            (texture->snorm != 0ul && texture->format != V9X_EG_COLOR_8_8 &&
+             texture->format != V9X_EG_COLOR_8_8_8_8) ||
             texture->pitch < texture->width || texture->levels == 0ul ||
             texture->levels > V9X_EG_MIP_LEVELS_MAX) {
             return 0;
@@ -1335,7 +1344,11 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                                  texture->levels > 1ul ?
                                                  texture->mip_gpu :
                                                  texture->gpu));
-        v9x_eg_pm4_put(stream, texture->format == V9X_EG_COLOR_5_6_5 ||
+        v9x_eg_pm4_put(stream, texture->snorm != 0ul ?
+                               EG_TEX_SIGNED |
+                               (texture->format == V9X_EG_COLOR_8_8 ?
+                                EG_TEX_SWIZZLE_XY01 : EG_TEX_SWIZZLE_XYZW) :
+                               texture->format == V9X_EG_COLOR_5_6_5 ||
                                texture->opaque != 0ul ?
                                EG_TEX_SWIZZLE_ZYX1 : EG_TEX_SWIZZLE_ZYXW);
         v9x_eg_pm4_put(stream, texture->levels - 1ul);

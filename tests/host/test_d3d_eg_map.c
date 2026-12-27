@@ -55,6 +55,7 @@ static void base_texture(V9X_R3D_DRAW *draw, V9X_D3D_EG_TEXTURE *texture)
     texture->levels = 1ul;
     texture->mip_offset = 0ul;
     texture->has_key = 0ul;
+    texture->snorm = 0ul;
     texture->key = 0ul;
 }
 
@@ -922,9 +923,83 @@ static void test_combines(void)
     CHECK(most * 4ul <= V9X_EG_WINDOW_PROGRAM_BYTES);
 }
 
+/* A draw under an application's shader: its four stages, those bound. */
+static void test_shader_map(void)
+{
+    static V9X_R3D_TEXTURE sampler[4];
+    static V9X_D3D_EG_TEXTURE texture[4];
+    V9X_R3D_DRAW draw;
+    struct v9x_eg_3d_state state;
+    v9x_u32 vs;
+    v9x_u32 ps;
+    v9x_u32 n;
+
+    base_draw(&draw);
+    base_texture(&draw, &texture[0]);
+    for (n = 0ul; n < 4ul; ++n) {
+        sampler[n] = draw.texture;
+        texture[n] = texture[0];
+        texture[n].offset = 0x00200000ul + n * 0x4000ul;
+    }
+    base_draw(&draw);
+
+    /* Stages 0, 1 and 3; stage 2 is not looked at. Stage 1 is V8U8, stage
+     * 3 Q8W8V8U8 with an address for each axis. */
+    texture[1].format = V9X_EG_COLOR_8_8;
+    texture[1].has_alpha = 0ul;
+    texture[1].snorm = 1ul;
+    texture[2].format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+    texture[3].snorm = 1ul;
+    sampler[3].address_u = V9X_R3D_ADDRESS_MIRROR;
+    sampler[3].address_v = V9X_R3D_ADDRESS_CLAMP;
+    CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 0xbul, HEAP_GPU,
+                                0ul, &state, &ps11) ==
+          V9X_D3D_EG_REFUSE_NONE);
+    CHECK(ps11.textures == 0xbul && state.has_texture == 0ul &&
+          state.interpolants == 1ul && state.kill == 0ul &&
+          state.vs_gprs == V9X_EG_WIDE_VS_GPRS &&
+          state.vertex_stride == V9X_EG_WIDE_STRIDE &&
+          state.target_gpu == HEAP_GPU);
+    CHECK(ps11.texture[0].snorm == 0ul && ps11.texture[1].snorm == 1ul &&
+          ps11.texture[1].format == V9X_EG_COLOR_8_8 &&
+          ps11.texture[1].gpu == HEAP_GPU + 0x00204000ul &&
+          ps11.texture[3].snorm == 1ul &&
+          ps11.texture[3].format == V9X_EG_COLOR_8_8_8_8);
+    CHECK(ps11.texture[0].sampler_word0 ==
+              v9x_eg_3d_sampler(1ul, 1ul, V9X_EG_TEX_WRAP,
+                                V9X_EG_TEX_WRAP) &&
+          ps11.texture[3].sampler_word0 ==
+              v9x_eg_3d_sampler(1ul, 1ul, V9X_EG_TEX_MIRROR,
+                                V9X_EG_TEX_CLAMP_LAST_TEXEL));
+
+    /* No texture at all, and what is refused. */
+    CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 0ul, HEAP_GPU, 0ul,
+                                &state, &ps11) == V9X_D3D_EG_REFUSE_NONE &&
+          ps11.textures == 0ul);
+    CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 4ul, HEAP_GPU, 0ul,
+                                &state, &ps11) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_FORMAT);
+    sampler[3].address_v = V9X_R3D_ADDRESS_BORDER;
+    CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 8ul, HEAP_GPU, 0ul,
+                                &state, &ps11) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS);
+
+    /* A signed texture under the fixed function, one unit and two. */
+    base_texture(&draw, &texture[0]);
+    texture[0].snorm = 1ul;
+    CHECK(map(&draw, texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_FORMAT);
+    base_two(&draw, texture);
+    texture[1].snorm = 1ul;
+    texture[1].format = V9X_EG_COLOR_8_8;
+    CHECK(map_two(&draw, texture, &state) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_FORMAT);
+}
+
 unsigned int v9x_run_d3d_eg_map_tests(void)
 {
     failures = 0u;
+    test_shader_map();
     test_two_units();
     test_combines();
     test_untextured();

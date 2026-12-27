@@ -210,7 +210,7 @@ static v9x_u32 v9x_d3d_eg_alpha_ref(v9x_u32 ref)
 }
 
 /* One unit's texture as the builder takes it, whatever is done with the
- * texel. */
+ * texel. A signed one is the caller's to refuse. */
 static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
                                    const V9X_D3D_EG_TEXTURE *texture,
                                    v9x_u32 heap_gpu,
@@ -260,6 +260,7 @@ static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
     unit->pitch = texture->pitch_texels;
     unit->format = texture->format;
     unit->opaque = texture->has_alpha == 0ul ? 1ul : 0ul;
+    unit->snorm = texture->snorm;
     unit->sampler_word0 = v9x_eg_3d_sampler(mag, min, clamp, clamp);
     return V9X_D3D_EG_REFUSE_NONE;
 }
@@ -277,6 +278,9 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_eg_map_unit(&draw->texture, texture, heap_gpu, &unit);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
         return reason;
+    }
+    if (unit.snorm != 0ul) {
+        return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
     }
     if (!v9x_d3d_eg_op(draw->texture.op, &shader_op)) {
         return V9X_D3D_EG_REFUSE_TEXTURE_OP;
@@ -552,6 +556,9 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
         if (reason != V9X_D3D_EG_REFUSE_NONE) {
             return reason;
         }
+        if (ps11->texture[unit].snorm != 0ul) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
+        }
         if (!v9x_d3d_eg_combine_unit(sampler, unit, combine)) {
             return V9X_D3D_EG_REFUSE_TEXTURE_OP;
         }
@@ -562,6 +569,56 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
     }
     state->vs_gprs = V9X_EG_TWO_VS_GPRS;
     state->vertex_stride = V9X_EG_TWO_STRIDE;
+    state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_TEXTURE *sampler,
+                              const V9X_D3D_EG_TEXTURE *texture,
+                              v9x_u32 bound, v9x_u32 heap_gpu,
+                              v9x_u32 depth_bytes,
+                              struct v9x_eg_3d_state *state,
+                              struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason;
+    v9x_u32 stage;
+    v9x_u32 u;
+    v9x_u32 v;
+
+    reason = v9x_d3d_eg_map_output(draw, heap_gpu, depth_bytes, state);
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        return reason;
+    }
+    ps11->textures = bound;
+    for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
+        if ((bound & (1ul << stage)) == 0ul) {
+            continue;
+        }
+        reason = v9x_d3d_eg_map_unit(&sampler[stage], &texture[stage],
+                                     heap_gpu, &ps11->texture[stage]);
+        if (reason != V9X_D3D_EG_REFUSE_NONE) {
+            return reason;
+        }
+        /* An axis whose own address is stated has that in place of the
+         * two axes' shared one. */
+        if ((sampler[stage].address_u != 0ul &&
+             !v9x_d3d_eg_address(sampler[stage].address_u, &u)) ||
+            (sampler[stage].address_v != 0ul &&
+             !v9x_d3d_eg_address(sampler[stage].address_v, &v))) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS;
+        }
+        if (sampler[stage].address_u != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x07ul) | u;
+        }
+        if (sampler[stage].address_v != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x38ul) | (v << 3);
+        }
+    }
+    state->vs_gprs = V9X_EG_WIDE_VS_GPRS;
+    state->vertex_stride = V9X_EG_WIDE_STRIDE;
     state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
     return V9X_D3D_EG_REFUSE_NONE;
 }

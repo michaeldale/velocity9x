@@ -133,11 +133,14 @@ static unsigned long v9x_cedar_bar2;
 static unsigned long v9x_cedar_map_reason;
 static unsigned long v9x_cedar_map_value;
 
-/* What each chip claims once both windows are mapped. */
+/* What each chip claims once both windows are mapped. DirectX 8 pixel
+ * shaders (DDI 8) only where they were drawn on the chip: Cedar, step 5 of
+ * docs\plans\ati-terascale-ps11.md. */
 #define V9X_CEDAR_CLAIMED_CAPS  (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                  V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                  V9X_DD_ENGINE_CAP_FLIP | \
-                                 V9X_DD_ENGINE_CAP_D3D)
+                                 V9X_DD_ENGINE_CAP_D3D | \
+                                 V9X_DD_ENGINE_CAP_D3D_DDI8)
 #define V9X_JUNIPER_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                   V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                   V9X_DD_ENGINE_CAP_FLIP | \

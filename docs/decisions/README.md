@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-28 TeraScale pixel shaders, step 5: DirectX 8 pixel shaders on an HD 5450, V9XD32 T19 passes at 32 and 16 bpp with signed bump maps, dispbench Draw goes from 6 failed probes to 0, 3DMark 2001 SE completes with nothing refused; Cedar only, cube maps and DXT to come](2026-12-28-terascale-ps11-step5-ddi8.md)
 - [2026-12-28 TeraScale pixel shaders, step 4: two texture stages on an HD 5450, V9XD32 T12 and T13 pass at 32 and 16 bpp and nothing else changes; the combines go through the 1.1 translator, Trinity keeps one stage, no game run](2026-12-28-terascale-ps11-step4-two-stages.md)
 - [2026-12-28 TeraScale pixel shaders, step 3: seven translated 1.1 programs, up to 21 registers, draw on an HD 5450 at 32 and 16 bpp with no bad pixel, outside the HAL; cubes and perspective not covered](2026-12-28-terascale-ps11-step3-first-draws.md)
 - [2026-12-28 TeraScale pixel shaders, step 2: the 1.1 translator matches the interpreter in the shader core model on the 21 shared programs and 4,000 random ones; host only. Also: Open Watcom's `<` is true for a NaN, so two older translator tests would pass one](2026-12-28-terascale-ps11-step2-translator.md)

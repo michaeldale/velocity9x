@@ -469,7 +469,7 @@ static void test_refusals(void)
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
     CHECK(v9x_eg_3d_build_ps11(&state, &good, &stream) == V9X_STATUS_OK);
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
-    for (n = 0ul; n < 13ul; ++n) {
+    for (n = 0ul; n < 15ul; ++n) {
         ps11 = good;
         switch (n) {
         case 0ul: ps11.input_count = 0ul; break;
@@ -485,6 +485,12 @@ static void test_refusals(void)
         /* An input past the exports there are. */
         case 10ul: ps11.export_count = 4ul; ps11.input[0] = 4u; break;
         case 11ul: ps11.texture[1].levels = 0ul; break;
+        /* An unsigned 8_8, and a signed 565. */
+        case 12ul: ps11.texture[1].format = V9X_EG_COLOR_8_8; break;
+        case 13ul:
+            ps11.texture[1].format = V9X_EG_COLOR_5_6_5;
+            ps11.texture[1].snorm = 1ul;
+            break;
         /* A chain's rows are 64 texels. */
         default: ps11.texture[1].levels = 2ul; break;
         }
@@ -512,6 +518,22 @@ static void test_refusals(void)
           resource[8ul + 5ul] == 5ul);
     CHECK(FIELD(sampler[3], 15, 2) == 2ul &&
           sampler[4] == ((5ul * 256ul) << 12));
+
+    /* Signed: all four FORMAT_COMPs, red from the low byte, and an 8_8's
+     * blue 0 and alpha 1. */
+    ps11 = good;
+    ps11.texture[1].snorm = 1ul;
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(resource[8ul + 4ul] == 0x06880055ul);
+    ps11.texture[1].format = V9X_EG_COLOR_8_8;
+    ps11.texture[1].pitch = 32ul;           /* 64-byte rows */
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(resource[8ul + 4ul] == 0x0b080055ul &&
+          FIELD(resource[8ul + 7ul], 0, 6) == V9X_EG_COLOR_8_8);
 }
 
 unsigned int v9x_run_eg_ps11_draw_tests(void)

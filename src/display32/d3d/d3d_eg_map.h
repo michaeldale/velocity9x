@@ -51,6 +51,9 @@ typedef struct v9x_d3d_eg_texture {
      * one (DDRAWISURF_HASCKEYSRCBLT). */
     v9x_u32 has_key;
     v9x_u32 key;
+    /* Q8W8V8U8 or V8U8: signed, and only an application's pixel shader
+     * samples it. */
+    v9x_u32 snorm;
 } V9X_D3D_EG_TEXTURE;
 
 #define V9X_D3D_EG_REFUSE_NONE            0ul
@@ -112,6 +115,20 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
                            v9x_u32 heap_gpu, v9x_u32 depth_bytes,
                            struct v9x_eg_3d_state *state,
                            struct v9x_eg_3d_ps11 *ps11, v9x_u32 *combine);
+
+/*
+ * A draw under an application's pixel shader (d3d_internal.h, draw_shader):
+ * the same, for v9x_eg_shader_wide_vs. sampler and texture are the four
+ * stages', and bound the ones with a texture that the program samples.
+ * Each axis has its own address mode, and signed formats are taken.
+ */
+v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_TEXTURE *sampler,
+                              const V9X_D3D_EG_TEXTURE *texture,
+                              v9x_u32 bound, v9x_u32 heap_gpu,
+                              v9x_u32 depth_bytes,
+                              struct v9x_eg_3d_state *state,
+                              struct v9x_eg_3d_ps11 *ps11);
 
 /*
  * combine: four bits each of unit 0's colour and alpha op and unit 1's,

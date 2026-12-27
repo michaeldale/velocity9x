@@ -35,6 +35,7 @@
 #include "velocity9x/cm_3d.h"
 #include "velocity9x/cm_shader.h"
 #include "velocity9x/ts_ps11.h"
+#include "d3d_vi_map.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -83,7 +84,18 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
      * It changed nothing measurable in 3DMark 2000 on Trinity: its calls
      * average 48 triangles, so each was one batch already (3.64 M before
      * and after, M-D7TFW4 boots 73 and 76). */
-    V9X_D3D_EG_CHUNK_TRIANGLES
+    V9X_D3D_EG_CHUNK_TRIANGLES,
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    0ul,            /* color_input */
+    0ul,            /* specular_fog_program */
+    1ul             /* cube_textures_off, until step 6 of docs\plans\
+                     * ati-terascale-ps11.md places them */
 };
 
 /* Trinity's: the same with one stage (the note at the top). */
@@ -114,13 +126,18 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_trinity_limits = {
     V9X_D3D_EG_CHUNK_TRIANGLES
 };
 
+static int v9x_d3d_eg_trinity(void);
+
 /* RGB565, ARGB1555, ARGB4444, ARGB8888 and XRGB8888: the colour-buffer
- * format number the sampler takes, or UNKNOWN. */
+ * format number the sampler takes, or UNKNOWN. Also Q8W8V8U8 and V8U8,
+ * signed, which the core publishes where pixel shaders run. */
 static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
-                                  DWORD *bytes_out, DWORD *has_alpha)
+                                  DWORD *bytes_out, DWORD *has_alpha,
+                                  DWORD *snorm)
 {
     const V9X_DDPIXELFORMAT *format;
 
+    *snorm = 0ul;
     if (surface == 0 || surface->lpGbl == 0) {
         return V9X_D3D_EG_TEXTURE_UNKNOWN;
     }
@@ -130,7 +147,21 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
         format = &v9x_hal->info.vmiData.ddpfDisplay;
     }
     if ((format->dwFlags & V9X_DDPF_RGB) == 0ul) {
-        return V9X_D3D_EG_TEXTURE_UNKNOWN;
+        v9x_u32 unused;
+        v9x_u32 bytes;
+
+        /* GCN's rule for what names the two (d3d_vi_map.h). */
+        if (v9x_d3d_eg_trinity() ||
+            !v9x_d3d_vi_signed_format(format->dwFlags, format->dwFourCC,
+                                      format->dwRGBBitCount,
+                                      format->dwRBitMask, format->dwGBitMask,
+                                      format->dwBBitMask, &unused, &bytes)) {
+            return V9X_D3D_EG_TEXTURE_UNKNOWN;
+        }
+        *bytes_out = bytes;
+        *has_alpha = bytes == 4ul ? 1ul : 0ul;
+        *snorm = 1ul;
+        return bytes == 4ul ? V9X_EG_COLOR_8_8_8_8 : V9X_EG_COLOR_8_8;
     }
     if (format->dwRGBBitCount == 16ul &&
         (format->dwFlags & V9X_DDPF_ALPHAPIXELS) == 0ul &&
@@ -193,11 +224,13 @@ static int v9x_d3d_eg_texture_format(const V9X_DD_SURFACE_LCL *surface,
 {
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    DWORD snorm;
 
     if (format_out == 0) {
         return 0;
     }
-    *format_out = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+    *format_out = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
     return *format_out != V9X_D3D_EG_TEXTURE_UNKNOWN;
 }
 
@@ -414,6 +447,7 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
     DWORD offset;
 
     texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
@@ -429,11 +463,13 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (offset == 0xfffffffful) {
         return;
     }
-    texture->format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+    texture->format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
     if (texture->format == V9X_D3D_EG_TEXTURE_UNKNOWN) {
         return;
     }
     texture->has_alpha = has_alpha;
+    texture->snorm = snorm;
     texture->width = (DWORD)surface->lpGbl->wWidth;
     texture->height = (DWORD)surface->lpGbl->wHeight;
     texture->pitch_texels = (DWORD)surface->lpGbl->lPitch / bytes;
@@ -599,7 +635,11 @@ static int v9x_d3d_eg_accepts(const V9X_R3D_DRAW *draw)
  * as the CP and its window are. The translation is about 20 KB, so static.
  */
 typedef struct v9x_d3d_eg_program_key {
-    DWORD combine;      /* a two-unit draw's (d3d_eg_map.h) */
+    DWORD combine;      /* a two-unit draw's (d3d_eg_map.h), else 0 */
+    const V9X_PS11_PROGRAM *program; /* an application's, else null */
+    DWORD serial;
+    DWORD projected;
+    DWORD unbound;      /* stages sampled with no texture */
     DWORD fog;
 } V9X_D3D_EG_PROGRAM_KEY;
 
@@ -625,6 +665,10 @@ static int v9x_d3d_eg_program_is(const V9X_D3D_EG_PROGRAM *entry,
                                  const V9X_D3D_EG_PROGRAM_KEY *key)
 {
     return entry->used != 0ul && entry->key.combine == key->combine &&
+           entry->key.program == key->program &&
+           entry->key.serial == key->serial &&
+           entry->key.projected == key->projected &&
+           entry->key.unbound == key->unbound &&
            entry->key.fog == key->fog;
 }
 
@@ -661,8 +705,8 @@ static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_make(
     DWORD index;
 
     desc.cube = 0ul;
-    desc.projected = 0ul;
-    desc.unbound = 0ul;
+    desc.projected = key->projected;
+    desc.unbound = key->unbound;
     desc.fog = key->fog;
     if (v9x_ts_ps11_build(program, &desc, &v9x_d3d_eg_list) !=
             V9X_STATUS_OK ||
@@ -705,9 +749,37 @@ static void v9x_d3d_eg_table_fog(DWORD color)
 }
 
 /*
- * One batch under a translated program: the constants into the arena, then
- * the stream, state and ps11 with their vertices and textures already
- * filled. Zero when it was not submitted, counted when it was refused.
+ * Room in the arena for a batch under a translated program: the constants,
+ * written here, and vertex_bytes after them, at linear. One piece, so that
+ * the arena never wraps, and is never drained, between the two.
+ */
+static int v9x_d3d_eg_program_space(DWORD vertex_bytes,
+                                    struct v9x_eg_3d_state *state,
+                                    struct v9x_eg_3d_ps11 *ps11,
+                                    volatile DWORD **linear)
+{
+    DWORD gpu;
+    DWORD index;
+
+    if (!v9x_eg_cp_vertex_space(sizeof(v9x_d3d_eg_table) + vertex_bytes,
+                                linear, &gpu)) {
+        return 0;
+    }
+    for (index = 0ul; index < V9X_TS_PS11_TABLE_DWORDS; ++index) {
+        (*linear)[index] = v9x_d3d_eg_table[index];
+    }
+    *linear += V9X_TS_PS11_TABLE_DWORDS;
+    ps11->constants_gpu = gpu;
+    ps11->constants_bytes = sizeof(v9x_d3d_eg_table);
+    state->vertex_gpu = gpu + sizeof(v9x_d3d_eg_table);
+    state->vertex_bytes = vertex_bytes;
+    return 1;
+}
+
+/*
+ * One batch under a translated program: the stream from state and ps11,
+ * their constants, vertices and textures already filled. Zero when it was
+ * not submitted, counted when it was refused.
  */
 static int v9x_d3d_eg_send_program(const V9X_R3D_DRAW *draw,
                                    struct v9x_eg_3d_state *state,
@@ -716,18 +788,8 @@ static int v9x_d3d_eg_send_program(const V9X_R3D_DRAW *draw,
                                    DWORD vertex_count)
 {
     struct v9x_eg_pm4 stream;
-    volatile DWORD *linear;
-    DWORD gpu;
     DWORD index;
 
-    if (!v9x_eg_cp_vertex_space(sizeof(v9x_d3d_eg_table), &linear, &gpu)) {
-        return 0;
-    }
-    for (index = 0ul; index < V9X_TS_PS11_TABLE_DWORDS; ++index) {
-        linear[index] = v9x_d3d_eg_table[index];
-    }
-    ps11->constants_gpu = gpu;
-    ps11->constants_bytes = sizeof(v9x_d3d_eg_table);
     ps11->input_count = entry->input_count;
     for (index = 0ul; index < V9X_EG_PS11_INPUTS_MAX; ++index) {
         ps11->input[index] = entry->input[index];
@@ -780,7 +842,6 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
     volatile DWORD *linear;
     const DWORD *words = (const DWORD *)vertices;
     const DWORD *pairs = (const DWORD *)draw->texcoords1;
-    DWORD gpu;
     DWORD chunk;
     DWORD vertex;
     DWORD index;
@@ -788,6 +849,10 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
     v9x_u32 reason;
 
     key.combine = 0ul;
+    key.program = 0;
+    key.serial = 0ul;
+    key.projected = 0ul;
+    key.unbound = 0ul;
     key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
     reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &key.combine);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
@@ -814,8 +879,8 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_EG_CHUNK_TRIANGLES ?
                 V9X_D3D_EG_CHUNK_TRIANGLES : triangle_count;
-        state.vertex_bytes = chunk * 3ul * V9X_EG_TWO_STRIDE;
-        if (!v9x_eg_cp_vertex_space(state.vertex_bytes, &linear, &gpu)) {
+        if (!v9x_d3d_eg_program_space(chunk * 3ul * V9X_EG_TWO_STRIDE,
+                                      &state, &ps11, &linear)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
@@ -826,7 +891,6 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
             *linear++ = *pairs++;
             *linear++ = *pairs++;
         }
-        state.vertex_gpu = gpu;
         V9X_TIME_END(V9X_TIME_DECODE, started);
         if (!v9x_d3d_eg_send_program(draw, &state, &ps11, entry,
                                      chunk * 3ul)) {
@@ -836,6 +900,237 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
         triangle_count -= chunk;
     }
     V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
+}
+
+/*
+ * PIXEL SHADERS, step 5 of docs\plans\ati-terascale-ps11.md: a list of
+ * triangles under a DirectX 8 pixel shader (d3d_internal.h, draw_shader),
+ * from the wide vertices as they are.
+ *
+ * The chip's guard band is not measured, so nothing past the target's edge
+ * is sent: a batch with such a triangle goes through v9x_d3d_eg_wide, its
+ * triangles cut to the target there. A cut makes at most
+ * V9X_R3D_MAX_FAN_TRIANGLES of one.
+ */
+#define V9X_D3D_EG_WIDE_TRIANGLES 96ul
+#define V9X_D3D_EG_WIDE_FLOATS    (V9X_D3D_EG_WIDE_TRIANGLES * 3ul * \
+                                   V9X_R3D_SHADER_FLOATS)
+
+static float v9x_d3d_eg_wide[V9X_D3D_EG_WIDE_FLOATS];
+static float v9x_d3d_eg_wide_scratch[2 * V9X_R3D_CLIP_MAX_VERTICES *
+                                     V9X_R3D_SHADER_FLOATS];
+static float v9x_d3d_eg_wide_clipped[V9X_R3D_CLIP_MAX_VERTICES *
+                                     V9X_R3D_SHADER_FLOATS];
+
+static int v9x_d3d_eg_wide_inside(const float *triangle,
+                                  const V9X_R3D_DRAW *draw)
+{
+    V9X_R3D_VERTEX corners[3];
+    DWORD index;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        corners[index].sx = triangle[index * V9X_R3D_SHADER_FLOATS];
+        corners[index].sy = triangle[index * V9X_R3D_SHADER_FLOATS + 1ul];
+    }
+    return v9x_r3d_triangle_on_target(corners, (float)draw->target.width,
+                                      (float)draw->target.height);
+}
+
+/* triangle cut to the target into out, as triangles; how many. One the
+ * clipper refuses is dropped and counted. */
+static DWORD v9x_d3d_eg_wide_cut(const float *triangle,
+                                 const V9X_R3D_DRAW *draw, float *out)
+{
+    const float *source;
+    DWORD index;
+    int corners;
+    int fan;
+    int pick;
+
+    corners = v9x_r3d_clip_wide(triangle, (float)draw->target.width,
+                                (float)draw->target.height,
+                                v9x_d3d_eg_wide_scratch,
+                                v9x_d3d_eg_wide_clipped);
+    if (corners < 0) {
+        ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
+        return 0ul;
+    }
+    for (fan = 1; fan + 1 < corners; ++fan) {
+        for (pick = 0; pick < 3; ++pick) {
+            source = v9x_d3d_eg_wide_clipped +
+                     (DWORD)(pick == 0 ? 0 : fan + pick - 1) *
+                         V9X_R3D_SHADER_FLOATS;
+            for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                *(DWORD *)out++ = ((const DWORD *)source)[index];
+            }
+        }
+    }
+    return corners > 2 ? (DWORD)(corners - 2) : 0ul;
+}
+
+static int v9x_d3d_eg_send_wide(const V9X_R3D_DRAW *draw,
+                                struct v9x_eg_3d_state *state,
+                                struct v9x_eg_3d_ps11 *ps11,
+                                const V9X_D3D_EG_PROGRAM *entry,
+                                const float *vertices, DWORD triangle_count)
+{
+    volatile DWORD *linear;
+    const DWORD *words = (const DWORD *)vertices;
+    DWORD dwords = triangle_count * 3ul * V9X_R3D_SHADER_FLOATS;
+    DWORD index;
+
+    if (triangle_count == 0ul) {
+        return 1;
+    }
+    if (!v9x_d3d_eg_program_space(dwords * 4ul, state, ps11, &linear)) {
+        return 0;
+    }
+    for (index = 0ul; index < dwords; ++index) {
+        linear[index] = words[index];
+    }
+    return v9x_d3d_eg_send_program(draw, state, ps11, entry,
+                                   triangle_count * 3ul);
+}
+
+/* Whether the program looks a bound texture up with a 3D direction
+ * (texm3x3tex and its kin): a cube, which nothing places here yet. */
+static int v9x_d3d_eg_wants_cube(const V9X_PS11_PROGRAM *program,
+                                 v9x_u32 bound)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < program->count; ++index) {
+        const V9X_PS11_INST *inst = &program->inst[index];
+
+        if ((inst->op == V9X_PS11_TEXM3X3TEX ||
+             inst->op == V9X_PS11_TEXM3X3SPEC ||
+             inst->op == V9X_PS11_TEXM3X3VSPEC) &&
+            (bound & (1ul << inst->dst_reg)) != 0ul) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
+                                  const V9X_R3D_SHADER *shader,
+                                  const float *vertices,
+                                  DWORD triangle_count)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    V9X_D3D_EG_TEXTURE texture[V9X_R3D_SHADER_STAGES];
+    V9X_D3D_EG_PROGRAM_KEY key;
+    const V9X_D3D_EG_PROGRAM *entry;
+    const float *triangle;
+    DWORD gpu_high;
+    DWORD heap_gpu;
+    DWORD chunk;
+    DWORD staged;
+    DWORD index;
+    DWORD started;
+    v9x_u32 bound = 0ul;
+    v9x_u32 reason;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
+        triangle_count == 0ul || !v9x_d3d_eg_ready()) {
+        return 0;
+    }
+    started = V9X_TIME_BEGIN();
+    for (index = 0ul; index < V9X_R3D_SHADER_STAGES; ++index) {
+        if ((shader->program->samples & (1ul << index)) != 0ul &&
+            shader->texture[index].object != 0) {
+            v9x_d3d_eg_resolve_texture(&shader->texture[index],
+                                       &texture[index]);
+            bound |= 1ul << index;
+        }
+    }
+    if (!v9x_eg_cp_addresses(&gpu_high, &heap_gpu)) {
+        reason = V9X_D3D_EG_REFUSE_ADDRESS;
+    } else if (v9x_d3d_eg_wants_cube(shader->program, bound)) {
+        reason = V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+    } else {
+        reason = v9x_d3d_eg_map_shader(draw, shader->texture, texture, bound,
+                                       heap_gpu, v9x_d3d_eg_depth_bytes(draw),
+                                       &state, &ps11);
+        state.gpu_high = gpu_high;
+    }
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        v9x_d3d_eg_count_refusal(draw, reason);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+
+    key.combine = 0ul;
+    key.program = shader->program;
+    key.serial = shader->serial;
+    key.projected = shader->env.projected;
+    key.unbound = shader->program->samples & ~bound;
+    key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    entry = v9x_d3d_eg_program_find(&key);
+    if (entry == 0) {
+        entry = v9x_d3d_eg_program_make(&key, shader->program);
+        if (entry != 0) {
+            ++v9x_hal->d3d_diagnostics.ps11_kernels_built;
+        }
+    }
+    if (entry == 0) {
+        ++v9x_hal->d3d_diagnostics.ps11_kernels_refused;
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_PROGRAM);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    v9x_ts_ps11_constants(shader->program, &shader->env, v9x_d3d_eg_table);
+    if (draw->fog_enable != 0ul) {
+        v9x_d3d_eg_table_fog(draw->fog_color);
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
+    }
+    state.vs_gpu = v9x_eg_cp_shader_gpu(V9X_EG_SLOT_VS_WIDE);
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
+    ps11.export_count = V9X_EG_WIDE_PARAMS;
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+
+    while (triangle_count != 0ul) {
+        chunk = triangle_count > V9X_D3D_EG_WIDE_TRIANGLES ?
+                V9X_D3D_EG_WIDE_TRIANGLES : triangle_count;
+        for (index = 0ul; index < chunk; ++index) {
+            if (!v9x_d3d_eg_wide_inside(vertices + index * 3ul *
+                                            V9X_R3D_SHADER_FLOATS, draw)) {
+                break;
+            }
+        }
+        if (index == chunk) {
+            if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry, vertices,
+                                      chunk)) {
+                return 0;
+            }
+        } else {
+            staged = 0ul;
+            for (index = 0ul; index < chunk; ++index) {
+                if (staged + V9X_R3D_MAX_FAN_TRIANGLES >
+                    V9X_D3D_EG_WIDE_TRIANGLES) {
+                    if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry,
+                                              v9x_d3d_eg_wide, staged)) {
+                        return 0;
+                    }
+                    staged = 0ul;
+                }
+                /* The clipper gives a triangle inside the target back as
+                 * it was. */
+                triangle = vertices + index * 3ul * V9X_R3D_SHADER_FLOATS;
+                staged += v9x_d3d_eg_wide_cut(
+                    triangle, draw,
+                    v9x_d3d_eg_wide + staged * 3ul * V9X_R3D_SHADER_FLOATS);
+            }
+            if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry,
+                                      v9x_d3d_eg_wide, staged)) {
+                return 0;
+            }
+        }
+        vertices += chunk * 3ul * V9X_R3D_SHADER_FLOATS;
+        triangle_count -= chunk;
+    }
     return 1;
 }
 
@@ -1031,6 +1326,7 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD base = 0ul;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
     DWORD format = V9X_D3D_EG_TEXTURE_UNKNOWN;
     DWORD width;
     DWORD height;
@@ -1090,7 +1386,8 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         rows[0] = (height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
     } else {
-        format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+        format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
         if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
             width > v9x_d3d_eg_limits.texture_size_max ||
             height > v9x_d3d_eg_limits.texture_size_max ||
@@ -1159,7 +1456,13 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg = {
     v9x_d3d_eg_create_surface,
     v9x_d3d_eg_destroy_surface,
     v9x_d3d_eg_draw,
-    v9x_d3d_eg_accepts
+    v9x_d3d_eg_accepts,
+    0,                                  /* draw_indexed */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    0,                                  /* lock_surface */
+    0,                                  /* unlock_surface */
+    v9x_d3d_eg_draw_shader
 };
 
 /* Trinity's: one texture stage. */

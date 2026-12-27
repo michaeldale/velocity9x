@@ -127,6 +127,7 @@
 
 /* Colour buffer and texture formats (V_028C70_COLOR_*; the texture's
  * FMT_ numbers are the same). */
+#define V9X_EG_COLOR_8_8            0x07ul /* sampled signed only */
 #define V9X_EG_COLOR_5_6_5          0x08ul
 #define V9X_EG_COLOR_1_5_5_5        0x0aul
 #define V9X_EG_COLOR_4_4_4_4        0x0bul
@@ -425,6 +426,9 @@ struct v9x_eg_3d_texture {
     v9x_u32 levels;
     v9x_u32 mip_gpu;
     v9x_u32 mip_filter;
+    /* Texels read as signed, -1 to 1, the low byte red: 8_8 (V8U8) and
+     * 8_8_8_8 (Q8W8V8U8). */
+    v9x_u32 snorm;
 };
 struct v9x_eg_3d_ps11 {
     v9x_u32 export_count;   /* the vertex shader's, export n semantic n */

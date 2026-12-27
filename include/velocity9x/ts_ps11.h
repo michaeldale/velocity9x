@@ -7,7 +7,8 @@
  * Islands: v9x_eg_shader_from_ts, eg_shader.h).
  *
  * Pure. Each program is run in a host model of the shader core against the
- * reference interpreter (tests\host\test_ts_ps11.c). No card has run one.
+ * reference interpreter (tests\host\test_ts_ps11.c), and an HD 5450 has
+ * run them (docs\plans\ati-terascale-ps11.md).
  *
  * What the list keeps to, so that one list suits every generation:
  *
