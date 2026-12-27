@@ -424,6 +424,16 @@ V9X_HSW_RCS_START       equ 00002038h
 V9X_HSW_RCS_CTL         equ 0000203ch
 V9X_HSW_CTL_ONE_PAGE    equ 00000001h
 V9X_HSW_CTL_CHECK       equ 001ff001h
+; HDMI audio (HSW PRM Vol 2c). PIPE_DDI_FUNC_CTL_A: bit 31 enable, 30:28 the
+; port (0 none, 1-3 DDI B-D), 26:24 the mode (0 HDMI, 1 DVI, 2-3 DisplayPort,
+; 4 FDI, the VGA output). AUD_PIN_ELD_CP_VLD: bit 2 is Audio Output Enable A,
+; per transcoder and not per port.
+V9X_HSW_DDI_FUNC_A      equ 00060400h
+V9X_HSW_DDI_FUNC_ROUTE  equ 87000000h   ; enable and mode
+V9X_HSW_DDI_FUNC_HDMI   equ 80000000h   ; enabled, HDMI
+V9X_HSW_DDI_FUNC_PORT   equ 70000000h
+V9X_HSW_AUD_PIN         equ 000650c0h
+V9X_HSW_AUD_OUTPUT_A    equ 00000004h
 ; Ivy Bridge's MT forcewake (V9X_HSW_CHIP_IVYBRIDGE), from i915's Ivy Bridge
 ; init (intel_uncore.c) as measured on W9QI4E14
 ; (docs\decisions\2026-10-21-ivybridge-gt-forcewake.md): request A188h as
@@ -4295,7 +4305,9 @@ BeginProc V9xMini_Hsw_Rings_Off
     ret
 EndProc V9xMini_Hsw_Rings_Off
 
-; Enable HDMI audio output on Haswell GT1 (DDI B, transcoder A).
+; Enable HDMI audio output on Haswell (transcoder A, any port in HDMI mode).
+; A port in DVI mode is left alone: the PRM has it send HDMI packets once
+; audio is on, which a DVI monitor need not accept.
 ; Reuse the existing MMIO mapping and validate the PCI BAR and live
 ; display route. Leave ELD, timestamps and HDA codec programming alone.
 BeginProc V9xMini_Hsw_Hdmi_Audio
@@ -4308,8 +4320,17 @@ BeginProc V9xMini_Hsw_Hdmi_Audio
     ; Keep the short PCI checks and read-modify-write together.
     cli
     call    V9xMini_I9xx_Pool_Igd_Id
+    ; The family's Haswell rows, one display engine: 0A0E (GitHub PR 90),
+    ; 0412, 0416, 041E.
     cmp     eax, 00a0e8086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 004128086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 004168086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 0041e8086h
     jne     V9xMini_Hsw_Audio_Done
+V9xMini_Hsw_Audio_Chip:
     mov     eax, 80001004h
     call    V9xMini_I9xx_Pool_Igd_Config
     test    eax, 2
@@ -4324,26 +4345,28 @@ BeginProc V9xMini_Hsw_Hdmi_Audio
     cmp     eax, V9xHswMmioBase
     jne     V9xMini_Hsw_Audio_Done
 
-    ; Require the live display power well, pipe A and HDMI DDI B route.
+    ; Require the live display power well, pipe A and an HDMI route.
     test    dword ptr [edi+045404h], 40000000h
     jz      short V9xMini_Hsw_Audio_Done
     test    dword ptr [edi+070008h], 80000000h
     jz      short V9xMini_Hsw_Audio_Done
-    mov     eax, [edi+060400h]
-    and     eax, 0f7000000h             ; enable, DDI, mode; not the syncs
-    cmp     eax, 090000000h
+    mov     eax, [edi+V9X_HSW_DDI_FUNC_A]
+    test    eax, V9X_HSW_DDI_FUNC_PORT
+    jz      short V9xMini_Hsw_Audio_Done
+    and     eax, V9X_HSW_DDI_FUNC_ROUTE
+    cmp     eax, V9X_HSW_DDI_FUNC_HDMI
     jne     short V9xMini_Hsw_Audio_Done
 
     ; AUD_PIN_ELD_CP_VLD, bit 2: output presence on transcoder A.
     ; Leave all other bits intact, including ELD_VALID. Idempotent.
-    mov     eax, [edi+0650c0h]
+    mov     eax, [edi+V9X_HSW_AUD_PIN]
     cmp     eax, 0ffffffffh
     je      short V9xMini_Hsw_Audio_Done
-    test    eax, 4
+    test    eax, V9X_HSW_AUD_OUTPUT_A
     jnz     short V9xMini_Hsw_Audio_Done
-    or      eax, 4
-    mov     [edi+0650c0h], eax
-    mov     eax, [edi+0650c0h]        ; posting read
+    or      eax, V9X_HSW_AUD_OUTPUT_A
+    mov     [edi+V9X_HSW_AUD_PIN], eax
+    mov     eax, [edi+V9X_HSW_AUD_PIN]  ; posting read
 V9xMini_Hsw_Audio_Done:
     popad
     popfd
