@@ -1255,6 +1255,39 @@ EndProc V9xMini_Hsw_Dos_ModeIndex
 
 ENDIF
 
+IFDEF V9X_NV3_MMIO
+; VIRTUALIZE_CRTC_IN: a CRTC data read by a VM whose VGA is virtual. EBX = the
+; VM, ECX = the register index, EDX = the data port. Carry set: AL is the
+; answer; clear: the main VDD answers. EBX, ECX and EDX are preserved
+; (Win98 DDK, src\display\vdd\s3v\S3MINI.ASM, MiniVDD_VirtualCRTCIn, which
+; answers its own BIOS's extended registers here for the same reason).
+;
+; Why: NVIDIA's BIOS keeps the text height in CR91 bits 2:1 (0 = 200 lines,
+; 1 = 350, 2 = 400) and looks the current mode up by it before every text
+; call. The main VDD keeps no CR91 for a windowed DOS box, so the lookup finds
+; no mode: AH=0Eh and 09h then write nothing and AH=08h returns AX as it came,
+; whose AH, 08h, DOS takes for the screen's colour. A DOS prompt was dark
+; grey, with the last letter of each string missing (GeForce RTX 3080,
+; docs\issues\2026-12-27-rtx3080-dos-window-and-full-screen-dos.md). The code
+; is at C000:17C5 in that card's BIOS and C000:1B65 in the GT 630's.
+;
+; A windowed box is always the VDD's 400-line text mode, as the guard below
+; holds its mode sets back, so the answer is a constant.
+V9X_NV_CR_TEXT_LINES     equ 91h
+V9X_NV_CR_TEXT_LINES_400 equ 04h
+
+BeginProc MiniVDD_NvVirtualCrtcIn
+    cmp     cl, V9X_NV_CR_TEXT_LINES
+    jne     short V9xMini_Nv_Crtc_Default
+    mov     al, V9X_NV_CR_TEXT_LINES_400
+    stc
+    ret
+V9xMini_Nv_Crtc_Default:
+    clc
+    ret
+EndProc MiniVDD_NvVirtualCrtcIn
+ENDIF
+
 IFNDEF V9X_NO_INT10_GUARD
 ; The INT 10h mode-set guard. Hook_V86_Int_Chain procedure: EAX = 10h, EBX =
 ; the current VM, EBP -> its client registers. Carry set: not serviced, pass
@@ -8596,6 +8629,11 @@ IFNDEF V9X_NO_VRAM_SIZE
     ; VDD's behaviour on a related path.
     MiniVDDDispatch REGISTER_DISPLAY_DRIVER, RegisterDisplayDriver
     MiniVDDDispatch GET_TOTAL_VRAM_SIZE, GetTotalVRAMSize
+ENDIF
+
+IFDEF V9X_NV3_MMIO
+    ; Function 16, in the 40-entry table as well as the 49-entry one.
+    MiniVDDDispatch VIRTUALIZE_CRTC_IN, NvVirtualCrtcIn
 ENDIF
 
 IFDEF V9X_VGA_RETURN

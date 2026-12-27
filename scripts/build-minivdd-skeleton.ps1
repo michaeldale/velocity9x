@@ -592,7 +592,8 @@ if (-not $NoInt10Guard) {
 }
 $sourceText = Get-Content -LiteralPath $sourcePath -Raw
 # Every dispatch the source declares, paired with the IFDEF it sits inside.
-# The six audited callbacks are unguarded; every other one belongs to an
+# The six audited callbacks are unguarded; the nvidia family ships one more,
+# the CR91 answer for windowed DOS boxes. Every other one belongs to an
 # experiment or an instrument and may appear only inside that switch's guard,
 # because a shipping build that picked one up would install untested behaviour
 # on the DOS-box path without anyone asking for it.
@@ -609,6 +610,7 @@ $expectedDispatches = @(
     "/GET_MONITOR_POWER_STATE_CAPS,GetMonitorPowerStateCaps",
     "!V9X_NO_VRAM_SIZE/REGISTER_DISPLAY_DRIVER,RegisterDisplayDriver",
     "!V9X_NO_VRAM_SIZE/GET_TOTAL_VRAM_SIZE,GetTotalVRAMSize",
+    "V9X_NV3_MMIO/VIRTUALIZE_CRTC_IN,NvVirtualCrtcIn",
     "V9X_VGA_RETURN/PRE_HIRES_TO_VGA,PreHiResToVGA",
     "V9X_NO_SCREEN_SWITCH/CHECK_SCREEN_SWITCH_OK,CheckScreenSwitchOK",
     "V9X_SCREEN_SWITCH_HOOKS/CHECK_SCREEN_SWITCH_OK,TraceCheckScreenSwitchOK",
