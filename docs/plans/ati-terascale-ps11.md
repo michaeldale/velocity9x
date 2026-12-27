@@ -1,13 +1,15 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **steps 1 to 3 done; the HAL is unchanged**. Step 1, the
+Date: 2026-12-23. Status: **steps 1 to 4 done**. Step 1, the
 encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
 has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
 ([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
 matches the interpreter on the shared corpus and 4,000 random programs.
 Step 3 drew seven translated programs right on an HD 5450 on 2026-12-28
 ([record](../decisions/2026-12-28-terascale-ps11-step3-first-draws.md)).
-Step 4 is next.
+Step 4 gave the HD 5450 two texture stages the same day
+([record](../decisions/2026-12-28-terascale-ps11-step4-two-stages.md)).
+Step 5 is next.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -122,6 +124,8 @@ registers.
 sampler, a vertex shader with the second coordinate, `texture_stages = 2`.
 *Gate:* V9XD32 T12 and T13 pass at both depths; no other V9XD32 verdict
 and no V9XDDP key changes.
+Passed on the HD 5450 on 2026-12-28. The combines are 1.1 programs through
+step 2's translator, in the cache step 5 uses.
 
 **5. `draw_shader` and DDI 8.** The wide vertex layout, the vertex shader
 with six outputs, four texture units, the shader cache, fog and alpha test

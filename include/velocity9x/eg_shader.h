@@ -273,6 +273,19 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
 #define V9X_EG_WIDE_VS_GPRS     7ul
 v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out);
 
+/*
+ * The vertex shader for a translated pixel shader over Direct3D's own
+ * vertices with a second coordinate pair: a D3DTLVERTEX, then tu1 tv1. Four
+ * parameters, V9X_TS_PARAM_*'s first four: diffuse and specular, their
+ * D3DCOLOR bytes with red into x, and coordinate sets 0 and 1 as
+ * (u, v, 0, 1). One mega-fetch covers the vertex; the rest are
+ * mini-fetches of it.
+ */
+#define V9X_EG_TWO_PARAMS       4ul
+#define V9X_EG_TWO_STRIDE       40ul
+#define V9X_EG_TWO_VS_GPRS      5ul
+v9x_u32 v9x_eg_shader_two_vs(v9x_u32 *out);
+
 /* value / max as an IEEE single's bits, rounded to nearest, without
  * floating point: a unorm channel as the sampler reads it. max is 1 to
  * 65535, value at most max. */
@@ -281,12 +294,18 @@ v9x_u32 v9x_eg_unorm_float_bits(v9x_u32 value, v9x_u32 max);
 /* The HAL's shader slots in its VRAM window (eg_3d.h,
  * V9X_EG_WINDOW_SHADERS, one V9X_EG_WINDOW_SHADER_BYTES each): the two
  * Direct3D VSs, the PS for each op in V9X_EG_D3D_OP_* order, then the two
- * lit VSs. A lit PS goes with its batch, not in a slot. */
+ * lit VSs, and the two for translated pixel shaders, which Trinity does not
+ * have. A lit PS goes with its batch, not in a slot, and a translated one
+ * into the cache at V9X_EG_WINDOW_PROGRAMS. */
 #define V9X_EG_SLOT_VS           0ul
 #define V9X_EG_SLOT_VS_TEXTURED  1ul
 #define V9X_EG_SLOT_PS_FIRST     2ul /* + V9X_EG_D3D_OP_* */
 #define V9X_EG_SLOT_VS_LIT       5ul
 #define V9X_EG_SLOT_VS_LIT_TEXTURED 6ul
-#define V9X_EG_SLOT_COUNT        7ul
+#define V9X_EG_SLOT_VS_TWO       7ul
+#define V9X_EG_SLOT_VS_WIDE      8ul
+#define V9X_EG_SLOT_COUNT        9ul
+/* Of those, the ones Trinity runs, relocated by v9x_cm_shader_from_eg. */
+#define V9X_EG_SLOT_COUNT_CAYMAN 7ul
 
 #endif

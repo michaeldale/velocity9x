@@ -1205,7 +1205,7 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 #define EG_CB_COLOR0_INFO           0x28c70ul
 #define EG_CB_COMP_SWAP_ALT         0x00008000ul /* COMP_SWAP(1) << 15 */
 #define EG_CB_COMP_SWAP_STD_REV     0x00010000ul /* COMP_SWAP(2) << 15 */
-#define EG_WIDE_EXPORTS             6ul
+#define EG_PS11_EXPORTS_MAX         6ul
 #define EG_SEMANTICS_PER_ID         4ul
 #define EG_RESOURCE_DWORDS          8ul
 #define EG_SAMPLER_DWORDS           3ul
@@ -1219,14 +1219,16 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
     v9x_u32 bytes;
     v9x_u32 n;
 
-    if (ps11->input_count == 0ul ||
+    if (ps11->export_count == 0ul ||
+        ps11->export_count > EG_PS11_EXPORTS_MAX ||
+        ps11->input_count == 0ul ||
         ps11->input_count > V9X_EG_PS11_INPUTS_MAX ||
         ps11->constants_bytes == 0ul ||
         (ps11->constants_gpu & (V9X_EG_CONSTANTS_ALIGN - 1ul)) != 0ul) {
         return 0;
     }
     for (n = 0ul; n < ps11->input_count; ++n) {
-        if (ps11->input[n] >= EG_WIDE_EXPORTS) {
+        if (ps11->input[n] >= ps11->export_count) {
             return 0;
         }
     }
@@ -1240,8 +1242,17 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
             texture->width == 0ul || texture->height == 0ul ||
             texture->width > EG_SCISSOR_MAX ||
             texture->height > EG_SCISSOR_MAX ||
-            texture->pitch < texture->width ||
-            ((texture->pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) != 0ul) {
+            texture->pitch < texture->width || texture->levels == 0ul ||
+            texture->levels > V9X_EG_MIP_LEVELS_MAX) {
+            return 0;
+        }
+        /* One level linear general, a chain linear aligned, as in
+         * v9x_eg_3d_state_valid. */
+        if (texture->levels == 1ul ?
+            ((texture->pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) != 0ul :
+            (!v9x_eg_3d_aligned(texture->mip_gpu) ||
+             (texture->pitch %
+              v9x_eg_3d_mip_palign(EG_MIP_PITCH_BYTES, bytes)) != 0ul)) {
             return 0;
         }
     }
@@ -1261,17 +1272,17 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
-    /* Export n carries semantic n, all six whether the program reads them
-     * or not, and input n takes the semantic the program names. */
+    /* Export n carries semantic n, whether the program reads it or not,
+     * and input n takes the semantic the program names. */
     id[0] = 0ul;
     id[1] = 0ul;
-    for (n = 0ul; n < EG_WIDE_EXPORTS; ++n) {
+    for (n = 0ul; n < ps11->export_count; ++n) {
         id[n / EG_SEMANTICS_PER_ID] |=
             n << (EG_SPI_SEMANTIC_BITS * (n % EG_SEMANTICS_PER_ID));
     }
     v9x_eg_pm4_set_context(stream, EG_SPI_VS_OUT_ID_0, id, 2ul);
     v9x_eg_pm4_set_context1(stream, EG_SPI_VS_OUT_CONFIG,
-                            (EG_WIDE_EXPORTS - 1ul) << 1);
+                            (ps11->export_count - 1ul) << 1);
     for (n = 0ul; n < ps11->input_count; ++n) {
         v9x_eg_pm4_set_context1(stream, EG_SPI_PS_INPUT_CNTL_0 + 4ul * n,
                                 ps11->input[n] | EG_SPI_PS_INPUT_DEFAULT_1);
@@ -1314,23 +1325,31 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                         EG_TEX_PITCH_SHIFT) |
                        ((texture->width - 1ul) << EG_TEX_WIDTH_SHIFT));
         v9x_eg_pm4_put(stream, (texture->height - 1ul) |
-                       (V9X_EG_ARRAY_LINEAR_GENERAL <<
+                       ((texture->levels > 1ul ?
+                         V9X_EG_ARRAY_LINEAR_ALIGNED :
+                         V9X_EG_ARRAY_LINEAR_GENERAL) <<
                         EG_TEX_ARRAY_MODE_SHIFT));
         v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
                                                  texture->gpu));
         v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
+                                                 texture->levels > 1ul ?
+                                                 texture->mip_gpu :
                                                  texture->gpu));
         v9x_eg_pm4_put(stream, texture->format == V9X_EG_COLOR_5_6_5 ||
                                texture->opaque != 0ul ?
                                EG_TEX_SWIZZLE_ZYX1 : EG_TEX_SWIZZLE_ZYXW);
-        v9x_eg_pm4_put(stream, 0ul);
+        v9x_eg_pm4_put(stream, texture->levels - 1ul);
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, texture->format | EG_TEX_VALID_TEXTURE);
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_SAMPLER,
                                               EG_SAMPLER_DWORDS + 1ul));
         v9x_eg_pm4_put(stream, n * EG_SAMPLER_DWORDS);
-        v9x_eg_pm4_put(stream, texture->sampler_word0);
-        v9x_eg_pm4_put(stream, 0ul);
+        v9x_eg_pm4_put(stream, texture->sampler_word0 |
+                               (texture->levels > 1ul ?
+                                (texture->mip_filter & 3ul) <<
+                                EG_SAMPLER_MIP_SHIFT : 0ul));
+        v9x_eg_pm4_put(stream, ((texture->levels - 1ul) * EG_LOD_ONE) <<
+                               EG_SAMPLER_MAX_LOD_SHIFT);
         v9x_eg_pm4_put(stream, 0ul);
     }
     return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY

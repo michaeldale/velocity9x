@@ -457,6 +457,7 @@ static void test_refusals(void)
     memset(&state, 0, sizeof(state));
     state.target_format = V9X_EG_COLOR_8_8_8_8;
     memset(&good, 0, sizeof(good));
+    good.export_count = 6ul;
     good.input_count = 1ul;
     good.constants_bytes = 256ul;
     good.textures = 2ul;
@@ -464,10 +465,11 @@ static void test_refusals(void)
     good.texture[1].height = 8ul;
     good.texture[1].pitch = 16ul;
     good.texture[1].format = V9X_EG_COLOR_8_8_8_8;
+    good.texture[1].levels = 1ul;
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
     CHECK(v9x_eg_3d_build_ps11(&state, &good, &stream) == V9X_STATUS_OK);
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
-    for (n = 0ul; n < 8ul; ++n) {
+    for (n = 0ul; n < 13ul; ++n) {
         ps11 = good;
         switch (n) {
         case 0ul: ps11.input_count = 0ul; break;
@@ -477,12 +479,39 @@ static void test_refusals(void)
         case 4ul: ps11.constants_bytes = 0ul; break;
         case 5ul: ps11.texture[1].pitch = 8ul; break;
         case 6ul: ps11.texture[1].gpu = 0x80ul; break;
-        default: ps11.texture[1].format = 0x31ul; break;
+        case 7ul: ps11.texture[1].format = 0x31ul; break;
+        case 8ul: ps11.export_count = 0ul; break;
+        case 9ul: ps11.export_count = 7ul; break;
+        /* An input past the exports there are. */
+        case 10ul: ps11.export_count = 4ul; ps11.input[0] = 4u; break;
+        case 11ul: ps11.texture[1].levels = 0ul; break;
+        /* A chain's rows are 64 texels. */
+        default: ps11.texture[1].levels = 2ul; break;
         }
         CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
               V9X_STATUS_INVALID_ARGUMENT);
     }
     CHECK(stream.count == 0ul);
+
+    /* A chain as v9x_eg_3d_build_state sends one (test_eg_3d.c): linear
+     * aligned, level 1's address, the last level, the mip filter and
+     * MAX_LOD. */
+    ps11 = good;
+    ps11.texture[1].width = 32ul;
+    ps11.texture[1].height = 32ul;
+    ps11.texture[1].pitch = 64ul;
+    ps11.texture[1].levels = 6ul;
+    ps11.texture[1].gpu = 0x10000ul;
+    ps11.texture[1].mip_gpu = 0x12000ul;
+    ps11.texture[1].mip_filter = V9X_EG_MIP_LINEAR;
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(FIELD(resource[8ul + 1ul], 28, 4) == 1ul &&
+          resource[8ul + 2ul] == 0x100ul && resource[8ul + 3ul] == 0x120ul &&
+          resource[8ul + 5ul] == 5ul);
+    CHECK(FIELD(sampler[3], 15, 2) == 2ul &&
+          sampler[4] == ((5ul * 256ul) << 12));
 }
 
 unsigned int v9x_run_eg_ps11_draw_tests(void)

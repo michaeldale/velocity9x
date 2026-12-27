@@ -736,6 +736,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_r128;
     case V9X_D3D_SELECT_EVERGREEN:
         return &v9x_d3d_engine_eg;
+    case V9X_D3D_SELECT_EVERGREEN_TRINITY:
+        return &v9x_d3d_engine_eg_trinity;
     case V9X_D3D_SELECT_VI:
         return &v9x_d3d_engine_vi;
     case V9X_D3D_SELECT_VI_OLAND:
@@ -17823,7 +17825,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     } else if (ops == &v9x_d3d_engine_r128) {
         out->engine = V9X_R3D_ABI_ENGINE_R128;
         name = "Velocity9x Rage 128";
-    } else if (ops == &v9x_d3d_engine_eg) {
+    } else if (ops == &v9x_d3d_engine_eg ||
+               ops == &v9x_d3d_engine_eg_trinity) {
         out->engine = V9X_R3D_ABI_ENGINE_EVERGREEN;
         /* The same engine on Caicos, named by its identity bit; it read
          * "HD 5450" there until 2026-11-01 (Quake 3 on M-D7TFW4). */
@@ -18038,7 +18041,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
-    } else if (ops == &v9x_d3d_engine_eg) {
+    } else if (ops == &v9x_d3d_engine_eg ||
+               ops == &v9x_d3d_engine_eg_trinity) {
         /* The HD 5450's: video-memory textures in all three formats, 1 to
          * 2048, placed by v9x_d3d_eg_create_surface with 64-byte rows
          * (V9XDDP's TexM checks, M-BXMFA8 boot 26). CPU levels are refused

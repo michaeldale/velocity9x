@@ -93,6 +93,9 @@ v9x_u32 v9x_d3d_select_engine(int valid, v9x_u32 engine_type,
         if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) == 0ul) {
             return V9X_D3D_SELECT_NONE;
         }
+        if ((engine_caps & V9X_DD_ENGINE_CAP_EG_TRINITY) != 0ul) {
+            return V9X_D3D_SELECT_EVERGREEN_TRINITY;
+        }
         return V9X_D3D_SELECT_EVERGREEN;
     case V9X_DD_ENGINE_TYPE_ATI_VI:
         /* The R7E: carrizo_hw16.c stamps CAP_D3D only when the mini-VDD

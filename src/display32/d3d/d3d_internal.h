@@ -1420,6 +1420,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_mga16;
 
 /* AMD Evergreen (Cedar), in d3d_eg.c, through the CP (engines\eg_cp.c). */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg;
+/* Trinity's: the same engine with one texture stage. */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg_trinity;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi;
 /* The Oland's: the same engine with two texture stages. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland;

@@ -613,6 +613,47 @@ v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
     return at;
 }
 
+#define EG_TWO_UV1_OFFSET    32ul
+#define EG_TWO_POSITION_GPR  V9X_EG_TWO_PARAMS
+
+v9x_u32 v9x_eg_shader_two_vs(v9x_u32 *out)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 n;
+
+    /* The clause, the position's export and four parameters': six, so the
+     * fetches follow at once on a 16-byte boundary. */
+    at += v9x_eg_cf_clause(V9X_EG_CF_VC, V9X_EG_TWO_PARAMS + 2ul,
+                           V9X_EG_TWO_PARAMS + 1ul, out + at);
+    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0,
+                           EG_TWO_POSITION_GPR, 1ul, 0ul, 1ul, out + at);
+    for (n = 0ul; n < V9X_EG_TWO_PARAMS; ++n) {
+        at += v9x_eg_cf_export(V9X_EG_EXPORT_PARAM, n, n,
+                               n + 1ul == V9X_EG_TWO_PARAMS ? 1ul : 0ul,
+                               n + 1ul == V9X_EG_TWO_PARAMS ? 1ul : 0ul,
+                               0ul, out + at);
+    }
+
+    /* The position's mega-fetch, then the others, R0's last: R0.x is the
+     * index they read. */
+    at += v9x_eg_vtx(EG_TWO_POSITION_GPR, 0ul, V9X_EG_TWO_STRIDE, 1ul,
+                     V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
+                     V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
+    at += v9x_eg_vtx(3ul, EG_TWO_UV1_OFFSET, 8ul, 0ul,
+                     V9X_EG_FMT_32_32_FLOAT, V9X_EG_SEL_X, V9X_EG_SEL_Y,
+                     V9X_EG_SEL_0, V9X_EG_SEL_1, out + at);
+    at += v9x_eg_vtx(2ul, EG_D3D_UV_OFFSET, 8ul, 0ul,
+                     V9X_EG_FMT_32_32_FLOAT, V9X_EG_SEL_X, V9X_EG_SEL_Y,
+                     V9X_EG_SEL_0, V9X_EG_SEL_1, out + at);
+    at += v9x_eg_vtx_form(1ul, V9X_EG_D3D_SPECULAR_OFFSET, 4ul, 0ul,
+                          V9X_EG_FMT_8_8_8_8, 1ul, V9X_EG_SEL_Z,
+                          V9X_EG_SEL_Y, V9X_EG_SEL_X, V9X_EG_SEL_W, out + at);
+    at += v9x_eg_vtx_form(0ul, EG_D3D_COLOUR_OFFSET, 4ul, 0ul,
+                          V9X_EG_FMT_8_8_8_8, 1ul, V9X_EG_SEL_Z,
+                          V9X_EG_SEL_Y, V9X_EG_SEL_X, V9X_EG_SEL_W, out + at);
+    return at;
+}
+
 /* The 24 significant bits of a single: the leading one and 23 more. */
 #define EG_FLOAT_SIGNIFICAND_BITS 24ul
 #define EG_FLOAT_EXPONENT_BIAS    127ul

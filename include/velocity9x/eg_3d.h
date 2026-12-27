@@ -78,13 +78,18 @@
  * (V9X_EG_RING_BYTES in loader.asm): the DMA ring and its fence in the
  * first 64 KiB (eg_dma.h), then the CP's ring, its write-back slots and
  * the shaders, and the vertex arena in the top half. The probes' scratch
- * window at + 1 MiB lies between, unused here.
+ * window at + 1 MiB lies between, unused here, and below it the HAL's
+ * translated pixel shaders (d3d_eg.c), each in a slot of 4 KiB: the largest
+ * a 1.1 program was found to need is 844 dwords.
  */
 #define V9X_EG_WINDOW_BYTES         0x00400000ul
 #define V9X_EG_WINDOW_CP_RING       0x00010000ul
 #define V9X_EG_WINDOW_CP_WRITEBACK  0x00014000ul
 #define V9X_EG_WINDOW_SHADERS       0x00015000ul
 #define V9X_EG_WINDOW_SHADER_BYTES  0x00000100ul
+#define V9X_EG_WINDOW_PROGRAMS      0x00020000ul
+#define V9X_EG_WINDOW_PROGRAM_BYTES 0x00001000ul
+#define V9X_EG_WINDOW_PROGRAM_COUNT 128ul
 #define V9X_EG_WINDOW_VERTICES      0x00200000ul
 #define V9X_EG_WINDOW_VERTEX_BYTES  0x00200000ul
 
@@ -396,8 +401,8 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 /*
  * What a translated pixel shader (ts_ps11.h) adds to a batch, sent after
  * v9x_eg_3d_build_state, whose values for the same registers it replaces:
- * the wide vertex shader's six exports, each pixel shader input the export
- * the program names, up to four textures, and constant buffer 0.
+ * the vertex shader's exports, each pixel shader input the export the
+ * program names, up to four textures, and constant buffer 0.
  *
  * Such a shader has red in x and blue in z, as Direct3D's registers do,
  * where the fixed-function ones keep memory order. So a texture's x and z
@@ -408,15 +413,21 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 #define V9X_EG_PS11_INPUTS_MAX      6ul
 #define V9X_EG_CONSTANTS_ALIGN      256ul
 struct v9x_eg_3d_texture {
-    v9x_u32 gpu;            /* one level, linear general, 64-byte rows */
+    v9x_u32 gpu;
     v9x_u32 width;
     v9x_u32 height;
     v9x_u32 pitch;
     v9x_u32 format;         /* V9X_EG_COLOR_* */
     v9x_u32 opaque;         /* nonzero: the fourth field is not alpha */
     v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler */
+    /* As v9x_eg_3d_state's texture_levels, texture_mip_gpu and
+     * mip_filter. */
+    v9x_u32 levels;
+    v9x_u32 mip_gpu;
+    v9x_u32 mip_filter;
 };
 struct v9x_eg_3d_ps11 {
+    v9x_u32 export_count;   /* the vertex shader's, export n semantic n */
     v9x_u32 input_count;
     v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];   /* the export each input is */
     v9x_u32 textures;       /* bit N: stage N has a texture */

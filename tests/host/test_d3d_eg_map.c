@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ts_sim.h"
 #include "velocity9x/eg_shader.h"
+#include "velocity9x/ts_ps11.h"
 #include "../../src/display32/d3d/d3d_eg_map.h"
 
 static unsigned int failures = 0u;
@@ -630,9 +632,301 @@ static void test_depth_fill(void)
                                       &depth_object, &draw, v));
 }
 
+/* ---- Two units ------------------------------------------------------- */
+
+static const float second_pairs[6];
+
+/* The base texture on both units, MODULATE then MODULATE. */
+static void base_two(V9X_R3D_DRAW *draw, V9X_D3D_EG_TEXTURE texture[2])
+{
+    base_draw(draw);
+    base_texture(draw, &texture[0]);
+    texture[1] = texture[0];
+    texture[1].offset = 0x00240000ul;
+    texture[1].format = V9X_EG_COLOR_5_6_5;
+    texture[1].has_alpha = 0ul;
+    draw->texture.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw->texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    draw->texture1 = draw->texture;
+    draw->texture1.address = V9X_R3D_ADDRESS_CLAMP;
+    draw->texture1.min_filter = V9X_R3D_FILTER_NEAREST;
+    draw->texcoords1 = second_pairs;
+}
+
+static struct v9x_eg_3d_ps11 ps11;
+static v9x_u32 combine;
+
+static v9x_u32 map_two(const V9X_R3D_DRAW *draw,
+                       const V9X_D3D_EG_TEXTURE *texture,
+                       struct v9x_eg_3d_state *state)
+{
+    return v9x_d3d_eg_map_two(draw, texture, HEAP_GPU, 2ul, state, &ps11,
+                              &combine);
+}
+
+static void test_two_units(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_EG_TEXTURE texture[2];
+    struct v9x_eg_3d_state state;
+    v9x_u32 vs;
+    v9x_u32 ps;
+    v9x_u32 n;
+
+    base_two(&draw, texture);
+    draw.specular_enable = 1ul;
+    draw.blend_enable = 1ul;
+    draw.dst_blend = V9X_R3D_BLEND_ONE;
+    CHECK(map_two(&draw, texture, &state) == V9X_D3D_EG_REFUSE_NONE);
+    CHECK(combine == 0x00012222ul);
+    CHECK(state.has_texture == 0ul && state.interpolants == 1ul &&
+          state.vs_gprs == V9X_EG_TWO_VS_GPRS &&
+          state.vertex_stride == 40ul && state.kill == 0ul &&
+          state.target_gpu == HEAP_GPU && state.target_pitch == 640ul &&
+          state.blend_control == v9x_eg_3d_blend(1ul, V9X_EG_BLEND_ONE,
+                                                 V9X_EG_BLEND_ONE));
+    CHECK(ps11.textures == 3ul);
+    CHECK(ps11.texture[0].gpu == HEAP_GPU + 0x00200000ul &&
+          ps11.texture[0].format == V9X_EG_COLOR_8_8_8_8 &&
+          ps11.texture[0].opaque == 0ul && ps11.texture[0].levels == 1ul &&
+          ps11.texture[0].sampler_word0 ==
+              v9x_eg_3d_sampler(1ul, 1ul, V9X_EG_TEX_WRAP, V9X_EG_TEX_WRAP));
+    CHECK(ps11.texture[1].gpu == HEAP_GPU + 0x00240000ul &&
+          ps11.texture[1].format == V9X_EG_COLOR_5_6_5 &&
+          ps11.texture[1].opaque == 1ul &&
+          ps11.texture[1].sampler_word0 ==
+              v9x_eg_3d_sampler(1ul, 0ul, V9X_EG_TEX_CLAMP_LAST_TEXEL,
+                                V9X_EG_TEX_CLAMP_LAST_TEXEL));
+
+    /* Unit 1's chain. */
+    texture[1].width = 32ul;
+    texture[1].height = 32ul;
+    texture[1].pitch_texels = 128ul;
+    texture[1].levels = 6ul;
+    texture[1].mip_offset = 0x00244000ul;
+    draw.texture1.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    CHECK(map_two(&draw, texture, &state) == V9X_D3D_EG_REFUSE_NONE &&
+          ps11.texture[1].levels == 6ul &&
+          ps11.texture[1].mip_gpu == HEAP_GPU + 0x00244000ul &&
+          ps11.texture[1].mip_filter == V9X_EG_MIP_LINEAR);
+
+    /* What is refused: ops not built, a bad texture on either unit, a key
+     * to test, a missing half of the second unit, and by the one-unit map
+     * the draw itself. */
+    for (n = 0ul; n < 10ul; ++n) {
+        v9x_u32 want = V9X_D3D_EG_REFUSE_TEXTURE_OP;
+
+        base_two(&draw, texture);
+        switch (n) {
+        case 0ul: draw.texture.color_op = V9X_R3D_ABI_COLOROP_BLEND; break;
+        case 1ul: draw.texture1.color_op = V9X_R3D_COLOROP_INPUT; break;
+        case 2ul: draw.texture1.color_op = 0ul; break;
+        case 3ul: draw.texture1.alpha_op = 3ul; break;
+        case 4ul:
+            texture[1].format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+            want = V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
+            break;
+        case 5ul:
+            texture[0].pitch_texels = 60ul;
+            want = V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+            break;
+        case 6ul:
+            draw.color_key_enable = 1ul;
+            texture[1].has_key = 1ul;
+            want = V9X_D3D_EG_REFUSE_COLOR_KEY;
+            break;
+        case 7ul:
+            draw.texture1.object = 0;
+            want = V9X_D3D_EG_REFUSE_EXPLICIT;
+            break;
+        case 8ul:
+            draw.texcoords1 = 0;
+            want = V9X_D3D_EG_REFUSE_EXPLICIT;
+            break;
+        default:
+            draw.target.pitch = 1284ul;
+            want = V9X_D3D_EG_REFUSE_TARGET;
+            break;
+        }
+        CHECK(map_two(&draw, texture, &state) == want);
+    }
+    base_two(&draw, texture);
+    CHECK(map(&draw, texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_EXPLICIT);
+    /* A key enabled that neither texture has tests nothing. */
+    draw.color_key_enable = 1ul;
+    CHECK(map_two(&draw, texture, &state) == V9X_D3D_EG_REFUSE_NONE);
+}
+
+/* The texels the two units read, red first, and where they were read. */
+static const float texels[2][4] = {
+    { 0.75f, 0.25f, 0.5f, 0.625f }, { 0.125f, 1.0f, 0.375f, 0.25f }
+};
+static float read_at[2][2];
+
+static void sample_two(void *user, v9x_u32 unit, v9x_u32 normalised,
+                       const float coords[4], float rgba[4])
+{
+    (void)user;
+    CHECK(unit < 2ul && (normalised & 3ul) == 3ul);
+    memcpy(read_at[unit & 1ul], coords, sizeof(read_at[0]));
+    memcpy(rgba, texels[unit & 1ul], sizeof(texels[0]));
+}
+
+static int close_to(double a, double b)
+{
+    return a - b < 0.0001 && b - a < 0.0001;
+}
+
+/*
+ * Every combine, with and without specular and fog, from Direct3D's vertex
+ * to the exported colour: v9x_eg_shader_two_vs's words, then the program
+ * through the translator and the encoder, both run in the model.
+ */
+static void test_combines(void)
+{
+    static const v9x_u32 color_ops[4] = {
+        V9X_R3D_ABI_COLOROP_REPLACE, V9X_R3D_ABI_COLOROP_MODULATE,
+        V9X_R3D_ABI_COLOROP_DECALALPHA, V9X_R3D_COLOROP_ADD
+    };
+    static struct v9x_ts_program list;
+    static V9X_PS11_PROGRAM program;
+    static struct v9x_ts_sim vertex_sim;
+    static struct v9x_ts_sim sim;
+    static v9x_u32 code[1024];
+    static float table[64];
+    /* x y z rhw, diffuse 80402060h, specular C0102008h, tu tv, tu1 tv1. */
+    float vertex[10];
+    const v9x_u32 diffuse = 0x80402060ul;
+    const v9x_u32 specular = 0xc0102008ul;
+    struct v9x_ts_ps11_desc desc;
+    double want[4];
+    double add;
+    double factor;
+    v9x_u32 words;
+    v9x_u32 run;
+    v9x_u32 unit;
+    v9x_u32 op;
+    v9x_u32 c;
+    v9x_u32 most = 0ul;
+
+    vertex[0] = 10.0f;
+    vertex[1] = 20.0f;
+    vertex[2] = 0.5f;
+    vertex[3] = 0.25f;
+    memcpy(&vertex[4], &diffuse, 4u);
+    memcpy(&vertex[5], &specular, 4u);
+    vertex[6] = 0.3f;
+    vertex[7] = 0.6f;
+    vertex[8] = 0.1f;
+    vertex[9] = 0.9f;
+    words = v9x_eg_shader_two_vs(code);
+    CHECK(words * 4ul <= V9X_EG_WINDOW_SHADER_BYTES);
+    v9x_ts_sim_reset(&vertex_sim, V9X_TS_SIM_VERTEX, V9X_EG_TWO_VS_GPRS);
+    vertex_sim.vertex = (const v9x_u8 *)vertex;
+    vertex_sim.vertex_bytes = V9X_EG_TWO_STRIDE;
+    CHECK(v9x_ts_sim_run(&vertex_sim, code, words));
+    CHECK(memcmp(vertex_sim.pos, vertex, 16u) == 0 &&
+          vertex_sim.params_exported == 0xful);
+    /* Red first, whatever the bytes' order. */
+    CHECK(close_to(vertex_sim.param[0][0], 0x40 / 255.0) &&
+          close_to(vertex_sim.param[0][2], 0x60 / 255.0) &&
+          close_to(vertex_sim.param[0][3], 0x80 / 255.0) &&
+          close_to(vertex_sim.param[1][0], 0x10 / 255.0) &&
+          close_to(vertex_sim.param[1][3], 0xc0 / 255.0));
+
+    table[V9X_TS_PS11_FOG * 4u] = 0.875f;
+    table[V9X_TS_PS11_FOG * 4u + 1u] = 0.5f;
+    table[V9X_TS_PS11_FOG * 4u + 2u] = 0.0625f;
+    memset(&desc, 0, sizeof(desc));
+    for (run = 0ul; run < 4ul * 3ul * 4ul * 3ul * 4ul; ++run) {
+        v9x_u32 ops[2][2];
+
+        ops[0][0] = color_ops[run & 3ul];
+        ops[1][0] = color_ops[(run >> 2) & 3ul];
+        ops[0][1] = (run >> 4) % 3ul;
+        ops[1][1] = ((run >> 4) / 3ul) % 3ul;
+        c = (run >> 4) / 9ul;
+        desc.fog = c >> 1;
+        combine = ops[0][0] | (ops[0][1] << 4) | (ops[1][0] << 8) |
+                  (ops[1][1] << 12) |
+                  ((c & 1ul) != 0ul ? V9X_D3D_EG_COMBINE_SPECULAR : 0ul);
+        v9x_d3d_eg_combine_program(combine, &program);
+        CHECK(v9x_ts_ps11_build(&program, &desc, &list) == V9X_STATUS_OK);
+        CHECK(v9x_eg_shader_from_ts(&list, code, 1024ul, &words) ==
+              V9X_STATUS_OK);
+        most = words > most ? words : most;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            want[c] = vertex_sim.param[0][c];
+        }
+        for (unit = 0ul; unit < 2ul; ++unit) {
+            for (c = 0ul; c < 3ul; ++c) {
+                op = ops[unit][0];
+                want[c] = op == V9X_R3D_ABI_COLOROP_REPLACE ? texels[unit][c] :
+                          op == V9X_R3D_ABI_COLOROP_MODULATE ?
+                              want[c] * texels[unit][c] :
+                          op == V9X_R3D_COLOROP_ADD ?
+                              want[c] + texels[unit][c] :
+                              want[c] + (texels[unit][c] - want[c]) *
+                                            texels[unit][3];
+                want[c] = want[c] > 1.0 ? 1.0 : want[c];
+            }
+            op = ops[unit][1];
+            want[3] = op == V9X_R3D_ABI_ALPHAOP_REPLACE ? texels[unit][3] :
+                      op == V9X_R3D_ABI_ALPHAOP_MODULATE ?
+                          want[3] * texels[unit][3] : want[3];
+        }
+        factor = vertex_sim.param[1][3];
+        for (c = 0ul; c < 3ul; ++c) {
+            if ((combine & V9X_D3D_EG_COMBINE_SPECULAR) != 0ul) {
+                add = want[c] + vertex_sim.param[1][c];
+                want[c] = add > 1.0 ? 1.0 : add;
+            }
+            if (desc.fog != 0ul) {
+                add = table[V9X_TS_PS11_FOG * 4u + c];
+                want[c] = add + factor * (want[c] - add);
+            }
+        }
+
+        v9x_ts_sim_reset(&sim, V9X_TS_SIM_PIXEL, list.gprs);
+        sim.params_in = list.input_count;
+        for (c = 0ul; c < list.input_count; ++c) {
+            CHECK(list.input[c] < V9X_EG_TWO_PARAMS);
+            memcpy(sim.param_in[c], vertex_sim.param[list.input[c]],
+                   sizeof(sim.param_in[c]));
+        }
+        sim.constants[0] = table;
+        sim.constant_count[0] = V9X_TS_PS11_CONSTANTS;
+        sim.sample = sample_two;
+        if (!v9x_ts_sim_run(&sim, code, words)) {
+            printf("FAIL combine %05lx: %s\n", (unsigned long)combine,
+                   sim.error);
+            ++failures;
+            continue;
+        }
+        if (!close_to(sim.colour[0], want[0]) ||
+            !close_to(sim.colour[1], want[1]) ||
+            !close_to(sim.colour[2], want[2]) ||
+            !close_to(sim.colour[3], want[3])) {
+            printf("FAIL combine %05lx fog %lu: got %f %f %f %f want "
+                   "%f %f %f %f\n", (unsigned long)combine,
+                   (unsigned long)desc.fog, sim.colour[0], sim.colour[1],
+                   sim.colour[2], sim.colour[3], want[0], want[1], want[2],
+                   want[3]);
+            ++failures;
+        }
+        CHECK(close_to(read_at[0][0], 0.3) && close_to(read_at[0][1], 0.6) &&
+              close_to(read_at[1][0], 0.1) && close_to(read_at[1][1], 0.9));
+    }
+    CHECK(most * 4ul <= V9X_EG_WINDOW_PROGRAM_BYTES);
+}
+
 unsigned int v9x_run_d3d_eg_map_tests(void)
 {
     failures = 0u;
+    test_two_units();
+    test_combines();
     test_untextured();
     test_target();
     test_depth();

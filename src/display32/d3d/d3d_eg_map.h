@@ -21,6 +21,8 @@
 #include "velocity9x/types.h"
 #include "velocity9x/eg_3d.h"
 #include "velocity9x/eg_shader.h"
+#include "velocity9x/ps11.h"
+#include "velocity9x/r3d_abi.h"
 #include "../r3d/r3d.h"
 
 /* The render interface's write-mask bits (r3d_abi.h V9X_R3D_ABI_WRITE_*). */
@@ -67,6 +69,7 @@ typedef struct v9x_d3d_eg_texture {
 #define V9X_D3D_EG_REFUSE_STATE           15ul /* the builder refused */
 #define V9X_D3D_EG_REFUSE_ADDRESS         16ul /* the heap not located */
 #define V9X_D3D_EG_REFUSE_OVERFLOW        17ul /* the stream outgrew its buffer */
+#define V9X_D3D_EG_REFUSE_PROGRAM         18ul /* no translation of the shader */
 
 /* A draw with specular, fog or a colour key takes the lit shaders
  * (eg_shader.h, v9x_eg_shader_d3d_ps_built): ps_slot is then
@@ -93,6 +96,37 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
                             v9x_u32 *vs_slot,
                             v9x_u32 *ps_slot,
                             V9X_D3D_EG_LIT *lit);
+
+/*
+ * A draw with a second texture unit (texcoords1 set): the same, for
+ * v9x_eg_shader_two_vs and a pixel shader the engine translates from the
+ * program v9x_d3d_eg_combine_program writes. texture[0] and [1] are the
+ * units'. Fills state as for an untextured draw, ps11's textures, and
+ * combine, which names the program; the shaders' registers and addresses,
+ * the inputs and the constants are the engine's to fill. A combine beyond
+ * the ones below, or a texture whose colour key is to be tested, is
+ * refused.
+ */
+v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
+                           const V9X_D3D_EG_TEXTURE *texture,
+                           v9x_u32 heap_gpu, v9x_u32 depth_bytes,
+                           struct v9x_eg_3d_state *state,
+                           struct v9x_eg_3d_ps11 *ps11, v9x_u32 *combine);
+
+/*
+ * combine: four bits each of unit 0's colour and alpha op and unit 1's,
+ * from the bottom (V9X_R3D_ABI_COLOROP_* REPLACE, MODULATE and DECALALPHA,
+ * V9X_R3D_COLOROP_ADD; V9X_R3D_ABI_ALPHAOP_*), then the specular bit. Never
+ * zero for a pair v9x_d3d_eg_map_two takes.
+ *
+ * The program, as v9x_ps11_parse would have read it: unit 0 combines its
+ * texel with the diffuse colour, unit 1 its own with the result, and the
+ * specular colour is added last. Fog is the translator's.
+ */
+#define V9X_D3D_EG_COMBINE_COLOR(unit)  ((unit) * 8ul)
+#define V9X_D3D_EG_COMBINE_ALPHA(unit)  ((unit) * 8ul + 4ul)
+#define V9X_D3D_EG_COMBINE_SPECULAR     0x00010000ul
+void v9x_d3d_eg_combine_program(v9x_u32 combine, V9X_PS11_PROGRAM *program);
 
 /*
  * A depth fill of part of a Z16, as a draw: the DMA engine can fill only

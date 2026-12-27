@@ -22,7 +22,10 @@
  * Trinity (V9X_DD_ENGINE_CAP_EG_TRINITY) takes Cayman's set_default_state
  * (cm_3d.c) with CP_COHER_CNTL2 = 0 after it, and its lit PS relocated to
  * Cayman's control flow (cm_shader.c), as eg_cp.c relocates the slot
- * shaders; the batch state is Evergreen's, which V9XCM3D drew with.
+ * shaders; the batch state is Evergreen's, which V9XCM3D drew with. It has
+ * its own ops table, with one texture stage: a draw with two runs a
+ * translated pixel shader (velocity9x/ts_ps11.h), which nothing relocates
+ * for it yet (step 9 of docs\plans\ati-terascale-ps11.md).
  */
 #include "d3d_internal.h"
 #include "d3d_eg_map.h"
@@ -31,6 +34,7 @@
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/cm_3d.h"
 #include "velocity9x/cm_shader.h"
+#include "velocity9x/ts_ps11.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -39,9 +43,10 @@
 /* Levels of a 2048-texel chain, each placed; only level 0 is sampled. */
 #define V9X_D3D_EG_LEVELS_MAX      12ul
 
-/* A batch's stream: set_default_state (262), the state (under 160), the
- * draw (10), padding to 16; the cache flush goes out per group (eg_cp.c). */
-#define V9X_D3D_EG_STREAM_DWORDS 512ul
+/* A batch's stream: set_default_state (262), the state (under 160), what a
+ * translated pixel shader adds with four textures (under 110), the draw
+ * (10), padding to 16; the cache flush goes out per group (eg_cp.c). */
+#define V9X_D3D_EG_STREAM_DWORDS 640ul
 
 static v9x_u32 v9x_d3d_eg_stream[V9X_D3D_EG_STREAM_DWORDS];
 
@@ -68,7 +73,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     65504ul,        /* target_pitch_max_xrgb8888 */
     0ul,            /* depth32_bits: Z16 only for now */
     0ul,            /* centre_in_engine */
-    1ul,            /* texture_stages */
+    2ul,            /* texture_stages: v9x_d3d_eg_draw_two */
     0ul,            /* guard_band_ddi6 */
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
@@ -78,6 +83,34 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
      * It changed nothing measurable in 3DMark 2000 on Trinity: its calls
      * average 48 triangles, so each was one batch already (3.64 M before
      * and after, M-D7TFW4 boots 73 and 76). */
+    V9X_D3D_EG_CHUNK_TRIANGLES
+};
+
+/* Trinity's: the same with one stage (the note at the top). */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_trinity_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    32ul,           /* target_pitch_align: 8 pixels at 32 bpp */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    2048ul,         /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_EG_SURFACE_ALIGN, /* texture_align */
+    1ul,            /* clip_in_core */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: Z16 is 1D tiled */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    0ul,            /* depth32_bits: Z16 only for now */
+    0ul,            /* centre_in_engine */
+    1ul,            /* texture_stages */
+    0ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
     V9X_D3D_EG_CHUNK_TRIANGLES
 };
 
@@ -473,6 +506,16 @@ static int v9x_d3d_eg_trinity(void)
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_EG_TRINITY) != 0ul;
 }
 
+/* Juniper, Redwood and Turks have a vertex cache; Cedar and Caicos do not
+ * (evergreen_gpu_init's no-vertex-cache list). */
+static v9x_u32 v9x_d3d_eg_vertex_cache(void)
+{
+    v9x_u32 chip = v9x_d3d_eg_chip();
+
+    return chip == V9X_EG_CHIP_JUNIPER || chip == V9X_EG_CHIP_REDWOOD ||
+           chip == V9X_EG_CHIP_TURKS ? 1ul : 0ul;
+}
+
 static v9x_u32 v9x_d3d_eg_map(const V9X_R3D_DRAW *draw,
                               struct v9x_eg_3d_state *state,
                               v9x_u32 *vs_slot, v9x_u32 *ps_slot,
@@ -501,9 +544,34 @@ static v9x_u32 v9x_d3d_eg_map(const V9X_R3D_DRAW *draw,
     return reason;
 }
 
+/* The same for a draw with a second unit (v9x_d3d_eg_map_two). */
+static v9x_u32 v9x_d3d_eg_map_pair(const V9X_R3D_DRAW *draw,
+                                   struct v9x_eg_3d_state *state,
+                                   struct v9x_eg_3d_ps11 *ps11,
+                                   v9x_u32 *combine)
+{
+    V9X_D3D_EG_TEXTURE texture[2];
+    DWORD gpu_high;
+    DWORD heap_gpu;
+    v9x_u32 reason;
+
+    if (!v9x_eg_cp_addresses(&gpu_high, &heap_gpu)) {
+        return V9X_D3D_EG_REFUSE_ADDRESS;
+    }
+    v9x_d3d_eg_resolve_texture(&draw->texture, &texture[0]);
+    v9x_d3d_eg_resolve_texture(&draw->texture1, &texture[1]);
+    reason = v9x_d3d_eg_map_two(draw, texture, heap_gpu,
+                                v9x_d3d_eg_depth_bytes(draw), state, ps11,
+                                combine);
+    state->gpu_high = gpu_high;
+    return reason;
+}
+
 static int v9x_d3d_eg_accepts(const V9X_R3D_DRAW *draw)
 {
     struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    v9x_u32 combine;
     V9X_D3D_EG_LIT lit;
     v9x_u32 vs_slot;
     v9x_u32 ps_slot;
@@ -512,11 +580,263 @@ static int v9x_d3d_eg_accepts(const V9X_R3D_DRAW *draw)
     if (draw == 0 || v9x_hal == 0) {
         return 0;
     }
-    reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
+    if (draw->texcoords1 != 0 && !v9x_d3d_eg_trinity()) {
+        reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &combine);
+    } else {
+        reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
+    }
     if (reason != V9X_D3D_EG_REFUSE_NONE && reason < 20ul) {
         ++v9x_hal->d3d_diagnostics.m64_accept_policy[reason];
     }
     return reason == V9X_D3D_EG_REFUSE_NONE;
+}
+
+/*
+ * TRANSLATED PIXEL SHADERS (velocity9x/ts_ps11.h; the first draws,
+ * docs\decisions\2026-12-28-terascale-ps11-step3-first-draws.md). Each is
+ * kept in a slot of the window by what it was built from, and a slot is
+ * taken round when all are used. HAL statics are shared by every process,
+ * as the CP and its window are. The translation is about 20 KB, so static.
+ */
+typedef struct v9x_d3d_eg_program_key {
+    DWORD combine;      /* a two-unit draw's (d3d_eg_map.h) */
+    DWORD fog;
+} V9X_D3D_EG_PROGRAM_KEY;
+
+typedef struct v9x_d3d_eg_program {
+    V9X_D3D_EG_PROGRAM_KEY key;
+    DWORD used;
+    DWORD gpu;
+    DWORD gprs;
+    DWORD kills;
+    DWORD input_count;
+    v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];
+} V9X_D3D_EG_PROGRAM;
+
+static V9X_D3D_EG_PROGRAM v9x_d3d_eg_programs[V9X_EG_WINDOW_PROGRAM_COUNT];
+static DWORD v9x_d3d_eg_program_next;
+static DWORD v9x_d3d_eg_program_last;
+static struct v9x_ts_program v9x_d3d_eg_list;
+static V9X_PS11_PROGRAM v9x_d3d_eg_combined;
+static v9x_u32 v9x_d3d_eg_words[V9X_EG_WINDOW_PROGRAM_BYTES / 4ul];
+static v9x_u32 v9x_d3d_eg_table[V9X_TS_PS11_TABLE_DWORDS];
+
+static int v9x_d3d_eg_program_is(const V9X_D3D_EG_PROGRAM *entry,
+                                 const V9X_D3D_EG_PROGRAM_KEY *key)
+{
+    return entry->used != 0ul && entry->key.combine == key->combine &&
+           entry->key.fog == key->fog;
+}
+
+/* The program in the cache for key, or null. */
+static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_find(
+    const V9X_D3D_EG_PROGRAM_KEY *key)
+{
+    DWORD index;
+
+    if (v9x_d3d_eg_program_is(&v9x_d3d_eg_programs[v9x_d3d_eg_program_last],
+                              key)) {
+        return &v9x_d3d_eg_programs[v9x_d3d_eg_program_last];
+    }
+    for (index = 0ul; index < V9X_EG_WINDOW_PROGRAM_COUNT; ++index) {
+        if (v9x_d3d_eg_program_is(&v9x_d3d_eg_programs[index], key)) {
+            v9x_d3d_eg_program_last = index;
+            return &v9x_d3d_eg_programs[index];
+        }
+    }
+    return 0;
+}
+
+/* program translated for key into the next slot; null when it does not
+ * translate or the CP gave up. */
+static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_make(
+    const V9X_D3D_EG_PROGRAM_KEY *key, const V9X_PS11_PROGRAM *program)
+{
+    struct v9x_ts_ps11_desc desc;
+    V9X_D3D_EG_PROGRAM *entry;
+    volatile DWORD *linear;
+    v9x_u32 words;
+    DWORD slot = v9x_d3d_eg_program_next;
+    DWORD gpu;
+    DWORD index;
+
+    desc.cube = 0ul;
+    desc.projected = 0ul;
+    desc.unbound = 0ul;
+    desc.fog = key->fog;
+    if (v9x_ts_ps11_build(program, &desc, &v9x_d3d_eg_list) !=
+            V9X_STATUS_OK ||
+        v9x_eg_shader_from_ts(&v9x_d3d_eg_list, v9x_d3d_eg_words,
+                              V9X_EG_WINDOW_PROGRAM_BYTES / 4ul, &words) !=
+            V9X_STATUS_OK ||
+        !v9x_eg_cp_program_space(slot, &linear, &gpu)) {
+        return 0;
+    }
+    entry = &v9x_d3d_eg_programs[slot];
+    entry->used = 0ul;
+    for (index = 0ul; index < words; ++index) {
+        linear[index] = v9x_d3d_eg_words[index];
+    }
+    entry->key = *key;
+    entry->gpu = gpu;
+    entry->gprs = v9x_d3d_eg_list.gprs;
+    entry->kills = v9x_d3d_eg_list.kills;
+    entry->input_count = v9x_d3d_eg_list.input_count;
+    for (index = 0ul; index < V9X_EG_PS11_INPUTS_MAX; ++index) {
+        entry->input[index] = index < entry->input_count ?
+                              v9x_d3d_eg_list.input[index] : 0u;
+    }
+    entry->used = 1ul;
+    v9x_d3d_eg_program_last = slot;
+    v9x_d3d_eg_program_next = (slot + 1ul) % V9X_EG_WINDOW_PROGRAM_COUNT;
+    return entry;
+}
+
+/* v9x_d3d_eg_table's fog colour, red first as the translated programs
+ * have it. */
+static void v9x_d3d_eg_table_fog(DWORD color)
+{
+    DWORD c;
+
+    for (c = 0ul; c < 3ul; ++c) {
+        v9x_d3d_eg_table[V9X_TS_PS11_FOG * 4ul + c] = v9x_eg_unorm_float_bits(
+            (color >> (16ul - 8ul * c)) & 0xfful, 255ul);
+    }
+}
+
+/*
+ * One batch under a translated program: the constants into the arena, then
+ * the stream, state and ps11 with their vertices and textures already
+ * filled. Zero when it was not submitted, counted when it was refused.
+ */
+static int v9x_d3d_eg_send_program(const V9X_R3D_DRAW *draw,
+                                   struct v9x_eg_3d_state *state,
+                                   struct v9x_eg_3d_ps11 *ps11,
+                                   const V9X_D3D_EG_PROGRAM *entry,
+                                   DWORD vertex_count)
+{
+    struct v9x_eg_pm4 stream;
+    volatile DWORD *linear;
+    DWORD gpu;
+    DWORD index;
+
+    if (!v9x_eg_cp_vertex_space(sizeof(v9x_d3d_eg_table), &linear, &gpu)) {
+        return 0;
+    }
+    for (index = 0ul; index < V9X_TS_PS11_TABLE_DWORDS; ++index) {
+        linear[index] = v9x_d3d_eg_table[index];
+    }
+    ps11->constants_gpu = gpu;
+    ps11->constants_bytes = sizeof(v9x_d3d_eg_table);
+    ps11->input_count = entry->input_count;
+    for (index = 0ul; index < V9X_EG_PS11_INPUTS_MAX; ++index) {
+        ps11->input[index] = entry->input[index];
+    }
+    state->ps_gpu = entry->gpu;
+    state->ps_gprs = entry->gprs;
+    state->kill = entry->kills;
+
+    v9x_eg_pm4_begin(&stream, v9x_d3d_eg_stream, V9X_D3D_EG_STREAM_DWORDS);
+    v9x_eg_3d_default_state(&stream, v9x_d3d_eg_chip());
+    if (v9x_eg_3d_build_state(state, &stream) != V9X_STATUS_OK ||
+        v9x_eg_3d_build_ps11(state, ps11, &stream) != V9X_STATUS_OK) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_STATE);
+        return 0;
+    }
+    v9x_eg_3d_draw(&stream, vertex_count);
+    v9x_eg_pm4_pad(&stream);
+    if (stream.overflow != 0ul) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_OVERFLOW);
+        return 0;
+    }
+    for (index = 0ul; index < V9X_EG_PS11_STAGES; ++index) {
+        if ((ps11->textures & (1ul << index)) != 0ul &&
+            !v9x_eg_cp_before_read(ps11->texture[index].gpu)) {
+            return 0;
+        }
+    }
+    if (!v9x_eg_cp_submit_open(stream.dwords, stream.count, state->target_gpu,
+                               state->has_depth != 0ul ? state->depth_gpu
+                                                       : 0ul)) {
+        return 0;
+    }
+    v9x_present_note_submission();
+    return 1;
+}
+
+/*
+ * A run of triangles with a second texture unit (step 4 of docs\plans\
+ * ati-terascale-ps11.md): each vertex into the arena with its second pair
+ * after it, under the program for the two units' combine.
+ */
+static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_VERTEX *vertices,
+                               DWORD triangle_count)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    V9X_D3D_EG_PROGRAM_KEY key;
+    const V9X_D3D_EG_PROGRAM *entry;
+    volatile DWORD *linear;
+    const DWORD *words = (const DWORD *)vertices;
+    const DWORD *pairs = (const DWORD *)draw->texcoords1;
+    DWORD gpu;
+    DWORD chunk;
+    DWORD vertex;
+    DWORD index;
+    DWORD started = V9X_TIME_BEGIN();
+    v9x_u32 reason;
+
+    key.combine = 0ul;
+    key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &key.combine);
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        v9x_d3d_eg_count_refusal(draw, reason);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    entry = v9x_d3d_eg_program_find(&key);
+    if (entry == 0) {
+        v9x_d3d_eg_combine_program(key.combine, &v9x_d3d_eg_combined);
+        entry = v9x_d3d_eg_program_make(&key, &v9x_d3d_eg_combined);
+    }
+    if (entry == 0) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_PROGRAM);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    /* Fog is the one constant a combine reads. */
+    v9x_d3d_eg_table_fog(draw->fog_color);
+    state.vs_gpu = v9x_eg_cp_shader_gpu(V9X_EG_SLOT_VS_TWO);
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
+    ps11.export_count = V9X_EG_TWO_PARAMS;
+
+    while (triangle_count != 0ul) {
+        chunk = triangle_count > V9X_D3D_EG_CHUNK_TRIANGLES ?
+                V9X_D3D_EG_CHUNK_TRIANGLES : triangle_count;
+        state.vertex_bytes = chunk * 3ul * V9X_EG_TWO_STRIDE;
+        if (!v9x_eg_cp_vertex_space(state.vertex_bytes, &linear, &gpu)) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        for (vertex = 0ul; vertex < chunk * 3ul; ++vertex) {
+            for (index = 0ul; index < V9X_D3D_EG_VERTEX_DWORDS; ++index) {
+                *linear++ = *words++;
+            }
+            *linear++ = *pairs++;
+            *linear++ = *pairs++;
+        }
+        state.vertex_gpu = gpu;
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        if (!v9x_d3d_eg_send_program(draw, &state, &ps11, entry,
+                                     chunk * 3ul)) {
+            return 0;
+        }
+        started = V9X_TIME_BEGIN();
+        triangle_count -= chunk;
+    }
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
 }
 
 /* The lit PS of the draw in hand (eg_shader.h, v9x_eg_shader_d3d_ps_lit),
@@ -555,6 +875,9 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
         !v9x_d3d_eg_ready()) {
         return 0;
     }
+    if (draw->texcoords1 != 0 && !v9x_d3d_eg_trinity()) {
+        return v9x_d3d_eg_draw_two(draw, vertices, triangle_count);
+    }
     started = V9X_TIME_BEGIN();
     reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
@@ -579,11 +902,7 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
         state.ps_gpu = v9x_eg_cp_shader_gpu(ps_slot);
     }
     state.vertex_stride = V9X_EG_D3D_STRIDE;
-    /* Juniper, Redwood and Turks have a vertex cache; Cedar and Caicos do
-     * not (evergreen_gpu_init's no-vertex-cache list). */
-    state.vertex_cache = v9x_d3d_eg_chip() == V9X_EG_CHIP_JUNIPER ||
-                         v9x_d3d_eg_chip() == V9X_EG_CHIP_REDWOOD ||
-                         v9x_d3d_eg_chip() == V9X_EG_CHIP_TURKS ? 1ul : 0ul;
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
 
     while (triangle_count != 0ul) {
         if (ps_dwords != 0ul) {
@@ -833,6 +1152,19 @@ static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg = {
     &v9x_d3d_eg_limits,
+    v9x_d3d_eg_texture_format,
+    v9x_d3d_eg_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_eg_ready,
+    v9x_d3d_eg_create_surface,
+    v9x_d3d_eg_destroy_surface,
+    v9x_d3d_eg_draw,
+    v9x_d3d_eg_accepts
+};
+
+/* Trinity's: one texture stage. */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg_trinity = {
+    &v9x_d3d_eg_trinity_limits,
     v9x_d3d_eg_texture_format,
     v9x_d3d_eg_describe_caps,
     0,                                  /* draw_triangles: draw serves */

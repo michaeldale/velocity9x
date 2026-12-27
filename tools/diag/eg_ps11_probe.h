@@ -532,6 +532,7 @@ static v9x_status v9x_egp_stream(v9x_u32 g, v9x_u32 bpp16,
     state.vertex_stride = V9X_EG_WIDE_STRIDE;
     state.vertex_bytes = sizeof(v9x_egp_vertices);
 
+    ps11.export_count = V9X_EG_WIDE_PARAMS;
     ps11.input_count = v9x_egp_list.input_count;
     for (n = 0ul; n < V9X_EG_PS11_INPUTS_MAX; ++n) {
         ps11.input[n] = n < v9x_egp_list.input_count ? v9x_egp_list.input[n]
@@ -548,6 +549,9 @@ static v9x_status v9x_egp_stream(v9x_u32 g, v9x_u32 bpp16,
         ps11.texture[n].sampler_word0 = v9x_eg_3d_sampler(
             0ul, 0ul, V9X_EG_TEX_CLAMP_LAST_TEXEL,
             V9X_EG_TEX_CLAMP_LAST_TEXEL);
+        ps11.texture[n].levels = 1ul;
+        ps11.texture[n].mip_gpu = 0ul;
+        ps11.texture[n].mip_filter = V9X_EG_MIP_NONE;
     }
     ps11.constants_gpu = g + V9X_EGP_TABLE;
     ps11.constants_bytes = sizeof(v9x_egp_table);
