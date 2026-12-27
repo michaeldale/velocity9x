@@ -121,6 +121,10 @@
             # arithmetic, shadow16 the state and the copies.
             @{ Name = 'shadow'; Path = 'src\common\shadow.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c'; CodeSegment = 'LEAFCODE' }
+            # 16 bpp modes on a card whose BIOS has none, drawn in system
+            # memory and converted to a 32 bpp screen
+            # (docs\plans\nvidia-ga102-rtx3080.md, Phase 2).
+            @{ Name = 'convert16'; Path = 'src\common\convert16.c'; CodeSegment = 'LEAFCODE' }
             # GDI's cursor kept for the HAL to draw into flipped pages
             # (velocity9x\flip_cursor.h). The three in LEAFCODE, as on ati and
             # nvidia, since the cursor took _TEXT 286 bytes past its budget.
@@ -179,13 +183,15 @@
         # runtime.asm and the cursor thunks. The ati family has it too, for
         # its chips whose GDI has no engine; the others read the screen
         # through an engine or have not been measured.
+        # V9X_CONVERT_16BPP: the converted 16 bpp modes. This family only,
+        # because the others' engines draw into the card's own memory.
         Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_DURABLE_TRAIL',
-                    'V9X_SCREEN_SHADOW')
+                    'V9X_SCREEN_SHADOW', 'V9X_CONVERT_16BPP')
         # V9X_PAT_ROUTE: runtime.asm's PAT verbs, for vbe_hw16.c's
         # write-combining fallback. Only the families with a PAT fallback
         # carry them: every byte counts against a full _TEXT elsewhere.
         RuntimeDefines = @('V9X_DURABLE_TRAIL', 'V9X_PAT_ROUTE',
-                           'V9X_SCREEN_SHADOW')
+                           'V9X_SCREEN_SHADOW', 'V9X_CONVERT_16BPP')
         SkeletonOutput = 'build\win16-ddi-vbe'
         PackageOutput = 'build\win98se-vbe'
         VmStageDirectory = 'build\vm-probe\VBE'

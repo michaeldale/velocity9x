@@ -21,6 +21,9 @@
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
 #include "velocity9x/vbe_modes.h"
+#ifdef V9X_CONVERT_16BPP
+#include "velocity9x/convert16.h"
+#endif
 #include "velocity9x/vbe_cache.h"
 #include "velocity9x/edid.h"
 
@@ -290,6 +293,52 @@ static void v9x_modes16_commit_baseline(void)
     v9x_modes16_unalias();
 }
 
+#ifdef V9X_CONVERT_16BPP
+WORD v9x_modes16_is_published(WORD index);
+
+/*
+ * Offer 16 bpp modes converted to a 32 bpp screen where the BIOS has none
+ * (velocity9x\convert16.h), and count the published rows again. The marker
+ * file makes a card that has them take the same path, for testing.
+ */
+static void v9x_modes16_convert(WORD trusted)
+{
+    OFSTRUCT marker;
+    WORD index;
+
+    v9x_runtime_count = v9x_convert_add_rows(
+        v9x_runtime_modes, v9x_runtime_masks, v9x_runtime_publication,
+        v9x_runtime_count, V9X_MODE_TABLE_MAX, trusted,
+        OpenFile(V9X_DIAG_CONV16_TXT, &marker, OF_EXIST) != HFILE_ERROR
+            ? V9X_TRUE : V9X_FALSE);
+
+    v9x_runtime_published = 0u;
+    for (index = v9x_runtime_count; index != 0u; --index) {
+        if (v9x_modes16_is_published((WORD)(index - 1u)) != 0u) {
+            ++v9x_runtime_published;
+            v9x_runtime_first = (WORD)(index - 1u);
+        }
+    }
+}
+
+/* The 32 bpp row the card is set to for a converted row, null for any
+ * other. */
+const V9X_HW16_MODE *v9x_modes16_screen_row(const V9X_HW16_MODE *row)
+{
+    WORD screen;
+
+    if (row < v9x_runtime_modes ||
+        row >= v9x_runtime_modes + v9x_runtime_count) {
+        return 0;
+    }
+    screen = v9x_convert_screen_row(v9x_runtime_modes,
+                                    v9x_runtime_publication,
+                                    v9x_runtime_count,
+                                    (WORD)(row - v9x_runtime_modes));
+    return screen < v9x_runtime_count ? &v9x_runtime_modes[screen] : 0;
+}
+#endif
+
 /* One cached record into a scan entry, from the same two API calls the
  * Stage 1 dump used. The mask words pack size in the low byte and position in
  * the high one. */
@@ -538,6 +587,9 @@ void v9x_modes16_init(void)
             (WORD)(v9x_runtime_published + (count - v9x_runtime_count));
         v9x_runtime_count = count;
     }
+#endif
+#ifdef V9X_CONVERT_16BPP
+    v9x_modes16_convert(trusted);
 #endif
     v9x_modes16_unalias();
     v9x_runtime_scan_state = trusted == V9X_TRUE ? 1u : 2u;

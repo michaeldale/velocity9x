@@ -1,0 +1,393 @@
+/* Front-surface probe: every way a full-screen DirectDraw program draws
+ * straight to the surface being shown, one cell of a grid for each.
+ *
+ * Written for the converted 16 bpp modes (velocity9x\convert16.h), where the
+ * screen is not the memory the program draws to and each of these has to be
+ * converted by the driver. A read-back cannot tell: it reads the memory the
+ * program drew to. So the picture is held for someone at the monitor, or for
+ * a capture from outside the guest.
+ *
+ * On a dark blue background, in 640x480 (cells 48 square, 60 apart):
+ *
+ *   top row: red Lock of a rectangle, green Lock of the whole surface, blue
+ *   Blt colour fill, yellow Blt from video memory, magenta Blt from system
+ *   memory, cyan colour-keyed Blt whose lower half is keyed out, white
+ *   GetDC, grey stretched Blt, orange BltFast.
+ *
+ *   below: ramps of the 32 reds, 64 greens and 32 blues, by Lock.
+ *
+ * The grid is drawn once before any flip and once after an odd number of
+ * flips, when the other page is the one shown (a white bar under the ramps
+ * marks it). The flips between are timed. Usage: V9XFRNT [seconds], how long
+ * each is held, 5 by default. Writes C:\V9XDIAG\V9XFRNT.INI.
+ */
+#define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#include <windows.h>
+#include <ddraw.h>
+#include "velocity9x/build.h"
+#include "velocity9x/diagpaths.h"
+#include "probe_lock.h"
+
+#define V9X_FRNT_PATH    "C:\\V9XDIAG\\V9XFRNT.INI"
+#define V9X_FRNT_SECTION "FrontSurface"
+#define V9X_FRNT_WIDTH   640
+#define V9X_FRNT_HEIGHT  480
+#define V9X_FRNT_CELL    48
+#define V9X_FRNT_STEP    60
+#define V9X_FRNT_LEFT    20
+#define V9X_FRNT_TOP     40
+#define V9X_FRNT_RAMPS   160
+/* Odd, so the second grid is on the second page. */
+#define V9X_FRNT_FLIPS   101
+
+typedef HRESULT (WINAPI *V9X_FRNT_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
+
+static LPDIRECTDRAWSURFACE v9x_frnt_front;
+static LPDIRECTDRAWSURFACE v9x_frnt_video;
+static LPDIRECTDRAWSURFACE v9x_frnt_system;
+
+static void v9x_frnt_text(const char *key, const char *value)
+{
+    WritePrivateProfileStringA(V9X_FRNT_SECTION, key, value, V9X_FRNT_PATH);
+}
+
+static void v9x_frnt_uint(const char *key, DWORD value)
+{
+    char text[16];
+
+    wsprintfA(text, "%lu", value);
+    v9x_frnt_text(key, text);
+}
+
+/* The result of one cell, as Grid<n><name>Hr. */
+static void v9x_frnt_hr(int grid, const char *name, HRESULT result)
+{
+    char key[40];
+    char text[16];
+
+    wsprintfA(key, "Grid%d%sHr", grid, name);
+    wsprintfA(text, "0x%08lX", (DWORD)result);
+    v9x_frnt_text(key, text);
+}
+
+/* ZeroMemory is memset, and this probe links no C runtime. */
+static void v9x_frnt_zero(void *block, DWORD bytes)
+{
+    volatile BYTE *at = (volatile BYTE *)block;
+
+    while (bytes-- != 0ul) {
+        *at++ = 0u;
+    }
+}
+
+static LRESULT CALLBACK v9x_frnt_window_proc(HWND window, UINT message,
+                                             WPARAM wparam, LPARAM lparam)
+{
+    return DefWindowProcA(window, message, wparam, lparam);
+}
+
+static void v9x_frnt_cell(int index, RECT *rect)
+{
+    rect->left = V9X_FRNT_LEFT + index * V9X_FRNT_STEP;
+    rect->top = V9X_FRNT_TOP;
+    rect->right = rect->left + V9X_FRNT_CELL;
+    rect->bottom = rect->top + V9X_FRNT_CELL;
+}
+
+/* Fill `rect` of a surface through a Lock: of the rectangle alone, or of the
+ * whole surface when whole is not 0. */
+static HRESULT v9x_frnt_lock_fill(LPDIRECTDRAWSURFACE surface,
+                                  const RECT *rect, WORD colour, int whole)
+{
+    DDSURFACEDESC desc;
+    RECT area = *rect;
+    BYTE *row;
+    HRESULT result;
+    LONG x;
+    LONG y;
+
+    v9x_frnt_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    result = IDirectDrawSurface_Lock(surface, whole ? 0 : &area, &desc,
+                                     DDLOCK_WAIT, 0);
+    if (result != DD_OK) {
+        return result;
+    }
+    row = (BYTE *)desc.lpSurface;
+    if (whole) {
+        row += area.top * desc.lPitch + area.left * 2;
+    }
+    for (y = area.top; y < area.bottom; ++y) {
+        for (x = 0; x < area.right - area.left; ++x) {
+            ((volatile WORD *)row)[x] = colour;
+        }
+        row += desc.lPitch;
+    }
+    return IDirectDrawSurface_Unlock(surface, desc.lpSurface);
+}
+
+/* The three ramps, 16 rows each, by one Lock of the whole surface. */
+static HRESULT v9x_frnt_ramps(int second_page)
+{
+    DDSURFACEDESC desc;
+    HRESULT result;
+    LONG x;
+    LONG y;
+
+    v9x_frnt_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    result = IDirectDrawSurface_Lock(v9x_frnt_front, 0, &desc, DDLOCK_WAIT, 0);
+    if (result != DD_OK) {
+        return result;
+    }
+    for (y = 0; y < 64; ++y) {
+        volatile WORD *row = (volatile WORD *)((BYTE *)desc.lpSurface +
+            (V9X_FRNT_RAMPS + y) * desc.lPitch);
+
+        for (x = 0; x < 512; ++x) {
+            if (y < 16) {
+                row[x] = (WORD)((x >> 4) << 11);
+            } else if (y < 32) {
+                row[x] = (WORD)((x >> 3) << 5);
+            } else if (y < 48) {
+                row[x] = (WORD)(x >> 4);
+            } else {
+                row[x] = second_page ? 0xffffu : 0x0008u;
+            }
+        }
+    }
+    return IDirectDrawSurface_Unlock(v9x_frnt_front, desc.lpSurface);
+}
+
+static void v9x_frnt_grid(int grid)
+{
+    DDBLTFX fx;
+    DDCOLORKEY key;
+    RECT cell;
+    RECT source;
+    RECT all;
+    HDC dc;
+    HRESULT result;
+
+    source.left = 0;
+    source.top = 0;
+    source.right = V9X_FRNT_CELL;
+    source.bottom = V9X_FRNT_CELL;
+    all.left = 0;
+    all.top = 0;
+    all.right = V9X_FRNT_WIDTH;
+    all.bottom = V9X_FRNT_HEIGHT;
+    v9x_frnt_hr(grid, "Background",
+                v9x_frnt_lock_fill(v9x_frnt_front, &all, 0x0008u, 1));
+
+    v9x_frnt_cell(0, &cell);
+    v9x_frnt_hr(grid, "LockRect",
+                v9x_frnt_lock_fill(v9x_frnt_front, &cell, 0xf800u, 0));
+    v9x_frnt_cell(1, &cell);
+    v9x_frnt_hr(grid, "LockWhole",
+                v9x_frnt_lock_fill(v9x_frnt_front, &cell, 0x07e0u, 1));
+
+    v9x_frnt_cell(2, &cell);
+    v9x_frnt_zero(&fx, sizeof(fx));
+    fx.dwSize = sizeof(fx);
+    fx.dwFillColor = 0x001ful;
+    v9x_frnt_hr(grid, "Fill",
+                IDirectDrawSurface_Blt(v9x_frnt_front, &cell, 0, 0,
+                                       DDBLT_COLORFILL | DDBLT_WAIT, &fx));
+
+    v9x_frnt_cell(3, &cell);
+    v9x_frnt_lock_fill(v9x_frnt_video, &source, 0xffe0u, 1);
+    v9x_frnt_hr(grid, "BltVideo",
+                IDirectDrawSurface_Blt(v9x_frnt_front, &cell, v9x_frnt_video,
+                                       &source, DDBLT_WAIT, 0));
+
+    v9x_frnt_cell(4, &cell);
+    v9x_frnt_lock_fill(v9x_frnt_system, &source, 0xf81fu, 1);
+    v9x_frnt_hr(grid, "BltSystem",
+                IDirectDrawSurface_Blt(v9x_frnt_front, &cell, v9x_frnt_system,
+                                       &source, DDBLT_WAIT, 0));
+
+    /* Cyan above, the key colour black below. */
+    v9x_frnt_cell(5, &cell);
+    v9x_frnt_lock_fill(v9x_frnt_video, &source, 0u, 1);
+    source.bottom = V9X_FRNT_CELL / 2;
+    v9x_frnt_lock_fill(v9x_frnt_video, &source, 0x07ffu, 1);
+    source.bottom = V9X_FRNT_CELL;
+    key.dwColorSpaceLowValue = 0ul;
+    key.dwColorSpaceHighValue = 0ul;
+    IDirectDrawSurface_SetColorKey(v9x_frnt_video, DDCKEY_SRCBLT, &key);
+    v9x_frnt_hr(grid, "BltKeyed",
+                IDirectDrawSurface_Blt(v9x_frnt_front, &cell, v9x_frnt_video,
+                                       &source, DDBLT_KEYSRC | DDBLT_WAIT, 0));
+
+    v9x_frnt_cell(6, &cell);
+    result = IDirectDrawSurface_GetDC(v9x_frnt_front, &dc);
+    if (result == DD_OK) {
+        FillRect(dc, &cell, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        result = IDirectDrawSurface_ReleaseDC(v9x_frnt_front, dc);
+    }
+    v9x_frnt_hr(grid, "GetDC", result);
+
+    v9x_frnt_cell(7, &cell);
+    v9x_frnt_lock_fill(v9x_frnt_video, &source, 0x8410u, 1);
+    source.right = V9X_FRNT_CELL / 2;
+    source.bottom = V9X_FRNT_CELL / 2;
+    v9x_frnt_hr(grid, "BltStretch",
+                IDirectDrawSurface_Blt(v9x_frnt_front, &cell, v9x_frnt_video,
+                                       &source, DDBLT_WAIT, 0));
+    source.right = V9X_FRNT_CELL;
+    source.bottom = V9X_FRNT_CELL;
+
+    v9x_frnt_cell(8, &cell);
+    v9x_frnt_lock_fill(v9x_frnt_video, &source, 0xfc00u, 1);
+    v9x_frnt_hr(grid, "BltFast",
+                IDirectDrawSurface_BltFast(v9x_frnt_front, (DWORD)cell.left,
+                                           (DWORD)cell.top, v9x_frnt_video,
+                                           &source,
+                                           DDBLTFAST_NOCOLORKEY |
+                                               DDBLTFAST_WAIT));
+    v9x_frnt_hr(grid, "Ramps", v9x_frnt_ramps(grid == 2));
+}
+
+/* A cell-sized surface to blit from, or null. */
+static LPDIRECTDRAWSURFACE v9x_frnt_source(LPDIRECTDRAW dd, DWORD memory)
+{
+    DDSURFACEDESC desc;
+    LPDIRECTDRAWSURFACE surface = 0;
+
+    v9x_frnt_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | memory;
+    desc.dwWidth = V9X_FRNT_CELL;
+    desc.dwHeight = V9X_FRNT_CELL;
+    if (IDirectDraw_CreateSurface(dd, &desc, &surface, 0) != DD_OK) {
+        return 0;
+    }
+    return surface;
+}
+
+/* The first number after the program's name, or 5. */
+static DWORD v9x_frnt_seconds(void)
+{
+    const char *at = GetCommandLineA();
+    DWORD value = 0ul;
+    int quoted = 0;
+
+    while (*at != '\0' && (quoted || *at != ' ')) {
+        if (*at == '"') {
+            quoted = !quoted;
+        }
+        ++at;
+    }
+    while (*at == ' ') {
+        ++at;
+    }
+    while (*at >= '0' && *at <= '9') {
+        value = value * 10ul + (DWORD)(*at - '0');
+        ++at;
+    }
+    return value == 0ul || value > 600ul ? 5ul : value;
+}
+
+/* The whole run. Returns the word for Result=. */
+static const char *v9x_frnt_run(HWND window, DWORD hold)
+{
+    V9X_FRNT_CREATE create;
+    LPDIRECTDRAW dd = 0;
+    DDSURFACEDESC desc;
+    LARGE_INTEGER start;
+    LARGE_INTEGER end;
+    LARGE_INTEGER frequency;
+    HRESULT result = DD_OK;
+    int index;
+
+    create = (V9X_FRNT_CREATE)GetProcAddress(LoadLibraryA("DDRAW.DLL"),
+                                             "DirectDrawCreate");
+    if (create == 0 || create(0, &dd, 0) != DD_OK ||
+        IDirectDraw_SetCooperativeLevel(dd, window, DDSCL_EXCLUSIVE |
+                                        DDSCL_FULLSCREEN) != DD_OK) {
+        return "FAIL-SETUP";
+    }
+    if (IDirectDraw_SetDisplayMode(dd, V9X_FRNT_WIDTH, V9X_FRNT_HEIGHT,
+                                   16) != DD_OK) {
+        IDirectDraw_Release(dd);
+        return "FAIL-MODE";
+    }
+    v9x_frnt_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+    desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP |
+                          DDSCAPS_COMPLEX;
+    desc.dwBackBufferCount = 1ul;
+    if (IDirectDraw_CreateSurface(dd, &desc, &v9x_frnt_front, 0) != DD_OK) {
+        IDirectDraw_Release(dd);
+        return "FAIL-CHAIN";
+    }
+    v9x_frnt_video = v9x_frnt_source(dd, DDSCAPS_VIDEOMEMORY);
+    v9x_frnt_system = v9x_frnt_source(dd, DDSCAPS_SYSTEMMEMORY);
+    if (v9x_frnt_video == 0 || v9x_frnt_system == 0) {
+        IDirectDraw_Release(dd);
+        return "FAIL-SOURCES";
+    }
+
+    v9x_frnt_grid(1);
+    v9x_frnt_text("Result", "HOLDING-1");
+    Sleep(hold * 1000ul);
+
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    for (index = 0; index < V9X_FRNT_FLIPS && result == DD_OK; ++index) {
+        result = IDirectDrawSurface_Flip(v9x_frnt_front, 0, DDFLIP_WAIT);
+    }
+    QueryPerformanceCounter(&end);
+    v9x_frnt_hr(0, "Flip", result);
+    v9x_frnt_uint("Flips", (DWORD)index);
+    if (frequency.u.LowPart != 0ul) {
+        v9x_frnt_uint("FlipsUs",
+                      (DWORD)MulDiv((int)(end.u.LowPart - start.u.LowPart),
+                                    1000000, (int)frequency.u.LowPart));
+    }
+
+    v9x_frnt_grid(2);
+    v9x_frnt_text("Result", "HOLDING-2");
+    Sleep(hold * 1000ul);
+
+    IDirectDrawSurface_Release(v9x_frnt_system);
+    IDirectDrawSurface_Release(v9x_frnt_video);
+    IDirectDrawSurface_Release(v9x_frnt_front);
+    IDirectDraw_RestoreDisplayMode(dd);
+    IDirectDraw_Release(dd);
+    return result == DD_OK ? "DONE" : "FAIL-FLIP";
+}
+
+void __stdcall V9xFrontSurfaceProbeEntry(void)
+{
+    WNDCLASSA window_class;
+    HWND window;
+
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    v9x_frnt_text("Build", V9X_BUILD_ID);
+    if (!v9x_probe_lock_take()) {
+        v9x_frnt_text("Result", "BUSY");
+        ExitProcess(3u);
+    }
+    v9x_frnt_text("Result", "RUNNING");
+    v9x_frnt_zero(&window_class, sizeof(window_class));
+    window_class.lpfnWndProc = v9x_frnt_window_proc;
+    window_class.hInstance = GetModuleHandleA(0);
+    window_class.lpszClassName = "Velocity9xFrontSurfaceProbe";
+    RegisterClassA(&window_class);
+    window = CreateWindowExA(WS_EX_TOPMOST, window_class.lpszClassName,
+                             "Velocity9x front surface probe",
+                             WS_POPUP | WS_VISIBLE, 0, 0, V9X_FRNT_WIDTH,
+                             V9X_FRNT_HEIGHT, 0, 0, window_class.hInstance, 0);
+    if (window == 0) {
+        v9x_frnt_text("Result", "FAIL-WINDOW");
+        ExitProcess(1u);
+    }
+    ShowCursor(FALSE);
+    v9x_frnt_text("Result", v9x_frnt_run(window, v9x_frnt_seconds()));
+    ExitProcess(0u);
+}

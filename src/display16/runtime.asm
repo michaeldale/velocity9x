@@ -1770,6 +1770,103 @@ V9xShadowFetchDone:
     retf    12
 V9XSHADOWFETCH ENDP
 
+IFDEF V9X_CONVERT_16BPP
+; void FAR PASCAL V9xShadowConvert(DWORD source, DWORD screen, WORD pixels,
+;                                  WORD rows, DWORD source_pitch,
+;                                  DWORD screen_pitch)
+;
+; A converted 16 bpp mode's copy out (velocity9x\convert16.h): `rows` rows of
+; `pixels` 5:6:5 pixels from the block at `source` to the 32 bpp screen at
+; `screen`. Pascal pushes left to right: screen_pitch at [bp+6], source_pitch
+; [bp+10], rows [bp+14], pixels [bp+16], screen [bp+18], source [bp+22]. The
+; offsets and the row count are stepped in place.
+;
+; The arithmetic is v9x_convert_565's (src\common\convert16.c), which the host
+; tests hold. Runs from the mouse interrupt, so the same registers are saved
+; as in V9xShadowFlush. Unlike a rep move, a pixel here is a read, some
+; arithmetic and a write: a cursor copy that interrupts between them can have
+; that one pixel written over with what it was before, until the next copy.
+PUBLIC V9XSHADOWCONVERT
+V9XSHADOWCONVERT PROC FAR
+    push    bp
+    mov     bp, sp
+    push    ds
+    push    es
+    push    eax
+    push    ebx
+    push    ecx
+    push    edx
+    push    esi
+    push    edi
+
+    mov     ax, DGROUP
+    mov     ds, ax
+    mov     bx, V9xShadowSel
+    mov     dx, V9xScreenSelector
+    or      bx, bx
+    jz      V9xShadowConvertDone
+    or      dx, dx
+    jz      V9xShadowConvertDone
+    cmp     dword ptr V9xShadowHandle, 0
+    je      V9xShadowConvertDone
+    cmp     word ptr [bp+16], 0
+    je      V9xShadowConvertDone
+    mov     es, dx
+    mov     ds, bx
+
+V9xShadowConvertRow:
+    cmp     word ptr [bp+14], 0
+    je      V9xShadowConvertDone
+    mov     esi, dword ptr [bp+22]
+    mov     edi, dword ptr [bp+18]
+    movzx   ecx, word ptr [bp+16]
+V9xShadowConvertPixel:
+    movzx   eax, word ptr ds:[esi]
+    mov     edx, eax
+    mov     ebx, eax
+    and     eax, 0F800h
+    shl     eax, 8
+    and     edx, 07E0h
+    shl     edx, 5
+    and     ebx, 001Fh
+    shl     ebx, 3
+    or      eax, edx
+    or      eax, ebx
+    mov     edx, eax
+    mov     ebx, eax
+    shr     edx, 5
+    and     edx, 00070007h
+    shr     ebx, 6
+    and     ebx, 0300h
+    or      eax, edx
+    or      eax, ebx
+    mov     dword ptr es:[edi], eax
+    add     esi, 2
+    add     edi, 4
+    dec     ecx
+    jnz     short V9xShadowConvertPixel
+
+    mov     eax, dword ptr [bp+10]
+    add     dword ptr [bp+22], eax
+    mov     eax, dword ptr [bp+6]
+    add     dword ptr [bp+18], eax
+    dec     word ptr [bp+14]
+    jmp     short V9xShadowConvertRow
+
+V9xShadowConvertDone:
+    pop     edi
+    pop     esi
+    pop     edx
+    pop     ecx
+    pop     ebx
+    pop     eax
+    pop     es
+    pop     ds
+    pop     bp
+    retf    20
+V9XSHADOWCONVERT ENDP
+ENDIF
+
 ; void FAR PASCAL V9xShadowZero(void): clear the whole block, so the shadow
 ; and a frame buffer cleared by the mode set start out agreeing.
 PUBLIC V9XSHADOWZERO

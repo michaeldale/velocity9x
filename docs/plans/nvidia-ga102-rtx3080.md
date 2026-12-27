@@ -2,7 +2,8 @@
 
 Date: 2026-12-27
 
-Status: **Proposed, nothing coded.** The card runs the generic `vbe`
+Status: **Phase 2 written and tested in a VMware guest, not run on the
+card; the rest proposed.** The card runs the generic `vbe`
 package at up to 1920x1080x32, no acceleration
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are read from nouveau and NVIDIA's class headers, not from
@@ -124,6 +125,12 @@ This is the phase that helps the owner most, and it suits software 3D.
 Gate: a 16 bpp full-screen DirectDraw program runs and its colours are
 checked by someone at the screen.
 
+**Written 2026-12-27, gate open**
+([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)): in the
+`vbe` package, right to the pixel in a VMware guest. Owed on the card: the
+`vbe` package installed, `V9XFRNT.EXE` watched by the owner, the flip time
+at 640x480 and 1024x768, and one 16 bpp game.
+
 ### Phase 3: copy engine
 
 After the GT 630's Phase 3, whose channel code is the nearest relative.
@@ -160,7 +167,7 @@ survives a card change.
 
 ## Decisions for Michael
 
-1. Phase 2 on its own, now? It is useful with or without the rest.
+1. Phase 2 on its own, now? **Yes** (2026-12-27).
 2. Firmware: leave 3D closed (this plan's advice), or ask NVIDIA?
 
 ## Not planned

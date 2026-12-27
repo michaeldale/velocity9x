@@ -159,6 +159,9 @@ extern V9X_HW16_MODE v9x_runtime_modes[];
 extern struct v9x_mode_masks v9x_runtime_masks[];
 extern WORD v9x_runtime_count;
 extern WORD v9x_modes16_is_published(WORD index);
+#ifdef V9X_CONVERT_16BPP
+extern const V9X_HW16_MODE *v9x_modes16_screen_row(const V9X_HW16_MODE *row);
+#endif
 extern void v9x_modes16_write_inventory(const V9X_HW16_MODE *active);
 extern void v9x_modes16_display_text(char *text);
 extern const V9X_HW16_MODE *v9x_modes16_edid_mode(WORD bits_per_pixel);
@@ -939,6 +942,19 @@ static void v9x_apply_mode(const V9X_HW16_MODE *mode)
         (DWORD)mode->pitch * (DWORD)mode->height;
     v9x_active_width = mode->width;
     v9x_active_pitch = mode->pitch;
+#ifdef V9X_CONVERT_16BPP
+    /* These two describe the card: what the VDD saves and what is scanned
+     * out. */
+    {
+        const V9X_HW16_MODE *screen = v9x_modes16_screen_row(mode);
+
+        if (screen != 0) {
+            v9x_active_visible_bytes =
+                (DWORD)screen->pitch * (DWORD)screen->height;
+            v9x_active_pitch = screen->pitch;
+        }
+    }
+#endif
     v9x_palettized = mode->bits_per_pixel == 8u ? 1u : 0u;
 }
 
@@ -1017,13 +1033,21 @@ WORD v9x_dd_disable_count(void)
 WORD v9x_selected_mode_geometry(WORD FAR *width, WORD FAR *height,
                                 WORD FAR *bpp, WORD FAR *pitch)
 {
-    if (v9x_selected_mode == 0) {
+    const V9X_HW16_MODE *mode = v9x_selected_mode;
+
+    if (mode == 0) {
         return 0u;
     }
-    *width = v9x_selected_mode->width;
-    *height = v9x_selected_mode->height;
-    *bpp = v9x_selected_mode->bits_per_pixel;
-    *pitch = v9x_selected_mode->pitch;
+#ifdef V9X_CONVERT_16BPP
+    /* The hardware sequence sets and checks the 32 bpp mode. */
+    if (v9x_modes16_screen_row(mode) != 0) {
+        mode = v9x_modes16_screen_row(mode);
+    }
+#endif
+    *width = mode->width;
+    *height = mode->height;
+    *bpp = mode->bits_per_pixel;
+    *pitch = mode->pitch;
     return 1u;
 }
 
@@ -1730,7 +1754,13 @@ static WORD v9x_build_pdevice(LPVOID device_info,
     bitmap_info->bmiHeader.biPlanes = 1u;
     bitmap_info->bmiHeader.biBitCount = v9x_selected_mode->bits_per_pixel;
     bitmap_info->bmiHeader.biCompression = BI_RGB;
+#ifdef V9X_CONVERT_16BPP
+    /* The surface GDI is given, which need not be what the card shows. */
+    bitmap_info->bmiHeader.biSizeImage =
+        (DWORD)v9x_selected_mode->pitch * (DWORD)v9x_selected_mode->height;
+#else
     bitmap_info->bmiHeader.biSizeImage = v9x_active_visible_bytes;
+#endif
     bitmap_info->bmiHeader.biXPelsPerMeter = 0;
     bitmap_info->bmiHeader.biYPelsPerMeter = 0;
     bitmap_info->bmiHeader.biClrUsed =
@@ -1761,6 +1791,12 @@ static WORD v9x_build_pdevice(LPVOID device_info,
     /* A family supplies build_screen_pdevice only when its BIOS-selected
      * scan-line layout is not reconstructed reliably by CreateDIBPDevice.
      * The proven S3 path leaves the hook null and uses the DIB Engine. */
+#ifdef V9X_CONVERT_16BPP
+    if (bits_selector == 0u) {
+        /* No memory for a converted mode's frame buffer: refused below. */
+        created = 0ul;
+    } else
+#endif
     if (v9x_hw16.build_screen_pdevice != 0) {
         created = v9x_hw16.build_screen_pdevice(device_info, bitmap_info,
                                                 v9x_selected_mode,
@@ -2290,6 +2326,20 @@ static WORD v9x_shadow_bits_selector(void)
     OFSTRUCT marker;
     WORD selector;
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
+#ifdef V9X_CONVERT_16BPP
+    const V9X_HW16_MODE *screen = v9x_modes16_screen_row(v9x_selected_mode);
+
+    /* Not subject to NOSHADOW.TXT: the frame buffer cannot be drawn to at
+     * this depth. 0 refuses the mode. */
+    if (screen != 0) {
+        selector = v9x_shadow16_enable_convert(
+            v9x_selected_mode->width, v9x_selected_mode->height,
+            (DWORD)v9x_selected_mode->pitch, (DWORD)screen->pitch);
+        v9x_shadow_state = selector != 0u ? "convert-16bpp"
+                                          : "convert-alloc-failed";
+        return selector;
+    }
+#endif
 
     if (device == 0 || device->screen_shadow == 0u) {
         v9x_shadow16_disable();

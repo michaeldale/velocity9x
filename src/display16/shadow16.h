@@ -24,6 +24,24 @@
 WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
                                       WORD bits_per_pixel, DWORD pitch);
 
+#ifdef V9X_CONVERT_16BPP
+/*
+ * The same for a converted 16 bpp mode (velocity9x\convert16.h): the block
+ * is the 5:6:5 frame buffer of GDI and DirectDraw, at `pitch`, and what
+ * changes on the page shown is converted to the 32 bpp screen, at
+ * screen_pitch. 0 when not even the visible page could be had: there is then
+ * nothing to draw to, and the mode is refused.
+ */
+WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
+                                              DWORD pitch,
+                                              DWORD screen_pitch);
+
+/* That frame buffer's linear address, 0 in every other mode, and its size
+ * with the room for DirectDraw. */
+DWORD V9X_LEAF_FAR v9x_shadow16_convert_linear(void);
+DWORD V9X_LEAF_FAR v9x_shadow16_convert_bytes(void);
+#endif
+
 /* Free the shadow. GDI draws to the frame buffer again after the next Enable
  * that does not allocate one. */
 void V9X_LEAF_FAR v9x_shadow16_disable(void);

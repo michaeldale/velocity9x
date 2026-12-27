@@ -5106,6 +5106,15 @@ typedef struct v9x_dd_shared {
      */
     DWORD present_front_offset;
     DWORD present_flip_serial;
+    /*
+     * A converted 16 bpp mode (velocity9x\convert16.h): the 32 bpp screen's
+     * linear address and pitch, 0 in every other mode. fb then describes a
+     * 5:6:5 frame buffer in system memory, and the HAL converts what
+     * changes on the page being shown. Appended 2026-12-27 within ABI
+     * 2026112001.
+     */
+    DWORD convert_screen;
+    DWORD convert_pitch;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

@@ -23,6 +23,9 @@
 #include "velocity9x/shadow.h"
 #include "win9x_display_abi.h"
 #include "shadow16.h"
+#ifdef V9X_CONVERT_16BPP
+#include "velocity9x/convert16.h"
+#endif
 
 /* ddi.c's screen PDEVICE, already external for dib_thunks.asm's cursor and
  * PDevice forwards; null while the display is disabled. */
@@ -36,6 +39,12 @@ extern void FAR PASCAL V9xShadowFlush(DWORD offset, WORD row_bytes,
 extern void FAR PASCAL V9xShadowFetch(DWORD offset, WORD row_bytes,
                                       WORD rows, DWORD pitch);
 extern void FAR PASCAL V9xShadowZero(void);
+#ifdef V9X_CONVERT_16BPP
+extern void FAR PASCAL V9xShadowConvert(DWORD source, DWORD screen,
+                                        WORD pixels, WORD rows,
+                                        DWORD source_pitch,
+                                        DWORD screen_pitch);
+#endif
 extern WORD FAR PASCAL V9xDibBeginAccessRect(void FAR *device,
                                              WORD left, WORD top,
                                              WORD right, WORD bottom,
@@ -78,6 +87,25 @@ static WORD v9x_shadow_height;
 static WORD v9x_shadow_bpp;
 static DWORD v9x_shadow_pitch;
 static struct v9x_shadow_dirty v9x_shadow_pending;
+
+#ifdef V9X_CONVERT_16BPP
+/*
+ * A converted 16 bpp mode (velocity9x\convert16.h): the block is then the
+ * frame buffer GDI and DirectDraw both use, not a copy of one, and a copy
+ * out converts it to the 32 bpp screen. So nothing is ever stale in it and
+ * nothing is read back. The screen's pitch, 0 in every other mode.
+ */
+static DWORD v9x_convert_screen_pitch;
+
+/*
+ * The size of the block once a converted mode has taken one, 0 before.
+ * DirectDraw programs hold pointers into it, and one that writes a surface
+ * after its mode has ended would fault on freed memory, where a card's video
+ * memory takes the write. So the block outlives the mode: the ordinary
+ * shadow of the next one is taken from it when it fits.
+ */
+static DWORD v9x_convert_kept;
+#endif
 
 /* While an Output call whose points bound it is in the DIB Engine, its
  * access rectangles are cut to that bound (V9xShadowOutput). */
@@ -212,6 +240,11 @@ static void v9x_shadow_fetch(const struct v9x_shadow_rect *rect)
 {
     WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
 
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        return;
+    }
+#endif
     if (rect->right <= rect->left || rect->bottom <= rect->top) {
         return;
     }
@@ -289,6 +322,11 @@ static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
 {
     struct v9x_shadow_dirty one;
 
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        return V9X_FALSE;
+    }
+#endif
     if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
         v9x_shadow_drew != V9X_FALSE) {
         return V9X_FALSE;
@@ -305,10 +343,58 @@ static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
     return V9X_TRUE;
 }
 
+#ifdef V9X_CONVERT_16BPP
+/* Convert a rectangle of the page at `page` to the screen. The products are
+ * 16 x 16 bits (leaf16.h). Interrupt time. */
+static void v9x_convert_out(const struct v9x_shadow_rect *rect, DWORD page)
+{
+    if (rect->right <= rect->left || rect->bottom <= rect->top) {
+        return;
+    }
+    V9xShadowConvert(page + V9X_LEAF_MUL16(rect->top, v9x_shadow_pitch) +
+                         V9X_LEAF_MUL16(rect->left, 2u),
+                     V9X_LEAF_MUL16(rect->top, v9x_convert_screen_pitch) +
+                         V9X_LEAF_MUL16(rect->left, 4u),
+                     (WORD)(rect->right - rect->left),
+                     (WORD)(rect->bottom - rect->top),
+                     v9x_shadow_pitch, v9x_convert_screen_pitch);
+}
+
+/* The page on screen under a program holding exclusive mode, 0 otherwise.
+ * During a mode change the HAL's offset is still the old mode's, so one
+ * whose page does not lie inside the block is not believed. */
+static DWORD v9x_convert_front(void)
+{
+    DWORD visible;
+
+    if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
+        v9x_shadow_front == 0) {
+        return 0ul;
+    }
+    visible = V9X_LEAF_MUL16(v9x_shadow_pitch, v9x_shadow_height);
+    if (*v9x_shadow_front > v9x_convert_kept - visible) {
+        return 0ul;
+    }
+    return *v9x_shadow_front;
+}
+#endif
+
 static void v9x_shadow_copy(const struct v9x_shadow_rect *rect)
 {
     struct v9x_shadow_span span;
 
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        /* GDI draws at offset 0, and that page may not be the one shown. */
+        if (v9x_convert_gdi_shows(v9x_shadow_hold != 0 ? *v9x_shadow_hold
+                                                       : 0ul,
+                                  v9x_convert_front(), v9x_shadow_page) !=
+            V9X_FALSE) {
+            v9x_convert_out(rect, 0ul);
+        }
+        return;
+    }
+#endif
     if (v9x_shadow_span(rect, v9x_shadow_bpp, v9x_shadow_pitch, &span) ==
         V9X_FALSE) {
         return;
@@ -392,18 +478,80 @@ static void v9x_shadow_trail_overlap(const struct v9x_shadow_rect *was,
     }
 }
 
+static void v9x_shadow_start(WORD width, WORD height, WORD bits_per_pixel,
+                             DWORD pitch);
+
 WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
                                       WORD bits_per_pixel, DWORD pitch)
 {
     WORD selector;
+    /* 16 x 16 bits, inline (leaf16.h): a mode's pitch and height. */
+    DWORD bytes = V9X_LEAF_MUL16(pitch, height);
 
     v9x_shadow_on = V9X_FALSE;
-    /* 16 x 16 bits, inline (leaf16.h): a mode's pitch and height. */
-    selector = V9xShadowAlloc(V9X_LEAF_MUL16(pitch, height));
+#ifdef V9X_CONVERT_16BPP
+    v9x_convert_screen_pitch = 0ul;
+    if (bytes <= v9x_convert_kept) {
+        bytes = v9x_convert_kept;
+    } else {
+        v9x_convert_kept = 0ul;
+    }
+#endif
+    selector = V9xShadowAlloc(bytes);
     if (selector == 0u) {
         return 0u;
     }
+    v9x_shadow_start(width, height, bits_per_pixel, pitch);
+    return selector;
+}
 
+#ifdef V9X_CONVERT_16BPP
+WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
+                                              DWORD pitch,
+                                              DWORD screen_pitch)
+{
+    WORD selector = 0u;
+    WORD attempt;
+    DWORD visible = V9X_LEAF_MUL16(pitch, height);
+    DWORD bytes = v9x_convert_kept;
+
+    v9x_shadow_on = V9X_FALSE;
+    if (bytes != 0ul && bytes >= visible) {
+        selector = V9xShadowAlloc(bytes);
+    }
+    for (attempt = 0u; selector == 0u; ++attempt) {
+        bytes = v9x_convert_block_bytes(visible, attempt);
+        if (bytes == 0ul) {
+            v9x_convert_kept = 0ul;
+            return 0u;
+        }
+        selector = V9xShadowAlloc(bytes);
+    }
+    v9x_convert_kept = bytes;
+    v9x_convert_screen_pitch = screen_pitch;
+    v9x_shadow_start(width, height, 16u, pitch);
+    return selector;
+}
+
+DWORD V9X_LEAF_FAR v9x_shadow16_convert_linear(void)
+{
+    if (v9x_shadow_on == V9X_FALSE || v9x_convert_screen_pitch == 0ul) {
+        return 0ul;
+    }
+    return V9xShadowLinear();
+}
+
+DWORD V9X_LEAF_FAR v9x_shadow16_convert_bytes(void)
+{
+    return v9x_convert_kept;
+}
+#endif
+
+/* The block is held: take the mode's geometry, and clear it and the screen
+ * to agree. */
+static void v9x_shadow_start(WORD width, WORD height, WORD bits_per_pixel,
+                             DWORD pitch)
+{
     v9x_shadow_width = width;
     v9x_shadow_height = height;
     v9x_shadow_bpp = bits_per_pixel;
@@ -420,12 +568,15 @@ WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
     V9xShadowZero();
     v9x_shadow_on = V9X_TRUE;
     v9x_shadow16_flush_all();
-    return selector;
 }
 
 void V9X_LEAF_FAR v9x_shadow16_disable(void)
 {
     v9x_shadow_on = V9X_FALSE;
+#ifdef V9X_CONVERT_16BPP
+    v9x_convert_screen_pitch = 0ul;
+    v9x_convert_kept = 0ul;
+#endif
     V9xShadowFree();
 }
 
@@ -439,6 +590,13 @@ DWORD V9X_LEAF_FAR v9x_shadow16_linear(void)
     if (v9x_shadow_on == V9X_FALSE) {
         return 0ul;
     }
+#ifdef V9X_CONVERT_16BPP
+    /* The frame buffer itself then, not a copy the HAL must keep in step
+     * (v9x_shadow16_convert_linear). */
+    if (v9x_convert_screen_pitch != 0ul) {
+        return 0ul;
+    }
+#endif
     return V9xShadowLinear();
 }
 
@@ -458,6 +616,13 @@ void V9X_LEAF_FAR v9x_shadow16_flush_all(void)
     v9x_shadow_dirty_clear(&all);
     v9x_shadow_dirty_add_all(&all, v9x_shadow_width, v9x_shadow_height);
     v9x_shadow_note(V9X_SHADOW_EVENT_FLUSH_ALL, 0u, &all.rect);
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        /* The page that was on screen, which this memory still holds. */
+        v9x_convert_out(&all.rect, v9x_convert_front());
+        return;
+    }
+#endif
     v9x_shadow_copy(&all.rect);
 }
 

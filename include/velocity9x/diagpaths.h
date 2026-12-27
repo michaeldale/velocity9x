@@ -82,6 +82,10 @@
 /* Present: the vbe screen shadow is not allocated and GDI draws to the frame
  * buffer, as before 0.46.0. For A/B runs and as a way out. */
 #define V9X_DIAG_NOSHADOW_TXT V9X_DIAG_PATH("NOSHADOW.TXT") /* ddi.c */
+/* Present: the vbe family takes the BIOS as having no 16 bpp mode and offers
+ * converted ones (velocity9x\convert16.h), so that path can be tested on a
+ * card that has them. */
+#define V9X_DIAG_CONV16_TXT  V9X_DIAG_PATH("CONV16.TXT")    /* modes16.c */
 
 /* Settings page DLL, run at logon by rundll32. */
 #define V9X_DIAG_ENGINE_INI  V9X_DIAG_PATH("V9XENG.INI")    /* settings_engine.c */

@@ -37,6 +37,8 @@ function Get-V9xHostSourceNames {
         'src\common\pat.c',
         # The vbe screen shadow's rectangle arithmetic.
         'src\common\shadow.c',
+        # 16 bpp modes converted to a 32 bpp screen.
+        'src\common\convert16.c',
         # The Windows cursor drawn into flipped pages.
         'src\common\flip_cursor.c',
         'src\common\vram_probe.c',
@@ -537,6 +539,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
         'tests\host\test_shadow.c',
+        'tests\host\test_convert16.c',
         'tests\host\test_flip_cursor.c',
         'tests\host\test_vram_probe.c',
         'tests\host\test_update_proto.c',

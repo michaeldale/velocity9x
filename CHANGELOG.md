@@ -24,6 +24,12 @@ build identifier so exact guest-tested binaries remain traceable.
   are not covered. Booted once, to a desktop; that PC then stopped answering,
   cause not known, and flips have not run
   ([record](docs/decisions/2026-12-27-gf108-first-boot.md)).
+- **`vbe` package: 16 bpp modes on a card whose BIOS has none**, such as the
+  GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode
+  to use. The driver draws them in system memory and converts the picture to
+  a 32-bit screen. Flips are not timed to the monitor's refresh. Tested in a
+  VMware guest; not yet run on a real card
+  ([record](docs/decisions/2026-12-27-vbe-converted-16bpp-modes.md)).
 
 ## 1.12.0 - 2026-12-26
 

@@ -104,6 +104,9 @@ $sources = @(
     # The screen shadow's rectangle arithmetic: the HAL marks what an engine
     # copy left stale (tests\host\test_shadow.c).
     "src\common\shadow.c",
+    # A 16 bpp page converted to a 32 bpp screen, for a card whose BIOS
+    # has no 16 bpp mode (tests\host\test_convert16.c).
+    "src\common\convert16.c",
     # GDI's cursor drawn into the pages a full-screen program flips
     # (tests\host\test_flip_cursor.c).
     "src\common\flip_cursor.c",

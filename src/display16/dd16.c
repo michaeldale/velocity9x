@@ -388,6 +388,10 @@ extern WORD v9x_dd_disable_count(void);
 
 /* enable16.c: VBE-reported VRAM, 0 unless the tier-0 path ran. */
 extern DWORD v9x_vbe_vram_bytes;
+#ifdef V9X_CONVERT_16BPP
+/* ddi.c: the pitch the card scans out at. */
+extern WORD v9x_active_pitch;
+#endif
 
 /* modes16.c: the committed runtime table, its parallel masks and the per-row
  * publication bytes. */
@@ -853,6 +857,25 @@ static void v9x_dd_refresh_framebuffer(void)
                                 (((DWORD)v9x_map_pages_hi << 16) |
                                  (DWORD)v9x_map_pages_lo) + 1ul);
 #endif
+#ifdef V9X_CONVERT_16BPP
+    /*
+     * A converted 16 bpp mode: DirectDraw's video memory is the system
+     * memory frame buffer, and the card's own is only what the HAL converts
+     * the page being shown to (velocity9x\convert16.h). No physical address:
+     * the block's pages are not contiguous, and no engine reads them.
+     */
+    shared->convert_screen = 0ul;
+    if (v9x_shadow16_convert_linear() != 0ul) {
+        shared->convert_screen = shared->fb.linear_base;
+        shared->convert_pitch = (DWORD)v9x_active_pitch;
+        shared->fb.linear_base = v9x_shadow16_convert_linear();
+        shared->fb.physical_base = 0ul;
+        shared->fb.vram_bytes = v9x_shadow16_convert_bytes();
+        v9x_shadow16_attach_present(&shared->present_front_offset,
+                                    &shared->present_flip_serial,
+                                    shared->fb.vram_bytes);
+    }
+#endif
     shared->fb.flags |= V9X_DD_FB_VALID;
 
     /* V9xHardwareEnable maps the complete 64-MiB ViRGE linear aperture.
@@ -1277,6 +1300,9 @@ void FAR PASCAL V9xDdInvalidate(void)
 #ifdef V9X_SCREEN_SHADOW
         v9x_shadow16_attach_stale(0, 0, 0, 0, 0);
         v9x_shadow16_attach_present(0, 0, 0ul);
+#endif
+#ifdef V9X_CONVERT_16BPP
+        v9x_dd_shared->convert_screen = 0ul;
 #endif
 #ifdef V9X_TDFX_FAMILY
         v9x_hwc_restamp();

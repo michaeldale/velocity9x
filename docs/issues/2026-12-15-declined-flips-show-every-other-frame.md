@@ -38,8 +38,11 @@ may flicker.
   engine, so flips are still declined. Every full-screen flipping program
   there is affected.
 - **Every other family without a display-start control,** tier-0 `vbe`
-  included, takes the same path. Not checked on any of them; this is read
-  from the code, not measured.
+  included, takes the same path. Measured on `vbe` 2026-12-27, VMware
+  guest: after 101 flips the second page was never shown
+  ([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)). That
+  package's converted 16 bpp modes do not have the fault. The other
+  families are not checked; for them this is read from the code.
 - The [Haswell laptop's declined flips](2026-12-13-haswell-edp-flips-declined.md)
   fit this: `FlipDeclined=3297`, `DrawsIntoPresented=311108` and visible
   flicker. That record also says "DirectDraw's own copy".

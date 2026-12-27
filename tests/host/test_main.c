@@ -141,6 +141,10 @@ unsigned int v9x_run_flip_cursor_tests(void);
  * same convention. */
 unsigned int v9x_run_shadow_tests(void);
 
+/* tests\host\test_convert16.c: 16 bpp modes on a card whose BIOS has
+ * none, same convention. */
+unsigned int v9x_run_convert16_tests(void);
+
 /* tests\host	est_vbe_crtc.c: the full EDID detailed timing and the VBE 3.0
  * CRTC block built from it, same convention. */
 unsigned int v9x_run_vbe_crtc_tests(void);
@@ -1737,6 +1741,7 @@ int main(int argc, char **argv)
     failures += v9x_run_avivo_lut_tests();
     failures += v9x_run_flip_cursor_tests();
     failures += v9x_run_shadow_tests();
+    failures += v9x_run_convert16_tests();
     failures += v9x_run_vbe_crtc_tests();
 #ifdef __WATCOMC__
     failures += v9x_run_d3d_zfixed_tests();

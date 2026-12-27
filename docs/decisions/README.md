@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-27 16 bpp modes on a card whose BIOS has none: drawn in system memory and converted to a 32 bpp screen; every pixel right in a VMware guest, 0.43 ms a flip there; not run on the RTX 3080](2026-12-27-vbe-converted-16bpp-modes.md)
 - [2026-12-27 GA102 register probe on the GeForce RTX 3080: 10,240 MiB, 8 runlists and 5 copy engines whose registers answer the CPU, so the 2D plan goes on; whether they take writes is not known](2026-12-27-ga102-register-probe.md)
 - [2026-12-27 GF108 register probe on the GeForce GT 630: chipset C1h, 1,024 MiB, no BAR page tables, graphics and copy engines off, nothing refused; by nouveau's formula the memory runs at 324 MHz; the BIOS already drives the monitor at 1440x900](2026-12-27-gf108-register-probe.md)
 - [2026-12-27 The `vbe` package reaches a desktop on a GeForce RTX 3080 and a GeForce GT 630](2026-12-27-rtx3080-gt630-tier0-vbe.md)

@@ -19,6 +19,7 @@
 #include "velocity9x/vsync.h"
 #include "velocity9x/texfmt.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/convert16.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -850,6 +851,62 @@ static BYTE *v9x_shadow_for(DWORD aperture_offset)
     return (BYTE *)v9x_hal->shadow_linear;
 }
 
+/*
+ * A converted 16 bpp mode (velocity9x\convert16.h): the card shows a 32 bpp
+ * mode, and fb is a 5:6:5 frame buffer in system memory that GDI and
+ * DirectDraw share. This DLL converts to the screen what it changes on the
+ * page being shown: a whole page at a flip, a rectangle at a Blt or an
+ * Unlock. GDI's own drawing is converted by the 16-bit driver (shadow16.c).
+ * A program that keeps writing through a pointer from a Lock it never
+ * unlocks is not seen until something else is converted over it.
+ */
+static int v9x_convert_active(void)
+{
+    return v9x_hal != 0 && v9x_hal->convert_screen != 0ul &&
+           (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul;
+}
+
+/* Convert the part of a surface rectangle that is on the page being shown.
+ * Nothing when it is not, which is the usual case: a back buffer. */
+static void v9x_convert_show(DWORD surface_offset, const LONG *rect)
+{
+    struct v9x_convert_page page;
+    struct v9x_convert_span span;
+
+    if (!v9x_convert_active() || surface_offset == 0xfffffffful) {
+        return;
+    }
+    page.front = v9x_present_gdi_may_draw() ? 0ul : v9x_present_front;
+    page.pitch = v9x_hal->fb.pitch;
+    page.screen_pitch = v9x_hal->convert_pitch;
+    page.width = v9x_hal->fb.width;
+    page.height = v9x_hal->fb.height;
+    if (page.front + v9x_hal->fb.visible_bytes > v9x_hal->fb.vram_bytes ||
+        v9x_convert_rect_span(&page, surface_offset, rect[0], rect[1],
+                              rect[2], rect[3], &span) == V9X_FALSE) {
+        return;
+    }
+    v9x_convert_copy((const v9x_u8 *)v9x_hal->fb.linear_base,
+                     (v9x_u8 *)v9x_hal->convert_screen, &page, &span);
+    v9x_wc_drain();
+}
+
+/* The whole page being shown. */
+static void v9x_convert_show_page(void)
+{
+    LONG rect[4];
+
+    if (!v9x_convert_active()) {
+        return;
+    }
+    rect[0] = 0l;
+    rect[1] = 0l;
+    rect[2] = (LONG)v9x_hal->fb.width;
+    rect[3] = (LONG)v9x_hal->fb.height;
+    v9x_convert_show(v9x_present_gdi_may_draw() ? 0ul : v9x_present_front,
+                     rect);
+}
+
 /* Copy one rectangle of a surface at surface_offset between the frame
  * buffer and the shadow, clipped to the visible primary. */
 static void v9x_shadow_sync_rect(BYTE *shadow, int to_frame_buffer,
@@ -956,7 +1013,10 @@ static void v9x_shadow_note_lock(const V9X_DDHAL_LOCKDATA *data)
     DWORD offset = v9x_surface_offset(surface);
     int whole = !data->bHasRect;
 
-    if (offset == 0xfffffffful || v9x_shadow_for(offset) == 0) {
+    if (offset == 0xfffffffful ||
+        (v9x_shadow_for(offset) == 0 &&
+         (!v9x_convert_active() ||
+          offset != (v9x_present_gdi_may_draw() ? 0ul : v9x_present_front)))) {
         return;
     }
     if (v9x_shadow_lock_surface != 0) {
@@ -987,6 +1047,7 @@ static void v9x_shadow_note_unlock(const V9X_DD_SURFACE_LCL *surface)
         return;
     }
     v9x_shadow_lock_surface = 0;
+    v9x_convert_show(v9x_shadow_lock_offset, v9x_shadow_lock_rect);
     if (v9x_shadow_for(v9x_shadow_lock_offset) == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l) {
         return;
@@ -1635,6 +1696,22 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * success would leave the caller believing a frame was presented. */
         if (!v9x_can_set_display_start()) {
             data->ddRVal = V9X_DD_OK;
+            /* A converted mode shows the frame by converting it, at once
+             * and unsynchronised: nothing is pending afterwards. */
+            if (v9x_convert_active()) {
+                v9x_flip_cursor_into(offset);
+                ++v9x_present_seq;
+                v9x_flip_note_interval();
+                v9x_frame_grab_flip(offset);
+                v9x_present_offset = offset;
+                v9x_present_front = offset;
+                v9x_present_gdi_flipped = 0;
+                v9x_present_publish_hold();
+                v9x_draw_note_flip(&v9x_present_draw_note);
+                v9x_convert_show_page();
+                ++v9x_hal->d3d_diagnostics.flip_handled;
+                return V9X_DDHAL_DRIVER_HANDLED;
+            }
             /* VMware's SVGA3D shows the frame by copying it to the page the
              * host displays: declined, DirectDraw exchanges the buffers'
              * addresses and copies nothing, so every other frame was never
@@ -2145,6 +2222,7 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
         v9x_present_gdi_flipped = 1;
         v9x_present_front = 0ul;
         v9x_present_publish_hold();
+        v9x_convert_show_page();
     }
     data->ddRVal = V9X_DD_OK;
     v9x_trace_exit(V9X_TRACE_FLIPTOGDI, data->ddRVal);
@@ -2185,6 +2263,7 @@ DWORD __stdcall V9xHalSetExclusiveMode(
     v9x_present_gdi_flipped = 0;
     v9x_present_front = 0ul;
     v9x_present_publish_hold();
+    v9x_convert_show_page();
     /* Either way the pages are about to be another owner's: GDI's, or a
      * program's that will draw them whole. */
     v9x_flip_cursor_drop();
@@ -3340,6 +3419,11 @@ DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
         }
     }
     result = v9x_blt_body(data, &engine_used);
+    if (v9x_convert_active() && data != 0 && data->lpDDDestSurface != 0 &&
+        result == V9X_DDHAL_DRIVER_HANDLED && data->ddRVal == V9X_DD_OK) {
+        v9x_convert_show(v9x_surface_offset(data->lpDDDestSurface),
+                         data->rDest);
+    }
     /* Three outcomes have to stay distinguishable, and ddRVal is DD_OK for
      * all of them: the engine executed the blit (BltEngine), the HAL
      * completed it on the CPU (Blt handled, no BltEngine), or the driver
