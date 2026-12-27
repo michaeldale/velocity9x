@@ -957,7 +957,7 @@ typedef struct v9x_d3d_vs11_draw {
     const V9X_VS11_PROGRAM *program;
     DWORD id;
     const float (*constants)[4];
-    v9x_u8 texture_from[4];
+    v9x_u8 texture_from[8];     /* 4-7: draw_vs11_shader9's alone */
     v9x_u8 fog;
     /* A point list (2026-12-20): each point the width oPts.x, or
      * point[0] where the program does not write it, clamped to point[1]
@@ -966,7 +966,11 @@ typedef struct v9x_d3d_vs11_draw {
     /* User clip planes (2026-12-20): bit k plane k, its (a, b, c, d) in
      * clip space as float bits in plane[k]; 0 for none. */
     v9x_u8 clip;
-    v9x_u8 reserved;
+    /* The indices are pairs, a line list (2026-12-22); 0 triangles. */
+    v9x_u8 lines;
+    /* One past the highest constant set or defined, for a program that
+     * indexes them (v9x_hsw_vs11_options.reach); 0 unknown. */
+    v9x_u16 reach;
     DWORD point[3];
     DWORD plane[6][4];
     /* Stream 1 where the declaration reads it (2026-12-20): its memory,
@@ -1373,6 +1377,17 @@ typedef struct v9x_d3d_engine_ops {
      * omission.
      */
     DWORD ps11_extended;
+    /*
+     * draw_vs11 under a DirectX 9 pixel shader (draw_shader9's record: PS
+     * 1.2-1.4 and 2.0), APPENDED 2026-12-21: triangles only, colour 1's
+     * alpha the program's own and the fog factor apart. As draw_vs11
+     * answers: 1 drawn, -1 declined with nothing drawn, 0 failed. Null for
+     * an engine without; the core then runs the program on the CPU.
+     */
+    int (*draw_vs11_shader9)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                             const V9X_D3D_FVF_SOURCE *source,
+                             const struct v9x_d3d_vs11_draw *vs,
+                             const V9X_R3D_SHADER9 *shader);
 } V9X_D3D_ENGINE_OPS;
 
 /*
@@ -1502,6 +1517,15 @@ typedef struct v9x_d3d_fetch9 {
     DWORD index_offset;
     DWORD index_32;
 } V9X_D3D_FETCH9;
+/* Set by draw_vs11 and draw_vs11_shader9 as they decline (-1) or fail
+ * (0), for V9XPS.LOG's vs-why (2026-12-22): draw_vs11_shader9's 1 the
+ * declaration's elements, 2 the size, 3 the target or a texture, 4 the
+ * vertex kernel, 5 the pixel kernel, 6 no slot, 50-53 its arguments and
+ * 80 up its failures; and each return of d3d_hsw.c's draw_tnl_fvf (10
+ * up, failures 60 up), draw_vs11 (30 up) and draw_shader_tnl (40 up), in
+ * the order they stand. */
+extern DWORD v9x_d3d_vs_decline;
+
 #define V9X_D3D_VB_LOCK    1ul
 #define V9X_D3D_VB_DESTROY 2ul
 

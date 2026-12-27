@@ -357,6 +357,7 @@ typedef HRESULT (WINAPI *d9_set_depth_fn)(D9_OBJECT *, D9_OBJECT *);
  * them (d9_caps). */
 static DWORD d9_raster_caps;
 static DWORD d9_ps_version;
+static DWORD d9_vs_version;
 static DWORD d9_misc_caps;
 static DWORD d9_src_blend_caps;
 static DWORD d9_address_caps;
@@ -602,6 +603,7 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_max_volume_extent = caps[D9_CAPS_MAX_VOLUME_EXTENT];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
+    d9_vs_version = caps[D9_CAPS_VERTEX_SHADER_VERSION];
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
     for (index = 0ul; index < D9_CAPS_FIELDS; ++index) {
         wsprintfA(key, "Caps%02lu", index);
@@ -8090,6 +8092,638 @@ done:
 }
 
 
+/*
+ * HwVs9 (2026-12-21): hardware vertex processing, where the HAL claims a
+ * vertex shader version. The same scenes are drawn on two devices, one on
+ * the runtime's software vertex processing and one on the driver's, and
+ * every pixel compared: the runtime's picture is the answer. A quad whose
+ * w varies, so an attribute not divided right shows.
+ *
+ *   0  vs_1_1, no pixel shader (the stages: diffuse)
+ *   1  vs_1_1 and ps_2_0 reading v0, t0 and t5; c5 is the shader's def
+ *   2  vs_1_1 and ps_1_4
+ *   3  the fixed function's transforms and ps_2_0
+ *   4  vs_1_1 over two vertex buffers, both at an offset, indexed, ps_2_0
+ *   5  as 1, with a user clip plane
+ *   6  as 1, with fog from oFog
+ *   7  the fixed function over two vertex buffers, no pixel shader
+ *   8  a shader without the def after one with it: c5 is the program's
+ *   9  vs_1_1 under SetFVF, ps_2_0
+ *  10  vs_2_0 with a rep of i0, an if on b0 and sincos, ps_2_0
+ *  11  the same after i0 and b0 change
+ *  12  vs_2_0 reading a constant by a0, ps_2_0
+ *  13  a line list under vs_1_1 and ps_2_0: three rows and three
+ *      columns on pixel centres, which a one-pixel line and the
+ *      driver's one-pixel quad cover alike
+ *  14  the same lines under vs_1_1 and the fixed-function stages
+ *  15  the same lines under vs_1_1 and ps_1_1
+ *  16  as 12, the constants c201 and c202: past the 128 a vertex kernel
+ *      is handed, so the driver's kernel reads them from memory
+ *  17  vs_3_0 and ps_3_0: an if_gt on the vertex's u, setp and a
+ *      predicated add, a loop each vertex breaks at its own turn
+ *
+ * HwVs9CaseN is the number of pixels that differ by more than 8 in a
+ * channel; an edge may round to another pixel, so up to
+ * D9_HW9_EDGE of the 4096 pass.
+ */
+#define D9_CREATE_HARDWARE_VERTEXPROCESSING 0x00000040ul
+#define D9_TS_PROJECTION 3ul
+#define D9_RS_FOGENABLE 28ul
+#define D9_RS_FOGCOLOR 34ul
+#define D9_HW9_CASES 18ul
+#define DEV9_SET_VERTEX_SHADER_CONSTANT_I 96
+#define DEV9_SET_VERTEX_SHADER_CONSTANT_B 98
+#define D9_HW9_EDGE 40ul
+#define D9_HW9_PIXELS ((DWORD)D9_SIDE * (DWORD)D9_SIDE)
+/* The vertex buffers' offsets into their streams. */
+#define D9_HW9_OFFSET0 48u
+#define D9_HW9_OFFSET1 16u
+
+typedef HRESULT (WINAPI *d9_create_buffer_fn)(D9_OBJECT *, UINT, DWORD,
+                                              DWORD, DWORD, D9_OBJECT **,
+                                              void *);
+typedef HRESULT (WINAPI *d9_buffer_lock_fn)(D9_OBJECT *, UINT, UINT, void **,
+                                            DWORD);
+typedef HRESULT (WINAPI *d9_transform_fn)(D9_OBJECT *, DWORD, const float *);
+typedef HRESULT (WINAPI *d9_clip_plane_fn)(D9_OBJECT *, DWORD, const float *);
+typedef HRESULT (WINAPI *d9_stream_fn)(D9_OBJECT *, UINT, D9_OBJECT *, UINT,
+                                       UINT);
+typedef HRESULT (WINAPI *d9_draw_indexed_fn)(D9_OBJECT *, DWORD, INT, UINT,
+                                             UINT, UINT, UINT);
+
+typedef struct d9_hw9_vertex {
+    float x;
+    float y;
+    float z;
+    DWORD colour;
+    float u;
+    float v;
+} D9_HW9_VERTEX;
+
+static const D9_HW9_VERTEX d9_hw9_quad[4] = {
+    { -0.8f,  0.8f, 0.0f, 0xff40c080ul, 0.1f, 0.2f },
+    {  0.9f,  0.7f, 0.9f, 0xffc04020ul, 0.6f, 0.1f },
+    { -0.9f, -0.8f, 0.2f, 0xff2060e0ul, 0.0f, 0.5f },
+    {  0.8f, -0.9f, 0.6f, 0xff80a040ul, 0.5f, 0.4f }
+};
+static const WORD d9_hw9_list[6] = { 0u, 1u, 2u, 1u, 3u, 2u };
+
+/* A register of a vs_1_1 or ps_2_0 token: file, number, mask or swizzle. */
+#define D9_DST(file, n, mask) \
+    (0x80000000ul | ((file) << 28) | ((mask) << 16) | (n))
+#define D9_SRC(file, n) (0x80e40000ul | ((file) << 28) | (n))
+#define D9_SRC_X(file, n) (0x80000000ul | ((file) << 28) | (n))
+#define D9_F_1 0x3f800000ul
+#define D9_F_HALF 0x3f000000ul
+#define D9_F_QUARTER 0x3e800000ul
+
+/* vs_1_1; dcl_position v0; dcl_color v1; dcl_texcoord v2; def c5;
+ * m4x4 oPos, v0, c0; mul oD0, v1, c4; mov oT0, v2; mov oT5, c5;
+ * mov oFog, v2.x. */
+static const DWORD d9_hw9_vs[] = {
+    0xfffe0101ul,
+    31ul, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    31ul, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    31ul, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    81ul, D9_DST(2ul, 5ul, 15ul), D9_F_QUARTER, D9_F_HALF, D9_F_1, D9_F_1,
+    20ul, D9_DST(4ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    5ul, D9_DST(5ul, 0ul, 15ul), D9_SRC(1ul, 1ul), D9_SRC(2ul, 4ul),
+    1ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    1ul, D9_DST(6ul, 5ul, 15ul), D9_SRC(2ul, 5ul),
+    1ul, D9_DST(4ul, 1ul, 15ul), D9_SRC_X(1ul, 2ul),
+    0x0000fffful
+};
+/* The same without the def. */
+static const DWORD d9_hw9_vs_plain[] = {
+    0xfffe0101ul,
+    31ul, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    31ul, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    31ul, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    20ul, D9_DST(4ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    5ul, D9_DST(5ul, 0ul, 15ul), D9_SRC(1ul, 1ul), D9_SRC(2ul, 4ul),
+    1ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    1ul, D9_DST(6ul, 5ul, 15ul), D9_SRC(2ul, 5ul),
+    0x0000fffful
+};
+/* vs_2_0; the dcls; m4x4 oPos, v0, c0; mov r0, v1; rep i0; add r0, r0, c6;
+ * endrep; mul oD0, r0, c4; if b0; mov oT0, v2; else; mov oT0, c6; endif;
+ * mov r1, c5; sincos r1.xy, v2.x, c8, c9; mov oT5, r1. */
+static const DWORD d9_hw9_vs20[] = {
+    0xfffe0200ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    0x03000014ul, D9_DST(4ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    0x02000001ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(1ul, 1ul),
+    0x01000026ul, D9_SRC(7ul, 0ul),
+    0x03000002ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(2ul, 6ul),
+    0x00000027ul,
+    0x03000005ul, D9_DST(5ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(2ul, 4ul),
+    0x01000028ul, 0xe0e40800ul,
+    0x02000001ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    0x0000002aul,
+    0x02000001ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(2ul, 6ul),
+    0x0000002bul,
+    0x02000001ul, D9_DST(0ul, 1ul, 15ul), D9_SRC(2ul, 5ul),
+    0x04000025ul, D9_DST(0ul, 1ul, 3ul), D9_SRC_X(1ul, 2ul),
+    D9_SRC(2ul, 8ul), D9_SRC(2ul, 9ul),
+    0x02000001ul, D9_DST(6ul, 5ul, 15ul), D9_SRC(0ul, 1ul),
+    0x0000fffful
+};
+/* vs_2_0; the dcls; m4x4 oPos, v0, c0; mova a0.x, c7.x (1);
+ * mul oD0, v1, c[a0.x + 3]; mov oT0, v2; mov oT5, c[a0.x + 4]. */
+static const DWORD d9_hw9_vs20_a0[] = {
+    0xfffe0200ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    0x03000014ul, D9_DST(4ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    0x0200002eul, D9_DST(3ul, 0ul, 1ul), D9_SRC_X(2ul, 7ul),
+    0x04000005ul, D9_DST(5ul, 0ul, 15ul), D9_SRC(1ul, 1ul),
+    D9_SRC(2ul, 3ul) | 0x2000ul, D9_SRC_X(3ul, 0ul),
+    0x02000001ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    0x03000001ul, D9_DST(6ul, 5ul, 15ul), D9_SRC(2ul, 4ul) | 0x2000ul,
+    D9_SRC_X(3ul, 0ul),
+    0x0000fffful
+};
+/* The same reading c[a0.x + 200] and c[a0.x + 201]: c201 and c202. */
+static const DWORD d9_hw9_vs20_far[] = {
+    0xfffe0200ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    0x03000014ul, D9_DST(4ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    0x0200002eul, D9_DST(3ul, 0ul, 1ul), D9_SRC_X(2ul, 7ul),
+    0x04000005ul, D9_DST(5ul, 0ul, 15ul), D9_SRC(1ul, 1ul),
+    D9_SRC(2ul, 200ul) | 0x2000ul, D9_SRC_X(3ul, 0ul),
+    0x02000001ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    0x03000001ul, D9_DST(6ul, 5ul, 15ul), D9_SRC(2ul, 201ul) | 0x2000ul,
+    D9_SRC_X(3ul, 0ul),
+    0x0000fffful
+};
+/* A register of any file, high bits at 12:11 (vs_3_0's p0, aL, i#). */
+#define D9_REG3(file, n, field) \
+    (0x80000000ul | (((file) & 7ul) << 28) | (((file) >> 3) << 11) | \
+     ((field) << 16) | (n))
+/* vs_3_0: position, colour, texcoord0 and texcoord5 out; defi i0 3 0 1;
+ * m4x4 o0, v0, c0; mov r0, v1; if_gt v2.x, c13.x; mul r0, r0, c4; else;
+ * add r0, r0, c6; endif; mov o1, r0; setp_lt p0, v2, c13; mov o2, v2;
+ * (p0) add o2, v2, c5; mov r1, c6; loop aL, i0; add r1, r1, c13;
+ * break_gt r1.x, v2.y; endloop; mov o3, r1. */
+static const DWORD d9_hw9_vs30[] = {
+    0xfffe0300ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x8000000aul, D9_DST(1ul, 1ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(1ul, 2ul, 15ul),
+    0x0200001ful, 0x80000000ul, D9_DST(6ul, 0ul, 15ul),
+    0x0200001ful, 0x8000000aul, D9_DST(6ul, 1ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(6ul, 2ul, 15ul),
+    0x0200001ful, 0x80050005ul, D9_DST(6ul, 3ul, 15ul),
+    0x05000030ul, D9_DST(7ul, 0ul, 15ul), 3ul, 0ul, 1ul, 0ul,
+    0x03000014ul, D9_DST(6ul, 0ul, 15ul), D9_SRC(1ul, 0ul), D9_SRC(2ul, 0ul),
+    0x02000001ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(1ul, 1ul),
+    0x02010029ul, D9_SRC_X(1ul, 2ul), D9_SRC_X(2ul, 13ul),
+    0x03000005ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(2ul, 4ul),
+    0x0000002aul,
+    0x03000002ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(2ul, 6ul),
+    0x0000002bul,
+    0x02000001ul, D9_DST(6ul, 1ul, 15ul), D9_SRC(0ul, 0ul),
+    0x0304005eul, D9_REG3(19ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    D9_SRC(2ul, 13ul),
+    0x02000001ul, D9_DST(6ul, 2ul, 15ul), D9_SRC(1ul, 2ul),
+    0x14000002ul, D9_DST(6ul, 2ul, 15ul), D9_REG3(19ul, 0ul, 0xe4ul),
+    D9_SRC(1ul, 2ul), D9_SRC(2ul, 5ul),
+    0x02000001ul, D9_DST(0ul, 1ul, 15ul), D9_SRC(2ul, 6ul),
+    0x0200001bul, D9_REG3(15ul, 0ul, 0xe4ul), D9_REG3(7ul, 0ul, 0xe4ul),
+    0x03000002ul, D9_DST(0ul, 1ul, 15ul), D9_SRC(0ul, 1ul),
+    D9_SRC(2ul, 13ul),
+    0x0201002dul, D9_SRC_X(0ul, 1ul), D9_REG3(1ul, 2ul, 0x55ul),
+    0x0000001dul,
+    0x02000001ul, D9_DST(6ul, 3ul, 15ul), D9_SRC(0ul, 1ul),
+    0x0000fffful
+};
+/* ps_3_0; dcl_color0 v0; dcl_texcoord0 v1; dcl_texcoord5 v2;
+ * mov r0, v2; mul r0, r0, v0; add r0, r0, v1; mov oC0, r0. */
+static const DWORD d9_hw9_ps30[] = {
+    0xffff0300ul,
+    0x0200001ful, 0x8000000aul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x80000005ul, D9_DST(1ul, 1ul, 15ul),
+    0x0200001ful, 0x80050005ul, D9_DST(1ul, 2ul, 15ul),
+    0x02000001ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(1ul, 2ul),
+    0x03000005ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(1ul, 0ul),
+    0x03000002ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(1ul, 1ul),
+    0x02000001ul, 0x800f0800ul, D9_SRC(0ul, 0ul),
+    0x0000fffful
+};
+/* ps_2_0; dcl v0; dcl t0; dcl t5; mov r0, t5; mul r0, r0, v0;
+ * add r0, r0, t0; mov oC0, r0 (a t and a v in one mul is refused). */
+static const DWORD d9_hw9_ps20[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x80000000ul, D9_DST(3ul, 0ul, 15ul),
+    0x0200001ful, 0x80000000ul, D9_DST(3ul, 5ul, 15ul),
+    0x02000001ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(3ul, 5ul),
+    0x03000005ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(1ul, 0ul),
+    0x03000002ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(0ul, 0ul), D9_SRC(3ul, 0ul),
+    0x02000001ul, 0x800f0800ul, D9_SRC(0ul, 0ul),
+    0x0000fffful
+};
+/* ps_2_0 for the fixed function, which writes no set 5: v0 + t0. */
+static const DWORD d9_hw9_ps20_t0[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, D9_DST(1ul, 0ul, 15ul),
+    0x0200001ful, 0x80000000ul, D9_DST(3ul, 0ul, 3ul),
+    0x02000001ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(1ul, 0ul),
+    0x03000002ul, D9_DST(0ul, 0ul, 3ul), D9_SRC(0ul, 0ul), D9_SRC(3ul, 0ul),
+    0x02000001ul, 0x800f0800ul, D9_SRC(0ul, 0ul),
+    0x0000fffful
+};
+/* ps_1_1; mov r0, v0. */
+static const DWORD d9_hw9_ps11[] = {
+    0xffff0101ul, 1ul, D9_DST(0ul, 0ul, 15ul), D9_SRC(1ul, 0ul), 0x0000fffful
+};
+/* ps_1_4; texcrd r0.rgb, t0; add r0.rgb, r0, v0; mov r0.a, v0.a. */
+static const DWORD d9_hw9_ps14[] = {
+    0xffff0104ul,
+    64ul, D9_DST(0ul, 0ul, 7ul), D9_SRC(3ul, 0ul),
+    2ul, D9_DST(0ul, 0ul, 7ul), D9_SRC(0ul, 0ul), D9_SRC(1ul, 0ul),
+    1ul, D9_DST(0ul, 0ul, 8ul), 0x80ff0000ul | (1ul << 28),
+    0x0000fffful
+};
+
+/* The devices' pictures: [0] the runtime's vertices, [1] the driver's. */
+static DWORD d9_hw9_seen[2][D9_HW9_CASES][D9_SIDE * D9_SIDE];
+
+/* The whole back buffer into argb; 0 when it cannot be read. */
+static int d9_hw9_grab(D9_OBJECT *device, DWORD *argb)
+{
+    D9_OBJECT *surface = 0;
+    D9_SURFACE_DESC desc;
+    D9_LOCKED locked;
+    UINT x;
+    UINT y;
+    int known = 1;
+
+    if (((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+            device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface) != 0 ||
+        surface == 0) {
+        return 0;
+    }
+    d9_zero(&desc, sizeof(desc));
+    ((d9_desc_fn)surface->vtbl[SURF9_GET_DESC])(surface, &desc);
+    d9_zero(&locked, sizeof(locked));
+    if (((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(
+            surface, &locked, 0, D9_LOCK_READONLY) != 0 || locked.bits == 0) {
+        d9_release(surface);
+        return 0;
+    }
+    for (y = 0u; y < D9_SIDE; ++y) {
+        for (x = 0u; x < D9_SIDE; ++x) {
+            int k;
+
+            argb[y * D9_SIDE + x] = d9_pixel(&locked, desc.format, x, y, &k);
+            known = known && k;
+        }
+    }
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    d9_release(surface);
+    return known;
+}
+
+/* A buffer of `bytes` zeros, `data` at `offset`. */
+static D9_OBJECT *d9_hw9_buffer(D9_OBJECT *device, int slot, DWORD format,
+                                UINT offset, const void *data, UINT bytes)
+{
+    D9_OBJECT *buffer = 0;
+    BYTE *to = 0;
+    UINT i;
+
+    if (((d9_create_buffer_fn)device->vtbl[slot])(
+            device, offset + bytes, D9_USAGE_WRITEONLY, format, 0ul, &buffer,
+            0) != 0 || buffer == 0) {
+        return 0;
+    }
+    if (((d9_buffer_lock_fn)buffer->vtbl[BUF9_LOCK])(
+            buffer, 0u, offset + bytes, (void **)&to, 0ul) != 0 || to == 0) {
+        d9_release(buffer);
+        return 0;
+    }
+    for (i = 0u; i < offset; ++i) {
+        to[i] = 0u;
+    }
+    for (i = 0u; i < bytes; ++i) {
+        to[offset + i] = ((const BYTE *)data)[i];
+    }
+    ((d9_plain_fn)buffer->vtbl[BUF9_UNLOCK])(buffer);
+    return buffer;
+}
+
+/* Every case on one device; a bit set for one that could not be drawn. */
+static DWORD d9_hw9_scenes(D9_OBJECT *device,
+                           DWORD seen[D9_HW9_CASES][D9_SIDE * D9_SIDE])
+{
+    /* Position, colour and set 0 in one stream; the colour and set in a
+     * second one. WORDs: stream, offset, type | method << 8, usage |
+     * index << 8. */
+    static const WORD one[16] = {
+        0u, 0u, 2u, 0u,   0u, 12u, 4u, 10u,   0u, 16u, 1u, 5u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const WORD two[16] = {
+        0u, 0u, 2u, 0u,   1u, 0u, 4u, 10u,   1u, 4u, 1u, 5u,
+        0xffu, 0u, 17u, 0u
+    };
+    /* c0-c3 are oPos's rows: w = 0.5 z + 1; c4 a tint, c5 the program's
+     * own beside the def. */
+    static const float constants[40] = {
+        1.0f, 0.0f, 0.0f, 0.0f,    0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.5f, 0.25f,   0.0f, 0.0f, 0.5f, 1.0f,
+        1.0f, 0.5f, 0.75f, 1.0f,   0.9f, 0.1f, 0.3f, 1.0f,
+        0.06f, 0.1f, 0.04f, 0.0f,  1.0f, 0.0f, 0.0f, 0.0f,
+        /* D3DSINCOSCONST1 and 2 (d3dx9math's and the SDK's). */
+        -1.5500992e-006f, -2.1701389e-005f, 0.0026041667f, 0.00026041668f,
+        -0.020833334f, -0.125f, 1.0f, 0.5f
+    };
+    static const float threshold[4] = { 0.3f, 0.3f, 0.3f, 0.3f };
+    static const float distant[8] = {
+        0.3f, 0.8f, 0.6f, 1.0f,    0.2f, 0.05f, 0.15f, 1.0f
+    };
+    static const int turns[2][4] = { { 3, 0, 0, 0 }, { 1, 0, 0, 0 } };
+    static const BOOL choice[2] = { TRUE, FALSE };
+    static const float projection[16] = {   /* the same, for row vectors */
+        1.0f, 0.0f, 0.0f, 0.0f,    0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.5f, 0.5f,    0.0f, 0.0f, 0.25f, 1.0f
+    };
+    static const float plane[4] = { 1.0f, 0.5f, 0.0f, 0.1f };
+    float positions[12];
+    DWORD rest[12];
+    D9_HW9_VERTEX list[6];
+    /* Rows 12, 20 and 33 and columns 16, 40 and 50: x = (ndc + 1) 32,
+     * y = (1 - ndc) 32 on the 64-pixel target, w 1 (z 0). */
+    static const float ends[12][2] = {
+        { -0.75f, 0.625f }, { 0.75f, 0.625f },
+        { -0.75f, 0.375f }, { 0.75f, 0.375f },
+        { -0.75f, -0.03125f }, { 0.75f, -0.03125f },
+        { -0.5f, 0.8125f }, { -0.5f, -0.8125f },
+        { 0.25f, 0.8125f }, { 0.25f, -0.8125f },
+        { 0.5625f, 0.8125f }, { 0.5625f, -0.8125f }
+    };
+    D9_HW9_VERTEX lines[12];
+    D9_OBJECT *decl[2] = { 0, 0 };
+    D9_OBJECT *vs[6] = { 0, 0, 0, 0, 0, 0 };
+    D9_OBJECT *ps[5] = { 0, 0, 0, 0, 0 };
+    D9_OBJECT *buffer[3];
+    DWORD failed = 0ul;
+    DWORD c;
+    DWORD i;
+
+    for (i = 0ul; i < 4ul; ++i) {
+        positions[i * 3ul] = d9_hw9_quad[i].x;
+        positions[i * 3ul + 1ul] = d9_hw9_quad[i].y;
+        positions[i * 3ul + 2ul] = d9_hw9_quad[i].z;
+        rest[i * 3ul] = d9_hw9_quad[i].colour;
+        *(float *)&rest[i * 3ul + 1ul] = d9_hw9_quad[i].u;
+        *(float *)&rest[i * 3ul + 2ul] = d9_hw9_quad[i].v;
+    }
+    for (i = 0ul; i < 6ul; ++i) {
+        list[i] = d9_hw9_quad[d9_hw9_list[i]];
+    }
+    for (i = 0ul; i < 12ul; ++i) {
+        lines[i] = d9_hw9_quad[i & 3ul];
+        lines[i].x = ends[i][0];
+        lines[i].y = ends[i][1];
+        lines[i].z = 0.0f;
+    }
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)one, &decl[0]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)two, &decl[1]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs, &vs[0]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs_plain, &vs[1]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs20, &vs[2]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs20_a0, &vs[3]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs20_far, &vs[4]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_hw9_vs30, &vs[5]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_hw9_ps30, &ps[4]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_hw9_ps20, &ps[0]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_hw9_ps14, &ps[1]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_hw9_ps20_t0, &ps[2]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_hw9_ps11, &ps[3]);
+    buffer[0] = d9_hw9_buffer(device, DEV9_CREATE_VERTEX_BUFFER, 0ul,
+                              D9_HW9_OFFSET0, positions, sizeof(positions));
+    buffer[1] = d9_hw9_buffer(device, DEV9_CREATE_VERTEX_BUFFER, 0ul,
+                              D9_HW9_OFFSET1, rest, sizeof(rest));
+    buffer[2] = d9_hw9_buffer(device, DEV9_CREATE_INDEX_BUFFER,
+                              D9_FMT_INDEX16, 0u, d9_hw9_list,
+                              sizeof(d9_hw9_list));
+    if (decl[0] == 0 || decl[1] == 0 || vs[0] == 0 || vs[1] == 0 ||
+        vs[2] == 0 || vs[3] == 0 || vs[4] == 0 || vs[5] == 0 ||
+        ps[4] == 0 ||
+        ps[0] == 0 || ps[1] == 0 || ps[2] == 0 || ps[3] == 0 || buffer[0] == 0 ||
+        buffer[1] == 0 || buffer[2] == 0) {
+        failed = 0xfffffffful;
+        /* A bit an object made: declarations, vertex and pixel shaders,
+         * buffers. */
+        d9_hx("HwVs9Made",
+              (DWORD)(decl[0] != 0) | (DWORD)(decl[1] != 0) << 1 |
+                  (DWORD)(vs[0] != 0) << 4 | (DWORD)(vs[1] != 0) << 5 |
+                  (DWORD)(vs[2] != 0) << 6 | (DWORD)(vs[3] != 0) << 7 |
+                  (DWORD)(vs[4] != 0) << 3 | (DWORD)(vs[5] != 0) << 2 |
+                  (DWORD)(ps[4] != 0) << 11 |
+                  (DWORD)(ps[0] != 0) << 8 | (DWORD)(ps[1] != 0) << 9 |
+                  (DWORD)(ps[2] != 0) << 10 | (DWORD)(buffer[0] != 0) << 12 |
+                  (DWORD)(buffer[1] != 0) << 13 |
+                  (DWORD)(buffer[2] != 0) << 14);
+    }
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_LIGHTING,
+                                                       0ul);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, constants, 10u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 201u, distant, 2u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 13u, threshold, 1u);
+    ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+        device, D9_TS_PROJECTION, projection);
+    for (c = 0ul; failed != 0xfffffffful && c < D9_HW9_CASES; ++c) {
+        int buffers = c == 4ul || c == 7ul;
+        int fixed = c == 3ul || c == 7ul;
+        HRESULT hr;
+
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, 0xff103050ul, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        if (c == 3ul || c == 9ul) {
+            ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                device, D9_FVF_XYZ | D9_FVF_DIFFUSE | D9_FVF_TEX1);
+        } else {
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+                device, decl[buffers ? 1 : 0]);
+        }
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(
+            device, fixed ? 0 : vs[c == 8ul ? 1 : c == 12ul ? 3
+                                   : c == 16ul ? 4 : c == 17ul ? 5
+                                   : c >= 10ul ? 2 : 0]);
+        if (c == 10ul || c == 11ul) {
+            ((d9_ps_const_i_fn)
+                 device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_I])(
+                device, 0u, turns[c - 10ul], 1u);
+            ((d9_ps_const_b_fn)
+                 device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_B])(
+                device, 0u, &choice[c - 10ul], 1u);
+        }
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
+            device, c == 0ul || c == 7ul || c == 14ul ? 0
+                    : c == 2ul ? ps[1] : c == 3ul ? ps[2]
+                    : c == 15ul ? ps[3] : c == 17ul ? ps[4] : ps[0]);
+        if (c == 5ul) {
+            ((d9_clip_plane_fn)device->vtbl[DEV9_SET_CLIP_PLANE])(device, 0ul,
+                                                                  plane);
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_CLIPPLANEENABLE, 1ul);
+        }
+        if (c == 6ul) {
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_FOGCOLOR, 0x00f0e010ul);
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_FOGENABLE, 1ul);
+        }
+        if (buffers) {
+            ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+                device, 0u, buffer[0], D9_HW9_OFFSET0, 12u);
+            ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+                device, 1u, buffer[1], D9_HW9_OFFSET1, 12u);
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_INDICES])(device, buffer[2]);
+            hr = ((d9_draw_indexed_fn)
+                      device->vtbl[DEV9_DRAW_INDEXED_PRIMITIVE])(
+                device, D9_PT_TRIANGLELIST, 0, 0u, 4u, 0u, 2u);
+            ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(device, 1u,
+                                                                 0, 0u, 0u);
+        } else {
+            hr = c >= 13ul && c <= 15ul
+                ? ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                      device, D9_PT_LINELIST, 6u, lines, sizeof(lines[0]))
+                : ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                      device, D9_PT_TRIANGLELIST, 2u, list, sizeof(list[0]));
+        }
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_CLIPPLANEENABLE, 0ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOGENABLE, 0ul);
+        if (hr != 0 || !d9_hw9_grab(device, seen[c])) {
+            failed |= 1ul << c;
+        }
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_INDICES])(device, 0);
+    ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(device, 0u, 0, 0u,
+                                                         0u);
+    for (i = 0ul; i < 3ul; ++i) {
+        d9_release(ps[i]);
+        d9_release(buffer[i]);
+    }
+    d9_release(ps[3]);
+    d9_release(ps[4]);
+    d9_release(vs[4]);
+    d9_release(vs[5]);
+    for (i = 0ul; i < 2ul; ++i) {
+        d9_release(decl[i]);
+        d9_release(vs[i]);
+        d9_release(vs[2ul + i]);
+    }
+    return failed;
+}
+
+static int d9_hw9(D9_OBJECT *d3d, HWND window, D9_PRESENT *present)
+{
+    DWORD c;
+    DWORD i;
+    int pass = 1;
+
+    if (d9_vs_version <= 0xfffe0000ul || d9_ps_version < D9_PS_2_0) {
+        d9_line("HwVs9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    for (i = 0ul; i < 2ul; ++i) {
+        D9_OBJECT *device = 0;
+        D9_PRESENT own = *present;
+        DWORD failed;
+        HRESULT hr;
+
+        d9_line("Stage", i == 0ul ? "hwvs9-software" : "hwvs9-hardware");
+        hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+            d3d, 0u, D9_DEVTYPE_HAL, window,
+            i == 0ul ? D9_CREATE_SOFTWARE_VERTEXPROCESSING
+                     : D9_CREATE_HARDWARE_VERTEXPROCESSING, &own, &device);
+        d9_hx(i == 0ul ? "HwVs9SoftwareHr" : "HwVs9HardwareHr", (DWORD)hr);
+        if (hr != 0 || device == 0) {
+            d9_line("HwVs9", "NO-DEVICE");
+            return 0;
+        }
+        failed = d9_hw9_scenes(device, d9_hw9_seen[i]);
+        d9_hx(i == 0ul ? "HwVs9SoftwareFailed" : "HwVs9HardwareFailed",
+              failed);
+        d9_release(device);
+        if (failed != 0ul) {
+            pass = 0;
+        }
+    }
+    for (c = 0ul; c < D9_HW9_CASES; ++c) {
+        DWORD differ = 0ul;
+        DWORD drawn = 0ul;
+        DWORD first = 0xfffffffful;
+        char key[32];
+
+        for (i = 0ul; i < D9_HW9_PIXELS; ++i) {
+            if (d9_hw9_seen[0][c][i] != d9_hw9_seen[0][c][0]) {
+                ++drawn;
+            }
+            if (!d9_matches(d9_hw9_seen[1][c][i], d9_hw9_seen[0][c][i])) {
+                if (first == 0xfffffffful) {
+                    first = i;
+                }
+                ++differ;
+            }
+        }
+        wsprintfA(key, "HwVs9Case%lu", c);
+        d9_hx(key, differ);
+        /* A case the software device left blank tests nothing. */
+        if (differ > D9_HW9_EDGE ||
+            drawn < (c >= 13ul && c <= 15ul ? 200ul : D9_HW9_PIXELS / 8ul)) {
+            i = D9_HW9_PIXELS / 2ul + D9_SIDE / 2u;
+            wsprintfA(key, "HwVs9Case%luDrawn", c);
+            d9_hx(key, drawn);
+            wsprintfA(key, "HwVs9Case%luWant", c);
+            d9_hx(key, d9_hw9_seen[0][c][i]);
+            wsprintfA(key, "HwVs9Case%luGot", c);
+            d9_hx(key, d9_hw9_seen[1][c][i]);
+            wsprintfA(key, "HwVs9Case%luFirst", c);
+            d9_hx(key, first);
+            pass = 0;
+        }
+    }
+    d9_line("HwVs9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -8282,6 +8916,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
 
     d9_line("Stage", "release");
     d9_release(device);
+    pass = d9_hw9(d3d, window, &present) && pass;
     pass = d9_alpha9(d3d, window, mode.width, mode.height) && pass;
     pass = d9_poolz9(d3d, window, mode.width, mode.height, 0) && pass;
     d9_release(d3d);

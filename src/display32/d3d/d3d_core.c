@@ -268,10 +268,12 @@ static V9X_D3D_PS9_STATE *v9x_d3d_ps9_state(const V9X_D3D_CONTEXT *context)
  */
 typedef struct v9x_d3d_vs_state {
     DWORD handle;
-    float c[V9X_VS11_CONSTANTS][4];
+    float c[V9X_VS_CONSTANTS_MAX][4];
     DWORD serial;
     DWORD stream[V9X_VS11_STREAMS];
     DWORD stride[V9X_VS11_STREAMS];
+    DWORD offset[V9X_VS11_STREAMS];     /* SETSTREAMSOURCE2's, 1-15 */
+    DWORD c_high;               /* one past the highest constant set */
     DWORD triangles;            /* on the CPU path */
     DWORD gpu;                  /* on the vertex stage */
     DWORD dropped;
@@ -282,7 +284,21 @@ typedef struct v9x_d3d_vs_state {
     DWORD repack;
     DWORD repack_stride;
     DWORD repack_to[V9X_VS11_INPUTS];
+    /* DirectX 9 (2026-12-21): the function and the layout id (or FVF)
+     * set and the FVF that one describes, dirty9 until a draw has chosen
+     * the program for them (v9x_d3d_vs9_select); decl, what handle's
+     * table entry is paired with, 0 for DirectX 8; and the context's
+     * V9X_D3D_VS9_STORE. */
+    DWORD func9;
+    DWORD decl9;
+    DWORD fvf9;
+    DWORD dirty9;
+    DWORD decl;
+    void *store9;
+    V9X_VS20_FLOW flow;         /* SETVERTEXSHADERCONSTI and ...CONSTB */
 } V9X_D3D_VS_STATE;
+
+typedef const float (*V9X_D3D_VS_CONSTANTS)[4];
 
 static V9X_D3D_VS_STATE v9x_d3d_vs_states[V9X_D3D_CONTEXT_COUNT];
 
@@ -305,33 +321,67 @@ static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
 typedef struct v9x_d3d_vs_shader {
     const V9X_D3D_CONTEXT *context;     /* null: free */
     DWORD handle;
+    DWORD decl;                         /* DirectX 9's half; else 0 */
     DWORD parsed;                       /* v9x_vs11_parse's status */
     DWORD age;
+    V9X_VS20_FLOW flow;         /* the values a vs_2_0 was walked with */
     V9X_VS11_PROGRAM program;
 } V9X_D3D_VS_SHADER;
 
 static V9X_D3D_VS_SHADER v9x_d3d_vs_table[V9X_D3D_VS_TABLE_SLOTS];
 static DWORD v9x_d3d_vs_age;
+/* Since the last context's end (vs-table in V9XPS.LOG): DirectX 9 pairs
+ * parsed, entries evicted, and selections made. */
+static DWORD v9x_d3d_vs_pairs;
+static DWORD v9x_d3d_vs_evictions;
+static DWORD v9x_d3d_vs_selects;
+
+/* Whether a program is the one for the flow constants set now. */
+static int v9x_d3d_vs_flows(const V9X_D3D_VS_SHADER *e,
+                            const V9X_VS20_FLOW *flow)
+{
+    DWORD n;
+
+    if ((e->program.bools_used | e->program.ints_used) == 0ul) {
+        return 1;
+    }
+    for (n = 0ul; n < 16ul; ++n) {
+        if (((e->program.bools_used >> n) & 1ul) != 0ul &&
+            (e->flow.b[n] != 0ul) != (flow->b[n] != 0ul)) {
+            return 0;
+        }
+        if (((e->program.ints_used >> n) & 1ul) != 0ul &&
+            (e->flow.i[n][0] != flow->i[n][0] ||
+             e->flow.i[n][1] != flow->i[n][1] ||
+             e->flow.i[n][2] != flow->i[n][2])) {
+            return 0;
+        }
+    }
+    return 1;
+}
 
 static V9X_D3D_VS_SHADER *v9x_d3d_vs_find(const V9X_D3D_CONTEXT *context,
-                                          DWORD handle)
+                                          DWORD handle, DWORD decl)
 {
     DWORD i;
 
     for (i = 0ul; i < V9X_D3D_VS_TABLE_SLOTS; ++i) {
         if (v9x_d3d_vs_table[i].context == context &&
-            v9x_d3d_vs_table[i].handle == handle) {
+            v9x_d3d_vs_table[i].handle == handle &&
+            v9x_d3d_vs_table[i].decl == decl &&
+            v9x_d3d_vs_flows(&v9x_d3d_vs_table[i],
+                             &v9x_d3d_vs_state(context)->flow)) {
             return &v9x_d3d_vs_table[i];
         }
     }
     return 0;
 }
 
-/* The slot for (context, handle): its own, a free one, or the oldest. */
+/* The slot for (context, handle, decl): its own, a free one, or the oldest. */
 static V9X_D3D_VS_SHADER *v9x_d3d_vs_slot(const V9X_D3D_CONTEXT *context,
-                                          DWORD handle)
+                                          DWORD handle, DWORD decl)
 {
-    V9X_D3D_VS_SHADER *slot = v9x_d3d_vs_find(context, handle);
+    V9X_D3D_VS_SHADER *slot = v9x_d3d_vs_find(context, handle, decl);
     DWORD i;
 
     if (slot != 0) {
@@ -348,6 +398,7 @@ static V9X_D3D_VS_SHADER *v9x_d3d_vs_slot(const V9X_D3D_CONTEXT *context,
             slot = e;
         }
     }
+    ++v9x_d3d_vs_evictions;
     v9x_d3d_ps_log("vs-evicted", slot->handle, handle,
                    (DWORD)(slot->context - v9x_d3d_contexts),
                    (DWORD)(context - v9x_d3d_contexts));
@@ -379,7 +430,7 @@ static const V9X_VS11_PROGRAM *v9x_d3d_vs_current(
     if (vs->handle == 0ul) {
         return 0;
     }
-    e = v9x_d3d_vs_find(context, vs->handle);
+    e = v9x_d3d_vs_find(context, vs->handle, vs->decl);
     if (e == 0 || e->parsed != (DWORD)V9X_STATUS_OK ||
         e->program.version == 0ul) {
         *dropped = 1;
@@ -672,6 +723,17 @@ int v9x_d3d_program_hal_loaded(int seen)
 #define V9X_D3D_TNL_DEVICE_OFFERED 1
 
 /*
+ * Whether DirectX 9 is told of the T&L device and vertex shaders 2.0
+ * (2026-12-21), on an engine that pairs one with a DirectX 9 pixel shader
+ * (draw_vs11_shader9). 0 leaves the vertices to the runtime
+ * (v9x_d3d_caps9_software_vertices).
+ */
+#define V9X_D3D_VS9_CLAIMED 1
+/* And vs_3_0 with it (2026-12-22): its per-vertex flow written out as
+ * predication (r3d_vs20.c). 0 claims vs_2_0 alone, as before. */
+#define V9X_D3D_VS30_CLAIMED 1
+
+/*
  * Whether DirectX 8 is told the T&L device blends by index
  * (MaxVertexBlendMatrixIndex 255, else 0). The CPU path blends by index
  * (v9x_d3d_tnl_indexed; V9XTNLP's IndexBlend, IndexRow and IndexCol
@@ -765,6 +827,7 @@ static void v9x_d3d_vp_feed(const V9X_D3D_CONTEXT *context, v9x_u32 op,
                             v9x_u32 bytes);
 static int v9x_d3d_dp2_for_process(void);
 static v9x_u32 v9x_d3d_float_bits(float value);
+static void v9x_d3d_vs_why_log(void);
 static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
                             DWORD d);
 static int v9x_d3d_ddi9_for_object(void);
@@ -4533,6 +4596,32 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->fixed_generation = 0ul;
             context->fixed_shader = 0;
             context->ddi8_fvf = 0ul;
+            {
+                V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+                DWORD s;
+
+                vs->handle = 0ul;
+                vs->decl = 0ul;
+                vs->repack = 0ul;
+                vs->func9 = 0ul;
+                vs->decl9 = 0ul;
+                vs->fvf9 = 0ul;
+                vs->dirty9 = 0ul;
+                vs->c_high = 0ul;
+                vs->store9 = 0;     /* an ended process's went with it */
+                for (s = 0ul; s < 16ul; ++s) {
+                    vs->flow.i[s][0] = 0;
+                    vs->flow.i[s][1] = 0;
+                    vs->flow.i[s][2] = 0;
+                    vs->flow.i[s][3] = 0;
+                    vs->flow.b[s] = 0ul;
+                }
+                for (s = 0ul; s < V9X_VS11_STREAMS; ++s) {
+                    vs->stream[s] = 0ul;
+                    vs->stride[s] = 0ul;
+                    vs->offset[s] = 0ul;
+                }
+            }
             v9x_d3d_ddi9_layouts_of(context)->valid = 0ul;
             v9x_d3d_ddi9_layouts_of(context)->current =
                 V9X_D3D_DDI9_LAYOUT_NONE;
@@ -4889,15 +4978,23 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         if (v9x_d3d_vs_state(context)->gpu != 0ul ||
             v9x_d3d_vs_state(context)->triangles != 0ul ||
             v9x_d3d_vs_state(context)->dropped != 0ul) {
-            v9x_d3d_ps_log("vs-summary", (DWORD)context,
+            v9x_d3d_log_line("C:\\V9XDIAG\\V9XPS.LOG", "vs-summary",
+                             (DWORD)context,
                            v9x_d3d_vs_state(context)->gpu,
                            v9x_d3d_vs_state(context)->triangles,
                            v9x_d3d_vs_state(context)->dropped);
         }
+        v9x_d3d_vs_why_log();
         v9x_d3d_vs_state(context)->gpu = 0ul;
         v9x_d3d_vs_state(context)->triangles = 0ul;
         v9x_d3d_vs_state(context)->dropped = 0ul;
         v9x_d3d_vs_forget(context);
+        if (v9x_d3d_vs_state(context)->store9 != 0 &&
+            context->pid == GetCurrentProcessId()) {
+            (void)VirtualFree(v9x_d3d_vs_state(context)->store9, 0ul,
+                              MEM_RELEASE);
+        }
+        v9x_d3d_vs_state(context)->store9 = 0;
     }
     context->tnl = 0;
     context->active = 0ul;
@@ -9410,6 +9507,7 @@ static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
 static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
                                 const V9X_D3D_ENGINE_OPS *ops,
                                 const V9X_D3D_PS_SHADER *shader,
+                                const V9X_D3D_PS9_SHADER *shader9,
                                 const V9X_DP2_FVF *layout,
                                 const V9X_D3D_TNL_LAYOUT *tnl_layout,
                                 const V9X_DP2_DRAW *draw,
@@ -9482,7 +9580,7 @@ static int v9x_d3d_ddi7_fixed_run(V9X_D3D_DP2_USER *user, DWORD primitive,
             return 0;
         }
         v9x_d3d_tnl_flush(context);
-        (void)v9x_d3d_cpu_draw(user, user->ops, shader, &cpu_layout,
+        (void)v9x_d3d_cpu_draw(user, user->ops, shader, 0, &cpu_layout,
                                user->tnl_layout, &draw, &result);
     } else {
         V9X_DP2_SINK sink;
@@ -12740,11 +12838,12 @@ static void v9x_d3d_vs_create(const V9X_D3D_CONTEXT *context,
 
     for (i = 0ul; i < count; ++i) {
         const DWORD *entry = (const DWORD *)(payload + at);
-        V9X_D3D_VS_SHADER *e = v9x_d3d_vs_slot(context, entry[0]);
+        V9X_D3D_VS_SHADER *e = v9x_d3d_vs_slot(context, entry[0], 0ul);
         v9x_status parsed;
 
         e->context = context;
         e->handle = entry[0];
+        e->decl = 0ul;
         e->age = ++v9x_d3d_vs_age;
         parsed = v9x_vs11_parse((const v9x_u32 *)(entry + 3),
                                 entry[1] / 4ul,
@@ -12962,11 +13061,12 @@ static DWORD v9x_d3d_vs_decl_repack(const V9X_VS11_PROGRAM *p, DWORD *to,
 static void v9x_d3d_vs_set(V9X_D3D_CONTEXT *context, DWORD handle)
 {
     V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
-    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, handle);
+    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, handle, 0ul);
     DWORD r;
     DWORD k;
 
     vs->handle = handle;
+    vs->decl = 0ul;
     vs->repack = 0ul;
     ++vs->serial;
     if (e == 0) {
@@ -13000,6 +13100,488 @@ static void v9x_d3d_vs_set(V9X_D3D_CONTEXT *context, DWORD handle)
             }
         }
     }
+}
+
+/*
+ * DirectX 9's vertex shaders (2026-12-21; r3d_vs11.h, v9x_vs11_parse9).
+ * DDI 9 sends a shader in two halves, a declaration and a function, set
+ * apart and paired in any way; a program needs both, so the halves are
+ * kept as they came, in the creating process's memory as the T&L block is,
+ * and a pair is parsed into v9x_d3d_vs_table at the first draw that uses
+ * it (v9x_d3d_vs9_select). Functions lie end to end in the pool.
+ *
+ * Declarations are kept by what they say, not by handle: 3DMark03 makes one
+ * a mesh, hundreds of handles over a few layouts, and paired by handle they
+ * turned the table over at every draw (Game Tests 2 and 3 at 1 to 2 fps,
+ * 2026-12-21). A layout's id is odd, 2 i + 1, as a declaration's handle is,
+ * so it stands beside an FVF; layouts are never freed, only handles.
+ */
+#define V9X_D3D_VS9_LAYOUTS  128u
+#define V9X_D3D_VS9_HANDLES  16384u     /* by handle / 2: the runtime counts
+                                         * them up from 1 */
+#define V9X_D3D_VS9_ELEMENTS 24u
+#define V9X_D3D_VS9_FUNCS    256u
+#define V9X_D3D_VS9_POOL     49152u     /* DWORDs */
+/* DWORDs of one function, and instructions of one as parsed: vs_3_0's
+ * 512 slots, its dcls, labels and as many defs as fit beside them. */
+#define V9X_D3D_VS9_CODE_MAX 4096u
+#define V9X_D3D_VS9_WORK     1024u
+/* V9X_D3D_VS_SHADER.decl of a declaration alone, its layout in handle. */
+#define V9X_D3D_VS9_ALONE    0xfffffffful
+
+typedef struct v9x_d3d_vs9_decl {
+    DWORD fvf;                          /* the FVF it describes, or 0 */
+    DWORD count;
+    v9x_u8 element[V9X_D3D_VS9_ELEMENTS * 8u];
+} V9X_D3D_VS9_KEPT;
+
+typedef struct v9x_d3d_vs9_func {
+    DWORD handle;
+    DWORD at;
+    DWORD dwords;
+} V9X_D3D_VS9_FUNC;
+
+typedef struct v9x_d3d_vs9_store {
+    v9x_u16 layout_of[V9X_D3D_VS9_HANDLES];     /* its layout + 1 */
+    V9X_D3D_VS9_KEPT layout[V9X_D3D_VS9_LAYOUTS];
+    DWORD layouts;
+    V9X_D3D_VS9_FUNC func[V9X_D3D_VS9_FUNCS];
+    DWORD funcs;
+    DWORD used;
+    v9x_u32 pool[V9X_D3D_VS9_POOL];
+} V9X_D3D_VS9_STORE;
+
+static v9x_u32 v9x_d3d_vs9_scratch[V9X_D3D_VS9_CODE_MAX];
+
+/* The context's store, made on first use with `make`; null without one,
+ * and for a caller in another process than its context's. */
+static V9X_D3D_VS9_STORE *v9x_d3d_vs9_store(const V9X_D3D_CONTEXT *context,
+                                            int make)
+{
+    V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+
+    if (context->pid != GetCurrentProcessId()) {
+        return 0;
+    }
+    if (vs->store9 == 0 && make) {
+        vs->store9 = VirtualAlloc(0, sizeof(V9X_D3D_VS9_STORE), MEM_COMMIT,
+                                  PAGE_READWRITE);
+    }
+    return (V9X_D3D_VS9_STORE *)vs->store9;
+}
+
+/* A layout by its id (odd); null for an FVF or none. */
+static const V9X_D3D_VS9_KEPT *v9x_d3d_vs9_layout(
+    const V9X_D3D_CONTEXT *context, DWORD id)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
+
+    return store != 0 && (id & 1ul) != 0ul && (id >> 1) < store->layouts
+               ? &store->layout[id >> 1] : 0;
+}
+
+/* The layout id of a declaration's handle; 0 for one not kept. */
+static DWORD v9x_d3d_vs9_layout_id(const V9X_D3D_CONTEXT *context,
+                                   DWORD handle)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
+    DWORD at = handle >> 1;
+
+    if (store == 0 || at >= V9X_D3D_VS9_HANDLES ||
+        store->layout_of[at] == 0u) {
+        return 0ul;
+    }
+    return ((DWORD)store->layout_of[at] - 1ul) * 2ul + 1ul;
+}
+
+static void v9x_d3d_vs9_forget_decl(V9X_D3D_CONTEXT *context, DWORD handle)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
+
+    if (store != 0 && (handle >> 1) < V9X_D3D_VS9_HANDLES) {
+        store->layout_of[handle >> 1] = 0u;
+    }
+}
+
+static void v9x_d3d_vs9_keep_decl(V9X_D3D_CONTEXT *context, DWORD handle,
+                                  DWORD count, const v9x_u8 *elements,
+                                  DWORD fvf)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 1);
+    DWORD i;
+    DWORD b;
+
+    v9x_d3d_vs9_forget_decl(context, handle);
+    if (store == 0) {
+        return;
+    }
+    for (i = 0ul; i < store->layouts; ++i) {
+        if (store->layout[i].count != count) {
+            continue;
+        }
+        for (b = 0ul; b < count * 8ul &&
+                      store->layout[i].element[b] == elements[b]; ++b) {
+        }
+        if (b == count * 8ul) {
+            break;
+        }
+    }
+    if ((handle >> 1) >= V9X_D3D_VS9_HANDLES ||
+        i == V9X_D3D_VS9_LAYOUTS || count > V9X_D3D_VS9_ELEMENTS) {
+        v9x_d3d_ps_log("vs9-decl-lost", handle, count, i, 0ul);
+        return;
+    }
+    if (i == store->layouts) {
+        store->layout[i].fvf = fvf;
+        store->layout[i].count = count;
+        for (b = 0ul; b < count * 8ul; ++b) {
+            store->layout[i].element[b] = elements[b];
+        }
+        ++store->layouts;
+    }
+    store->layout_of[handle >> 1] = (v9x_u16)(i + 1ul);
+}
+
+/* Every pair made with this function. */
+static void v9x_d3d_vs9_drop_pairs(V9X_D3D_CONTEXT *context, DWORD handle)
+{
+    DWORD i;
+
+    for (i = 0ul; i < V9X_D3D_VS_TABLE_SLOTS; ++i) {
+        V9X_D3D_VS_SHADER *e = &v9x_d3d_vs_table[i];
+
+        if (e->context == context && e->decl != V9X_D3D_VS9_ALONE &&
+            e->handle == handle) {
+            e->context = 0;
+            e->handle = 0ul;
+        }
+    }
+    v9x_d3d_vs_state(context)->dirty9 = 1ul;
+}
+
+static void v9x_d3d_vs9_forget_func(V9X_D3D_CONTEXT *context, DWORD handle)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
+    DWORD i;
+    DWORD k;
+
+    for (i = 0ul; store != 0 && i < store->funcs; ++i) {
+        DWORD at = store->func[i].at;
+        DWORD dwords = store->func[i].dwords;
+
+        if (store->func[i].handle != handle) {
+            continue;
+        }
+        /* The functions after it move down over it. */
+        for (k = at; k + dwords < store->used; ++k) {
+            store->pool[k] = store->pool[k + dwords];
+        }
+        store->used -= dwords;
+        --store->funcs;
+        for (k = i; k < store->funcs; ++k) {
+            store->func[k] = store->func[k + 1ul];
+            store->func[k].at -= dwords;
+        }
+        v9x_d3d_vs9_drop_pairs(context, handle);
+        return;
+    }
+}
+
+static void v9x_d3d_vs9_keep_func(V9X_D3D_CONTEXT *context, DWORD handle,
+                                  const DWORD *code, DWORD dwords)
+{
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 1);
+    DWORD k;
+
+    v9x_d3d_vs9_forget_func(context, handle);
+    if (store == 0 || handle == 0ul) {
+        return;
+    }
+    if (store->funcs == V9X_D3D_VS9_FUNCS || dwords > V9X_D3D_VS9_CODE_MAX ||
+        dwords > V9X_D3D_VS9_POOL - store->used) {
+        v9x_d3d_ps_log("vs9-func-lost", handle, dwords, store->funcs,
+                       store->used);
+        return;
+    }
+    for (k = 0ul; k < dwords; ++k) {
+        store->pool[store->used + k] = code[k];
+    }
+    store->func[store->funcs].handle = handle;
+    store->func[store->funcs].at = store->used;
+    store->func[store->funcs].dwords = dwords;
+    ++store->funcs;
+    store->used += dwords;
+}
+
+/* One D3DVERTEXELEMENT9 of stream 0 after those before it. */
+static void v9x_d3d_vs9_element(v9x_u8 *element, DWORD *count, DWORD *offset,
+                                DWORD type, DWORD usage, DWORD index)
+{
+    v9x_u8 *e = element + *count * 8ul;
+
+    e[0] = 0u;
+    e[1] = 0u;
+    e[2] = (v9x_u8)*offset;
+    e[3] = (v9x_u8)(*offset >> 8);
+    e[4] = (v9x_u8)type;
+    e[5] = 0u;
+    e[6] = (v9x_u8)usage;
+    e[7] = (v9x_u8)index;
+    ++*count;
+    *offset += v9x_vs11_type_bytes(type);
+}
+
+/* SetFVF under a vertex shader: the declaration the FVF stands for, for
+ * object-space positions without weights. Its elements; 0 for another. */
+static DWORD v9x_d3d_vs9_fvf_elements(DWORD fvf, v9x_u8 *element)
+{
+    static const v9x_u8 floats[4] = {
+        V9X_VS11_FLOAT2, V9X_VS11_FLOAT3, V9X_VS11_FLOAT4, V9X_VS11_FLOAT1
+    };
+    DWORD count = 0ul;
+    DWORD offset = 0ul;
+    DWORD sets = (fvf >> 8) & 0xful;
+    DWORD s;
+
+    if ((fvf & 0x400eul) != 0x002ul || sets > 8ul) {
+        return 0ul;
+    }
+    v9x_d3d_vs9_element(element, &count, &offset, V9X_VS11_FLOAT3, 0ul, 0ul);
+    if ((fvf & 0x010ul) != 0ul) {
+        v9x_d3d_vs9_element(element, &count, &offset, V9X_VS11_FLOAT3, 3ul,
+                            0ul);
+    }
+    if ((fvf & 0x020ul) != 0ul) {
+        v9x_d3d_vs9_element(element, &count, &offset, V9X_VS11_FLOAT1, 4ul,
+                            0ul);
+    }
+    if ((fvf & 0x040ul) != 0ul) {
+        v9x_d3d_vs9_element(element, &count, &offset, V9X_VS11_D3DCOLOR,
+                            10ul, 0ul);
+    }
+    if ((fvf & 0x080ul) != 0ul) {
+        v9x_d3d_vs9_element(element, &count, &offset, V9X_VS11_D3DCOLOR,
+                            10ul, 1ul);
+    }
+    for (s = 0ul; s < sets; ++s) {
+        v9x_d3d_vs9_element(element, &count, &offset,
+                            floats[(fvf >> (16ul + 2ul * s)) & 3ul], 5ul, s);
+    }
+    return count;
+}
+
+/* The pair (function, layout or FVF), parsed into the table. */
+static void v9x_d3d_vs9_pair(V9X_D3D_CONTEXT *context, DWORD func,
+                             DWORD decl)
+{
+    static v9x_u8 made[V9X_D3D_VS9_ELEMENTS * 8u];
+    V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
+    V9X_D3D_VS_SHADER *e = v9x_d3d_vs_slot(context, func, decl);
+    const v9x_u8 *element = made;
+    const v9x_u32 *code = 0;
+    DWORD count = 0ul;
+    DWORD dwords = 0ul;
+    DWORD i;
+
+    if ((decl & 1ul) == 0ul) {
+        count = v9x_d3d_vs9_fvf_elements(decl, made);
+    } else {
+        const V9X_D3D_VS9_KEPT *kept = v9x_d3d_vs9_layout(context, decl);
+
+        if (kept != 0) {
+            element = kept->element;
+            count = kept->count;
+        }
+    }
+    for (i = 0ul; store != 0 && i < store->funcs; ++i) {
+        if (store->func[i].handle == func) {
+            code = store->pool + store->func[i].at;
+            dwords = store->func[i].dwords;
+        }
+    }
+    ++v9x_d3d_vs_pairs;
+    e->context = context;
+    e->handle = func;
+    e->decl = decl;
+    e->age = ++v9x_d3d_vs_age;
+    e->program.version = 0ul;
+    e->program.bools_used = 0ul;
+    e->program.ints_used = 0ul;
+    e->flow = v9x_d3d_vs_state(context)->flow;
+    e->parsed = (DWORD)V9X_STATUS_INVALID_ARGUMENT;
+    if (count != 0ul && code != 0 && dwords != 0ul &&
+        code[0] >= 0xfffe0200ul) {
+        static V9X_SM_INST work[V9X_D3D_VS9_WORK];
+
+        e->parsed = (DWORD)v9x_vs20_parse9(
+            element, count, code, dwords, &e->flow, work, V9X_D3D_VS9_WORK,
+            &e->program);
+    } else if (count != 0ul && code != 0) {
+        e->parsed = (DWORD)v9x_vs11_parse9(
+            element, count, code, dwords, v9x_d3d_vs9_scratch,
+            V9X_D3D_VS9_CODE_MAX, &e->program);
+    }
+    if (e->parsed != (DWORD)V9X_STATUS_OK) {
+        v9x_d3d_ps_log("vs9-refused", func, decl, e->parsed,
+                       code != 0 ? code[0] : 0ul);
+    }
+}
+
+/*
+ * A declaration alone as the program a DirectX 8 one parses to: each
+ * usage the register D3DVSDE gives it (position 0, weights 1, indices 2,
+ * normal 3, point size 4, colours 5 and 6, coordinate sets 7 up). Its
+ * entry, or null for a usage, method or type fixed function does not have.
+ */
+static V9X_D3D_VS_SHADER *v9x_d3d_vs9_alone(V9X_D3D_CONTEXT *context,
+                                            DWORD handle)
+{
+    const V9X_D3D_VS9_KEPT *decl = v9x_d3d_vs9_layout(context, handle);
+    V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, handle,
+                                           V9X_D3D_VS9_ALONE);
+    V9X_VS11_PROGRAM *p;
+    DWORD k;
+
+    if (e != 0) {
+        return e->parsed == (DWORD)V9X_STATUS_OK ? e : 0;
+    }
+    if (decl == 0) {
+        return 0;
+    }
+    e = v9x_d3d_vs_slot(context, handle, V9X_D3D_VS9_ALONE);
+    p = &e->program;
+    e->context = context;
+    e->handle = handle;
+    e->decl = V9X_D3D_VS9_ALONE;
+    e->age = ++v9x_d3d_vs_age;
+    e->parsed = (DWORD)V9X_STATUS_UNSUPPORTED;
+    p->version = 0ul;
+    p->bools_used = 0ul;
+    p->ints_used = 0ul;
+    p->elements = 0ul;
+    p->streams = 0ul;
+    for (k = 0ul; k < V9X_VS11_STREAMS; ++k) {
+        p->stream_bytes[k] = 0ul;
+    }
+    for (k = 0ul; k < decl->count; ++k) {
+        const v9x_u8 *from = decl->element + k * 8ul;
+        DWORD stream = (DWORD)from[0] | ((DWORD)from[1] << 8);
+        DWORD offset = (DWORD)from[2] | ((DWORD)from[3] << 8);
+        DWORD bytes = v9x_vs11_type_bytes(from[4]);
+        DWORD usage = from[6];
+        DWORD index = from[7];
+        DWORD reg;
+
+        if (stream == 0xfful) {
+            break;
+        }
+        if (usage <= 4ul && index == 0ul) {
+            reg = usage;                /* POSITION to PSIZE, in order */
+        } else if (usage == 5ul && index < 8ul) {
+            reg = 7ul + index;
+        } else if (usage == 10ul && index < 2ul) {
+            reg = 5ul + index;
+        } else {
+            return 0;
+        }
+        if (stream >= V9X_VS11_STREAMS || bytes == 0ul || from[5] != 0u ||
+            p->elements >= V9X_VS11_INPUTS) {
+            return 0;
+        }
+        p->element[p->elements].stream = stream;
+        p->element[p->elements].offset = offset;
+        p->element[p->elements].type = from[4];
+        p->element[p->elements].reg = reg;
+        ++p->elements;
+        p->streams |= 1ul << stream;
+        if (offset + bytes > p->stream_bytes[stream]) {
+            p->stream_bytes[stream] = offset + bytes;
+        }
+    }
+    e->parsed = (DWORD)V9X_STATUS_OK;
+    return e;
+}
+
+/*
+ * What the next draw runs, after SETVERTEXSHADERFUNC or ...DECL: the pair's
+ * program, or with no function a declaration no FVF describes gathered
+ * into one that does (v9x_d3d_vs_repack_draw).
+ */
+static void v9x_d3d_vs9_select(V9X_D3D_CONTEXT *context)
+{
+    V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+    V9X_D3D_VS_SHADER *e;
+    DWORD fvf;
+
+    ++v9x_d3d_vs_selects;
+    vs->dirty9 = 0ul;
+    vs->handle = 0ul;
+    vs->decl = 0ul;
+    vs->repack = 0ul;
+    ++vs->serial;
+    /* What SETVERTEXSHADERDECL found, which a gathered declaration below
+     * replaced. */
+    context->ddi8_fvf = vs->fvf9;
+    if (vs->func9 != 0ul) {
+        if (v9x_d3d_vs_find(context, vs->func9, vs->decl9) == 0) {
+            v9x_d3d_vs9_pair(context, vs->func9, vs->decl9);
+        }
+        vs->handle = vs->func9;
+        vs->decl = vs->decl9;
+        return;
+    }
+    if ((vs->decl9 & 1ul) == 0ul || vs->fvf9 != 0ul ||
+        v9x_d3d_ddi9_layouts_of(context)->current !=
+            V9X_D3D_DDI9_LAYOUT_NONE) {
+        return;
+    }
+    e = v9x_d3d_vs9_alone(context, vs->decl9);
+    if (e == 0) {
+        return;
+    }
+    fvf = v9x_d3d_vs_decl_fvf(&e->program);
+    if (fvf == 0ul) {
+        fvf = v9x_d3d_vs_decl_repack(&e->program, vs->repack_to,
+                                     &vs->repack_stride);
+        if (fvf != 0ul) {
+            vs->repack = vs->decl9;
+            vs->decl = V9X_D3D_VS9_ALONE;
+        }
+    }
+    context->ddi8_fvf = fvf;
+}
+
+/*
+ * The constants a program reads: the context's, or under a DirectX 9
+ * function with defs a copy with them in place - DirectX 9's def holds
+ * while its shader is set and leaves the application's registers alone,
+ * where DirectX 8's declaration loads them (v9x_d3d_vs_set).
+ */
+static V9X_D3D_VS_CONSTANTS v9x_d3d_vs_constants(
+    const V9X_D3D_CONTEXT *context, const V9X_D3D_VS_SHADER *e)
+{
+    static float with[V9X_VS_CONSTANTS_MAX][4];
+    const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+    DWORD any = 0ul;
+    DWORD r;
+    DWORD k;
+
+    for (r = 0ul; r < V9X_VS_CONSTANTS_MAX / 32ul; ++r) {
+        any |= e->program.defined[r];
+    }
+    if (context->ddi9 == 0ul || any == 0ul) {
+        return (V9X_D3D_VS_CONSTANTS)vs->c;
+    }
+    for (r = 0ul; r < e->program.constants; ++r) {
+        const float *from =
+            ((e->program.defined[r >> 5] >> (r & 31ul)) & 1ul) != 0ul
+                ? e->program.value[r] : vs->c[r];
+
+        for (k = 0ul; k < 4ul; ++k) {
+            with[r][k] = from[k];
+        }
+    }
+    return (V9X_D3D_VS_CONSTANTS)with;
 }
 
 static void v9x_d3d_ddi8_log_shaders(v9x_u32 op, v9x_u32 count,
@@ -13213,8 +13795,18 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
                 v9x_d3d_ps_log("ps9-refused", entry[0], status, entry[1],
                                entry[2]);
             }
-            at += 8ul + entry[1];
-            continue;
+            /* A 1.1 program on the 1.1 table as well, where the engine's
+             * vertex stage draws untransformed vertices under the 1.1
+             * kernels (Haswell's draw_vs11): those draws take it from
+             * there (v9x_d3d_ddi8_draw), and the runtime's
+             * transformed vertices keep the 2.0 table's in-place path.
+             * 3DMark03's vertex shader test fell from 20.0 to 15.8 fps
+             * with every 1.1 draw on the 2.0 builder (2026-12-27). */
+            if (entry[2] != V9X_D3D_PS9_VERSION_11 ||
+                v9x_d3d_engine() == 0 || v9x_d3d_engine()->draw_vs11 == 0) {
+                at += 8ul + entry[1];
+                continue;
+            }
         }
         status = v9x_d3d_ps_create(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
                                    &v9x_d3d_ps_serial, context, entry[0],
@@ -14711,6 +15303,8 @@ typedef struct v9x_d3d_cpu_run {
     const V9X_D3D_CONTEXT *context;
     int sized;          /* points take their size (v9x_d3d_points_sized) */
     DWORD stride;
+    DWORD emit;         /* a written vertex's bytes: V9X_D3D_TNL_CPU_STRIDE,
+                         * _STRIDE9 under a DirectX 9 pixel shader */
     DWORD triangles;
     const v9x_u8 *cache_source[V9X_D3D_CPU_CACHE];
     V9X_D3D_TNL_CPU_VERTEX cache[V9X_D3D_CPU_CACHE];
@@ -14721,8 +15315,9 @@ static V9X_D3D_CPU_RUN v9x_d3d_cpu_run;
  * fixed function, and stream 0's memory as the walker steps it. */
 static const V9X_VS11_PROGRAM *v9x_d3d_vs_draw_program;
 static const v9x_u8 *v9x_d3d_vs_draw_base;
+static V9X_D3D_VS_CONSTANTS v9x_d3d_vs_draw_constants;
 static v9x_u8 v9x_d3d_cpu_staging[V9X_D3D_CPU_TRIANGLES * 3ul *
-                                  V9X_D3D_TNL_CPU_STRIDE];
+                                  V9X_D3D_TNL_CPU_STRIDE9];
 static void v9x_d3d_cpu_flush(V9X_D3D_CPU_RUN *run)
 {
     if (run->triangles != 0ul) {
@@ -14771,12 +15366,11 @@ static void v9x_d3d_cpu_triangle(void *opaque, const v9x_u8 *a,
             v9x_d3d_cpu_flush(run);
         }
         out = v9x_d3d_cpu_staging +
-              run->triangles * 3ul * V9X_D3D_TNL_CPU_STRIDE;
+              run->triangles * 3ul * run->emit;
         v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[0], out);
-        v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[i],
-                             out + V9X_D3D_TNL_CPU_STRIDE);
+        v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[i], out + run->emit);
         v9x_d3d_tnl_cpu_emit(&run->cpu, &polygon[i + 1ul],
-                             out + 2ul * V9X_D3D_TNL_CPU_STRIDE);
+                             out + 2ul * run->emit);
         ++run->triangles;
     }
 }
@@ -14786,7 +15380,7 @@ static void v9x_d3d_cpu_point(void *opaque, const v9x_u8 *v)
 {
     V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
     V9X_D3D_TNL_CPU_VERTEX corner;
-    static v9x_u8 out[V9X_D3D_TNL_CPU_STRIDE];
+    static v9x_u8 out[V9X_D3D_TNL_CPU_STRIDE9];
 
     if (!run->sized) {
         v9x_d3d_cpu_flush(run);
@@ -14837,16 +15431,16 @@ static void v9x_d3d_cpu_point(void *opaque, const v9x_u8 *v)
         t = 0ul;
         while (t < 2ul) {
             v9x_u8 *tri = v9x_d3d_cpu_staging +
-                          run->triangles * 3ul * V9X_D3D_TNL_CPU_STRIDE;
+                          run->triangles * 3ul * run->emit;
             DWORD c;
 
             for (c = 0ul; c < 3ul; ++c) {
-                v9x_u32 *vtx = (v9x_u32 *)(tri + c * V9X_D3D_TNL_CPU_STRIDE);
+                v9x_u32 *vtx = (v9x_u32 *)(tri + c * run->emit);
                 float *f = (float *)vtx;
                 DWORD k = order[flip][t][c];
                 DWORD w;
 
-                for (w = 0ul; w < V9X_D3D_TNL_CPU_STRIDE / 4ul; ++w) {
+                for (w = 0ul; w < run->emit / 4ul; ++w) {
                     vtx[w] = from[w];
                 }
                 f[0] = cx + du[k] * side;
@@ -14854,7 +15448,7 @@ static void v9x_d3d_cpu_point(void *opaque, const v9x_u8 *v)
                 if (sprite) {
                     DWORD set;
 
-                    for (set = 0ul; set < V9X_D3D_TNL_CPU_SETS; ++set) {
+                    for (set = 0ul; set < run->cpu.sets; ++set) {
                         f[7ul + set * 4ul] = du[k] + 0.5f;
                         f[8ul + set * 4ul] = dv[k] + 0.5f;
                     }
@@ -14880,7 +15474,7 @@ static void v9x_d3d_cpu_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
     V9X_D3D_CPU_RUN *run = (V9X_D3D_CPU_RUN *)opaque;
     V9X_D3D_TNL_CPU_VERTEX corner[2];
     V9X_D3D_TNL_CPU_VERTEX ends[2];
-    static v9x_u8 out[2ul * V9X_D3D_TNL_CPU_STRIDE];
+    static v9x_u8 out[2ul * V9X_D3D_TNL_CPU_STRIDE9];
 
     v9x_d3d_cpu_flush(run);
     v9x_d3d_cpu_corner(run, a, &corner[0]);
@@ -14889,8 +15483,8 @@ static void v9x_d3d_cpu_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
         return;
     }
     v9x_d3d_tnl_cpu_emit(&run->cpu, &ends[0], out);
-    v9x_d3d_tnl_cpu_emit(&run->cpu, &ends[1], out + V9X_D3D_TNL_CPU_STRIDE);
-    run->target->line(run->target->user, out, out + V9X_D3D_TNL_CPU_STRIDE);
+    v9x_d3d_tnl_cpu_emit(&run->cpu, &ends[1], out + run->emit);
+    run->target->line(run->target->user, out, out + run->emit);
 }
 
 static void v9x_d3d_cpu_list(void *opaque, const v9x_u8 *first,
@@ -15093,7 +15687,8 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
  * A DDI 8 draw of object-space vertices (`tnl_layout`, the stream's
  * stride) on the CPU, under the context's T&L state now. `layout` is
  * V9X_D3D_TNL_CPU_FVF's; `shader` the program the stages or the
- * application bound, or null for the fixed-function stages. Each stage
+ * application bound, or null for the fixed-function stages; `shader9` a
+ * DirectX 9 pixel shader instead, `layout` then V9X_D3D_TNL_CPU_FVF9's. Each stage
  * samples set s of what is written, so the stages' coordinate indices are
  * s while it draws; what was gathered before is drawn first, and what this
  * draw gathered before they are put back.
@@ -15101,6 +15696,7 @@ static int v9x_d3d_ps_tnl_draw(V9X_D3D_DP2_USER *user,
 static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
                                 const V9X_D3D_ENGINE_OPS *ops,
                                 const V9X_D3D_PS_SHADER *shader,
+                                const V9X_D3D_PS9_SHADER *shader9,
                                 const V9X_DP2_FVF *layout,
                                 const V9X_D3D_TNL_LAYOUT *tnl_layout,
                                 const V9X_DP2_DRAW *draw,
@@ -15142,6 +15738,10 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
                 (v9x_d3d_vs_draw_program->streams >> s) & 1ul) {
                 bases[s] = v9x_d3d_ddi8_buffer(context, vs->stream[s],
                                                V9X_D3D_PROBE_STREAM, &bytes);
+                if (bases[s] != 0) {
+                    bases[s] = vs->offset[s] < bytes
+                                   ? bases[s] + vs->offset[s] : 0;
+                }
             }
         }
         bases[0] = v9x_d3d_vs_draw_base;
@@ -15149,7 +15749,7 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
         if (block->state.viewport_set != 0ul) {
             v9x_d3d_tnl_cpu_setup_vs(
                 &run->cpu, &block->state, v9x_d3d_vs_draw_program,
-                (const float (*)[4])vs->c, bases, strides,
+                v9x_d3d_vs_draw_constants, bases, strides,
                 (float)(long)block->state.viewport[0],
                 (float)(long)block->state.viewport[1],
                 (float)(long)block->state.viewport[2],
@@ -15157,7 +15757,7 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
         } else {
             v9x_d3d_tnl_cpu_setup_vs(
                 &run->cpu, &block->state, v9x_d3d_vs_draw_program,
-                (const float (*)[4])vs->c, bases, strides, 0.0f, 0.0f,
+                v9x_d3d_vs_draw_constants, bases, strides, 0.0f, 0.0f,
                 (float)(long)context->width, (float)(long)context->height);
         }
     } else if (block->state.viewport_set != 0ul) {
@@ -15170,6 +15770,11 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
         v9x_d3d_tnl_cpu_setup(&run->cpu, &block->state, tnl_layout, 0.0f,
                               0.0f, (float)(long)context->width,
                               (float)(long)context->height);
+    }
+    run->emit = V9X_D3D_TNL_CPU_STRIDE;
+    if (shader9 != 0) {
+        run->cpu.sets = V9X_D3D_TNL_CPU_SETS9;
+        run->emit = V9X_D3D_TNL_CPU_STRIDE9;
     }
     run->stride = tnl_layout->stride;
     run->triangles = 0ul;
@@ -15186,7 +15791,14 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
         saved_ps[s] = context->ddi8_ps_stage[s].texcoord;
         context->ddi8_ps_stage[s].texcoord = s;
     }
-    if (shader != 0) {
+    if (shader9 != 0) {
+        v9x_d3d_ps9_begin(ops, context, shader9, layout, user->sink,
+                          &target);
+        /* Set s is stage s's already. */
+        for (s = 0ul; s < V9X_D3D_PS9_TEXCOORDS; ++s) {
+            v9x_d3d_ps9_batch.sets[s] = s;
+        }
+    } else if (shader != 0) {
         v9x_d3d_ps_begin(ops, context, shader, layout, user->sink, &target);
     } else {
         user->fvf = layout;
@@ -15207,7 +15819,9 @@ static v9x_u32 v9x_d3d_cpu_draw(V9X_D3D_DP2_USER *user,
     sink.indexed_list = 0;
     status = v9x_dp2_draw(draw, &sink, result);
     v9x_d3d_cpu_flush(run);
-    if (shader != 0) {
+    if (shader9 != 0) {
+        v9x_d3d_ps9_flush();
+    } else if (shader != 0) {
         v9x_d3d_ps_flush();
     } else {
         v9x_d3d_dp2_draw_run();
@@ -15398,17 +16012,259 @@ static int v9x_d3d_tnl_point_draw(V9X_D3D_DP2_USER *user,
 
 static v9x_u16 v9x_d3d_vs_gpu_indices[V9X_D3D_VS_GPU_TRIANGLES * 3ul];
 
+/*
+ * Why triangles under a vertex shader went to the CPU path (2026-12-21),
+ * by where v9x_d3d_vs_gpu_draw stopped; in V9XPS.LOG at the context's end
+ * (vs-why). 0 the engine or primitive, 1 a projected stage, 2 a stream
+ * past 1, 3 stream 1's buffer, 4 table fog or a W-buffer, 5 the second
+ * unit, 6 an index out of range, 7 one triangle too large, 8 on the
+ * engine declined with v9x_d3d_vs_decline (d3d_internal.h; 10 up, 18
+ * up, the T&L and vertex shader draws' own returns in turn); 16 a
+ * point list under a pixel shader, 17 lines, 18 points with clip planes.
+ * Written past V9XPS.LOG's line allowance: a run's last are the ones
+ * that matter.
+ */
+#define V9X_D3D_VS_WHYS 128u
+
+static DWORD v9x_d3d_vs_why[V9X_D3D_VS_WHYS];
+DWORD v9x_d3d_vs_decline;
+
+static void v9x_d3d_vs_why_log(void)
+{
+    extern DWORD v9x_d3d_hsw_joins[12];
+    extern DWORD v9x_d3d_hsw_sends[24];
+    DWORD i;
+
+    /* The engine's batches since the last context's end, by where they
+     * were sent, and why shared ones closed (d3d_hsw.c). */
+    for (i = 0ul; i < 24ul; ++i) {
+        if (v9x_d3d_hsw_sends[i] != 0ul) {
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "hsw-sends", i, v9x_d3d_hsw_sends[i], 0ul, 0ul);
+            v9x_d3d_hsw_sends[i] = 0ul;
+        }
+    }
+    for (i = 0ul; i < 12ul; i += 4ul) {
+        v9x_d3d_log_line(V9X_D3D_PS_LOG, "hsw-joins", v9x_d3d_hsw_joins[i],
+                       v9x_d3d_hsw_joins[i + 1ul], v9x_d3d_hsw_joins[i + 2ul],
+                       v9x_d3d_hsw_joins[i + 3ul]);
+    }
+    for (i = 0ul; i < 12ul; ++i) {
+        v9x_d3d_hsw_joins[i] = 0ul;
+    }
+    {
+        extern DWORD v9x_d3d_hsw_vs11_failed[5];
+
+        if (v9x_d3d_hsw_vs11_failed[4] != 0ul) {
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-kernel-fail",
+                             v9x_d3d_hsw_vs11_failed[0],
+                             v9x_d3d_hsw_vs11_failed[1],
+                             v9x_d3d_hsw_vs11_failed[2],
+                             v9x_d3d_hsw_vs11_failed[3]);
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-kernel-fails",
+                             v9x_d3d_hsw_vs11_failed[4], 0ul, 0ul, 0ul);
+            v9x_d3d_hsw_vs11_failed[4] = 0ul;
+        }
+    }
+    {
+        extern DWORD v9x_d3d_hsw_stride_note[4];
+
+        if (v9x_d3d_hsw_stride_note[3] != 0ul) {
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-stride",
+                             v9x_d3d_hsw_stride_note[0],
+                             v9x_d3d_hsw_stride_note[1],
+                             v9x_d3d_hsw_stride_note[2],
+                             v9x_d3d_hsw_stride_note[3]);
+            v9x_d3d_hsw_stride_note[3] = 0ul;
+        }
+    }
+    {
+        extern DWORD v9x_d3d_hsw_state3_note[4];
+
+        if (v9x_d3d_hsw_state3_note[3] != 0ul) {
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-state3",
+                             v9x_d3d_hsw_state3_note[0],
+                             v9x_d3d_hsw_state3_note[1],
+                             v9x_d3d_hsw_state3_note[2],
+                             v9x_d3d_hsw_state3_note[3]);
+            v9x_d3d_hsw_state3_note[3] = 0ul;
+        }
+    }
+    v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-table", v9x_d3d_vs_pairs,
+                     v9x_d3d_vs_evictions, v9x_d3d_vs_selects, 0ul);
+    v9x_d3d_vs_pairs = 0ul;
+    v9x_d3d_vs_evictions = 0ul;
+    v9x_d3d_vs_selects = 0ul;
+
+    for (i = 0ul; i < V9X_D3D_VS_WHYS; ++i) {
+        if (v9x_d3d_vs_why[i] != 0ul) {
+            v9x_d3d_log_line(V9X_D3D_PS_LOG, "vs-why", i, v9x_d3d_vs_why[i], 0ul, 0ul);
+            v9x_d3d_vs_why[i] = 0ul;
+        }
+    }
+}
+
+/* What a chunk's vertices and indices may take of an engine slot
+ * (V9X_HSW_PIPE_VERTEX_BYTES less the draw's tail, and cache lines). */
+#define V9X_D3D_VS_GPU_ROOM 55000ul
+
+typedef struct v9x_d3d_vs_gpu_run {
+    const V9X_D3D_ENGINE_OPS *ops;
+    const V9X_R3D_DRAW *draw;
+    const V9X_R3D_SHADER *shader;       /* PS 1.x, or null */
+    const V9X_R3D_SHADER9 *shader9;     /* DirectX 9's instead, or null */
+    V9X_R3D_TNL *tnl;
+    V9X_D3D_FVF_SOURCE *source;
+    V9X_D3D_VS11_DRAW *vs;
+    const v9x_u8 *base;                 /* streams 0 and 1 at vertex 0 */
+    const v9x_u8 *base1;
+    DWORD per;                          /* corners a primitive: 3, 2 lines */
+} V9X_D3D_VS_GPU_RUN;
+
+static long v9x_d3d_vs_gpu_vertex[V9X_D3D_VS_GPU_TRIANGLES * 3ul];
+
+/* The indices written, count of them, over `vertices` vertices from `low`
+ * on: their range given, so the engine does not scan them again. */
+static int v9x_d3d_vs_gpu_send(V9X_D3D_VS_GPU_RUN *run, long low,
+                               DWORD vertices, DWORD count,
+                               const v9x_u16 *gather)
+{
+    int drawn;
+
+    run->source->vertices = run->base + low * (long)run->source->stride;
+    run->source->gather = gather;
+    run->source->index_low = 0ul;
+    run->source->index_high = vertices - 1ul;
+    if (run->base1 != 0) {
+        run->vs->stream1 = run->base1 + low * (long)run->vs->stride1;
+    }
+    run->tnl->indices = v9x_d3d_vs_gpu_indices;
+    run->tnl->index_count = count;
+    v9x_d3d_vs_decline = 0ul;
+    drawn = run->shader9 != 0
+        ? run->ops->draw_vs11_shader9(run->draw, run->tnl, run->source,
+                                      run->vs, run->shader9)
+        : run->ops->draw_vs11(run->draw, run->tnl, run->source, run->vs,
+                              run->shader);
+    run->source->gather = 0;
+    run->source->index_low = V9X_D3D_FVF_NONE;
+    run->source->index_high = V9X_D3D_FVF_NONE;
+    if (drawn <= 0) {
+        DWORD why = v9x_d3d_vs_decline;
+
+        v9x_d3d_vs_why[why < 8ul ? 8ul + why : why < 120ul ? why + 8ul : 127ul] +=
+            count / run->per;
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * `triangles` triangles of v9x_d3d_vs_gpu_vertex from triangle `at` on:
+ * their vertices as they lie where they fit an engine slot or are in a
+ * buffer the GPU holds, else the ones they name gathered, as many
+ * triangles at a time as fit. Numbered from their lowest vertex, so a
+ * mesh deep in a shared buffer needs no more than sixteen bits. The
+ * triangles drawn.
+ */
+static DWORD v9x_d3d_vs_gpu_chunk(V9X_D3D_VS_GPU_RUN *run, DWORD at,
+                                  DWORD triangles)
+{
+    const long *vertex = v9x_d3d_vs_gpu_vertex + at * run->per;
+    DWORD stride = run->source->stride;
+    DWORD stride1 = run->base1 != 0 ? run->vs->stride1 : 0ul;
+    DWORD corners = triangles * run->per;
+    DWORD room = V9X_D3D_VS_GPU_ROOM;
+    DWORD unused;
+    DWORD span;
+    DWORD sent = 0ul;
+    DWORD count = 0ul;
+    DWORD vertices = 0ul;
+    DWORD i;
+    DWORD c;
+    long low = vertex[0];
+    long high = vertex[0];
+
+    for (i = 1ul; i < corners; ++i) {
+        if (vertex[i] < low) {
+            low = vertex[i];
+        }
+        if (vertex[i] > high) {
+            high = vertex[i];
+        }
+    }
+    span = (DWORD)(high - low) + 1ul;
+    if (span > 65536ul) {
+        /* Halves until each is near itself; an even count first. */
+        DWORD half = (triangles / 2ul) & ~1ul;
+
+        if (half == 0ul) {
+            v9x_d3d_vs_why[7] += triangles;
+            return 0ul;
+        }
+        sent = v9x_d3d_vs_gpu_chunk(run, at, half);
+        return sent < half ? sent
+                           : half + v9x_d3d_vs_gpu_chunk(run, at + half,
+                                                         triangles - half);
+    }
+    if (span < 65536ul &&
+        span * stride1 + corners * 2ul <= room &&
+        (span * (stride + stride1) + corners * 2ul <= room ||
+         (run->ops->vertex_resident != 0 &&
+          run->ops->vertex_resident(
+              (DWORD)(run->base + low * (long)stride), span * stride,
+              &unused, &unused)))) {
+        for (i = 0ul; i < corners; ++i) {
+            v9x_d3d_vs_gpu_indices[i] = (v9x_u16)(vertex[i] - low);
+        }
+        return v9x_d3d_vs_gpu_send(run, low, span, corners, 0) ? triangles
+                                                                : 0ul;
+    }
+    v9x_d3d_tnl_compact_next();
+    for (i = 0ul; i < triangles; ++i) {
+        /* Two triangles' room before each pair, so a strip's part ends
+         * between pairs and the rest keeps its winding. */
+        if ((i & 1ul) == 0ul && count != 0ul &&
+            (vertices + 2ul * run->per) * (stride + stride1) +
+                    (count + 2ul * run->per) * 2ul >
+                room) {
+            if (!v9x_d3d_vs_gpu_send(run, low, vertices, count,
+                                     v9x_d3d_tnl_compact_gather)) {
+                return sent;
+            }
+            sent = i;
+            count = 0ul;
+            vertices = 0ul;
+            v9x_d3d_tnl_compact_next();
+        }
+        for (c = 0ul; c < run->per; ++c) {
+            DWORD x = (DWORD)(vertex[i * run->per + c] - low);
+
+            if (v9x_d3d_tnl_stamp[x] != v9x_d3d_tnl_generation) {
+                v9x_d3d_tnl_stamp[x] = v9x_d3d_tnl_generation;
+                v9x_d3d_tnl_remap[x] = (v9x_u16)vertices;
+                v9x_d3d_tnl_compact_gather[vertices++] = (v9x_u16)x;
+            }
+            v9x_d3d_vs_gpu_indices[count++] = v9x_d3d_tnl_remap[x];
+        }
+    }
+    return v9x_d3d_vs_gpu_send(run, low, vertices, count,
+                               v9x_d3d_tnl_compact_gather)
+               ? triangles : sent;
+}
+
 static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
                                  const V9X_D3D_ENGINE_OPS *ops,
                                  const V9X_VS11_PROGRAM *program,
                                  const V9X_D3D_PS_SHADER *shader,
+                                 const V9X_D3D_PS9_SHADER *shader9,
                                  const V9X_DP2_FVF *layout,
                                  const V9X_DP2_DRAW *draw)
 {
     V9X_D3D_CONTEXT *context = user->context;
     V9X_D3D_TNL_BLOCK *block = (V9X_D3D_TNL_BLOCK *)context->tnl;
     const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
-    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, vs->handle);
+    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, vs->handle,
+                                                 vs->decl);
     V9X_D3D_VS11_DRAW vd;
     V9X_D3D_FVF_SOURCE source;
     V9X_R3D_DRAW rdraw;
@@ -15420,33 +16276,55 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
     DWORD unit;
     DWORD count1 = 0xfffffffful;
     int points = draw->primitive == V9X_D3DPT_POINTLIST;
+    /* Lines on the vertex stage (2026-12-22): 3DMark03's Mother Nature
+     * draws its grass so, 8.4 million of them a run, every one through the
+     * interpreter. */
+    int lines = draw->primitive == V9X_D3DPT_LINELIST ||
+                draw->primitive == V9X_D3DPT_LINESTRIP;
+    V9X_D3D_VS_GPU_RUN run;
 
     if (ops == 0 || ops->draw_vs11 == 0 || e == 0 || block == 0 ||
         (shader != 0 && ops->draw_shader_tnl == 0) ||
-        (points ? shader != 0 || v9x_d3d_tnl_clips(&block->state)
-                : draw->primitive < V9X_D3DPT_TRIANGLELIST ||
-                      draw->primitive > V9X_D3DPT_TRIANGLEFAN)) {
+        (shader9 != 0 && ops->draw_vs11_shader9 == 0) ||
+        (points ? shader != 0 || shader9 != 0 ||
+                      v9x_d3d_tnl_clips(&block->state)
+                : !lines && (draw->primitive < V9X_D3DPT_TRIANGLELIST ||
+                             draw->primitive > V9X_D3DPT_TRIANGLEFAN))) {
+        v9x_d3d_vs_why[points && (shader != 0 || shader9 != 0) ? 16
+                       : points ? 18
+                       : draw->primitive < V9X_D3DPT_TRIANGLELIST ? 17 : 0] +=
+            total;
         return 0ul;
     }
     /* A projected stage divides its coordinates: the CPU path's draw does
-     * (v9x_d3d_cpu_draw), the kernel's VUE does not. */
-    for (unit = 0ul; unit < 4ul; ++unit) {
+     * (v9x_d3d_cpu_draw), the kernel's VUE does not. A DirectX 9 pixel
+     * shader's kernel divides its own. */
+    for (unit = 0ul; shader9 == 0 && unit < 4ul; ++unit) {
         if ((block->state.transform_flags[unit] &
              V9X_D3D_TNL_TTFF_PROJECTED) != 0ul) {
+            v9x_d3d_vs_why[1] += total;
             return 0ul;
         }
     }
     vd.program = program;
     vd.id = e->age;
-    vd.constants = (const float (*)[4])vs->c;
-    for (unit = 0ul; unit < 4ul; ++unit) {
+    vd.constants = v9x_d3d_vs_constants(context, e);
+    for (unit = 0ul; unit < 8ul; ++unit) {
         vd.texture_from[unit] =
             (v9x_u8)(block->state.texcoord_index[unit] & 7ul);
     }
     vd.fog = (v9x_u8)(block->state.fog_enable != 0ul &&
                       block->state.fog_table_mode == 0ul);
     vd.points = (v9x_u8)(points ? 1u : 0u);
-    vd.reserved = 0u;
+    vd.lines = (v9x_u8)(lines ? 1u : 0u);
+    /* What c[a0 + n] can reach: the constants set, and the program's own
+     * defs (a vs_2_0's 256 are more than a kernel is pushed). */
+    vd.reach = (v9x_u16)vs->c_high;
+    for (unit = vs->c_high; unit < program->constants; ++unit) {
+        if (((program->defined[unit >> 5] >> (unit & 31ul)) & 1ul) != 0ul) {
+            vd.reach = (v9x_u16)(unit + 1ul);
+        }
+    }
     /* User clip planes (2026-12-20): in clip space under a vertex shader,
      * as the CPU path takes them (v9x_d3d_tnl_cpu_setup_vs); the kernel
      * writes oPos . plane for the clipper. */
@@ -15485,6 +16363,7 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
     vd.stream1 = 0;
     vd.stride1 = 0ul;
     if ((program->streams & ~3ul) != 0ul) {
+        v9x_d3d_vs_why[2] += total;
         return 0ul;
     }
     if ((program->streams & 2ul) != 0ul) {
@@ -15492,17 +16371,34 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
 
         vd.stride1 = vs->stride[1];
         if (vs->stream[1] == 0ul || vd.stride1 == 0ul) {
+            v9x_d3d_vs_why[3] += total;
             return 0ul;
         }
         vd.stream1 = (const v9x_u8 *)v9x_d3d_ddi8_buffer(
             context, vs->stream[1], V9X_D3D_PROBE_STREAM, &bytes);
-        if (vd.stream1 == 0 || bytes < vd.stride1) {
+        if (vd.stream1 == 0 || vs->offset[1] >= bytes ||
+            bytes - vs->offset[1] < vd.stride1) {
+            v9x_d3d_vs_why[3] += total;
             return 0ul;
         }
+        vd.stream1 += vs->offset[1];
+        bytes -= vs->offset[1];
         count1 = bytes / vd.stride1;
     }
 
-    if (shader != 0) {
+    if (shader9 != 0) {
+        V9X_DP2_SINK unused;
+
+        v9x_d3d_ps9_begin(ops, context, shader9, layout, user->sink,
+                          &unused);
+        /* Table fog and the W-buffer's depth are the CPU path's, from
+         * each transformed vertex. */
+        if (v9x_d3d_ps9_batch.table_fog || context->w_buffer != 0ul) {
+            v9x_d3d_vs_why[4] += total;
+            return 0ul;
+        }
+        rd = &v9x_d3d_ps9_batch.draw;
+    } else if (shader != 0) {
         V9X_DP2_SINK unused;
         DWORD saved_ps[V9X_D3D_TNL_CPU_SETS];
         DWORD saved_set0 = context->stage_texcoord;
@@ -15530,6 +16426,7 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
         rdraw.texcoords1 = 0;
         if (v9x_d3d_dp2_two(user)) {
             if (!v9x_d3d_describe_unit1(ops, context, &rdraw)) {
+                v9x_d3d_vs_why[5] += total;
                 return 0ul;
             }
             rdraw.texcoords1 = v9x_d3d_fvf_two_marker;
@@ -15579,6 +16476,17 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
     source.psize = V9X_D3D_FVF_NONE;
     source.sprite = points && context->point_sprite != 0ul ? 1ul : 0ul;
 
+    run.ops = ops;
+    run.draw = rd;
+    run.shader = rs;
+    run.shader9 = shader9 != 0 ? &v9x_d3d_ps9_batch.shader : 0;
+    run.tnl = &tnl;
+    run.source = &source;
+    run.vs = &vd;
+    run.base = draw->vertices;
+    run.base1 = vd.stream1;
+    run.per = lines ? 2ul : 3ul;
+
     while (points && done < total) {
         /* A point list: one vertex number a point. */
         DWORD chunk = total - done < 3ul * V9X_D3D_VS_GPU_TRIANGLES
@@ -15621,14 +16529,20 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
         DWORD chunk = total - done < V9X_D3D_VS_GPU_TRIANGLES
                           ? total - done : V9X_D3D_VS_GPU_TRIANGLES;
         DWORD t;
-        int drawn;
+        DWORD drawn;
 
         for (t = 0ul; t < chunk; ++t) {
             DWORD k = done + t;
             DWORD at[3];
             DWORD c;
 
-            if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
+            if (draw->primitive == V9X_D3DPT_LINELIST) {
+                at[0] = 2ul * k;
+                at[1] = 2ul * k + 1ul;
+            } else if (draw->primitive == V9X_D3DPT_LINESTRIP) {
+                at[0] = k;
+                at[1] = k + 1ul;
+            } else if (draw->primitive == V9X_D3DPT_TRIANGLELIST) {
                 at[0] = 3ul * k;
                 at[1] = 3ul * k + 1ul;
                 at[2] = 3ul * k + 2ul;
@@ -15641,13 +16555,14 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
                 at[1] = k + 1ul;
                 at[2] = k + 2ul;
             }
-            for (c = 0ul; c < 3ul; ++c) {
+            for (c = 0ul; c < run.per; ++c) {
                 long vertex;
 
                 if (draw->indices != 0) {
                     DWORD i = draw->first + at[c];
 
                     if (i >= draw->index_count) {
+                        v9x_d3d_vs_why[6] += total - done;
                         return done;
                     }
                     vertex = draw->index_bytes == 4ul
@@ -15657,19 +16572,17 @@ static DWORD v9x_d3d_vs_gpu_draw(V9X_D3D_DP2_USER *user,
                 } else {
                     vertex = (long)(draw->first + at[c]);
                 }
-                if (vertex < 0l || vertex > 0xffffl ||
-                    (DWORD)vertex >= draw->vertex_count ||
+                if (vertex < 0l || (DWORD)vertex >= draw->vertex_count ||
                     (DWORD)vertex >= count1) {
+                    v9x_d3d_vs_why[6] += total - done;
                     return done;
                 }
-                v9x_d3d_vs_gpu_indices[t * 3ul + c] = (v9x_u16)vertex;
+                v9x_d3d_vs_gpu_vertex[t * run.per + c] = vertex;
             }
         }
-        tnl.indices = v9x_d3d_vs_gpu_indices;
-        tnl.index_count = chunk * 3ul;
-        drawn = ops->draw_vs11(rd, &tnl, &source, &vd, rs);
-        if (drawn <= 0) {
-            return done;
+        drawn = v9x_d3d_vs_gpu_chunk(&run, 0ul, chunk);
+        if (drawn < chunk) {
+            return done + drawn;
         }
         done += chunk;
     }
@@ -15704,7 +16617,8 @@ static int v9x_d3d_vs_repack_draw(V9X_D3D_CONTEXT *context,
                                   DWORD stream0_bytes)
 {
     const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
-    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, vs->repack);
+    const V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, vs->repack,
+                                                 vs->decl);
     const V9X_VS11_PROGRAM *p;
     const BYTE *base[V9X_VS11_STREAMS];
     DWORD vcount[V9X_VS11_STREAMS];
@@ -15740,6 +16654,11 @@ static int v9x_d3d_vs_repack_draw(V9X_D3D_CONTEXT *context,
             }
             base[s] = v9x_d3d_ddi8_buffer(context, vs->stream[s],
                                           V9X_D3D_PROBE_STREAM, &bytes);
+            if (base[s] == 0 || vs->offset[s] >= bytes) {
+                return 0;
+            }
+            base[s] += vs->offset[s];
+            bytes -= vs->offset[s];
             step[s] = vs->stride[s];
         }
         if (base[s] == 0 || step[s] == 0ul) {
@@ -16942,6 +17861,13 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         context->pid != GetCurrentProcessId()) {
         return 0;
     }
+    /* An engine without draw_shader9_vs draws hardware vertex processing
+     * its own way, if at all: Haswell's vertex stage (v9x_d3d_vs_gpu_draw,
+     * the T&L device), which the draw is left to. */
+    ops = v9x_d3d_engine();
+    if (ops == 0 || ops->draw_shader9_vs == 0) {
+        return 0;
+    }
     /* Under no function: fixed-function vertex work when the declaration
      * has untransformed positions (step 6). Transformed ones, which is
      * what software vertex processing sends, stay the CPU path's. */
@@ -17615,6 +18541,16 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     const V9X_VS11_PROGRAM *vs_program;
     int vs_dropped;
 
+    /* DirectX 9's function and declaration, paired at the draw. */
+    if (context->ddi9 != 0ul) {
+        const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+
+        if (vs->dirty9 != 0ul ||
+            (vs->handle != 0ul &&
+             v9x_d3d_vs_find(context, vs->handle, vs->decl) == 0)) {
+            v9x_d3d_vs9_select(context);
+        }
+    }
     /* Under a vertex shader whose program did not parse: not drawn. */
     vs_program = v9x_d3d_vs_current(context, &vs_dropped);
     if (vs_dropped || (vs_program != 0 &&
@@ -17645,6 +18581,21 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         }
     }
 
+    /* A 1.1 program kept on both tables (v9x_d3d_ddi8_create_shaders):
+     * untransformed vertices, a vertex shader's or the fixed function's,
+     * take it from the 1.1 table, whose kernels the vertex stage draws
+     * them under; transformed ones stay on the 2.0 table's path. */
+    if (shader9 != 0 && shader9->program.major == 1ul &&
+        shader9->program.minor == 1ul &&
+        (vs_program != 0 ||
+         (context->ddi8_fvf != 0ul &&
+          (context->ddi8_fvf & 0x00eul) != 0x004ul /* XYZRHW */))) {
+        shader = v9x_d3d_ps_find(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
+                                 context, context->ddi8_ps);
+        if (shader != 0) {
+            shader9 = 0;
+        }
+    }
     /* Under a shader: drawn when the engine runs shaders and the table
      * holds this one, else counted and described. */
     if (shader9 != 0) {
@@ -17668,8 +18619,9 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     }
     /* Under a vertex shader: its program on the CPU, the vertices it
      * writes drawn as the runtime's own (v9x_d3d_cpu_draw). */
-    if (vs_program != 0 && shader9 == 0 &&
-        v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
+    if (vs_program != 0 &&
+        v9x_dp2_fvf_layout(shader9 != 0 ? V9X_D3D_TNL_CPU_FVF9
+                                        : V9X_D3D_TNL_CPU_FVF, &layout)) {
         cpu = 1;
         tnl_layout.stride = context->ddi8_stream_stride;
     } else if (vs_program != 0) {
@@ -17679,23 +18631,24 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         V9X_D3D_DDI9_LAYOUT_NONE) {
         layout = v9x_d3d_ddi9_layouts_of(context)->layout[
             v9x_d3d_ddi9_layouts_of(context)->current];
-    } else if (context->ddi8_fvf != 0ul && shader9 == 0 &&
-               context->tnl != 0 &&
+    } else if (context->ddi8_fvf != 0ul && context->tnl != 0 &&
                context->pid == GetCurrentProcessId() &&
                !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout) &&
                v9x_d3d_tnl_layout(context->ddi8_fvf, &tnl_layout) &&
-               (shader != 0 || V9X_D3D_TNL_ALL_CPU ||
+               (shader != 0 || shader9 != 0 || V9X_D3D_TNL_ALL_CPU ||
                 v9x_d3d_tnl_blends(
                     &((V9X_D3D_TNL_BLOCK *)context->tnl)->state,
                     &tnl_layout) ||
                 v9x_d3d_tnl_clips(
                     &((V9X_D3D_TNL_BLOCK *)context->tnl)->state)) &&
-               v9x_dp2_fvf_layout(V9X_D3D_TNL_CPU_FVF, &layout)) {
+               v9x_dp2_fvf_layout(shader9 != 0 ? V9X_D3D_TNL_CPU_FVF9
+                                               : V9X_D3D_TNL_CPU_FVF,
+                                  &layout)) {
         /* Object-space vertices under a shader, blended, or clipped to a
          * user plane: transformed on the CPU (v9x_d3d_cpu_draw); `layout`
          * is what that writes. */
         cpu = 1;
-    } else if (context->ddi8_fvf != 0ul && shader == 0 &&
+    } else if (context->ddi8_fvf != 0ul && shader == 0 && shader9 == 0 &&
                context->tnl != 0 &&
                !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout) &&
                v9x_d3d_tnl_layout(context->ddi8_fvf, &tnl_layout)) {
@@ -17931,7 +18884,8 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
 
         v9x_d3d_dp2_draw_run();
         gpu = v9x_d3d_vs_gpu_draw(user, ops != 0 ? ops : v9x_d3d_engine(),
-                                  vs_program, shader, &layout, &draw);
+                                  vs_program, shader, shader9, &layout,
+                                  &draw);
         v9x_d3d_vs_state(context)->gpu += gpu;
         if (gpu != 0ul) {
             /* The rest on the CPU, from the first triangle not drawn. */
@@ -17942,7 +18896,10 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
              * its winding. A fan cannot resume past its centre. */
             if (draw.primitive == V9X_D3DPT_TRIANGLELIST) {
                 draw.first += 3ul * gpu;
+            } else if (draw.primitive == V9X_D3DPT_LINELIST) {
+                draw.first += 2ul * gpu;
             } else if (draw.primitive == V9X_D3DPT_TRIANGLESTRIP ||
+                       draw.primitive == V9X_D3DPT_LINESTRIP ||
                        draw.primitive == V9X_D3DPT_POINTLIST) {
                 draw.first += gpu;
             } else {
@@ -17955,8 +18912,14 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     if (cpu) {
         v9x_d3d_vs_draw_program = vs_program;
         v9x_d3d_vs_draw_base = draw.vertices;
-        status = v9x_d3d_cpu_draw(user, ops, shader, &layout, &tnl_layout,
-                                  &draw, &result);
+        if (vs_program != 0) {
+            v9x_d3d_vs_draw_constants = v9x_d3d_vs_constants(
+                context, v9x_d3d_vs_find(context,
+                                         v9x_d3d_vs_state(context)->handle,
+                                         v9x_d3d_vs_state(context)->decl));
+        }
+        status = v9x_d3d_cpu_draw(user, ops, shader, shader9, &layout,
+                                  &tnl_layout, &draw, &result);
         v9x_d3d_vs_draw_program = 0;
         if (vs_program != 0) {
             v9x_d3d_vs_state(context)->triangles += result.triangles;
@@ -18116,6 +19079,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
                         words[i * 3ul + 1ul];
                     v9x_d3d_vs_state(context)->stride[words[i * 3ul]] =
                         words[i * 3ul + 2ul];
+                    v9x_d3d_vs_state(context)->offset[words[i * 3ul]] = 0ul;
                 }
                 v9x_d3d_ddi7_log("dx8-stream-n", words[i * 3ul],
                                  words[i * 3ul + 1ul], 0ul, 0ul);
@@ -18197,7 +19161,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
 
     case V9X_DP2OP_DELETEVERTEXSHADER:
         for (i = 0ul; i < count; ++i) {
-            V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, words[i]);
+            V9X_D3D_VS_SHADER *e = v9x_d3d_vs_find(context, words[i], 0ul);
 
             if (e != 0) {
                 e->context = 0;
@@ -18215,10 +19179,14 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             const DWORD *entry = (const DWORD *)(payload + at);
             DWORD k;
 
+            if (entry[0] + entry[1] > vs->c_high &&
+                entry[0] + entry[1] <= V9X_VS_CONSTANTS_MAX) {
+                vs->c_high = entry[0] + entry[1];
+            }
             for (k = 0ul; k < entry[1] * 4ul; ++k) {
                 DWORD r = entry[0] + k / 4ul;
 
-                if (r < V9X_VS11_CONSTANTS) {
+                if (r < V9X_VS_CONSTANTS_MAX) {
                     vs->c[r][k % 4ul] = *(const float *)(entry + 2ul + k);
                 }
             }
@@ -18627,6 +19595,8 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                 fvf = 0ul;
             }
             v9x_d3d_ddi9_log_decl(entry, fvf);
+            v9x_d3d_vs9_keep_decl(context, entry[0], entry[1],
+                                  payload + at + 8ul, fvf);
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == entry[0] ||
                     context->ddi9_decl_handle[slot] == 0ul) {
@@ -18664,6 +19634,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         DWORD slot;
 
         for (i = 0ul; i < count; ++i) {
+            v9x_d3d_vs9_forget_decl(context, words[i]);
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == words[i]) {
                     V9X_D3D_DDI9_LAYOUTS *layouts =
@@ -18700,6 +19671,13 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                         break;
                     }
                 }
+                /* One past the context's slots. */
+                if (slot == V9X_D3D_DDI9_DECLS) {
+                    const V9X_D3D_VS9_KEPT *kept = v9x_d3d_vs9_layout(
+                        context, v9x_d3d_vs9_layout_id(context, words[i]));
+
+                    fvf = kept != 0 ? kept->fvf : 0ul;
+                }
                 if (fvf == 0ul && slot < V9X_D3D_DDI9_DECLS &&
                     (layouts->valid & (1ul << slot)) != 0ul) {
                     layouts->current = slot;
@@ -18711,17 +19689,46 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
             } else {
                 context->ddi8_fvf = words[i];
             }
+            v9x_d3d_vs_state(context)->decl9 =
+                (words[i] & 1ul) != 0ul
+                    ? v9x_d3d_vs9_layout_id(context, words[i]) : words[i];
+            v9x_d3d_vs_state(context)->fvf9 = context->ddi8_fvf;
+            v9x_d3d_vs_state(context)->dirty9 = 1ul;
         }
         return 1;
 
     case V9X_DP2OP_SETVERTEXSHADERFUNC:
         /* 0 "means fixed function pipeline" (um\d3dhal.h 1270-1271);
-         * anything else is a vertex shader, which VS 0 should not be
-         * sent. */
+         * anything else is a vertex shader (v9x_d3d_vs9_select). */
         for (i = 0ul; i < count; ++i) {
+            v9x_d3d_vs_state(context)->func9 = words[i];
+            v9x_d3d_vs_state(context)->dirty9 = 1ul;
             if (words[i] != 0ul) {
                 v9x_d3d_ddi7_log("dx9-vs-func", words[i], 0ul, 0ul, 0ul);
             }
+        }
+        return 1;
+
+    case V9X_DP2OP_CREATEVERTEXSHADERFUNC:
+    {
+        /* Handle, bytes, then the code. */
+        DWORD at = 0ul;
+
+        for (i = 0ul; i < count; ++i) {
+            const DWORD *entry = (const DWORD *)(payload + at);
+
+            v9x_d3d_ps_log("vs9-create", entry[0], entry[1],
+                           entry[1] >= 4ul ? entry[2] : 0ul, 0ul);
+            v9x_d3d_vs9_keep_func(context, entry[0], entry + 2,
+                                  entry[1] / 4ul);
+            at += 8ul + entry[1];
+        }
+        return 1;
+    }
+
+    case V9X_DP2OP_DELETEVERTEXSHADERFUNC:
+        for (i = 0ul; i < count; ++i) {
+            v9x_d3d_vs9_forget_func(context, words[i]);
         }
         return 1;
 
@@ -18731,6 +19738,13 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
             const DWORD *entry = words + i * 4ul;
 
             if (entry[0] != 0ul) {
+                if (entry[0] < V9X_VS11_STREAMS) {
+                    V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+
+                    vs->stream[entry[0]] = entry[1];
+                    vs->offset[entry[0]] = entry[2];
+                    vs->stride[entry[0]] = entry[3];
+                }
                 v9x_d3d_ddi7_log("dx9-stream-n", entry[0], entry[1],
                                  entry[2], 0ul);
                 continue;
@@ -18832,10 +19846,38 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                                    count, payload);
         return 1;
 
+    case V9X_DP2OP_SETVERTEXSHADERCONSTI:
+    case V9X_DP2OP_SETVERTEXSHADERCONSTB:
+    {
+        /* As the pixel shader's: they choose a vs_2_0's program
+         * (v9x_d3d_vs_flows). */
+        V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
+        int four = op == V9X_DP2OP_SETVERTEXSHADERCONSTI;
+        DWORD at = 0ul;
+
+        for (i = 0ul; i < count; ++i) {
+            const DWORD *entry = (const DWORD *)(payload + at);
+            DWORD r;
+            DWORD k;
+
+            for (r = 0ul; r < entry[1] && entry[0] < 16ul &&
+                          entry[0] + r < 16ul; ++r) {
+                if (!four) {
+                    vs->flow.b[entry[0] + r] = entry[2ul + r];
+                    continue;
+                }
+                for (k = 0ul; k < 4ul; ++k) {
+                    vs->flow.i[entry[0] + r][k] =
+                        (v9x_s32)entry[2ul + 4ul * r + k];
+                }
+            }
+            at += 8ul + entry[1] * (four ? 16ul : 4ul);
+        }
+        vs->dirty9 = 1ul;
+        return 1;
+    }
+
     default:
-        /* Declarations and functions made or deleted, and the vertex
-         * shader's integer and boolean constants: nothing reads them
-         * with VS 0. */
         return 1;
     }
 }
@@ -20014,6 +21056,7 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
     case V9X_D3DGDI2_TYPE_GETD3DCAPS9:
     {
         V9X_D3DCAPS9 caps;
+        int vs20 = 0;
         DWORD copy = sizeof(caps) < expected ? sizeof(caps) : expected;
         DWORD at;
 
@@ -20023,11 +21066,38 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
             break;
         }
         v9x_d3d_caps8(&caps.dx8);
-        v9x_d3d_caps9_software_vertices(&caps.dx8);
+        if (!V9X_D3D_VS9_CLAIMED || v9x_d3d_publish_engine() == 0 ||
+            v9x_d3d_publish_engine()->draw_vs11_shader9 == 0) {
+            v9x_d3d_caps9_software_vertices(&caps.dx8);
+        } else {
+            /* vs_2_0 (r3d_vs20.c): 256 constants, one level of static
+             * flow control claimed; vs_3_0 its flow as predication
+             * (2026-12-22), the 3.0 pixel shaders' partner. */
+            caps.dx8.VertexShaderVersion = V9X_D3D_VS30_CLAIMED
+                                               ? V9X_D3DVS_VERSION(3, 0)
+                                               : V9X_D3DVS_VERSION(2, 0);
+            caps.dx8.MaxVertexShaderConst = V9X_VS_CONSTANTS_MAX;
+            vs20 = 1;
+        }
         caps.dx8.Caps2 = v9x_d3d_caps9_caps2(caps.dx8.Caps2);
         caps.dx8.RasterCaps = v9x_d3d_caps9_raster(caps.dx8.RasterCaps);
         v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,
                            caps.dx8.AdapterOrdinal);
+        if (vs20 && V9X_D3D_VS30_CLAIMED) {
+            v9x_d3d_caps9_vs30((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
+            /* The same list's: vertex fog, and an 8K guard band where the
+             * engine's coordinate limit is 8K (the band is told one
+             * short of it). */
+            caps.dx8.RasterCaps |= V9X_D3DPRASTERCAPS_FOGVERTEX;
+            if (caps.dx8.GuardBandRight >= 8191.0f) {
+                caps.dx8.GuardBandLeft = -8192.0f;
+                caps.dx8.GuardBandTop = -8192.0f;
+                caps.dx8.GuardBandRight = 8192.0f;
+                caps.dx8.GuardBandBottom = 8192.0f;
+            }
+        } else if (vs20) {
+            v9x_d3d_caps9_vs20((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
+        }
         /* DirectX 9's states where the engine draws them (step 5f of
          * docs\plans\directx9c-shader-model-3.md). Blending's destination
          * factors stop short of SRCALPHASAT and BOTH*, as the PS 3.0

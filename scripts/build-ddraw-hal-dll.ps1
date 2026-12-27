@@ -421,6 +421,7 @@ $sources = @(
     # tests\host\test_d3d_tnl.c.
     "src\display32\r3d\r3d_tnl_ref.c",
     "src\display32\r3d\r3d_vs11.c",
+    "src\display32\r3d\r3d_vs20.c",
     "src\display32\d3d\d3d_tnl_cpu.c",
     # A temporary instrument, d3d_dp2_ring.h.
     "src\display32\d3d\d3d_dp2_ring.c",

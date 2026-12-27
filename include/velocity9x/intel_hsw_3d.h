@@ -121,7 +121,9 @@ void v9x_intel_hsw_3d_set_gt1(int gt1);
 #define V9X_HSW_CMD_INDEX_BUFFER           ((v9x_u16)43u)
 /* Hardware T&L, step 3 (docs\plans\hardware-tnl.md). */
 #define V9X_HSW_CMD_CONSTANT_VS            ((v9x_u16)44u)
-#define V9X_HSW_CMD_COUNT                  ((v9x_u16)45u)
+/* A vertex kernel's pulled constants (2026-12-22). */
+#define V9X_HSW_CMD_BINDING_TABLE_PTRS_VS  ((v9x_u16)45u)
+#define V9X_HSW_CMD_COUNT                  ((v9x_u16)46u)
 
 /* 3DPRIMITIVE topologies, Vol 2a "3DPRIM_*". */
 #define V9X_HSW_PRIM_POINTLIST ((v9x_u8)0x01u)
@@ -693,6 +695,11 @@ v9x_status v9x_intel_hsw_draw_state(v9x_u32 *image, v9x_u32 dwords,
 #define V9X_HSW_SHADE_VS_KERNEL           ((v9x_u32)0x1b40ul)
 #define V9X_HSW_SHADE_VS_KERNEL_BYTES     ((v9x_u32)0x0400ul)
 #define V9X_HSW_SHADE_VS_END              ((v9x_u32)0x1f40ul)
+/* A vertex kernel's pulled constants (2026-12-22): its one-entry binding
+ * table and the surface state, in the block's last bytes. */
+#define V9X_HSW_SHADE_VS_PULL_TABLE       ((v9x_u32)0x1f40ul)
+#define V9X_HSW_SHADE_VS_PULL_SURFACE     ((v9x_u32)0x1f60ul)
+#define V9X_HSW_SHADE_VS_PULL_END         ((v9x_u32)0x1f80ul)
 /*
  * Pixel shaders, step 5b: what a draw under a PS 1.1 kernel puts in the
  * same place, the vertex stage being off for it: a five-entry binding
@@ -810,7 +817,7 @@ struct v9x_hsw_draw {
      * winding; zero is no culling, for every draw that leaves it so. */
     v9x_u32 indices;
     v9x_u32 index_count;
-    v9x_u8 strip;
+    v9x_u8 strip;               /* 1 a triangle strip; 2 a line list */
     v9x_u8 cull;
     /* Appended 2026-12-04. alpha_test: the blend state enables the alpha
      * test, so 3DSTATE_WM says the pixel shader may kill pixels (Pixel
@@ -949,6 +956,10 @@ struct v9x_hsw_vs_draw {
      * from vertex buffer 1 at `normals` (a graphics address, 12 bytes a
      * vertex, in the order of the draw's vertices); 0 for five inputs. */
     v9x_u32 normals;
+    /* A kernel that pulls constants (intel_hsw_vs11.h): its binding
+     * table, an offset from the surface state base, sent before
+     * 3DSTATE_VS (3DSTATE_BINDING_TABLE_POINTERS_VS); 0 for none. */
+    v9x_u32 binding_table;
 };
 
 /*

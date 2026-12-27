@@ -1642,6 +1642,7 @@ static void v9x_vs_test_draw(struct v9x_hsw_draw *draw,
     vs->segments = 0;
     vs->segment_count = 0u;
     vs->normals = 0ul;
+    vs->binding_table = 0ul;
 }
 
 /* The first index of the n-th RANDOM primitive with a non-zero count, or
@@ -1911,6 +1912,27 @@ static void test_vs_workload(void)
           V9X_STATUS_OK);
     CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) == V9X_STATUS_OK);
 
+    /* No binding table for a kernel that pulls nothing; one before
+     * 3DSTATE_VS for a kernel that pulls (2026-12-22). */
+    CHECK(v9x_find_command(dw, batch.used, 0x78260000ul) >= batch.used);
+    {
+        struct v9x_hsw_batch pulled;
+        struct v9x_hsw_vs_draw pvs = vs;
+        static v9x_u32 pdw[512];
+        v9x_u32 bt;
+
+        pvs.binding_table = V9X_HSW_SHADE_VS_PULL_TABLE;
+        v9x_intel_hsw_batch_init(&pulled, pdw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs(&pulled, 0x01804000ul,
+                                             0xc000ul, &draw, &pvs,
+                                             0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        CHECK(v9x_intel_hsw_3d_check(pdw, pulled.used, &check) ==
+              V9X_STATUS_OK);
+        bt = v9x_find_command(pdw, pulled.used, 0x78260000ul);
+        CHECK(bt < pulled.used && pdw[bt + 1ul] == 0x1f40ul &&
+              v9x_find_command(pdw, pulled.used, 0x78100004ul) > bt);
+    }
     at = v9x_find_command(dw, batch.used, 0x78100004ul);
     CHECK(at < batch.used && dw[at + 1ul] == 0x1b40ul &&
           dw[at + 4ul] == 0x00101800ul && dw[at + 5ul] == 0x8b800401ul);
@@ -2540,6 +2562,60 @@ static void test_ps11_workload(void)
         ps.wide9 = 1u;
         ps.fetch = 0;
         draw.vertex_count = 0ul;
+    }
+    /* The same under a vertex shader (2026-12-21): its own elements and
+     * stride, SBE's eleven attributes in six units, the VS on. */
+    {
+        struct v9x_hsw_vertex_element el[2];
+        struct v9x_hsw_fvf fvf;
+        struct v9x_hsw_vs_draw vs;
+        struct v9x_hsw_draw vd = draw;
+
+        memset(&fvf, 0, sizeof(fvf));
+        memset(&vs, 0, sizeof(vs));
+        memset(el, 0, sizeof(el));
+        el[0].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+        el[1].format = V9X_HSW_FMT_R32G32_FLOAT;
+        el[1].offset = 12u;
+        fvf.stride = 20u;
+        fvf.object = 1u;
+        fvf.wide = 1u;
+        fvf.elements = el;
+        fvf.element_count = 2u;
+        vs.kernel = 0x8000ul;
+        vs.constants = 0x01829000ul;
+        vs.constant_grfs = 4u;
+        vs.sf_clip_viewport = 0x1cc0ul;
+        vs.cc_viewport = 0x1d00ul;
+        vd.vertex_count = 4ul;
+        vd.indices = 0x01826000ul;
+        vd.index_count = 6ul;
+        v9x_intel_hsw_fvf_source(&fvf);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs_ps(
+                  &batch, 0x01824000ul, 0x2000ul, &vd, &vs, &ps,
+                  0x01821028ul, 0xc0de0041ul) == V9X_STATUS_OK);
+        CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x781f000cul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x02c03010ul);
+        at = v9x_find_command(dw, batch.used, 0x78100004ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x8000ul &&
+              (dw[at + 5ul] & 1ul) == 1ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 0xffful) == 20ul);
+        at = v9x_find_command(dw, batch.used, 0x78090003ul);
+        CHECK(at < batch.used);
+        /* User clip distances: the attributes read from the unit after
+         * theirs (offset 2). */
+        fvf.clip = 1u;
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs_ps(
+                  &batch, 0x01824000ul, 0x2000ul, &vd, &vs, &ps,
+                  0x01821028ul, 0xc0de0041ul) == V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x781f000cul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x02c03020ul);
+        v9x_intel_hsw_fvf_source(0);
     }
     /* More than sixteen samplers and the wrong attribute count are
      * refused. */

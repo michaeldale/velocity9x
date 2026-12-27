@@ -42,6 +42,10 @@ struct v9x_hsw_sim {
     v9x_u32 flag[4];            /* f0.0, f0.1, f1.0, f1.1: 16 bits each */
     v9x_u32 message[16][8];     /* the URB write's payload, header first */
     v9x_u32 message_length;
+    /* The VUE the URB writes built, a 128-bit slot of each vertex a row,
+     * as their global offsets (13:3, in pairs of slots) place them. */
+    v9x_u32 urb[32][8];
+    v9x_u32 urb_slots;
     v9x_u32 executed;
     int ended;                  /* an EOT send ran */
     int error;                  /* an instruction outside the subset */

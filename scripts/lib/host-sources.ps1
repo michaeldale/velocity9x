@@ -364,6 +364,7 @@ function Get-V9xHostSourceNames {
         'src\display32\r3d\r3d_tnl_ref.c',
         # Direct3D 8 vertex shaders 1.x: parser and interpreter.
         'src\display32\r3d\r3d_vs11.c',
+        'src\display32\r3d\r3d_vs20.c',
         'src\opengl\gl_state.c',
         'src\opengl\gl_matrix.c',
         'src\opengl\gl_prim.c',

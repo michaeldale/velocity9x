@@ -43,10 +43,18 @@
  * attributes, or six when wide. */
 #define V9X_HSW_VS11_OUTPUTS      ((v9x_u8)6u)
 #define V9X_HSW_VS11_OUTPUTS_WIDE ((v9x_u8)8u)
+/* wide 2 (2026-12-21): the eleven attributes a DirectX 9 pixel shader's
+ * kernel reads (V9X_HSW_WIDE9_ATTRIBUTES' order: v0, v1, t0-t7, the fog
+ * factor), and one of padding: a URB write is whole pairs of GRFs. */
+#define V9X_HSW_VS11_WIDE9         ((v9x_u8)2u)
+#define V9X_HSW_VS11_OUTPUTS_WIDE9 ((v9x_u8)14u)
 
 struct v9x_hsw_vs11_options {
-    v9x_u8 texture_from[4];
+    v9x_u8 texture_from[8];     /* 4-7 read only when wide is 2 */
     v9x_u8 fog;
+    /* 1: six attributes; V9X_HSW_VS11_WIDE9: eleven, colour 1's alpha
+     * its own and oFog (1 without fog) in the last; with clip, written
+     * in two URB messages (sixteen slots). Not with points: UNSUPPORTED. */
     v9x_u8 wide;
     /* A point list (2026-12-20): the point's width into the VUE header's
      * fourth dword - oPts.x where the program writes it, else point[0] -
@@ -62,18 +70,45 @@ struct v9x_hsw_vs11_options {
     v9x_u8 clip;
     v9x_u32 point[3];
     v9x_u32 plane[6][4];
+    /* A program that reads c[a0 + n] past c95 (vs_2_0, 256 constants):
+     * the constants its draws can hold - one past the highest the
+     * application has set or the program defines - which are pushed when
+     * they fit, a0 clamped inside them (2026-12-22). 0: all it may read. */
+    v9x_u16 reach;
 };
 
 /* The VUE slots the clip distances take, when options->clip. */
 #define V9X_HSW_VS11_CLIP_SLOTS ((v9x_u8)2u)
 
+/* The push constants Gen7.5 gives a stage, 64 GRFs, in vec4s. */
+#define V9X_HSW_VS11_PUSH_MAX 128u
+
 struct v9x_hsw_vs11_kernel {
     v9x_u32 dwords;
     v9x_u8 constant_grfs;   /* at least 1 */
-    v9x_u8 constants;       /* vec4s pushed, c0 up */
+    v9x_u8 constants;       /* vec4s pushed, c0 up, or packed */
+    /* A program past c95 that names every constant it reads: those
+     * alone are pushed, vec4 k constant map[k] (2026-12-21). */
+    v9x_u8 packed;
+    v9x_u8 map[V9X_HSW_VS11_PUSH_MAX];
     v9x_u8 inputs;          /* at least 1 */
     v9x_u8 outputs;         /* V9X_HSW_VS11_OUTPUTS or _OUTPUTS_WIDE */
+    /*
+     * A program whose c[a0 + n] reach more constants than are pushed
+     * (2026-12-22, 3DMark03's skinning, c0-c195): those it names directly
+     * packed (map), and every c[a0 + n] pulled - a SIMD4x2 sampler ld
+     * from binding table entry V9X_HSW_VS11_PULL_ENTRY, an R32G32B32A32
+     * surface of one row, texel u = base + k holding ck, for k below
+     * pull_constants. base is an integer the draw puts in the .x of
+     * pushed vec4 pull_slot. 0 for a kernel that pulls nothing.
+     */
+    v9x_u8 pull;
+    v9x_u8 pull_slot;
+    v9x_u16 pull_constants;
 };
+
+/* The vertex stage's binding table entry for pulled constants. */
+#define V9X_HSW_VS11_PULL_ENTRY 0u
 
 /*
  * Build the kernel into out (capacity dwords; null to measure). Each

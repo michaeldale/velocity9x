@@ -308,6 +308,37 @@ static void v9x_hsw_sim_sampler(struct v9x_hsw_sim *sim,
     v9x_u32 c;
     v9x_u32 k;
 
+    /* SIMD4x2 (descriptor 18:17 0), a vertex kernel's: each vertex's
+     * parameters in its half of the one message register, its answer
+     * in its half of one response register (rlen 1). */
+    if (((inst->desc >> 17) & 3u) == 0u) {
+        v9x_u32 h;
+
+        if (sim->sample == 0 || rlen != 1u || mlen != 1u ||
+            (v9x_u32)inst->dst.nr + 1u > V9X_HSW_SIM_GRFS) {
+            sim->error = 1;
+            return;
+        }
+        for (h = 0u; h < 2u; ++h) {
+            float coords[4];
+            float rgba[4];
+
+            if (!inst->mask_disable && ((sim->mask >> (4u * h)) & 0xfu) == 0u) {
+                continue;
+            }
+            for (k = 0u; k < 4u; ++k) {
+                coords[k] = v9x_hsw_sim_float(
+                    sim->grf[inst->src0.nr][4u * h + k]);
+            }
+            sim->sample_type = (inst->desc >> 12) & 0x1fu;
+            sim->sample(sim->sample_user, sampler, bti, 4u, coords, rgba);
+            for (k = 0u; k < 4u; ++k) {
+                sim->grf[inst->dst.nr][4u * h + k] = v9x_hsw_sim_bits(rgba[k]);
+            }
+        }
+        ++sim->samples;
+        return;
+    }
     /* Up to nine parameters: sample_d's u dudx dudy v dvdx dvdy r drdx
      * drdy (H5d). */
     if (sim->sample == 0 || rlen != 4u || mlen > 9u ||
@@ -368,6 +399,17 @@ static void v9x_hsw_sim_send(struct v9x_hsw_sim *sim,
                sizeof(sim->message[index]));
     }
     sim->message_length = mlen;
+    if (inst->sfid == V9X_HSW_SFID_URB) {
+        v9x_u32 at = ((inst->desc >> 3) & 0x7ffu) * 2u;
+
+        for (index = 1u; index < mlen && at + index - 1u < 32u; ++index) {
+            memcpy(sim->urb[at + index - 1u], sim->message[index],
+                   sizeof(sim->urb[0]));
+            if (at + index > sim->urb_slots) {
+                sim->urb_slots = at + index;
+            }
+        }
+    }
     if (inst->eot) {
         sim->ended = 1;
     }

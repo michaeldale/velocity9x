@@ -2,7 +2,7 @@
 
 Date: 2026-12-19. A tracking list, kept up to date as items close. The
 T&L device is `V9X_D3D_TNL_DEVICE_OFFERED` in `d3d_core.c`: 1 in every
-build since 2026-12-21, for DirectX 7 and 8. The work behind it is recorded in
+build since 2026-12-21, for DirectX 7, 8 and 9. The work behind it is recorded in
 [2026-12-17-hd4600m-tiled-render-targets.md](../decisions/2026-12-17-hd4600m-tiled-render-targets.md).
 
 Each item says what is missing, what a program sees, and how sure we are:
@@ -66,21 +66,68 @@ buffers, and a CPU path for what the vertex stage does not do.
 
 ## DirectX 9 (DDI 9)
 
-The DirectX 9 caps are DirectX 8's plus DDI 9's, so a DirectX 9 program
-sees hardware T&L when the device is offered. A fixed-function draw
-with an FVF (`SetFVF`) takes the DDI 8 T&L path.
+What works, since 2026-12-21 (`V9X_D3D_VS9_CLAIMED`): the T&L device and
+vertex shaders 1.1 and 2.0, 256 constants. DDI 9 sends a function and a
+declaration apart; each pair is parsed into the program the DirectX 8
+path runs (`v9x_vs11_parse9`; `v9x_vs20_parse9`, which writes a vs_2_0's
+static loops, conditions and calls out for the i# and b# set). On the GPU
+under the stages, PS 1.1 and DirectX 9's PS 1.2 to 2.0
+(`draw_vs11_shader9`, eleven attributes). Declarations alone draw as the
+FVF they match, or gathered into one. Measured by V9XD9's HwVs9, thirteen
+scenes against the runtime's own vertex processing, every pixel the same.
 
-- **Vertex declarations.** A draw described by a declaration
-  (`SetVertexDeclaration`) with untransformed positions is not routed
-  to the T&L path. (read)
-- **ps_2_0 and ps_3_0 with object-space vertices.** No T&L path,
-  neither the vertex stage nor the CPU. (read)
-- **No vertex shaders.** As DirectX 8; vs_3_0 runs on software vertex
-  processing, which passes its outputs by semantic. (read)
-- **CLIPTLVERTS.** As DirectX 8, claimed since the DDI 9 point work.
-  (read; untested)
-- **To test:** 3DMark03 (a build that runs on Windows 98 SE now
-  installed on the M4800), and `scripts/build-d3d9-probe.ps1`.
+- **On the CPU path** (`v9x_d3d_cpu_draw`): fixed function under a
+  DirectX 9 pixel shader; and with a vertex shader, table fog under a
+  DirectX 9 pixel shader, points under any pixel shader, streams past 1,
+  UBYTE4 and SHORT2/4 elements. V9XPS.LOG's vs-why counts what went there and why,
+  vs-table what the table parsed and evicted, hsw-sends the engine's
+  batches by where they were sent; all three past the log's line
+  allowance. (read)
+- **Constants indexed by a0 past what is pushed** (2026-12-22): a
+  vs_2_0 whose c[a0 + n] reach past the 128 vec4s a vertex kernel is
+  handed - up to the highest constant the application has set or the
+  program defines (`reach`) - has the constants it names directly pushed,
+  packed, and every c[a0 + n] read from memory: a SIMD4x2 sampler ld
+  from the slot's T&L area, bound as one row of R32G32B32A32 texels at
+  the vertex stage's binding table entry 0 (Mesa's Gen7 pull constant
+  load). The draw writes c0 up after the push GRFs and their first
+  texel into the push vec4 `pull_slot`. 3DMark03's Mother Nature skins
+  with c[a0.x] up to c195: GT4 13.7 -> 19.5 fps, the overall score
+  3140 -> 3205 (M4800). (measured: V9XD9 HwVs9 scene 16, c201 and c202)
+- **Lines under a vertex shader** (2026-12-22) are drawn as the
+  hardware's one-pixel lines (line list, SF width 0): 3DMark03's Mother
+  Nature draws its grass so, 8.4 million a run, all of them through the
+  interpreter before. User clip planes under one are the clipper's: the
+  vertex kernel writes sixteen VUE slots in two URB messages. (measured:
+  V9XD9 HwVs9 scenes 5 and 13)
+- **Video memory is 62 MB** (`HeapEnd` 03DA0000 on the M4800): static
+  vertex buffers kept on the GPU take from the textures' room, and in
+  3DMark03's Battle of Proxycon the runtime's texture manager uploads
+  (TEXBLT) a seventh of the time. Placing buffers in GTT-mapped system
+  memory would leave the heap to textures. (measured, profile)
+- **vs_3_0 is claimed** (2026-12-22, `V9X_D3D_VS30_CLAIMED`), beside
+  ps_3_0. r3d_vs20.c writes its per-vertex flow out as predication: each
+  open if_comp, if p0, callnz p0 and each loop that breaks has a mask, a
+  component of a hidden temporary (r32 up), and every instruction inside
+  writes only where its mask is set (V9X_VS11_INST's pred); both sides of
+  an if and every turn of a loop run. setp and predicated instructions
+  use the same gate; _sat is taken; o0-o11 go to oPos, oD#, oT#, oFog and
+  oPts by their dcl's semantic, several to one o# through a temporary;
+  texldl reads 0 (no vertex texture format is offered). The kernel builds
+  a gated instruction in its own register and moves it under f0. The
+  9.0c runtime offers no HAL for VS 3.0 without the rest of Learn's
+  "Reporting Capabilities for Shader 3 Support" list: an 8K guard band,
+  FOGVERTEX, point filtering for vertex textures,
+  VERTEXELEMENTSCANSHARESTREAMOFFSET (40h) and the DeclTypes UBYTE4,
+  UBYTE4N, SHORT2N, SHORT4N, FLOAT16_2/4 - the debug runtime named the
+  last missing one. Those types (and USHORT2N/4N) are fetched by the CPU
+  path and the vertex stage. (measured: V9XD9 HwVs9 scene 17, a
+  vs_3_0/ps_3_0 pair against the runtime's own vertex processing, every
+  pixel the same; host tests run the flow against C and the kernel)
+- **vs_2_x** is not claimed; vs_3_0 covers what it adds. (read)
+- **A vs_2_0 or vs_3_0 past 768 instructions** once its loops and both
+  sides of its ifs are written out is not drawn (vs9-refused in
+  V9XPS.LOG). (read)
 
 ## Fixed
 

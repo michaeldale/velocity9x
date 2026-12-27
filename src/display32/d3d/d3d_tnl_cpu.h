@@ -41,6 +41,13 @@
 #define V9X_D3D_TNL_CPU_FVF    0x00aa04e4ul
 #define V9X_D3D_TNL_CPU_STRIDE 92ul
 
+/* Under a DirectX 9 pixel shader (2026-12-21): all eight stages, the same
+ * format with TEX8 - 156 bytes. A setup starts with four sets; its caller
+ * sets cpu->sets to eight before the first vertex. */
+#define V9X_D3D_TNL_CPU_SETS9   8u
+#define V9X_D3D_TNL_CPU_FVF9    0xaaaa08e4ul
+#define V9X_D3D_TNL_CPU_STRIDE9 156ul
+
 /* A triangle clipped by the three depth planes and six user planes has at
  * most twelve corners. */
 #define V9X_D3D_TNL_CPU_CLIP_MAX 12u
@@ -49,8 +56,8 @@
 typedef struct v9x_d3d_tnl_cpu_vertex {
     float clip[4];
     float color[2][4];
-    float set[V9X_D3D_TNL_CPU_SETS][4];
     float psize;
+    float set[V9X_D3D_TNL_CPU_SETS9][4];    /* last: only cpu->sets kept */
 } V9X_D3D_TNL_CPU_VERTEX;
 
 /* A draw's setup: the key and constants, the stages' rules, the viewport. */
@@ -58,10 +65,11 @@ typedef struct v9x_d3d_tnl_cpu {
     V9X_R3D_TNL_KEY key;
     V9X_R3D_TNL_CONSTANTS constants;
     V9X_D3D_TNL_LAYOUT layout;
-    v9x_u32 gen[V9X_D3D_TNL_CPU_SETS];
-    v9x_u32 set[V9X_D3D_TNL_CPU_SETS];
-    v9x_u32 count[V9X_D3D_TNL_CPU_SETS];
-    float matrix[V9X_D3D_TNL_CPU_SETS][4][4];
+    v9x_u32 sets;               /* written: four, or eight */
+    v9x_u32 gen[V9X_D3D_TNL_CPU_SETS9];
+    v9x_u32 set[V9X_D3D_TNL_CPU_SETS9];
+    v9x_u32 count[V9X_D3D_TNL_CPU_SETS9];
+    float matrix[V9X_D3D_TNL_CPU_SETS9][4][4];
     /* Vertex blending (v9x_d3d_tnl_weights): the weights read, and each
      * world matrix's world-view and normal rows. The constants' own
      * matrices are then the identity and the projection, and the vertex

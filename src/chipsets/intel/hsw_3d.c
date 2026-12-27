@@ -84,7 +84,8 @@ static const struct v9x_hsw_command v9x_hsw_commands[V9X_HSW_CMD_COUNT] = {
     { 3u, 0u, 0x06u, 3u },   /* 3DSTATE_STENCIL_BUFFER */
     { 3u, 0u, 0x04u, 3u },   /* 3DSTATE_CLEAR_PARAMS */
     { 3u, 0u, 0x0au, 3u },   /* 3DSTATE_INDEX_BUFFER */
-    { 3u, 0u, 0x15u, 7u }    /* 3DSTATE_CONSTANT_VS (Vol 2b p766-767) */
+    { 3u, 0u, 0x15u, 7u },   /* 3DSTATE_CONSTANT_VS (Vol 2b p766-767) */
+    { 3u, 0u, 0x26u, 2u }    /* 3DSTATE_BINDING_TABLE_POINTERS_VS */
 };
 
 /* The chip the builders target, and the dword Ivy Bridge's workaround
@@ -442,6 +443,17 @@ v9x_status v9x_intel_hsw_stage_disabled(struct v9x_hsw_batch *batch,
     }
     return v9x_intel_hsw_3d_emit(batch, stage, zero,
                                  (v9x_u32)v9x_hsw_commands[stage].total - 1ul);
+}
+
+/* A vertex kernel's binding table (pulled constants), before its
+ * 3DSTATE_VS; nothing when it has none. */
+static void v9x_hsw_vs_bindings(struct v9x_hsw_batch *batch,
+                                const struct v9x_hsw_vs_draw *vs)
+{
+    if (vs->binding_table != 0ul) {
+        (void)v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_VS,
+                                    &vs->binding_table, 1ul);
+    }
 }
 
 v9x_status v9x_intel_hsw_state_pointer(struct v9x_hsw_batch *batch,
@@ -2372,7 +2384,7 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
     }
     /* The wide form through a wide vertex kernel: the draw's own
      * object-space vertices in (v9x_intel_hsw_draw_workload_vs_ps). */
-    if (vs != 0 && wide && !wide9 && v9x_hsw_fvf_next != 0 &&
+    if (vs != 0 && wide && v9x_hsw_fvf_next != 0 &&
         v9x_hsw_fvf_next->object && v9x_hsw_fvf_next->wide) {
         stride = v9x_hsw_fvf_next->stride;
         if (v9x_hsw_fvf_next->elements != 0 &&
@@ -2450,6 +2462,7 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             batch,
             vs != 0 && v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->points
                 ? V9X_HSW_PRIM_POINTLIST
+                : draw->strip == 2u ? V9X_HSW_PRIM_LINELIST
                 : draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
             draw->index_count, 0ul);
         if (v9x_hsw_draw_twice && vs == 0) {
@@ -2732,6 +2745,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             /* Step 3: the stage on, then its push constants, which must
              * follow the VS allocation above and be preceded by the dummy
              * primitive (v9x_intel_hsw_constant_vs). */
+            v9x_hsw_vs_bindings(batch, vs);
             v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
             v9x_intel_hsw_constant_vs(batch, vs->constant_grfs,
                                       vs->constants);
@@ -2780,8 +2794,10 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             /* Six attributes, three 256-bit units after the header and
              * position (and the clip distances' unit). */
             if (ps->wide9) {
-                /* Eleven attributes, six 256-bit units. */
-                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES, 1u, 6u);
+                /* Eleven attributes, six 256-bit units, after the clip
+                 * distances' unit when there are some. */
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES,
+                                  ucp != 0u ? 2u : 1u, 6u);
             } else {
                 v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES,
                                   ucp != 0u ? 2u : 1u, 3u);
@@ -3052,22 +3068,31 @@ v9x_status v9x_intel_hsw_draw_workload_vs_ps(
     const struct v9x_hsw_ps11_draw *ps, v9x_u32 done_address,
     v9x_u32 done_value)
 {
-    if (draw == 0 || vs == 0 || ps == 0 || ps->wide9 ||
+    if (draw == 0 || vs == 0 || ps == 0 ||
         vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
         (ps->constants & 0x1ful) != 0ul || ps->constant_grfs == 0u ||
-        ps->constant_grfs > 64u || ps->stages > 4u ||
-        draw->attributes != V9X_HSW_WIDE_ATTRIBUTES || draw->tl_vertices ||
+        ps->constant_grfs > 64u || ps->stages > (ps->wide9 ? 16u : 4u) ||
+        draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                       : V9X_HSW_WIDE_ATTRIBUTES) ||
+        draw->tl_vertices ||
         draw->tl_uv1 || (draw->kernel & 0x3ful) != 0ul ||
         (draw->binding_table & 0x1ful) != 0ul || draw->width == 0u ||
         draw->height == 0u || (draw->vertices & 3ul) != 0ul ||
         state_bytes < V9X_HSW_DRAW_STATE_BYTES || draw->indices == 0ul ||
-        (draw->indices & 1ul) != 0ul || draw->index_count < 3ul ||
-        draw->index_count % 3ul != 0ul ||
+        (draw->indices & 1ul) != 0ul ||
+        (draw->strip == 2u ? draw->index_count < 2ul ||
+                                 draw->index_count % 2ul != 0ul
+                           : draw->index_count < 3ul ||
+                                 draw->index_count % 3ul != 0ul) ||
         (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||
         draw->cull > V9X_HSW_DRAW_CULL_CCW || v9x_hsw_fvf_next == 0 ||
-        !v9x_hsw_fvf_next->wide || !v9x_hsw_fvf_next->object) {
+        !v9x_hsw_fvf_next->wide || !v9x_hsw_fvf_next->object ||
+        /* The DirectX 9 form is a vertex shader's own inputs, and no
+         * points. */
+        (ps->wide9 && (v9x_hsw_fvf_next->elements == 0 ||
+                       v9x_hsw_fvf_next->points))) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     if (draw->scissor &&
@@ -3138,6 +3163,7 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
                                 vs->cc_viewport);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
+    v9x_hsw_vs_bindings(batch, vs);
     v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
     v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
     v9x_hsw_draw_vertices(batch, draw, vs);
@@ -3171,11 +3197,16 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
         (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
-        ps->wide9 || (ps->constants & 0x1ful) != 0ul ||
+        (ps->constants & 0x1ful) != 0ul ||
         ps->constant_grfs == 0u || ps->constant_grfs > 64u ||
-        ps->stages > 4u || (draw->kernel & 0x3ful) != 0ul ||
+        ps->stages > (ps->wide9 ? 16u : 4u) ||
+        (draw->kernel & 0x3ful) != 0ul ||
         (draw->binding_table & 0x1ful) != 0ul ||
-        draw->attributes != V9X_HSW_WIDE_ATTRIBUTES ||
+        draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                       : V9X_HSW_WIDE_ATTRIBUTES) ||
+        (ps->wide9 && (v9x_hsw_fvf_next == 0 ||
+                       v9x_hsw_fvf_next->elements == 0 ||
+                       v9x_hsw_fvf_next->clip != 0u)) ||
         v9x_hsw_fvf_next == 0 || !v9x_hsw_fvf_next->wide ||
         !v9x_hsw_fvf_next->object || v9x_hsw_fvf_next->points) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -3210,6 +3241,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
                                 vs->cc_viewport);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
+    v9x_hsw_vs_bindings(batch, vs);
     v9x_intel_hsw_vs(batch, vs->kernel,
                      v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0
                          ? v9x_hsw_vs_read_length() : (v9x_u8)4u);
@@ -3586,8 +3618,9 @@ v9x_status v9x_intel_hsw_draw_workload_vs(struct v9x_hsw_batch *batch,
      * whole triangles, word aligned, over at least one vertex. */
     if (draw->indices != 0ul &&
         (draw->vertex_count == 0ul || (draw->indices & 1ul) != 0ul ||
-         draw->index_count < 3ul ||
-         (!draw->strip && draw->index_count % 3ul != 0ul))) {
+         draw->index_count < (draw->strip == 2u ? 2ul : 3ul) ||
+         (draw->strip == 2u ? draw->index_count % 2ul != 0ul
+                            : !draw->strip && draw->index_count % 3ul != 0ul))) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Further draws (step 3b): indexed, a list, each aligned as the draw's

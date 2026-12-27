@@ -193,6 +193,7 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     v9x_u32 c;
 
     cpu->vs = 0;
+    cpu->sets = V9X_D3D_TNL_CPU_SETS;
     v9x_d3d_tnl_key(state, layout, &cpu->key, &cpu->constants);
     /* The coordinates are this file's; the evaluator does the rest. */
     cpu->key.texture_count = 0ul;
@@ -235,7 +236,7 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     }
     cpu->local_viewer = state->local_viewer != 0ul;
     cpu->normalize = state->normalize != 0ul;
-    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS9; ++s) {
         cpu->gen[s] = state->texcoord_index[s] >> 16;
         cpu->set[s] = state->texcoord_index[s] & 0xfffful;
         cpu->count[s] = state->transform_flags[s] &
@@ -297,6 +298,7 @@ void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
     v9x_u32 i;
 
     cpu->vs = program;
+    cpu->sets = V9X_D3D_TNL_CPU_SETS;
     cpu->vs_constants = constants;
     for (s = 0ul; s < V9X_VS11_STREAMS; ++s) {
         cpu->vs_base[s] = bases[s];
@@ -308,7 +310,7 @@ void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
     cpu->indexed = 0;
     cpu->vertex_fog = state->fog_enable != 0ul &&
                       state->fog_table_mode == 0ul;
-    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS9; ++s) {
         cpu->gen[s] = 0ul;
         cpu->set[s] = state->texcoord_index[s] & 7ul;
         cpu->count[s] = 0ul;
@@ -385,7 +387,7 @@ static void v9x_d3d_tnl_cpu_vs_vertex(const V9X_D3D_TNL_CPU *cpu,
     if (cpu->vertex_fog) {
         out->color[1][3] = v9x_d3d_tnl_cpu_sat(o.fog);
     }
-    for (i = 0ul; i < V9X_D3D_TNL_CPU_SETS; ++i) {
+    for (i = 0ul; i < cpu->sets; ++i) {
         for (k = 0ul; k < 4ul; ++k) {
             out->set[i][k] = o.texture[cpu->set[i] & 7ul][k];
         }
@@ -592,7 +594,7 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
         out->psize = cpu->point_max;
     }
 
-    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+    for (s = 0ul; s < cpu->sets; ++s) {
         if (cpu->gen[s] == V9X_R3D_TNL_GEN_POSITION ||
             (cpu->gen[s] == V9X_R3D_TNL_GEN_REFLECTION &&
              cpu->local_viewer)) {
@@ -620,7 +622,7 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
         }
     }
 
-    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+    for (s = 0ul; s < cpu->sets; ++s) {
         float v[4];
         v9x_u32 gen = cpu->gen[s];
 
@@ -674,12 +676,14 @@ void v9x_d3d_tnl_cpu_vertex(const V9X_D3D_TNL_CPU *cpu,
     }
 }
 
-/* The floats of a vertex, for interpolation. */
+/* The floats of a vertex before its sets, for interpolation. */
 #define V9X_D3D_TNL_CPU_FLOATS \
-    (sizeof(V9X_D3D_TNL_CPU_VERTEX) / sizeof(float))
+    (sizeof(V9X_D3D_TNL_CPU_VERTEX) / sizeof(float) - \
+     V9X_D3D_TNL_CPU_SETS9 * 4u)
 
-/* out = a + t (b - a), every float. */
-static void v9x_d3d_tnl_cpu_lerp(const V9X_D3D_TNL_CPU_VERTEX *a,
+/* out = a + t (b - a), every float the setup writes. */
+static void v9x_d3d_tnl_cpu_lerp(const V9X_D3D_TNL_CPU *cpu,
+                                 const V9X_D3D_TNL_CPU_VERTEX *a,
                                  const V9X_D3D_TNL_CPU_VERTEX *b, float t,
                                  V9X_D3D_TNL_CPU_VERTEX *out)
 {
@@ -688,7 +692,8 @@ static void v9x_d3d_tnl_cpu_lerp(const V9X_D3D_TNL_CPU_VERTEX *a,
     float *o = (float *)out;
     v9x_u32 i;
 
-    for (i = 0ul; i < (v9x_u32)V9X_D3D_TNL_CPU_FLOATS; ++i) {
+    for (i = 0ul; i < (v9x_u32)V9X_D3D_TNL_CPU_FLOATS + cpu->sets * 4ul;
+         ++i) {
         o[i] = x[i] + t * (y[i] - x[i]);
     }
 }
@@ -762,7 +767,7 @@ v9x_u32 v9x_d3d_tnl_cpu_clip(const V9X_D3D_TNL_CPU *cpu,
             }
             if (((dp >= 0.0f) != (dq >= 0.0f)) &&
                 kept < V9X_D3D_TNL_CPU_CLIP_MAX) {
-                v9x_d3d_tnl_cpu_lerp(p, q, dp / (dp - dq), &next[kept++]);
+                v9x_d3d_tnl_cpu_lerp(cpu, p, q, dp / (dp - dq), &next[kept++]);
             }
         }
         count = kept < 3ul ? 0ul : kept;
@@ -792,10 +797,12 @@ int v9x_d3d_tnl_cpu_clip_line(const V9X_D3D_TNL_CPU *cpu,
             return 0;
         }
         if (da < 0.0f) {
-            v9x_d3d_tnl_cpu_lerp(&out[0], &out[1], da / (da - db), &cut);
+            v9x_d3d_tnl_cpu_lerp(cpu, &out[0], &out[1], da / (da - db),
+                                 &cut);
             out[0] = cut;
         } else if (db < 0.0f) {
-            v9x_d3d_tnl_cpu_lerp(&out[0], &out[1], da / (da - db), &cut);
+            v9x_d3d_tnl_cpu_lerp(cpu, &out[0], &out[1], da / (da - db),
+                                 &cut);
             out[1] = cut;
         }
     }
@@ -839,7 +846,7 @@ void v9x_d3d_tnl_cpu_emit(const V9X_D3D_TNL_CPU *cpu,
         f[4] = vertex->psize;
         w[5] = v9x_d3d_tnl_cpu_pack(vertex->color[0]);
         w[6] = v9x_d3d_tnl_cpu_pack(vertex->color[1]);
-        for (k = 0ul; k < V9X_D3D_TNL_CPU_SETS * 4ul; ++k) {
+        for (k = 0ul; k < cpu->sets * 4ul; ++k) {
             f[7ul + k] = set[k];
         }
         return;
@@ -855,7 +862,7 @@ void v9x_d3d_tnl_cpu_emit(const V9X_D3D_TNL_CPU *cpu,
     v9x_d3d_tnl_cpu_put_float(out + 16, vertex->psize);
     v9x_d3d_tnl_cpu_put(out + 20, v9x_d3d_tnl_cpu_pack(vertex->color[0]));
     v9x_d3d_tnl_cpu_put(out + 24, v9x_d3d_tnl_cpu_pack(vertex->color[1]));
-    for (s = 0ul; s < V9X_D3D_TNL_CPU_SETS; ++s) {
+    for (s = 0ul; s < cpu->sets; ++s) {
         for (k = 0ul; k < 4ul; ++k) {
             v9x_d3d_tnl_cpu_put_float(out + 28ul + s * 16ul + k * 4ul,
                                       vertex->set[s][k]);
