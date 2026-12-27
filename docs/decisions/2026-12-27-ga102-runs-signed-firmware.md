@@ -1,8 +1,8 @@
 # The RTX 3080 runs an NVIDIA-signed file under Windows 98
 
 Date: 2026-12-27
-Machine: M-Y594FB (remote help), GeForce RTX 3080 `10DE:2216`, boot 13,
-desktop 1920x1080x32. [Plan](../plans/nvidia-ga102-rtx3080.md), "What 3D
+Machine: M-Y594FB (remote help), GeForce RTX 3080 `10DE:2216`, boots 13
+and 14, desktop 1920x1080x32. [Plan](../plans/nvidia-ga102-rtx3080.md), "What 3D
 would need".
 
 **The first link of the chain works.** The card checked the signature of
@@ -19,7 +19,7 @@ file by its own transfers, and is started with the signature's place, the
 engine and the file number in its signature registers. The steps are
 nouveau's; the VxD refuses every other register.
 
-One run, exit 0, nothing repeated:
+Boot 13, exit 0; boot 14 gave the same values:
 
 | | Before | After |
 |---|---|---|
@@ -33,12 +33,12 @@ One run, exit 0, nothing repeated:
 - The card's fuse for this file reads 3, version 2, the file's own version,
   so the first of its three signatures was used.
 - 24 transfers of code and 3 of data; the processor halted after 1,139
-  polls.
-- The desktop stayed up at 1920x1080x32. The owner had not yet said what
-  they saw when this was written.
+  and 1,133 polls.
+- The desktop stayed up at 1920x1080x32. The owner watched the second run
+  and noticed nothing unusual; the mouse was normal.
 
-The protection comes back with a restart: nothing is written to the card's
-flash. That it does was not checked by a second run.
+The protection comes back with a restart: boot 14 began at 38h with the
+range as before. Nothing is written to the card's flash.
 
 ## What the read-only pass says about the next step
 
