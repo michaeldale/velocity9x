@@ -28,6 +28,13 @@
  *            told to save the result, twice, compared. Writes 14 MiB of
  *            video memory from 130 MiB. Draws nothing. Restart afterwards.
  *            Step 1 of docs\plans\nvidia-ga102-3d.md.
+ *   /draw    /setup with one drawing state instead of two, then a channel
+ *            of our own on the graphics engine with a copy of it: a word
+ *            written by the host unit, rectangles filled by the 2D class
+ *            and cleared by the 3D class in 64 KiB surfaces at 130 MiB,
+ *            10,000 of them, every pixel compared; stopped, and all but
+ *            the 10,000 done again. Nothing reaches the screen. Restart
+ *            afterwards. Step 2 of the same plan.
  *   /look    the units present, BAR1's size, the interrupts allowed, and
  *            how much of the memory from 16 to 144 MiB is not zero. No
  *            writes.
@@ -95,6 +102,7 @@
 #define V9X_OP_VIDEO_FILL    16ul
 #define V9X_OP_LOOK          17ul
 #define V9X_OP_WAIT_STUCK    18ul
+#define V9X_OP_VIDEO_WAIT    19ul
 #define V9X_OP_TIMEOUT       0xfffffffful
 
 #define V9X_ST_FOUND         0x00000001ul
@@ -231,6 +239,46 @@ typedef char v9x_gafw_header_matches[
 #define V9X_IDLE_PATIENCE    3ul
 #define V9X_DIFFERENT_LISTED 16ul
 
+/* What /draw adds, in the same memory: a slot of method words for each ring
+ * entry, one long run of them, the registers the channel's state begins
+ * with, and five 64 KiB blocks: a surface for each class between three
+ * that nothing may write. The channel's state takes the second one's
+ * place. */
+#define V9X_DRAW_PUSH        0x00020000ul
+#define V9X_DRAW_SLOT_BYTES  256ul
+#define V9X_DRAW_LONG        0x00040000ul
+#define V9X_DRAW_LONG_WORDS  256ul
+#define V9X_DRAW_LIST        0x00050000ul
+#define V9X_DRAW_BLOCKS      0x00060000ul
+#define V9X_DRAW_BLOCK_COUNT 5ul
+#define V9X_DRAW_BLOCK_2D    1ul
+#define V9X_DRAW_BLOCK_3D    3ul
+#define V9X_DRAW_PITCH       512ul
+#define V9X_DRAW_SIDE        128ul
+#define V9X_DRAW_WAIT        1000000ul
+#define V9X_DRAW_SOAK        10000ul
+#define V9X_DRAW_BATCH       80ul
+
+typedef char v9x_draw_memory_fits[
+    V9X_DRAW_SLOT_BYTES * V9X_GA102_GPFIFO_ENTRIES <=
+        V9X_DRAW_LONG - V9X_DRAW_PUSH &&
+    V9X_DRAW_BLOCKS + V9X_DRAW_BLOCK_COUNT * V9X_GAFW_BLOCK * 4ul <=
+        V9X_SETUP_STATE_A ? 1 : -1];
+
+/* The graphics engine's runlist, from the card's own device table and the
+ * runlist's registers (V9XNVG.INI in docs\probe\m-y594fb-ga102-2026-12-27):
+ * 022808h = 00C00000; C00004h = 00C2000B, the channel table; C00010h and
+ * C00014h = 80040000 and 80040801, two host units. */
+#define V9X_GR_RUNLIST       0xc00000ul
+#define V9X_GR_VECTOR        (V9X_GR_RUNLIST + 0x160ul)
+#define V9X_GR_CHANNEL       1ul
+#define V9X_GR_CHANNEL_TABLE 0x00c2000bul
+#define V9X_GR_CHANNEL_ENTRY (0xc20000ul + V9X_GR_CHANNEL * 4ul)
+#define V9X_GR_HOST_A        0x040000ul
+#define V9X_GR_HOST_B        0x040800ul
+#define V9X_HOST_INTR_0      0x108ul
+#define V9X_HOST_INTR_1      0x148ul
+
 #define V9X_BAR_FLUSH        0x070000ul
 /* Interrupts allowed, 32 a register (vfn/tu102.c). */
 #define V9X_INTR_LEAF_ALLOW  0xb81200ul
@@ -300,6 +348,11 @@ static v9x_u32 v9x_region[V9X_GA102_STRUCT_WORDS];
 static v9x_u32 v9x_saved[V9X_STATE_ROOM / 4ul];
 static DWORD v9x_state_bytes;
 static DWORD v9x_idle_timeouts;
+/* What each of /draw's blocks should hold, kept by the CPU. */
+static v9x_u32 v9x_expect[V9X_DRAW_BLOCK_COUNT][V9X_GAFW_BLOCK];
+static DWORD v9x_channel_up;
+static DWORD v9x_put;
+static DWORD v9x_payload;
 
 static HANDLE v9x_device = INVALID_HANDLE_VALUE;
 static DWORD v9x_config;
@@ -1696,19 +1749,25 @@ static int v9x_units_read(const char *section)
 
 /* Nothing in Windows 98 answers this engine's interrupt, and the set-up
  * turns its error reports on. So the run ends if the chip would pass one of
- * its two vectors on. */
-static void v9x_interrupts_check(void)
+ * its two vectors on or, for a channel, its runlist's. */
+static void v9x_interrupts_check(int channel)
 {
-    static const DWORD vectors[2] = { 0x400154ul, 0x400160ul };
-    static const char *const names[2] = { "Vector", "OtherVector" };
-    static const char *const leaves[2] = { "Allowed", "OtherAllowed" };
+    static const DWORD vectors[3] = {
+        0x400154ul, 0x400160ul, V9X_GR_VECTOR
+    };
+    static const char *const names[3] = {
+        "Vector", "OtherVector", "RunlistVector"
+    };
+    static const char *const leaves[3] = {
+        "Allowed", "OtherAllowed", "RunlistAllowed"
+    };
     DWORD vector;
     DWORD allowed;
     DWORD index;
 
     v9x_key("Interrupts", "TopAllowed",
             v9x_read_now("Interrupts", V9X_INTR_TOP_ALLOW));
-    for (index = 0ul; index < 2ul; ++index) {
+    for (index = 0ul; index < (channel ? 3ul : 2ul); ++index) {
         vector = v9x_read_now("Interrupts", vectors[index]);
         v9x_key("Interrupts", names[index], vector);
         if ((vector & 0xffff0000ul) == 0xbadf0000ul ||
@@ -2038,9 +2097,632 @@ static DWORD v9x_state_read(const char *section, DWORD which,
     return used;
 }
 
-/* Both states, one after the other. The first one's result is on the disk
- * before the second starts. */
-static void v9x_setup(void)
+/* ---- A channel of our own on the graphics engine (/draw). ---- */
+
+/* The channel's side of things, beside v9x_setup_state's. */
+static const struct {
+    DWORD offset;
+    const char *name;
+    int bad;                /* not zero means an error */
+} v9x_channel_state[] = {
+    { V9X_GR_CHANNEL_ENTRY, "ChannelEntry", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_ADDR_LOW, "RunlistAddress", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_COUNT, "RunlistCount", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_INFO, "RunlistInfo", 0 },
+    { V9X_GR_RUNLIST + 0x094ul, "RunlistBlock", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_PREEMPT, "Preempt", 0 },
+    /* 30h after good runs on the copy engine's runlist. */
+    { V9X_GR_RUNLIST + V9X_GA102_RL_INTR, "RunlistIntr", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_ENGINE, "Engine", 0 },
+    { V9X_GR_RUNLIST + 0x224ul, "EngineTimeout", 0 },
+    { V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL_EN, "DoorbellEnable", 0 },
+    { V9X_GR_HOST_A + V9X_HOST_INTR_0, "HostAIntr0", 1 },
+    { V9X_GR_HOST_A + V9X_HOST_INTR_1, "HostAIntr1", 1 },
+    { V9X_GR_HOST_A + 0x120ul, "HostAChannel", 0 },
+    { V9X_GR_HOST_A + 0x15cul, "HostAStatus", 0 },
+    { V9X_GR_HOST_B + V9X_HOST_INTR_0, "HostBIntr0", 1 },
+    { V9X_GR_HOST_B + V9X_HOST_INTR_1, "HostBIntr1", 1 },
+    { V9X_GR_HOST_B + 0x120ul, "HostBChannel", 0 },
+    { V9X_GR_HOST_B + 0x15cul, "HostBStatus", 0 },
+    /* The class on each subchannel in use (gf100_gr_intr). */
+    { 0x404200ul, "Class0", 0 },
+    { 0x40420cul, "Class3", 0 }
+};
+
+#define V9X_CHANNEL_COUNT \
+    (sizeof(v9x_channel_state) / sizeof(v9x_channel_state[0]))
+#define V9X_FAULT_FIRST      0xb83080ul
+#define V9X_FAULT_WORDS      6ul
+
+/* Everything a failure would leave, into the INI. Returns whether any of it
+ * is an error. The last memory fault is compared with the one there before
+ * the channel: reading the protected region in /acr leaves one. */
+static int v9x_report_channel(const char *section)
+{
+    static DWORD fault[V9X_FAULT_WORDS];
+    static int fault_known;
+    DWORD index;
+    DWORD value;
+    int bad = v9x_report_setup(section);
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_CHANNEL_COUNT; ++index) {
+        v9x_read(v9x_channel_state[index].offset);
+    }
+    for (index = 0ul; index < V9X_FAULT_WORDS; ++index) {
+        v9x_read(V9X_FAULT_FIRST + index * 4ul);
+    }
+    v9x_run(section);
+    for (index = 0ul; index < V9X_CHANNEL_COUNT; ++index) {
+        value = v9x_value(index);
+        v9x_key(section, v9x_channel_state[index].name, value);
+        if (v9x_channel_state[index].bad && value != 0ul) {
+            bad = 1;
+        }
+    }
+    for (index = 0ul; index < V9X_FAULT_WORDS; ++index) {
+        value = v9x_value(V9X_CHANNEL_COUNT + index);
+        if (!fault_known) {
+            fault[index] = value;
+        } else if (fault[index] != value) {
+            v9x_text(section, "NewFault", "yes");
+            bad = 1;
+        }
+    }
+    fault_known = 1;
+    return bad;
+}
+
+/* ga100_chan_stop and the runlist emptied, as on the copy engine. Returns
+ * false when a wait ran out. */
+static int v9x_channel_stop(const char *section)
+{
+    DWORD preempt;
+    DWORD empty;
+    DWORD enable;
+
+    if (v9x_channel_up == 0ul) {
+        return 1;
+    }
+    v9x_channel_up = 0ul;
+    v9x_begin();
+    v9x_write(V9X_GR_CHANNEL_ENTRY, V9X_GA102_CHAN_STOP);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_PREEMPT,
+              V9X_GA102_RL_PREEMPT_GROUP | V9X_GR_CHANNEL);
+    preempt = v9x_wait(V9X_GR_RUNLIST + V9X_GA102_RL_PREEMPT,
+                       V9X_GA102_RL_PREEMPT_PENDING, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_COUNT, 0ul);
+    empty = v9x_wait(V9X_GR_RUNLIST + V9X_GA102_RL_INFO,
+                     V9X_GA102_RL_INFO_PENDING, 0ul);
+    v9x_write(V9X_GR_CHANNEL_ENTRY, V9X_GA102_CHAN_UNBIND);
+    enable = v9x_read(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL_EN);
+    v9x_run(section);
+    preempt = v9x_value(preempt);
+    empty = v9x_value(empty);
+    enable = v9x_value(enable);
+    v9x_key(section, "PreemptWait", preempt);
+    v9x_key(section, "EmptyWait", empty);
+
+    v9x_begin();
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL_EN,
+              enable & ~V9X_GA102_RL_DOORBELL_ON);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_ADDR_LOW, 0ul);
+    v9x_write(V9X_GA102_FLUSH_PDB_LOW, 0ul);
+    v9x_run(section);
+    return preempt != V9X_OP_TIMEOUT && empty != V9X_OP_TIMEOUT;
+}
+
+/* What the chip says, then the channel taken down. */
+static void v9x_draw_failed(const char *result)
+{
+    v9x_text("Report", "Failure", result);
+    v9x_report_channel("DrawAtFailure");
+    v9x_channel_stop("StopAfterFailure");
+    v9x_report_channel("AfterStop");
+    v9x_end(result, 11u);
+}
+
+/* Words into video memory and back. Returns how many came back wrong. */
+static DWORD v9x_place(const char *stage, DWORD address,
+                       const v9x_u32 *words, DWORD count)
+{
+    DWORD wrong = 0ul;
+    DWORD at;
+    DWORD part;
+    DWORD index;
+
+    for (at = 0ul; at < count; at += part) {
+        part = count - at;
+        if (part > V9X_GAFW_BLOCK) {
+            part = V9X_GAFW_BLOCK;
+        }
+        v9x_begin();
+        v9x_video_words(address + at * 4ul, words + at, part);
+        v9x_op(V9X_OP_VIDEO_BLOCK, address + at * 4ul - V9X_WPR_SHADOW,
+               part, 0ul);
+        v9x_run(stage);
+        for (index = 0ul; index < part; ++index) {
+            wrong += v9x_result.block[index] != words[at + index] ?
+                     1ul : 0ul;
+        }
+    }
+    return wrong;
+}
+
+/* The channel's memory: gf100_gr_chan_new and _bind, a copy of the saved
+ * state and the registers it begins with; then the copy engine's channel
+ * structures with that state in them. */
+static void v9x_channel_memory(const char *section, DWORD vector)
+{
+    static v9x_u32 list[V9X_GA102_BUFFER_MAX_PAIRS * 2ul];
+    struct v9x_ga102_buffers buffers;
+    DWORD state = v9x_state_data[1] + V9X_STATE_RESERVED;
+    v9x_u32 pairs;
+    DWORD wrong;
+
+    buffers.pagepool = V9X_SETUP_BASE + V9X_SETUP_PAGEPOOL;
+    buffers.bundle = V9X_SETUP_BASE + V9X_SETUP_BUNDLE;
+    buffers.attribute = V9X_SETUP_BASE + V9X_SETUP_ATTRIBUTE;
+    buffers.unknown = V9X_SETUP_BASE + V9X_SETUP_UNKNOWN;
+    if (v9x_ga102_buffer_list(&v9x_gr.units, &buffers, list,
+                              V9X_GA102_BUFFER_MAX_PAIRS, &pairs) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_state_bind(v9x_saved, v9x_state_bytes / 4ul,
+                             V9X_SETUP_BASE + V9X_DRAW_LIST, pairs) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_chan_build(V9X_SETUP_BASE, V9X_SETUP_BASE,
+                             V9X_SETUP_BYTES, V9X_GR_CHANNEL, vector,
+                             v9x_region, V9X_GA102_STRUCT_WORDS) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_channel_graphics(v9x_region, V9X_GA102_STRUCT_WORDS,
+                                   state) != V9X_STATUS_OK) {
+        v9x_draw_failed("CHANNEL-NOT-BUILT");
+    }
+    v9x_number(section, "ListPairs", pairs);
+    wrong = v9x_place(section, state, v9x_saved, v9x_state_bytes / 4ul);
+    wrong += v9x_place(section, V9X_SETUP_BASE + V9X_DRAW_LIST, list,
+                       pairs * 2ul);
+    wrong += v9x_place(section, V9X_SETUP_BASE, v9x_region,
+                       V9X_GA102_STRUCT_WORDS);
+    v9x_number(section, "ReadBackWrong", wrong);
+    if (wrong != 0ul) {
+        v9x_draw_failed("CHANNEL-WRONG");
+    }
+}
+
+/* The page table flush, ga100_runl_init without its interrupt enables, the
+ * runlist and the channel's start: the order that ran on the copy engine
+ * (ga102_channel_probe_win32.c), with two host units instead of one. */
+static void v9x_channel_start(const char *section)
+{
+    static const DWORD hosts[2] = { V9X_GR_HOST_A, V9X_GR_HOST_B };
+    DWORD vector = v9x_read_now(section, 0x400160ul);
+    DWORD table = v9x_read_now(section, V9X_GR_RUNLIST +
+                                        V9X_GA102_RL_CHANNELS);
+    DWORD bar;
+    DWORD flush;
+    DWORD preempt;
+    DWORD enable;
+    DWORD submit;
+    DWORD index;
+
+    v9x_key(section, "Vector", vector);
+    v9x_key(section, "ChannelTable", table);
+    if ((vector & 0xffff0000ul) == 0xbadf0000ul ||
+        table != V9X_GR_CHANNEL_TABLE) {
+        v9x_draw_failed("RUNLIST-UNKNOWN");
+    }
+    v9x_channel_memory(section, vector);
+    v9x_put = 0ul;
+    v9x_payload = 0ul;
+
+    v9x_channel_up = 1ul;
+    v9x_begin();
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    bar = v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+    v9x_write(V9X_GA102_FLUSH_PDB_LOW,
+              (V9X_SETUP_BASE + V9X_GA102_PD3) >> 8);
+    v9x_write(V9X_GA102_FLUSH_PDB_HIGH, 0ul);
+    v9x_write(V9X_GA102_FLUSH_TRIGGER,
+              V9X_GA102_FLUSH_GO | V9X_GA102_FLUSH_PAGE_ALL);
+    flush = v9x_wait(V9X_GA102_FLUSH_TRIGGER, V9X_GA102_FLUSH_GO, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_COUNT, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_PREEMPT, 0ul);
+    preempt = v9x_wait(V9X_GR_RUNLIST + V9X_GA102_RL_PREEMPT,
+                       V9X_GA102_RL_PREEMPT_PENDING, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_INTR, 0xfffffffful);
+    for (index = 0ul; index < 2ul; ++index) {
+        v9x_write(hosts[index] + V9X_HOST_INTR_0, 0xfffffffful);
+        v9x_write(hosts[index] + V9X_HOST_INTR_1, 0xfffffffful);
+    }
+    enable = v9x_read(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL_EN);
+    v9x_run(section);
+    v9x_key(section, "BarFlushWait", v9x_value(bar));
+    v9x_key(section, "TableFlushWait", v9x_value(flush));
+    v9x_key(section, "PreemptWait", v9x_value(preempt));
+    if (v9x_value(bar) == V9X_OP_TIMEOUT ||
+        v9x_value(flush) == V9X_OP_TIMEOUT ||
+        v9x_value(preempt) == V9X_OP_TIMEOUT) {
+        v9x_draw_failed("CHANNEL-TIMEOUT");
+    }
+    enable = v9x_value(enable);
+
+    v9x_begin();
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL_EN,
+              enable | V9X_GA102_RL_DOORBELL_ON);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_ADDR_LOW,
+              V9X_SETUP_BASE + V9X_GA102_RUNLIST);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_ADDR_HIGH, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_COUNT, V9X_GA102_RUNLIST_COUNT);
+    submit = v9x_wait(V9X_GR_RUNLIST + V9X_GA102_RL_INFO,
+                      V9X_GA102_RL_INFO_PENDING, 0ul);
+    v9x_write(V9X_GR_CHANNEL_ENTRY, V9X_GA102_CHAN_START);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL, V9X_GR_CHANNEL);
+    v9x_run(section);
+    v9x_key(section, "SubmitWait", v9x_value(submit));
+    if (v9x_value(submit) == V9X_OP_TIMEOUT) {
+        v9x_draw_failed("CHANNEL-TIMEOUT");
+    }
+    if (v9x_report_channel(section)) {
+        v9x_draw_failed("CHANNEL-ERROR");
+    }
+}
+
+/* Queues the words: pushbuffer, ring entry, GP_PUT, doorbell, and a wait
+ * for the payload, whose op it returns. Words too long for a slot go in the
+ * one long place, so only one such run may be in flight. */
+static DWORD v9x_kick(const struct v9x_ga102_push *push)
+{
+    DWORD at = V9X_SETUP_BASE + V9X_DRAW_PUSH +
+               v9x_put * V9X_DRAW_SLOT_BYTES;
+    v9x_u32 entry[2];
+
+    if (push->overflow != 0ul || push->count == 0ul) {
+        v9x_draw_failed("TOO-MANY-WORDS");
+    }
+    if (push->count * 4ul > V9X_DRAW_SLOT_BYTES) {
+        at = V9X_SETUP_BASE + V9X_DRAW_LONG;
+    }
+    v9x_video_words(at, push->words, push->count);
+    v9x_ga102_gp_entry(at, push->count, entry);
+    v9x_video_words(V9X_SETUP_BASE + V9X_GA102_GPFIFO + v9x_put * 8ul,
+                    entry, 2ul);
+    v9x_put = (v9x_put + 1ul) % V9X_GA102_GPFIFO_ENTRIES;
+    at = V9X_SETUP_BASE + V9X_GA102_USERD + V9X_GA102_USERD_GP_PUT -
+         V9X_WPR_SHADOW;
+    v9x_op(V9X_OP_VIDEO_FILL, at, 1ul, v9x_put);
+    /* A read back, so the engine cannot see the doorbell first. */
+    v9x_op(V9X_OP_VIDEO_BLOCK, at, 1ul, 0ul);
+    v9x_write(V9X_GR_RUNLIST + V9X_GA102_RL_DOORBELL, V9X_GR_CHANNEL);
+    return v9x_op(V9X_OP_VIDEO_WAIT, V9X_SETUP_BASE + V9X_GA102_SEMAPHORE -
+                                     V9X_WPR_SHADOW,
+                  v9x_payload, V9X_DRAW_WAIT);
+}
+
+/* The host unit writes a word: the channel is scheduled and its memory
+ * reached. */
+static void v9x_draw_host(const char *section)
+{
+    v9x_u32 words[V9X_GA102_PUSH_MAX_WORDS];
+    struct v9x_ga102_push push;
+    DWORD waited;
+
+    v9x_ga102_push_init(&push, words, V9X_GA102_PUSH_MAX_WORDS);
+    ++v9x_payload;
+    v9x_ga102_push_release(&push, V9X_SETUP_BASE + V9X_GA102_SEMAPHORE,
+                           v9x_payload);
+    v9x_begin();
+    waited = v9x_kick(&push);
+    v9x_run(section);
+    v9x_key(section, "Wait", v9x_value(waited));
+    if (v9x_value(waited) == V9X_OP_TIMEOUT) {
+        v9x_draw_failed("HOST-TIMEOUT");
+    }
+    if (v9x_report_channel(section)) {
+        v9x_draw_failed("HOST-ERROR");
+    }
+}
+
+/* ---- Rectangles against the CPU's own. ---- */
+
+static v9x_u32 v9x_random(void)
+{
+    static v9x_u32 seed = 0x2463534ul;
+
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+}
+
+/* n / 255 as a float's bits, rounded to nearest, for n up to 255: the clear
+ * colour that gives the byte n. */
+static v9x_u32 v9x_unorm(DWORD n)
+{
+    DWORD exponent = 127ul;
+    DWORD mantissa = 0ul;
+    DWORD index;
+
+    if (n == 0ul) {
+        return 0ul;
+    }
+    while (n < 255ul) {
+        n <<= 1;
+        --exponent;
+    }
+    n -= 255ul;
+    for (index = 0ul; index < 23ul; ++index) {
+        n <<= 1;
+        mantissa <<= 1;
+        if (n >= 255ul) {
+            n -= 255ul;
+            mantissa |= 1ul;
+        }
+    }
+    if (n * 2ul >= 255ul) {
+        ++mantissa;
+    }
+    return (exponent << 23) + mantissa;
+}
+
+static DWORD v9x_block_address(DWORD block)
+{
+    return V9X_SETUP_BASE + V9X_DRAW_BLOCKS + block * V9X_GAFW_BLOCK * 4ul;
+}
+
+/* A block filled with random words, which v9x_expect then holds. */
+static void v9x_block_random(const char *stage, DWORD block)
+{
+    DWORD index;
+
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        v9x_expect[block][index] = v9x_random();
+    }
+    v9x_begin();
+    v9x_video_words(v9x_block_address(block), v9x_expect[block],
+                    V9X_GAFW_BLOCK);
+    v9x_run(stage);
+}
+
+/* Compares every word of a block. Returns how many differ; the first goes
+ * into the INI. */
+static DWORD v9x_block_compare(const char *section, const char *name,
+                               DWORD block)
+{
+    DWORD wrong = 0ul;
+    DWORD index;
+    char key[32];
+
+    v9x_video_read(section, v9x_block_address(block) - V9X_WPR_SHADOW,
+                   V9X_GAFW_BLOCK);
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        if (v9x_result.block[index] == v9x_expect[block][index]) {
+            continue;
+        }
+        if (wrong == 0ul) {
+            lstrcpyA(key, name);
+            lstrcatA(key, "At");
+            v9x_key(section, key, index * 4ul);
+            lstrcpyA(key, name);
+            lstrcatA(key, "Got");
+            v9x_key(section, key, v9x_result.block[index]);
+            lstrcpyA(key, name);
+            lstrcatA(key, "Want");
+            v9x_key(section, key, v9x_expect[block][index]);
+        }
+        ++wrong;
+    }
+    lstrcpyA(key, name);
+    lstrcatA(key, "Wrong");
+    v9x_number(section, key, wrong);
+    return wrong;
+}
+
+/* One rectangle's words, by the 2D class or the 3D class, and the same
+ * rectangle in v9x_expect. first names the class and sets its state. */
+static void v9x_rect_words(struct v9x_ga102_push *push, int three, int first,
+                           const struct v9x_ga102_rect *rect)
+{
+    DWORD block = three ? V9X_DRAW_BLOCK_3D : V9X_DRAW_BLOCK_2D;
+    DWORD semaphore = V9X_SETUP_BASE + V9X_GA102_SEMAPHORE;
+    struct v9x_ga102_target target;
+    v9x_u32 rgba[4];
+    v9x_u32 colour = v9x_random();
+    v9x_status status;
+    DWORD x;
+    DWORD y;
+
+    target.address = v9x_block_address(block);
+    target.pitch = V9X_DRAW_PITCH;
+    target.width = V9X_DRAW_SIDE;
+    target.height = V9X_DRAW_SIDE;
+    ++v9x_payload;
+    if (three) {
+        rgba[0] = v9x_unorm((colour >> 16) & 0xfful);
+        rgba[1] = v9x_unorm((colour >> 8) & 0xfful);
+        rgba[2] = v9x_unorm(colour & 0xfful);
+        rgba[3] = v9x_unorm(colour >> 24);
+        if (first) {
+            v9x_ga102_push_3d_setup(push);
+        }
+        status = v9x_ga102_push_target(push, &target);
+        if (status == V9X_STATUS_OK) {
+            status = v9x_ga102_push_clear_rect(push, &target, rect, rgba);
+        }
+        v9x_ga102_push_3d_release(push, semaphore, v9x_payload);
+    } else {
+        if (first) {
+            v9x_ga102_push_2d_setup(push);
+        }
+        status = v9x_ga102_push_2d_fill(push, &target, rect, colour);
+        v9x_ga102_push_release(push, semaphore, v9x_payload);
+    }
+    if (status != V9X_STATUS_OK) {
+        v9x_draw_failed("RECTANGLE-NOT-BUILT");
+    }
+    for (y = rect->y0; y < rect->y1; ++y) {
+        for (x = rect->x0; x < rect->x1; ++x) {
+            v9x_expect[block][y * V9X_DRAW_SIDE + x] = colour;
+        }
+    }
+}
+
+static const struct {
+    const char *name;
+    struct v9x_ga102_rect rect;
+} v9x_rects[] = {
+    { "Middle", { 8ul, 4ul, 72ul, 68ul } },
+    { "All", { 0ul, 0ul, 128ul, 128ul } },
+    { "Odd", { 3ul, 7ul, 104ul, 67ul } },
+    { "FirstPixel", { 0ul, 0ul, 1ul, 1ul } },
+    { "LastPixel", { 127ul, 127ul, 128ul, 128ul } },
+    { "Row", { 0ul, 64ul, 128ul, 65ul } },
+    { "Column", { 77ul, 0ul, 78ul, 128ul } },
+    { "Wide", { 1ul, 1ul, 127ul, 4ul } }
+};
+#define V9X_RECT_COUNT (sizeof(v9x_rects) / sizeof(v9x_rects[0]))
+
+/* Every rectangle with one class, each on a fresh surface. */
+static void v9x_draw_rects(const char *section, int three)
+{
+    v9x_u32 words[V9X_DRAW_LONG_WORDS];
+    struct v9x_ga102_push push;
+    DWORD block = three ? V9X_DRAW_BLOCK_3D : V9X_DRAW_BLOCK_2D;
+    DWORD number;
+    DWORD waited;
+    DWORD wrong = 0ul;
+
+    for (number = 0ul; number < V9X_RECT_COUNT; ++number) {
+        v9x_block_random(section, block);
+        v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+        /* The class and its state stay from the first on. */
+        v9x_rect_words(&push, three, number == 0ul, &v9x_rects[number].rect);
+        v9x_begin();
+        waited = v9x_kick(&push);
+        v9x_run(section);
+        if (v9x_value(waited) == V9X_OP_TIMEOUT) {
+            v9x_text(section, "TimedOut", v9x_rects[number].name);
+            v9x_draw_failed(three ? "CLEAR-TIMEOUT" : "FILL-TIMEOUT");
+        }
+        if (number == 0ul && v9x_report_channel(section)) {
+            v9x_draw_failed(three ? "CLEAR-ERROR" : "FILL-ERROR");
+        }
+        wrong += v9x_block_compare(section, v9x_rects[number].name, block);
+    }
+    if (v9x_report_channel(section)) {
+        v9x_draw_failed(three ? "CLEAR-ERROR" : "FILL-ERROR");
+    }
+    v9x_number(section, "Wrong", wrong);
+    if (wrong != 0ul) {
+        v9x_draw_failed(three ? "CLEAR-WRONG" : "FILL-WRONG");
+    }
+}
+
+/* The three blocks nothing may write. */
+static void v9x_draw_around(const char *section)
+{
+    DWORD wrong = v9x_block_compare(section, "Below", 0ul) +
+                  v9x_block_compare(section, "Between", 2ul) +
+                  v9x_block_compare(section, "Above", 4ul);
+
+    if (wrong != 0ul) {
+        v9x_draw_failed("DRAWN-OUTSIDE");
+    }
+}
+
+/* Fills and clears in turn, one in flight at a time. A surface has 64 cells
+ * of 16 x 16 pixels and a batch draws 40 of them, each in a cell of its own
+ * and inset by up to 3 pixels, so nothing covers a wrong one before the
+ * compare that follows every batch. */
+static void v9x_draw_soak(void)
+{
+    v9x_u32 words[V9X_DRAW_SLOT_BYTES / 4ul];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_rect rect;
+    DWORD waits[V9X_DRAW_BATCH];
+    DWORD number = 0ul;
+    DWORD batch = 0ul;
+    DWORD cell;
+    DWORD ticks = 0ul;
+    DWORD start;
+    DWORD index;
+
+    while (number < V9X_DRAW_SOAK) {
+        v9x_begin();
+        for (index = 0ul; index < V9X_DRAW_BATCH; ++index) {
+            cell = number / 2ul % 64ul;
+            rect.x0 = cell % 8ul * 16ul;
+            rect.y0 = cell / 8ul * 16ul;
+            rect.x1 = rect.x0 + 16ul - batch / 4ul % 4ul;
+            rect.y1 = rect.y0 + 16ul;
+            rect.x0 += batch % 4ul;
+            v9x_ga102_push_init(&push, words, V9X_DRAW_SLOT_BYTES / 4ul);
+            v9x_rect_words(&push, (number & 1ul) != 0ul, 0, &rect);
+            waits[index] = v9x_kick(&push);
+            ++number;
+        }
+        start = GetTickCount();
+        v9x_run("Soak");
+        ticks += GetTickCount() - start;
+        for (index = 0ul; index < V9X_DRAW_BATCH; ++index) {
+            if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
+                v9x_number("Soak", "TimedOutAt",
+                           number - V9X_DRAW_BATCH + index);
+                v9x_draw_failed("SOAK-TIMEOUT");
+            }
+        }
+        ++batch;
+        v9x_number("Soak", "Done", number);
+        if (v9x_block_compare("Soak", "Fill", V9X_DRAW_BLOCK_2D) +
+            v9x_block_compare("Soak", "Clear", V9X_DRAW_BLOCK_3D) != 0ul) {
+            v9x_draw_failed("SOAK-WRONG");
+        }
+    }
+    v9x_number("Soak", "Milliseconds", ticks);
+    if (v9x_report_channel("Soak")) {
+        v9x_draw_failed("SOAK-ERROR");
+    }
+}
+
+/* Twice from nothing: a channel that starts again shows that the first one
+ * stopped cleanly. */
+static void v9x_draw(void)
+{
+    static const char *const names[2][6] = {
+        { "Channel", "Host", "Fill", "Clear", "Around", "Stop" },
+        { "Channel2", "Host2", "Fill2", "Clear2", "Around2", "Stop2" }
+    };
+    DWORD pass;
+    DWORD block;
+
+    if (v9x_report_channel("DrawBefore")) {
+        v9x_draw_failed("ERROR-BEFORE-CHANNEL");
+    }
+    for (pass = 0ul; pass < 2ul; ++pass) {
+        for (block = 0ul; block < V9X_DRAW_BLOCK_COUNT; ++block) {
+            v9x_block_random("DrawBlocks", block);
+        }
+        v9x_channel_start(names[pass][0]);
+        v9x_draw_host(names[pass][1]);
+        v9x_draw_rects(names[pass][2], 0);
+        v9x_draw_rects(names[pass][3], 1);
+        if (pass == 0ul) {
+            v9x_draw_soak();
+        }
+        v9x_draw_around(names[pass][4]);
+        if (!v9x_channel_stop(names[pass][5])) {
+            v9x_draw_failed("STOP-TIMEOUT");
+        }
+        if (v9x_report_channel(names[pass][5])) {
+            v9x_draw_failed("STOP-ERROR");
+        }
+    }
+    v9x_end("DRAWN", 0u);
+}
+
+/* Both states, one after the other, or for /draw only the first. The first
+ * one's result is on the disk before the second starts. */
+static void v9x_setup(int draw)
 {
     static const char *const sections[V9X_STATES] = { "StateA", "StateB" };
     DWORD index;
@@ -2057,7 +2739,7 @@ static void v9x_setup(void)
     }
     bad = v9x_report_setup("SetupBefore");
     v9x_setup_memory();
-    for (index = 0ul; index < V9X_STATES; ++index) {
+    for (index = 0ul; index < (draw ? 1ul : V9X_STATES); ++index) {
         if (v9x_state_make(sections[index], index)) {
             bad = 1;
         }
@@ -2067,10 +2749,13 @@ static void v9x_setup(void)
         }
         v9x_text("Setup", sections[index], "SAVED");
     }
-    v9x_number("Compare", "Different", different);
     if (bad) {
         v9x_setup_failed("STATE-WITH-ERRORS");
     }
+    if (draw) {
+        v9x_draw();
+    }
+    v9x_number("Compare", "Different", different);
     if (different != 0ul) {
         v9x_end("STATES-DIFFER", 0u);
     }
@@ -2336,7 +3021,8 @@ static void v9x_keep(void)
 
 void __stdcall V9xGa102FirmwareEntry(void)
 {
-    int setup = v9x_switch_given("/setup");
+    int draw = v9x_switch_given("/draw");
+    int setup = draw || v9x_switch_given("/setup");
     int look = v9x_switch_given("/look");
     int keep = v9x_switch_given("/keep");
     int start = setup || v9x_switch_given("/start");
@@ -2426,7 +3112,7 @@ void __stdcall V9xGa102FirmwareEntry(void)
             v9x_run("GraphicsReset");
         }
         if (setup) {
-            v9x_interrupts_check();
+            v9x_interrupts_check(draw);
         }
         v9x_scrub();
         if (!acr) {
@@ -2439,7 +3125,7 @@ void __stdcall V9xGa102FirmwareEntry(void)
         v9x_sec2_start();
         v9x_graphics_start(setup);
         if (setup) {
-            v9x_setup();
+            v9x_setup(draw);
         }
         v9x_end("GRAPHICS-PROCESSORS-RUN", 0u);
     }

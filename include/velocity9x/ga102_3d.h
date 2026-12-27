@@ -2,7 +2,8 @@
  * GA102 (GeForce RTX 3080) 3D: the shader header, the first two programs,
  * the graphics channel and its state buffers, and the method words of a
  * first draw on class C797h. Pure policy, integer only, no I/O. Step 0 of
- * docs\plans\nvidia-ga102-3d.md; nothing here has run on the card.
+ * docs\plans\nvidia-ga102-3d.md; the state buffers and the channel's
+ * context are step 1's and have run on the card, the method words have not.
  *
  * Sources: Mesa's nvc0_program.c and NAK's sph.rs (header), nvk_draw.c and
  * nvc0_screen.c (state), Linux nouveau's nvkm/engine/gr/ctx*.c and
@@ -112,9 +113,20 @@ v9x_status v9x_ga102_buffer_list(const struct v9x_ga102_units *units,
                                  v9x_u32 *list, v9x_u32 max_pairs,
                                  v9x_u32 *pairs);
 
+/*
+ * Makes a copy of the saved drawing state one channel's own: state is the
+ * start of the copy, list the 256-byte aligned address of the pairs that
+ * v9x_ga102_buffer_list wrote, as the page directory maps it. FECS plays
+ * them when it first loads the state.
+ */
+#define V9X_GA102_STATE_HEAD_WORDS   0x40ul
+v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
+                                v9x_u32 list, v9x_u32 pairs);
+
 /* ---- Method words. ---- */
 
 #define V9X_GA102_3D_CLASS           0xc797ul
+#define V9X_GA102_2D_CLASS           0x902dul
 
 struct v9x_ga102_push {
     v9x_u32 *words;
@@ -130,6 +142,15 @@ struct v9x_ga102_target {
     v9x_u32 pitch;
     v9x_u32 width;
     v9x_u32 height;
+};
+
+/* A rectangle of a target, in pixels; x1 and y1 are the first ones past
+ * it. */
+struct v9x_ga102_rect {
+    v9x_u32 x0;
+    v9x_u32 y0;
+    v9x_u32 x1;
+    v9x_u32 y1;
 };
 
 /* A vertex as the first vertex program reads it: clip-space position, then
@@ -152,11 +173,28 @@ v9x_status v9x_ga102_push_programs(struct v9x_ga102_push *push,
 /* Clears the target; rgba is four floats' bits. */
 void v9x_ga102_push_clear(struct v9x_ga102_push *push,
                           const v9x_u32 rgba[4]);
+/* Clears one rectangle of the target already set. */
+v9x_status v9x_ga102_push_clear_rect(struct v9x_ga102_push *push,
+                                     const struct v9x_ga102_target *target,
+                                     const struct v9x_ga102_rect *rect,
+                                     const v9x_u32 rgba[4]);
 /* Draws count vertices, a multiple of three, as a triangle list. */
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count);
 /* Writes payload at address once everything before is in memory. */
 void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
                                v9x_u32 payload);
+
+/* The 2D class, on a subchannel of its own: its name and the state a plain
+ * fill depends on, then one rectangle in one A8R8G8B8 colour. */
+void v9x_ga102_push_2d_setup(struct v9x_ga102_push *push);
+v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
+                                  const struct v9x_ga102_target *target,
+                                  const struct v9x_ga102_rect *rect,
+                                  v9x_u32 colour);
+/* The host writes payload at address once the engine is idle. The 2D class
+ * has no release of its own. */
+void v9x_ga102_push_release(struct v9x_ga102_push *push, v9x_u32 address,
+                            v9x_u32 payload);
 
 #endif

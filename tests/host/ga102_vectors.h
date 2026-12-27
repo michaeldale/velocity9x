@@ -651,6 +651,46 @@ static const v9x_u32 ga102_3d_draw[][2] = {
     { 0x1b0cul, 0x1000f010ul }
 };
 
+/* The 2D set-up and fill, from NVIDIA's cl902d.h by name. */
+static const v9x_u32 ga102_2d_fill[][2] = {
+    { 0x0000ul, 0x0000902dul },
+    { 0x0260ul, 0x00000000ul },
+    { 0x02acul, 0x00000003ul },
+    { 0x0290ul, 0x00000000ul },
+    { 0x029cul, 0x00000000ul },
+    { 0x026cul, 0x00000001ul },
+    { 0x0200ul, 0x000000cful },
+    { 0x0204ul, 0x00000001ul },
+    { 0x0208ul, 0x00000000ul },
+    { 0x020cul, 0x00000001ul },
+    { 0x0210ul, 0x00000000ul },
+    { 0x0214ul, 0x00001000ul },
+    { 0x0218ul, 0x00000400ul },
+    { 0x021cul, 0x00000300ul },
+    { 0x0220ul, 0x00000000ul },
+    { 0x0224ul, 0x08400000ul },
+    { 0x0580ul, 0x00000004ul },
+    { 0x0584ul, 0x000000cful },
+    { 0x0588ul, 0x80c04020ul },
+    { 0x0600ul, 0x00000003ul },
+    { 0x0604ul, 0x00000005ul },
+    { 0x0608ul, 0x00000400ul },
+    { 0x060cul, 0x000002bcul }
+};
+
+/* The rectangle clear, from clc797.h. */
+static const v9x_u32 ga102_3d_clear_rect[][2] = {
+    { 0x10f8ul, 0x00000010ul },
+    { 0x0d6cul, 0x04000003ul },
+    { 0x0d70ul, 0x02bc0005ul },
+    { 0x0d80ul, 0x00000000ul },
+    { 0x0d84ul, 0x3f000000ul },
+    { 0x0d88ul, 0x3f800000ul },
+    { 0x0d8cul, 0x3f800000ul },
+    { 0x19d0ul, 0x0000003cul },
+    { 0x10f8ul, 0x00000000ul }
+};
+
 #endif
 
 #endif

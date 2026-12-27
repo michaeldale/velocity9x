@@ -24,7 +24,11 @@
 ;                    48 to 51 of gr/NET_img, and the start and command
 ;                    registers of its two processors (engine\gr\gf100.c);
 ;                    what include\velocity9x\ga102_gr.h writes to set the
-;                    engine up; the page table flush; nothing else.
+;                    engine up; the page table flush; and for a channel on
+;                    the graphics runlist (C00000h) what GACH.VXD writes
+;                    on the copy engine's: the runlist, channel 1's table
+;                    entry and the two host units' interrupt status. No
+;                    interrupt enable of theirs; nothing else.
 ;   MMIO mask      - a register's bits under a mask, by the same rule.
 ;   MMIO copy      - one register, by the read rule, or a value, into
 ;                    another, by the write rule.
@@ -45,6 +49,8 @@
 ;   wait           - an MMIO dword under a mask equal to a value, bounded.
 ;   wait or stuck  - the same, but once one has run out, the list's later
 ;                    ones do not wait at all.
+;   video wait     - a dword of the BAR1 window equal to a value, bounded,
+;                    and stuck by the same rule.
 ;   delay          - a count of PTIMER reads.
 
 .386p
@@ -119,6 +125,7 @@ GF_OP_COPY              equ 15  ; a offset, b source offset, c bits to add
 GF_OP_VIDEO_FILL        equ 16  ; a window offset, b dwords, c value
 GF_OP_LOOK              equ 17  ; a MiB
 GF_OP_WAIT_STUCK        equ 18  ; a offset, b mask, c value
+GF_OP_VIDEO_WAIT        equ 19  ; a window offset, b value, c limit
 GF_DELAY_MAX            equ 2000000
 GF_WAIT_MMIO_LIMIT      equ 1000000
 GF_OP_BYTES             equ 16
@@ -196,7 +203,16 @@ GFReadWindows label dword
     dd 0b81000h, 0b81614h ; interrupts pending and allowed
     dd 0b83080h, 0b83098h ; the last memory fault
     dd 0b830b0h, 0b830b4h ; page table flush
-GF_READ_WINDOW_COUNT    equ 46
+    dd 0c00004h, 0c00018h ; graphics runlist: channel table, host units
+    dd 0c00080h, 0c000a0h ; its list, doorbell, preempt
+    dd 0c00100h, 0c00104h ; its interrupts, seen and enabled
+    dd 0c00120h, 0c00124h
+    dd 0c00160h, 0c00164h ; its interrupt number
+    dd 0c00200h, 0c00304h ; its engines, doorbell enable
+    dd 0c20004h, 0c20008h ; channel 1's table entry
+    dd 040100h, 0401a4h ; its two host units
+    dd 040900h, 0409a4h
+GF_READ_WINDOW_COUNT    equ 55
 
 ; Each processor's transfer source register, as GF_OP_SOURCE numbers them.
 GFSources label dword
@@ -288,7 +304,17 @@ GFWriteWindows label dword
     dd 070000h, 070004h ; writes through BAR1 done
     dd 0b830a0h, 0b830a8h ; page table flush
     dd 0b830b0h, 0b830b4h
-GF_WRITE_WINDOW_COUNT   equ 79
+    dd 0c00080h, 0c0008ch ; graphics runlist: address, count
+    dd 0c00090h, 0c00094h ; doorbell
+    dd 0c00098h, 0c0009ch ; preempt
+    dd 0c00100h, 0c00104h ; interrupts seen
+    dd 0c00300h, 0c00304h ; doorbell enable
+    dd 0c20004h, 0c20008h ; channel 1's table entry
+    dd 040108h, 04010ch ; its two host units: interrupts seen
+    dd 040148h, 04014ch
+    dd 040908h, 04090ch
+    dd 040948h, 04094ch
+GF_WRITE_WINDOW_COUNT   equ 89
 
 GFResult label dword
     dd GF_MAGIC                 ; 00 magic
@@ -909,6 +935,33 @@ GF_Exec_Wait_Stuck_Next:
     mov     eax, GF_TIMEOUT
     jmp     GF_Exec_Done
 GF_Exec_Not_Wait_Stuck:
+
+    cmp     eax, GF_OP_VIDEO_WAIT
+    jne     short GF_Exec_Not_Video_Wait
+    mov     ecx, 1
+    call    GF_Video_Allowed
+    jc      GF_Exec_Refused
+    mov     ecx, [esi+12]
+    cmp     ecx, GF_WAIT_MMIO_LIMIT
+    ja      GF_Exec_Refused
+    mov     eax, GF_TIMEOUT
+    cmp     GFStuck, 0
+    jne     GF_Exec_Done
+    mov     ebx, GFVideo
+    add     ebx, edx
+    mov     edx, [esi+8]
+    xor     eax, eax
+GF_Exec_Video_Wait_Next:
+    cmp     [ebx], edx
+    je      GF_Exec_Done
+    inc     eax
+    cmp     eax, ecx
+    jb      short GF_Exec_Video_Wait_Next
+    or      GFResult[4], GF_ST_TIMEOUT
+    mov     GFStuck, 1
+    mov     eax, GF_TIMEOUT
+    jmp     GF_Exec_Done
+GF_Exec_Not_Video_Wait:
 
     cmp     eax, GF_OP_DELAY
     jne     short GF_Exec_Refused

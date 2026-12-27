@@ -418,6 +418,39 @@ v9x_status v9x_ga102_buffer_list(const struct v9x_ga102_units *units,
     return V9X_STATUS_OK;
 }
 
+/* gf100_gr_chan_bind's words, by offset in the state. */
+#define V9X_GA102_STATE_LIST_PAIRS   0x010ul
+#define V9X_GA102_STATE_LIST_LOW     0x014ul
+#define V9X_GA102_STATE_LIST_HIGH    0x018ul
+#define V9X_GA102_STATE_LIST_ON      0x01cul
+#define V9X_GA102_STATE_LIST_ALIGN   0x100ul
+
+v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
+                                v9x_u32 list, v9x_u32 pairs)
+{
+    /* nouveau does not name these. */
+    static const v9x_u32 zero[] = {
+        V9X_GA102_STATE_LIST_HIGH, 0x020ul, 0x028ul, 0x02cul, 0x0f4ul,
+        0x0f8ul
+    };
+    v9x_u32 index;
+
+    if (state == 0 || pairs == 0ul || list == 0ul ||
+        (list & (V9X_GA102_STATE_LIST_ALIGN - 1ul)) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (state_words < V9X_GA102_STATE_HEAD_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    for (index = 0ul; index < sizeof(zero) / sizeof(zero[0]); ++index) {
+        state[zero[index] / 4ul] = 0ul;
+    }
+    state[V9X_GA102_STATE_LIST_PAIRS / 4ul] = pairs;
+    state[V9X_GA102_STATE_LIST_LOW / 4ul] = list;
+    state[V9X_GA102_STATE_LIST_ON / 4ul] = 1ul;
+    return V9X_STATUS_OK;
+}
+
 /* ---- Method words. The names are clc797.h's. ---- */
 
 /* An incrementing header for subchannel 0 (clc56f.h DMA_INCR). */
@@ -432,6 +465,7 @@ v9x_status v9x_ga102_buffer_list(const struct v9x_ga102_units *units,
 #define V9X_GA102_SET_VIEWPORT_SCALE_X          0x0a00ul
 #define V9X_GA102_SET_VIEWPORT_CLIP_HORIZONTAL  0x0c00ul
 #define V9X_GA102_SET_API_VISIBLE_CALL_LIMIT    0x0d64ul
+#define V9X_GA102_SET_CLEAR_RECT_HORIZONTAL     0x0d6cul
 #define V9X_GA102_SET_VERTEX_ARRAY_START        0x0d74ul
 #define V9X_GA102_SET_COLOR_CLEAR_VALUE         0x0d80ul
 #define V9X_GA102_SET_REDUCE_COLOR_THRESHOLDS   0x0d9cul
@@ -507,6 +541,7 @@ v9x_status v9x_ga102_buffer_list(const struct v9x_ga102_units *units,
 #define V9X_GA102_ATTRIBUTE_DEFAULT             0x0000000eul
 #define V9X_GA102_CT_WRITE_ALL                  0x00001111ul
 #define V9X_GA102_CLEAR_COLOUR                  0x0000003cul
+#define V9X_GA102_CLEAR_USE_RECT                0x00000010ul
 #define V9X_GA102_FORMAT_A8R8G8B8               0x000000cful
 #define V9X_GA102_MEMORY_PITCH                  0x00001000ul
 #define V9X_GA102_CACHES_INSTRUCTION_CONSTANT   0x00001001ul
@@ -632,18 +667,32 @@ static v9x_u32 v9x_ga102_half(v9x_u32 n)
     return (exponent << 23) | (n & 0x007ffffful);
 }
 
+static int v9x_ga102_target_valid(const struct v9x_ga102_target *target)
+{
+    return target->width != 0ul && target->height != 0ul &&
+           target->width <= V9X_GA102_MAX_EXTENT &&
+           target->height <= V9X_GA102_MAX_EXTENT &&
+           target->pitch >= target->width * 4ul &&
+           ((target->address | target->pitch) &
+            (V9X_GA102_SURFACE_ALIGN - 1ul)) == 0ul;
+}
+
+/* Not empty, and inside a valid target. */
+static int v9x_ga102_rect_valid(const struct v9x_ga102_target *target,
+                                const struct v9x_ga102_rect *rect)
+{
+    return v9x_ga102_target_valid(target) &&
+           rect->x0 < rect->x1 && rect->x1 <= target->width &&
+           rect->y0 < rect->y1 && rect->y1 <= target->height;
+}
+
 v9x_status v9x_ga102_push_target(struct v9x_ga102_push *push,
                                  const struct v9x_ga102_target *target)
 {
     v9x_u32 half_width;
     v9x_u32 half_height;
 
-    if (target->width == 0ul || target->height == 0ul ||
-        target->width > V9X_GA102_MAX_EXTENT ||
-        target->height > V9X_GA102_MAX_EXTENT ||
-        target->pitch < target->width * 4ul ||
-        ((target->address | target->pitch) &
-         (V9X_GA102_SURFACE_ALIGN - 1ul)) != 0ul) {
+    if (!v9x_ga102_target_valid(target)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     half_width = v9x_ga102_half(target->width);
@@ -751,6 +800,26 @@ void v9x_ga102_push_clear(struct v9x_ga102_push *push,
     v9x_ga102_set(push, V9X_GA102_CLEAR_SURFACE, V9X_GA102_CLEAR_COLOUR);
 }
 
+v9x_status v9x_ga102_push_clear_rect(struct v9x_ga102_push *push,
+                                     const struct v9x_ga102_target *target,
+                                     const struct v9x_ga102_rect *rect,
+                                     const v9x_u32 rgba[4])
+{
+    if (!v9x_ga102_rect_valid(target, rect)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_set(push, V9X_GA102_SET_CLEAR_SURFACE_CONTROL,
+                  V9X_GA102_CLEAR_USE_RECT);
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_CLEAR_RECT_HORIZONTAL,
+                                        2ul));
+    v9x_ga102_word(push, (rect->x1 << 16) | rect->x0);
+    v9x_ga102_word(push, (rect->y1 << 16) | rect->y0);
+    v9x_ga102_push_clear(push, rgba);
+    /* As v9x_ga102_push_3d_setup left it, so a later clear is whole. */
+    v9x_ga102_set(push, V9X_GA102_SET_CLEAR_SURFACE_CONTROL, 0ul);
+    return V9X_STATUS_OK;
+}
+
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count)
 {
@@ -791,4 +860,97 @@ void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
     v9x_ga102_word(push, address);
     v9x_ga102_word(push, payload);
     v9x_ga102_word(push, V9X_GA102_REPORT_RELEASE);
+}
+
+/* ---- The 2D class. The names are cl902d.h's. ---- */
+
+/* Mesa's subchannel for this class (nvc0_winsys.h SUBC_2D). */
+#define V9X_GA102_SUBC_2D                       3ul
+#define V9X_GA102_HEAD_2D(method, count) \
+    (V9X_GA102_HEAD(method, count) | (V9X_GA102_SUBC_2D << 13))
+
+#define V9X_GA102_2D_SET_DST_FORMAT             0x0200ul
+#define V9X_GA102_2D_SET_NUM_PROCESSING_CLUSTERS 0x0260ul
+#define V9X_GA102_2D_SET_RENDER_ENABLE_C        0x026cul
+#define V9X_GA102_2D_SET_CLIP_ENABLE            0x0290ul
+#define V9X_GA102_2D_SET_COLOR_KEY_ENABLE       0x029cul
+#define V9X_GA102_2D_SET_OPERATION              0x02acul
+#define V9X_GA102_2D_RENDER_SOLID_PRIM_MODE     0x0580ul
+#define V9X_GA102_2D_RENDER_SOLID_PRIM_POINT    0x0600ul
+
+#define V9X_GA102_2D_OPERATION_SRCCOPY          3ul
+#define V9X_GA102_2D_LAYOUT_PITCH               1ul
+#define V9X_GA102_2D_PRIM_RECTS                 4ul
+#define V9X_GA102_HOST_RELEASE_WORDS            6ul
+
+/* As Mesa's nvc0_screen.c sets the class up, less what only its uploads
+ * use. */
+void v9x_ga102_push_2d_setup(struct v9x_ga102_push *push)
+{
+    static const v9x_u32 state[][2] = {
+        { V9X_GA102_SET_OBJECT, V9X_GA102_2D_CLASS },
+        { V9X_GA102_2D_SET_NUM_PROCESSING_CLUSTERS, 0ul },
+        { V9X_GA102_2D_SET_OPERATION, V9X_GA102_2D_OPERATION_SRCCOPY },
+        { V9X_GA102_2D_SET_CLIP_ENABLE, 0ul },
+        { V9X_GA102_2D_SET_COLOR_KEY_ENABLE, 0ul },
+        { V9X_GA102_2D_SET_RENDER_ENABLE_C, 1ul }
+    };
+    v9x_u32 index;
+
+    for (index = 0ul; index < sizeof(state) / sizeof(state[0]); ++index) {
+        v9x_ga102_word(push, V9X_GA102_HEAD_2D(state[index][0], 1ul));
+        v9x_ga102_word(push, state[index][1]);
+    }
+}
+
+v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
+                                  const struct v9x_ga102_target *target,
+                                  const struct v9x_ga102_rect *rect,
+                                  v9x_u32 colour)
+{
+    if (!v9x_ga102_rect_valid(target, rect)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* Format, layout, block size, depth, layer, pitch, width, height,
+     * address. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_SET_DST_FORMAT,
+                                           10ul));
+    v9x_ga102_word(push, V9X_GA102_FORMAT_A8R8G8B8);
+    v9x_ga102_word(push, V9X_GA102_2D_LAYOUT_PITCH);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, 1ul);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, target->pitch);
+    v9x_ga102_word(push, target->width);
+    v9x_ga102_word(push, target->height);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, target->address);
+
+    /* The primitive, the colour's format, the colour. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(
+                             V9X_GA102_2D_RENDER_SOLID_PRIM_MODE, 3ul));
+    v9x_ga102_word(push, V9X_GA102_2D_PRIM_RECTS);
+    v9x_ga102_word(push, V9X_GA102_FORMAT_A8R8G8B8);
+    v9x_ga102_word(push, colour);
+
+    /* The last word draws. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(
+                             V9X_GA102_2D_RENDER_SOLID_PRIM_POINT, 4ul));
+    v9x_ga102_word(push, rect->x0);
+    v9x_ga102_word(push, rect->y0);
+    v9x_ga102_word(push, rect->x1);
+    v9x_ga102_word(push, rect->y1);
+    return V9X_STATUS_OK;
+}
+
+void v9x_ga102_push_release(struct v9x_ga102_push *push, v9x_u32 address,
+                            v9x_u32 payload)
+{
+    v9x_u32 words[V9X_GA102_HOST_RELEASE_WORDS];
+    v9x_u32 count = v9x_ga102_push_host_release(words, address, payload);
+    v9x_u32 index;
+
+    for (index = 0ul; index < count; ++index) {
+        v9x_ga102_word(push, words[index]);
+    }
 }

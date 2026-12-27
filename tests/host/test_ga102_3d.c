@@ -262,7 +262,7 @@ static void test_buffers(void)
 }
 
 /* Unpacks incrementing headers and compares each method and value. */
-static void check_push(const struct v9x_ga102_push *push,
+static void check_push(const struct v9x_ga102_push *push, v9x_u32 subchannel,
                        const v9x_u32 (*expected)[2], v9x_u32 count)
 {
     v9x_u32 at = 0ul;
@@ -272,7 +272,8 @@ static void check_push(const struct v9x_ga102_push *push,
 
     CHECK(!push->overflow);
     while (at < push->count) {
-        CHECK((push->words[at] & 0xe000f000ul) == 0x20000000ul);
+        CHECK((push->words[at] & 0xe000f000ul) ==
+              (0x20000000ul | (subchannel << 13)));
         method = (push->words[at] & 0xffful) << 2;
         left = (push->words[at] >> 16) & 0x1ffful;
         ++at;
@@ -304,7 +305,7 @@ static void test_push(void)
 
     v9x_ga102_push_init(&push, words, 256ul);
     v9x_ga102_push_3d_setup(&push);
-    check_push(&push, ga102_3d_state,
+    check_push(&push, 0ul, ga102_3d_state,
                sizeof(ga102_3d_state) / sizeof(ga102_3d_state[0]));
 
     target.address = 0x08400000ul;
@@ -319,7 +320,7 @@ static void test_push(void)
     CHECK(v9x_ga102_push_triangles(&push, 0x08301000ul, 3ul) ==
           V9X_STATUS_OK);
     v9x_ga102_push_3d_release(&push, 0x08009000ul, 0x12345678ul);
-    check_push(&push, ga102_3d_draw,
+    check_push(&push, 0ul, ga102_3d_draw,
                sizeof(ga102_3d_draw) / sizeof(ga102_3d_draw[0]));
 
     /* Half of an odd size, as a float: 0.5 and 2.5. */
@@ -351,6 +352,103 @@ static void test_push(void)
     CHECK(push.overflow && push.count == 5ul && words[5] == SENTINEL);
 }
 
+/* The rectangle fill and clear: words, then what is refused. */
+static void test_rects(void)
+{
+    static const v9x_u32 rgba[4] = {
+        0ul, 0x3f000000ul, 0x3f800000ul, 0x3f800000ul
+    };
+    static const struct v9x_ga102_rect bad[] = {
+        { 3ul, 5ul, 3ul, 700ul },     /* empty */
+        { 3ul, 5ul, 1024ul, 5ul },
+        { 4ul, 5ul, 3ul, 700ul },     /* turned round */
+        { 3ul, 5ul, 1025ul, 700ul },  /* past the target */
+        { 3ul, 5ul, 1024ul, 769ul }
+    };
+    static v9x_u32 words[64];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target target;
+    struct v9x_ga102_rect rect;
+    v9x_u32 index;
+
+    target.address = 0x08400000ul;
+    target.pitch = 4096ul;
+    target.width = 1024ul;
+    target.height = 768ul;
+    rect.x0 = 3ul;
+    rect.y0 = 5ul;
+    rect.x1 = 1024ul;
+    rect.y1 = 700ul;
+
+    v9x_ga102_push_init(&push, words, 64ul);
+    v9x_ga102_push_2d_setup(&push);
+    CHECK(v9x_ga102_push_2d_fill(&push, &target, &rect, 0x80c04020ul) ==
+          V9X_STATUS_OK);
+    check_push(&push, 3ul, ga102_2d_fill,
+               sizeof(ga102_2d_fill) / sizeof(ga102_2d_fill[0]));
+
+    v9x_ga102_push_init(&push, words, 64ul);
+    CHECK(v9x_ga102_push_clear_rect(&push, &target, &rect, rgba) ==
+          V9X_STATUS_OK);
+    check_push(&push, 0ul, ga102_3d_clear_rect,
+               sizeof(ga102_3d_clear_rect) / sizeof(ga102_3d_clear_rect[0]));
+
+    /* The words the copy engine's channel has run (ga102_chan.c). */
+    v9x_ga102_push_init(&push, words, 64ul);
+    v9x_ga102_push_release(&push, 0x08209000ul, 0x12345678ul);
+    CHECK(push.count == v9x_ga102_push_host_release(words + 32, 0x08209000ul,
+                                                    0x12345678ul));
+    CHECK(memcmp(words, words + 32, (size_t)push.count * 4u) == 0);
+
+    for (index = 0ul; index < sizeof(bad) / sizeof(bad[0]); ++index) {
+        v9x_ga102_push_init(&push, words, 64ul);
+        CHECK(v9x_ga102_push_2d_fill(&push, &target, &bad[index], 0ul) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        CHECK(v9x_ga102_push_clear_rect(&push, &target, &bad[index], rgba) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        CHECK(push.count == 0ul);
+    }
+    target.address += 64ul;
+    CHECK(v9x_ga102_push_2d_fill(&push, &target, &rect, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* gf100_gr_chan_bind's words, and nothing else changed. */
+static void test_state_bind(void)
+{
+    static const v9x_u32 expected[][2] = {
+        { 0x10ul, 149ul }, { 0x14ul, 0x08250000ul }, { 0x18ul, 0ul },
+        { 0x1cul, 1ul }, { 0x20ul, 0ul }, { 0x28ul, 0ul }, { 0x2cul, 0ul },
+        { 0xf4ul, 0ul }, { 0xf8ul, 0ul }
+    };
+    v9x_u32 state[V9X_GA102_STATE_HEAD_WORDS];
+    v9x_u32 index;
+    v9x_u32 row;
+
+    for (index = 0ul; index < V9X_GA102_STATE_HEAD_WORDS; ++index) {
+        state[index] = SENTINEL;
+    }
+    CHECK(v9x_ga102_state_bind(state, V9X_GA102_STATE_HEAD_WORDS,
+                               0x08250000ul, 149ul) == V9X_STATUS_OK);
+    for (row = 0ul; row < sizeof(expected) / sizeof(expected[0]); ++row) {
+        CHECK(state[expected[row][0] / 4ul] == expected[row][1]);
+        state[expected[row][0] / 4ul] = SENTINEL;
+    }
+    for (index = 0ul; index < V9X_GA102_STATE_HEAD_WORDS; ++index) {
+        CHECK(state[index] == SENTINEL);
+    }
+
+    CHECK(v9x_ga102_state_bind(state, V9X_GA102_STATE_HEAD_WORDS - 1ul,
+                               0x08250000ul, 149ul) ==
+          V9X_STATUS_INSUFFICIENT_MEMORY);
+    CHECK(v9x_ga102_state_bind(state, V9X_GA102_STATE_HEAD_WORDS,
+                               0x08250080ul, 149ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_state_bind(state, V9X_GA102_STATE_HEAD_WORDS,
+                               0x08250000ul, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 unsigned int v9x_run_ga102_3d_tests(void)
 {
     failures = 0u;
@@ -359,5 +457,7 @@ unsigned int v9x_run_ga102_3d_tests(void)
     test_channel();
     test_buffers();
     test_push();
+    test_rects();
+    test_state_bind();
     return failures;
 }
