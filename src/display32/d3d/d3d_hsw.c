@@ -1414,6 +1414,21 @@ static int v9x_d3d_hsw_texture_keyed(const V9X_R3D_TEXTURE *texture)
     return (surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul;
 }
 
+/* Unit 0's key as its kernel tests it, or 0: keying off, no key on the
+ * surface, or a format the test has no answer for. */
+static v9x_u32 v9x_d3d_hsw_unit_key(const V9X_R3D_DRAW *draw,
+                                    const V9X_D3D_HSW_TEXTURE *unit)
+{
+    if (draw->color_key_enable == 0ul ||
+        !v9x_d3d_hsw_texture_keyed(&draw->texture)) {
+        return 0ul;
+    }
+    return v9x_d3d_hsw_color_key(
+        unit->format,
+        ((const V9X_DD_SURFACE_LCL *)draw->texture.object)
+            ->ddckCKSrcBltLow);
+}
+
 static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
                                       V9X_D3D_HSW_TEXTURE *unit,
                                       int *has_alpha)
@@ -1694,6 +1709,11 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     state->desc.fog_rgb[1] = 0ul;
     state->desc.fog_rgb[2] = 0ul;
     state->desc.specular = 0u;
+    state->desc.color_key = 0ul;
+    /* Ivy Bridge draws a predicated EOT write whole (hsw_ps11.c). */
+    state->desc.kill_by_mask =
+        (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) != 0ul
+            ? 1u : 0u;
     state->textured = 0;
     state->depth = 0;
     state->depth_format = 0u;
@@ -1774,12 +1794,6 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     if (draw->texcoords1 != 0) {
         /* Two units (render interface step 4): each unit's combine is in
          * its color_op and alpha_op, `op` is not set (r3d.h). */
-        if (v9x_d3d_hsw_key_refused(draw->color_key_enable,
-                                    v9x_d3d_hsw_texture_keyed(&draw->texture),
-                                    v9x_d3d_hsw_texture_keyed(
-                                        &draw->texture1))) {
-            return V9X_D3D_HSW_REFUSE_KEY;
-        }
         reason = v9x_d3d_hsw_texture_unit(&draw->texture, &state->texture[0],
                                           &has_alpha);
         if (reason != V9X_D3D_HSW_REFUSE_NONE) {
@@ -1795,6 +1809,15 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         if (!v9x_d3d_hsw_fixed_texture(&state->texture[0]) ||
             !v9x_d3d_hsw_fixed_texture(&state->texture[1])) {
             return V9X_D3D_HSW_REFUSE_TEXTURE;
+        }
+        state->desc.color_key = v9x_d3d_hsw_unit_key(draw,
+                                                     &state->texture[0]);
+        if (v9x_d3d_hsw_key_refused(
+                draw->color_key_enable,
+                v9x_d3d_hsw_texture_keyed(&draw->texture) &&
+                    state->desc.color_key == 0ul,
+                v9x_d3d_hsw_texture_keyed(&draw->texture1))) {
+            return V9X_D3D_HSW_REFUSE_KEY;
         }
         reason = v9x_d3d_hsw_two_unit_stages(
             draw->texture.color_op, draw->texture.alpha_op, has_alpha,
@@ -1813,9 +1836,13 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         if (!v9x_d3d_hsw_fixed_texture(&state->texture[0])) {
             return V9X_D3D_HSW_REFUSE_TEXTURE;
         }
-        if (v9x_d3d_hsw_key_refused(draw->color_key_enable,
-                                    v9x_d3d_hsw_texture_keyed(&draw->texture),
-                                    0)) {
+        state->desc.color_key = v9x_d3d_hsw_unit_key(draw,
+                                                     &state->texture[0]);
+        if (v9x_d3d_hsw_key_refused(
+                draw->color_key_enable,
+                v9x_d3d_hsw_texture_keyed(&draw->texture) &&
+                    state->desc.color_key == 0ul,
+                0)) {
             return V9X_D3D_HSW_REFUSE_KEY;
         }
         op = draw->texture.op;
@@ -2176,6 +2203,9 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
         !v9x_d3d_hsw_write_ds(image, layout->ds, layout->cc, state)) {
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
+    if (state->desc.color_key != 0ul) {
+        ++v9x_hal->d3d_diagnostics.color_key_draws;
+    }
     if (!v9x_d3d_hsw_write_kernel(&state->desc, slot, kernel)) {
         return V9X_D3D_HSW_REFUSE_STATE;
     }
@@ -2260,7 +2290,9 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->index_count = 0ul;
     d->strip = 0u;
     d->cull = V9X_HSW_DRAW_CULL_NONE;
-    d->alpha_test = state->blend.alpha_test;
+    d->alpha_test = state->blend.alpha_test != 0u ||
+                            state->desc.color_key != 0ul
+                        ? 1u : 0u;
     d->depth_offset_constant = state->depth_offset_constant;
     d->depth_offset_scale = state->depth_offset_scale;
     /* H5f4: a D24S8's plane bound while the depth is; written when the
@@ -2975,6 +3007,25 @@ static const struct v9x_hsw_vs_program *v9x_d3d_hsw_vs_prepare(
 #define V9X_D3D_HSW_TNL_STATE_BYTES(slot) \
     (V9X_INTEL_HSW_RESERVE_BYTES - (slot).state_off)
 
+/* Two kernels of one batch that would overwrite each other: the same slot
+ * under different signatures (two colour keys, say). Nothing of the batch
+ * has been submitted when the second is written, so the drain in
+ * v9x_d3d_hsw_write_kernel does not protect the first. */
+static int v9x_d3d_hsw_kernels_clash(const struct v9x_hsw_ps_desc *a,
+                                     const struct v9x_hsw_ps_desc *b)
+{
+    v9x_u32 sig_a[V9X_HSW_PIPE_SIG_DWORDS];
+    v9x_u32 sig_b[V9X_HSW_PIPE_SIG_DWORDS];
+
+    if (v9x_intel_hsw_pipe_kernel_slot(a) !=
+        v9x_intel_hsw_pipe_kernel_slot(b)) {
+        return 0;
+    }
+    v9x_intel_hsw_pipe_kernel_sig(a, sig_a);
+    v9x_intel_hsw_pipe_kernel_sig(b, sig_b);
+    return v9x_intel_hsw_pipe_kernel_sig_equal(sig_a, sig_b) != V9X_TRUE;
+}
+
 /*
  * An indexed T&L draw, one piece: the vertices once, in their order (with
  * unit 1's coordinates after each, as the TL2 vertex has them), then the
@@ -3043,8 +3094,15 @@ static int v9x_d3d_hsw_draw_tnl_indexed(const V9X_R3D_DRAW *draw,
             other->scissor[1] != state->scissor[1] ||
             other->scissor[2] != state->scissor[2] ||
             other->scissor[3] != state->scissor[3] ||
-            other->textured == 2 || state->textured == 2) {
+            other->textured == 2 || state->textured == 2 ||
+            v9x_d3d_hsw_kernels_clash(&state->desc, &other->desc)) {
             return -1;
+        }
+        for (index = 1ul; index < seg; ++index) {
+            if (v9x_d3d_hsw_kernels_clash(&v9x_d3d_hsw_seg_state[index].desc,
+                                          &other->desc)) {
+                return -1;
+            }
         }
     }
     if (!v9x_d3d_hsw_wait_slot(&slot)) {
@@ -3146,9 +3204,11 @@ static int v9x_d3d_hsw_draw_tnl_indexed(const V9X_R3D_DRAW *draw,
     vs->segment_count = tnl->segment_count > 1ul ?
                             (v9x_u8)(tnl->segment_count - 1ul) : (v9x_u8)0u;
     /* The batch's one 3DSTATE_WM serves every segment, while each points
-     * at its own blend state: Kill Pixel if any of them alpha-tests. */
+     * at its own blend state and kernel: Kill Pixel if any of them
+     * alpha-tests or keys. */
     for (seg = 1ul; seg < tnl->segment_count; ++seg) {
-        if (v9x_d3d_hsw_seg_state[seg].blend.alpha_test != 0u) {
+        if (v9x_d3d_hsw_seg_state[seg].blend.alpha_test != 0u ||
+            v9x_d3d_hsw_seg_state[seg].desc.color_key != 0ul) {
             d->alpha_test = 1u;
         }
     }
@@ -3990,6 +4050,8 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     desc.fog_rgb[1] = 0ul;
     desc.fog_rgb[2] = 0ul;
     desc.specular = 0u;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     /* COMPAREFUNCTION_ALWAYS is 0 (Vol 2a). */
     if (v9x_intel_hsw_blend(image + V9X_HSW_SHADE_BLEND_NO_COLOUR / 4ul,
                             &blend) != V9X_STATUS_OK ||
@@ -4777,6 +4839,14 @@ static void v9x_d3d_hsw_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD;
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
                          V9X_D3DPTEXTURECAPS_ALPHA;
+    /* TRANSPARENCY: source colour keys, tested in the pixel kernel
+     * (hsw_eu.c). Claimed on Haswell, where V9XD32 T20 measured it; Ivy
+     * Bridge and Sandy Bridge draw them too, but none has run one. */
+    if (v9x_hal != 0 &&
+        (v9x_hal->engine.engine_caps &
+         (V9X_DD_ENGINE_CAP_GEN6_SNB | V9X_DD_ENGINE_CAP_GEN7_IVB)) == 0ul) {
+        tri->dwTextureCaps |= V9X_D3DPTEXTURECAPS_TRANSPARENCY;
+    }
     tri->dwTextureFilterCaps =
         V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR |
         V9X_D3DPTFILTERCAPS_MIPNEAREST | V9X_D3DPTFILTERCAPS_MIPLINEAR |

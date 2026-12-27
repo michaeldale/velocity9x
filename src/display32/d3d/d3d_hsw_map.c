@@ -819,3 +819,20 @@ int v9x_d3d_hsw_key_refused(v9x_u32 color_key_enable, int keyed0,
 {
     return color_key_enable != 0ul && (keyed0 || keyed1);
 }
+
+v9x_u32 v9x_d3d_hsw_color_key(v9x_u16 format, v9x_u32 key)
+{
+    switch (format) {
+    case V9X_HSW_FMT_B5G6R5_UNORM:
+        return V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, key & 0xfffful);
+    case V9X_HSW_FMT_B5G5R5A1_UNORM:
+        return V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_555, key & 0x7ffful);
+    case V9X_HSW_FMT_B4G4R4A4_UNORM:
+        return V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_444, key & 0x0ffful);
+    case V9X_HSW_FMT_B8G8R8A8_UNORM:
+    case V9X_HSW_FMT_B8G8R8X8_UNORM:
+        return V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_888, key & 0x00fffffful);
+    default:
+        return 0ul;
+    }
+}

@@ -244,12 +244,22 @@ int v9x_d3d_hsw_modulate2x_stage(v9x_u32 texop, int has_alpha,
 /*
  * 1 when a draw is refused for its colour key: D3DRENDERSTATE_
  * COLORKEYENABLE is on and a bound texture carries a source colour key
- * (keyed0, keyed1). The engine has no key test. Keying on with no keyed
+ * (keyed0, keyed1) that the caller cannot test: any on Gen4 without its
+ * chroma key, and on Gen6 and later one v9x_d3d_hsw_color_key has no
+ * answer for, or unit 1's. Keying on with no keyed
  * texture changes nothing, as on every other engine: Flight Simulator 98
  * turns it on for its whole scene, and every textured draw was refused
  * (docs\issues\2026-12-04-fs98-d3d-black-sky-untextured.md).
  */
 int v9x_d3d_hsw_key_refused(v9x_u32 color_key_enable, int keyed0,
                             int keyed1);
+
+/*
+ * A source colour key, in its texture's format (V9X_HSW_FMT_*), as the
+ * kernel generator takes it (struct v9x_hsw_ps_desc, color_key): never 0
+ * for a format with red, green and blue fields. 0 for any other: a DXT
+ * block has no texel value to compare.
+ */
+v9x_u32 v9x_d3d_hsw_color_key(v9x_u16 format, v9x_u32 key);
 
 #endif

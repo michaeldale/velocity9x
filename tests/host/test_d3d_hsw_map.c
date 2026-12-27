@@ -549,6 +549,26 @@ static void test_key_refused(void)
     CHECK(v9x_d3d_hsw_key_refused(1ul, 0, 1));
 }
 
+/* A key as the kernel takes it: its fields without alpha, marked with the
+ * layout, so black - Incoming's key - is not "no key". */
+static void test_color_key(void)
+{
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B5G6R5_UNORM, 0ul) ==
+          0x01000000ul);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B5G6R5_UNORM, 0xabcd07e0ul) ==
+          0x010007e0ul);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B5G5R5A1_UNORM, 0xfc1ful) ==
+          0x02007c1ful);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B4G4R4A4_UNORM, 0xff0ful) ==
+          0x03000f0ful);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B8G8R8A8_UNORM, 0xffff00fful) ==
+          0x04ff00fful);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_B8G8R8X8_UNORM, 0x00123456ul) ==
+          0x04123456ul);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_BC1_UNORM, 0ul) == 0ul);
+    CHECK(v9x_d3d_hsw_color_key(V9X_HSW_FMT_L8_UNORM, 0ul) == 0ul);
+}
+
 /* H5f1: DirectX 9's blending as BLEND_STATE and the blend constant. */
 static void blend_draw(V9X_R3D_DRAW *draw, v9x_u32 src, v9x_u32 dst,
                        v9x_u32 op)
@@ -812,6 +832,7 @@ unsigned int v9x_run_d3d_hsw_map_tests(void)
     test_bias();
     test_blend();
     test_key_refused();
+    test_color_key();
     test_texel_format();
     test_signed_format();
     test_luminance_format();

@@ -93,9 +93,15 @@ v9x_u32 v9x_intel_hsw_pipe_kernel_slot(const struct v9x_hsw_ps_desc *desc)
      * (V9X_HSW_PS_STAGE0_OPS, _STAGE1_OPS) fold onto them - stage 0 modulo
      * six, any stage 1 as on - and the slot's signature, which carries
      * both codes whole, tells them apart. Flags count as on when non-zero,
-     * as the builder reads them. */
+     * as the builder reads them.
+     *
+     * A one-unit kernel with a colour key takes the two-unit slot: a scene
+     * alternates keyed and unkeyed draws, and sharing the unkeyed one's
+     * slot would drain the engine and rewrite it at each change. The games
+     * that key textures rarely draw with two units. */
     return ((v9x_u32)desc->stage0 % 6ul) * 8ul +
-           (desc->stage1 != V9X_HSW_PS_STAGE1_NONE ? 4ul : 0ul) +
+           (desc->stage1 != V9X_HSW_PS_STAGE1_NONE ||
+                    desc->color_key != 0ul ? 4ul : 0ul) +
            v9x_hsw_pipe_flag(desc->specular) * 2ul +
            v9x_hsw_pipe_flag(desc->fog);
 }
@@ -116,6 +122,9 @@ void v9x_intel_hsw_pipe_kernel_sig(const struct v9x_hsw_ps_desc *desc,
     for (index = 0ul; index < 3ul; ++index) {
         sig[1ul + index] = fog != 0ul ? desc->fog_rgb[index] : 0ul;
     }
+    /* How the kill is written (kill_by_mask) is the chip's, the same for
+     * every kernel of a boot. */
+    sig[4] = desc->color_key;
 }
 
 v9x_u16 v9x_intel_hsw_pipe_kernel_sig_equal(const v9x_u32 *a,

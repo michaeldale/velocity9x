@@ -333,7 +333,29 @@ struct v9x_hsw_ps_desc {
     /* Phase F2: add the specular colour after the stages, saturated, as
      * Direct3D's SPECULARENABLE does, before fog. */
     v9x_u8 specular;
+    /* Appended 2026-12-27: unit 0's source colour key, V9X_HSW_PS_KEY(
+     * layout, value), or 0 for none. A pixel whose texel, as sampled, is
+     * within half a step of the finest field of the key in R, G and B is
+     * not written; a 1555 or 4444 key's alpha is not compared, Direct3D
+     * keying on colour. A filtered texel that blends the key with another
+     * colour is kept (as eg_shader.h's). The draw must say its shader may
+     * kill (struct v9x_hsw_draw, alpha_test). */
+    v9x_u32 color_key;
+    /* The kill goes through the write's header and its pixel mask, not a
+     * predicated write: Ivy Bridge, which draws a predicated EOT write
+     * whole (hsw_ps11.c). Gen6's kernels always do; read only with a
+     * colour key. */
+    v9x_u8 kill_by_mask;
 };
+
+/* A key's layout, in 31:24 of color_key; the key itself, in the texture's
+ * format without its alpha, in 23:0. */
+#define V9X_HSW_PS_KEY_565  ((v9x_u32)1ul)
+#define V9X_HSW_PS_KEY_555  ((v9x_u32)2ul)
+#define V9X_HSW_PS_KEY_444  ((v9x_u32)3ul)
+#define V9X_HSW_PS_KEY_888  ((v9x_u32)4ul)
+#define V9X_HSW_PS_KEY(layout, value) \
+    (((v9x_u32)(layout) << 24) | (v9x_u32)(value))
 
 v9x_status v9x_intel_hsw_ps_kernel_build(v9x_u32 *out, v9x_u32 capacity,
                                          const struct v9x_hsw_ps_desc *desc,

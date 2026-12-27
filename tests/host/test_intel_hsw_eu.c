@@ -310,6 +310,8 @@ static void test_phase_e_generator(void)
 
     desc.stage0 = V9X_HSW_PS_MODULATE;
     desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     desc.fog = 0u;
     desc.specular = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
@@ -378,6 +380,8 @@ static void test_phase_f2_generator(void)
 
     desc.stage0 = V9X_HSW_PS_MODULATE_TEXALPHA;
     desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     desc.fog = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
     desc.specular = 1u;
@@ -403,6 +407,174 @@ static void test_phase_f2_generator(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* The four floats' bits a kernel's key test reads, run as the EU would:
+ * three adds, two sel.ge of magnitudes, cmp.g into f0.0. 1 when the pixel
+ * is kept. */
+static float v9x_key_reg[128];
+
+static float v9x_key_operand(const struct v9x_hsw_eu_operand *op)
+{
+    union {
+        v9x_u32 u;
+        float f;
+    } bits;
+    float value;
+
+    if (op->file == V9X_HSW_EU_FILE_IMM) {
+        bits.u = op->imm;
+        return bits.f;
+    }
+    value = v9x_key_reg[op->nr];
+    if (op->mod == V9X_HSW_EU_MOD_ABS && value < 0.0f) {
+        value = -value;
+    }
+    return value;
+}
+
+static int v9x_key_keeps(const v9x_u32 *kernel, float r, float g, float b)
+{
+    struct v9x_hsw_eu_inst inst;
+    float x;
+    float y;
+    v9x_u32 i;
+    int kept = -1;
+
+    v9x_key_reg[32] = r;
+    v9x_key_reg[33] = g;
+    v9x_key_reg[34] = b;
+    for (i = 0ul; i < 6ul; ++i) {
+        CHECK(v9x_intel_hsw_eu_decode(kernel + 4ul * i, &inst) ==
+              V9X_STATUS_OK);
+        CHECK(inst.exec_size == V9X_HSW_EU_EXEC_8 && inst.pred_ctrl == 0u);
+        x = v9x_key_operand(&inst.src0);
+        y = v9x_key_operand(&inst.src1);
+        if (inst.opcode == V9X_HSW_EU_OP_ADD) {
+            v9x_key_reg[inst.dst.nr] = x + y;
+        } else if (inst.opcode == V9X_HSW_EU_OP_SEL) {
+            CHECK(inst.cond_mod == V9X_HSW_EU_COND_GE);
+            v9x_key_reg[inst.dst.nr] = x >= y ? x : y;
+        } else {
+            CHECK(inst.opcode == V9X_HSW_EU_OP_CMP && i == 5ul);
+            CHECK(inst.cond_mod == V9X_HSW_EU_COND_G);
+            CHECK(inst.dst.file == V9X_HSW_EU_FILE_ARF);
+            CHECK(inst.flag_reg == 0u && inst.flag_subreg == 0u);
+            kept = x > y;
+        }
+    }
+    return kept;
+}
+
+/* A source colour key (GitHub issue 91, Incoming): the test straight after
+ * unit 0's sample, then the write killed - predicated on Haswell, by the
+ * header's pixel mask on Ivy Bridge and Sandy Bridge. */
+static void test_color_key_generator(void)
+{
+    struct v9x_hsw_ps_desc desc;
+    struct v9x_hsw_eu_inst back;
+    v9x_u32 plain[256];
+    v9x_u32 out[256];
+    v9x_u32 used;
+    v9x_u32 plain_used;
+    v9x_u32 i;
+
+    desc.stage0 = V9X_HSW_PS_TEXTURE;
+    desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.fog = 0u;
+    desc.specular = 0u;
+    desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
+    CHECK(v9x_intel_hsw_ps_kernel_build(plain, 256ul, &desc, &plain_used) ==
+          V9X_STATUS_OK && plain_used == 32ul);
+
+    /* 2 pln, sample, 6 of key test, 4 mov, the write. */
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0x07e0ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK && used == 56ul);
+    for (i = 0ul; i < 12ul; ++i) {
+        CHECK(out[i] == plain[i]);
+    }
+    for (i = 0ul; i < 16ul; ++i) {
+        CHECK(out[36ul + i] == plain[12ul + i]);
+    }
+    /* The write is the plain one under (+f0.0). */
+    CHECK(out[52] == (plain[28] | 0x00010000ul) && out[53] == plain[29] &&
+          out[54] == plain[30] && out[55] == plain[31]);
+    CHECK(v9x_key_keeps(out + 12, 0.0f, 1.0f, 0.0f) == 0);
+    CHECK(v9x_key_keeps(out + 12, 0.0f, 62.0f / 63.0f, 0.0f) == 1);
+    CHECK(v9x_key_keeps(out + 12, 1.0f / 31.0f, 1.0f, 0.0f) == 1);
+    CHECK(v9x_key_keeps(out + 12, 0.0f, 1.0f, 1.0f / 31.0f) == 1);
+
+    /* Black in 565, and each other layout's fields in their places. */
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK && used == 56ul);
+    CHECK(v9x_key_keeps(out + 12, 0.0f, 0.0f, 0.0f) == 0);
+    CHECK(v9x_key_keeps(out + 12, 0.0f, 1.0f / 63.0f, 0.0f) == 1);
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_555,
+                                    (3ul << 10) | (5ul << 5) | 7ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_key_keeps(out + 12, 3.0f / 31.0f, 5.0f / 31.0f,
+                        7.0f / 31.0f) == 0);
+    CHECK(v9x_key_keeps(out + 12, 3.0f / 31.0f, 6.0f / 31.0f,
+                        7.0f / 31.0f) == 1);
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_444, 0x0357ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_key_keeps(out + 12, 3.0f / 15.0f, 5.0f / 15.0f,
+                        7.0f / 15.0f) == 0);
+    CHECK(v9x_key_keeps(out + 12, 4.0f / 15.0f, 5.0f / 15.0f,
+                        7.0f / 15.0f) == 1);
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_888, 0x00102030ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_key_keeps(out + 12, 16.0f / 255.0f, 32.0f / 255.0f,
+                        48.0f / 255.0f) == 0);
+    CHECK(v9x_key_keeps(out + 12, 16.0f / 255.0f, 32.0f / 255.0f,
+                        49.0f / 255.0f) == 1);
+
+    /* No such layout, and a key with no texture to test. */
+    desc.color_key = V9X_HSW_PS_KEY(5ul, 0ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0ul);
+    desc.stage0 = V9X_HSW_PS_DIFFUSE;
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
+    /* Ivy Bridge: and(1) g1.14:UW f0.0:UW g1.14:UW, g0-g1 to g110-g111,
+     * and the write from g110, six registers with their header, not
+     * predicated: mlen 6 at 28:25, header 19, the plain write's 31400h. */
+    desc.stage0 = V9X_HSW_PS_TEXTURE;
+    desc.kill_by_mask = 1u;
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK && used == 68ul);
+    CHECK(v9x_intel_hsw_eu_decode(out + 52, &back) == V9X_STATUS_OK &&
+          back.opcode == V9X_HSW_EU_OP_AND && back.mask_disable == 1u &&
+          back.exec_size == V9X_HSW_EU_EXEC_1 && back.dst.nr == 1u &&
+          back.dst.subnr == 28u && back.src0.file == V9X_HSW_EU_FILE_ARF &&
+          back.src0.nr == 0x30u && back.src1.nr == 1u &&
+          back.src1.subnr == 28u);
+    for (i = 0ul; i < 2ul; ++i) {
+        CHECK(v9x_intel_hsw_eu_decode(out + 56ul + 4ul * i, &back) ==
+                  V9X_STATUS_OK &&
+              back.opcode == V9X_HSW_EU_OP_MOV && back.mask_disable == 1u &&
+              back.dst.nr == 110u + i && back.src0.nr == i);
+    }
+    CHECK(v9x_intel_hsw_eu_decode(out + 64, &back) == V9X_STATUS_OK &&
+          back.opcode == V9X_HSW_EU_OP_SEND && back.eot == 1u &&
+          back.pred_ctrl == 0u && back.src0.nr == 110u &&
+          (out[67] & 0x7ffffffful) == 0x0c0b1400ul);
+
+    /* Sandy Bridge: the mask, then g0-g1 and the colours to m1-m6. */
+    CHECK(v9x_intel_snb_ps_kernel_build(plain, 256ul, &desc, &plain_used) ==
+          V9X_STATUS_OK && plain_used == 92ul);
+    CHECK(v9x_intel_hsw_eu_decode(plain + 60, &back) == V9X_STATUS_OK &&
+          back.opcode == V9X_HSW_EU_OP_AND);
+    CHECK((plain[91] & 0x7ffffffful) == 0x0c099400ul);
+}
+
 /* INPUT, general colour op 5 (a decal, GitHub issue 50): each colour
  * component the diffuse's (g20-g22) moved as it is, the texture sampled
  * for its alpha alone: REPLACE moves the texel's alpha (g35), MODULATE
@@ -422,6 +594,8 @@ static void test_input_generator(void)
     desc.stage0 = V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_INPUT,
                                         V9X_HSW_PS_AOP_REPLACE);
     desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     desc.fog = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
     desc.specular = 0u;
@@ -490,6 +664,8 @@ static void test_modulate2x_generator(void)
     desc.stage0 = V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_MODULATE2X,
                                         V9X_HSW_PS_AOP_MODULATE);
     desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     desc.fog = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
     desc.specular = 0u;
@@ -726,6 +902,8 @@ static void test_snb_sends_and_kernel(void)
     /* The MODULATE kernel: Gen7's, with the sends rebuilt. */
     desc.stage0 = V9X_HSW_PS_MODULATE;
     desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.color_key = 0ul;
+    desc.kill_by_mask = 0u;
     desc.fog = 0u;
     desc.specular = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
@@ -779,6 +957,7 @@ unsigned int v9x_run_intel_hsw_eu_tests(void)
     test_phase_f2_generator();
     test_modulate2x_generator();
     test_input_generator();
+    test_color_key_generator();
     test_phase_e_generator();
     test_phase_d_kernels();
     test_mov();

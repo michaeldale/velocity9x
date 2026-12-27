@@ -1377,6 +1377,8 @@ static int v9x_shade_build(DWORD pair)
         desc.stage1 = v->stage1;
         desc.fog = v->fog;
         desc.specular = 0u;
+        desc.color_key = 0ul;
+        desc.kill_by_mask = 0u;
         desc.fog_rgb[0] = v9x_shade_fog_rgb[0];
         desc.fog_rgb[1] = v9x_shade_fog_rgb[1];
         desc.fog_rgb[2] = v9x_shade_fog_rgb[2];

@@ -811,7 +811,8 @@ struct v9x_hsw_draw {
      * Shader Kill Pixel; Vol 2 requires it whenever the API alpha test is
      * on, as for a kernel's discard). Without it the depth test and write
      * may run before the alpha test, and a discarded pixel still writes
-     * depth. Every site that sets cull sets this. */
+     * depth. Every site that sets cull sets this. A kernel with a colour
+     * key (struct v9x_hsw_ps_desc) kills too, and sets it. */
     v9x_u8 alpha_test;
     /* Appended 2026-12-11 (H5f2): 3DSTATE_SF's global depth offset,
      * v9x_intel_hsw_sf_screen_cull's offset_constant and offset_scale;

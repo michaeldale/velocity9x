@@ -688,7 +688,8 @@ v9x_status v9x_intel_hsw_ps_kernel_interpolated(v9x_u32 *out,
  *   g27       specular alpha (fog)
  *   g28-g29   u0 v0 (sample payload)   g30-g31  u1 v1
  *   g32-g35   texture 0 R G B A        g36-g39  texture 1 R G B A
- *   g40       fog scratch
+ *   g40       fog scratch              g40-g42  colour key scratch
+ *   g110-g111 the write's header, where a colour key kills by its mask
  *   g112-g115 the colour written
  */
 #define V9X_HSW_PSG_SETUP     ((v9x_u8)4u)
@@ -830,22 +831,206 @@ static void v9x_hsw_psg_sample(struct v9x_hsw_psg *g, v9x_u8 dst,
     v9x_hsw_psg_emit(g, &inst);
 }
 
-/* Gen6's end: g112-g115 to m1-m4, then the header-less SIMD8 render target
- * write from m1, last render target, EOT (intel_hsw_eu.h). */
-static void v9x_snb_psg_rt_write(struct v9x_hsw_psg *g)
+/* A key field's float bits: value / max. */
+static v9x_u32 v9x_hsw_psg_unorm(v9x_u32 value, v9x_u32 max)
 {
+    union {
+        float f;
+        v9x_u32 u;
+    } bits;
+
+    bits.f = (float)value / (float)max;
+    return bits.u;
+}
+
+/*
+ * The colour key test (struct v9x_hsw_ps_desc, color_key) on unit 0's texel
+ * in g32-g34: g40-g42 = texel - key, g40 the largest of the three
+ * magnitudes, and f0.0 set where it exceeds half a step of the green
+ * field, the finest: the pixels the write keeps. The rule is
+ * eg_shader.c's v9x_eg_key_test; cmp and sel's encodings are
+ * hsw_ps11.c's, measured by V9XHSWMM /ps11.
+ */
+static void v9x_hsw_psg_key_test(struct v9x_hsw_psg *g, v9x_u32 color_key)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 shift[3];
+    v9x_u32 max[3];
+    v9x_u8 c;
+
+    shift[2] = 0ul;
+    switch (color_key >> 24) {
+    case V9X_HSW_PS_KEY_565:
+        shift[0] = 11ul;
+        shift[1] = 5ul;
+        max[0] = max[2] = 31ul;
+        max[1] = 63ul;
+        break;
+    case V9X_HSW_PS_KEY_555:
+        shift[0] = 10ul;
+        shift[1] = 5ul;
+        max[0] = max[1] = max[2] = 31ul;
+        break;
+    case V9X_HSW_PS_KEY_444:
+        shift[0] = 8ul;
+        shift[1] = 4ul;
+        max[0] = max[1] = max[2] = 15ul;
+        break;
+    case V9X_HSW_PS_KEY_888:
+        shift[0] = 16ul;
+        shift[1] = 8ul;
+        max[0] = max[1] = max[2] = 255ul;
+        break;
+    default:
+        g->failed = 1;
+        return;
+    }
+
+    for (c = 0u; c < 3u; ++c) {
+        v9x_hsw_psg_op(g, V9X_HSW_EU_OP_ADD,
+                       (v9x_u8)(V9X_HSW_PSG_SCRATCH + c),
+                       (v9x_u8)(V9X_HSW_PSG_TEX0 + c), 0u, 1,
+                       v9x_hsw_psg_unorm((color_key >> shift[c]) & max[c],
+                                         max[c]) ^ V9X_HSW_PSG_SIGN, 0u);
+    }
+    for (c = 1u; c < 3u; ++c) {
+        /* sel.ge(8) g40 |g40| |g40+c| */
+        v9x_hsw_ps_zero(&inst);
+        inst.opcode = V9X_HSW_EU_OP_SEL;
+        inst.exec_size = V9X_HSW_EU_EXEC_8;
+        inst.cond_mod = V9X_HSW_EU_COND_GE;
+        v9x_hsw_ps_grf(&inst.dst, V9X_HSW_PSG_SCRATCH, V9X_HSW_EU_TYPE_F);
+        v9x_hsw_ps_grf(&inst.src0, V9X_HSW_PSG_SCRATCH, V9X_HSW_EU_TYPE_F);
+        inst.src0.mod = V9X_HSW_EU_MOD_ABS;
+        v9x_hsw_ps_grf(&inst.src1, (v9x_u8)(V9X_HSW_PSG_SCRATCH + c),
+                       V9X_HSW_EU_TYPE_F);
+        inst.src1.mod = V9X_HSW_EU_MOD_ABS;
+        v9x_hsw_psg_emit(g, &inst);
+    }
+    /* cmp.g.f0.0(8) null g40 tolerance */
+    v9x_hsw_ps_zero(&inst);
+    inst.opcode = V9X_HSW_EU_OP_CMP;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.cond_mod = V9X_HSW_EU_COND_G;
+    inst.dst.file = V9X_HSW_EU_FILE_ARF;
+    inst.dst.type = V9X_HSW_EU_TYPE_F;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    v9x_hsw_ps_grf(&inst.src0, V9X_HSW_PSG_SCRATCH, V9X_HSW_EU_TYPE_F);
+    inst.src1.file = V9X_HSW_EU_FILE_IMM;
+    inst.src1.type = V9X_HSW_EU_TYPE_F;
+    inst.src1.imm = v9x_hsw_psg_unorm(1ul, 2ul * max[1]);
+    v9x_hsw_psg_emit(g, &inst);
+}
+
+/*
+ * and(1) g1.14<1>:UW f0.0<0;1,0>:UW g1.14<0;1,0>:UW {NoMask}: the kept
+ * pixels into the pixel mask the thread was dispatched with, which the
+ * render target write takes from its header. hsw_ps11.c's
+ * v9x_snb_ps11_kill_mask, whose comment has the PRM's places and what
+ * M-NZHWBR (Gen6) and M-KCC008 (Ivy Bridge) drew with each alternative.
+ */
+#define V9X_HSW_PSG_HEADER      ((v9x_u8)110u)
+#define V9X_HSW_PSG_ARF_FLAG0   ((v9x_u8)0x30u)
+#define V9X_HSW_PSG_PIXEL_MASK  ((v9x_u8)28u) /* g1.7's low word, bytes */
+
+static void v9x_hsw_psg_kill_mask(struct v9x_hsw_psg *g)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    v9x_hsw_ps_zero(&inst);
+    inst.opcode = V9X_HSW_EU_OP_AND;
+    inst.exec_size = V9X_HSW_EU_EXEC_1;
+    inst.mask_disable = 1u;
+    inst.dst.file = V9X_HSW_EU_FILE_GRF;
+    inst.dst.type = V9X_HSW_EU_TYPE_UW;
+    inst.dst.nr = 1u;
+    inst.dst.subnr = V9X_HSW_PSG_PIXEL_MASK;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    inst.src0.file = V9X_HSW_EU_FILE_ARF;
+    inst.src0.type = V9X_HSW_EU_TYPE_UW;
+    inst.src0.nr = V9X_HSW_PSG_ARF_FLAG0;
+    inst.src0.vstride = V9X_HSW_EU_VSTRIDE_0;
+    inst.src0.width = V9X_HSW_EU_WIDTH_1;
+    inst.src0.hstride = V9X_HSW_EU_HSTRIDE_0;
+    inst.src1 = inst.src0;
+    inst.src1.file = V9X_HSW_EU_FILE_GRF;
+    inst.src1.nr = 1u;
+    inst.src1.subnr = V9X_HSW_PSG_PIXEL_MASK;
+    v9x_hsw_psg_emit(g, &inst);
+}
+
+/* Gen7's write under the colour key's flag: v9x_hsw_ps_rt_write's
+ * predicated on Haswell, or behind g0 and g1 as its header with the kill in
+ * the pixel mask (kill_by_mask), as hsw_ps11.c's v9x_hsw_ps11_write. */
+static void v9x_hsw_psg_rt_write_keyed(struct v9x_hsw_psg *g, int by_mask)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 function;
+    v9x_u32 desc;
+    v9x_u8 k;
+
+    if (by_mask) {
+        v9x_hsw_psg_kill_mask(g);
+        for (k = 0u; k < 2u; ++k) {
+            /* mov(8) g(110+k):UD gk:UD {NoMask} */
+            v9x_hsw_ps_zero(&inst);
+            inst.opcode = V9X_HSW_EU_OP_MOV;
+            inst.exec_size = V9X_HSW_EU_EXEC_8;
+            inst.mask_disable = 1u;
+            v9x_hsw_ps_grf(&inst.dst, (v9x_u8)(V9X_HSW_PSG_HEADER + k),
+                           V9X_HSW_EU_TYPE_UD);
+            v9x_hsw_ps_grf(&inst.src0, k, V9X_HSW_EU_TYPE_UD);
+            v9x_hsw_psg_emit(g, &inst);
+        }
+    }
+    if (v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
+                                     &function) != V9X_STATUS_OK ||
+        v9x_intel_hsw_eu_send_desc(
+            (v9x_u8)(V9X_HSW_PS_COMPONENTS + (by_mask ? 2u : 0u)), 0u,
+            by_mask ? 1u : 0u, function, &desc) != V9X_STATUS_OK) {
+        g->failed = 1;
+        return;
+    }
+    v9x_hsw_ps_zero(&inst);
+    inst.opcode = V9X_HSW_EU_OP_SEND;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.sfid = V9X_HSW_SFID_DP_RC;
+    inst.eot = 1u;
+    inst.desc = desc;
+    inst.pred_ctrl = by_mask ? 0u : 1u; /* (+f0.0) */
+    inst.dst.file = V9X_HSW_EU_FILE_ARF; /* null */
+    inst.dst.type = V9X_HSW_EU_TYPE_UD;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    v9x_hsw_ps_grf(&inst.src0,
+                   by_mask ? V9X_HSW_PSG_HEADER : V9X_HSW_PS_PAYLOAD_GRF,
+                   V9X_HSW_EU_TYPE_UD);
+    v9x_hsw_psg_emit(g, &inst);
+}
+
+/* Gen6's end: g112-g115 to m1-m4, then the header-less SIMD8 render target
+ * write from m1, last render target, EOT (intel_hsw_eu.h). Under a colour
+ * key, g0 and g1 with the kill in the pixel mask go first, as the header. */
+static void v9x_snb_psg_rt_write(struct v9x_hsw_psg *g, int keyed)
+{
+    v9x_u8 header = keyed ? 2u : 0u;
     struct v9x_hsw_eu_inst inst;
     v9x_u32 function;
     v9x_u32 desc;
     v9x_u8 c;
 
+    if (keyed) {
+        v9x_hsw_psg_kill_mask(g);
+        v9x_snb_psg_to_mrf(g, V9X_SNB_PS_MRF, 0u);
+        v9x_snb_psg_to_mrf(g, (v9x_u8)(V9X_SNB_PS_MRF + 1u), 1u);
+    }
     for (c = 0u; c < V9X_HSW_PS_COMPONENTS; ++c) {
-        v9x_snb_psg_to_mrf(g, (v9x_u8)(V9X_SNB_PS_MRF + c),
+        v9x_snb_psg_to_mrf(g, (v9x_u8)(V9X_SNB_PS_MRF + header + c),
                            (v9x_u8)(V9X_HSW_PS_PAYLOAD_GRF + c));
     }
     if (v9x_intel_snb_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
                                      &function) != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(V9X_HSW_PS_COMPONENTS, 0u, 0u, function,
+        v9x_intel_hsw_eu_send_desc((v9x_u8)(V9X_HSW_PS_COMPONENTS + header),
+                                   0u, keyed ? 1u : 0u, function,
                                    &desc) != V9X_STATUS_OK) {
         g->failed = 1;
         return;
@@ -956,6 +1141,9 @@ static v9x_status v9x_hsw_ps_kernel_build_for(
     g.failed = 0;
     g.gen6 = gen6;
     textured = desc->stage0 != V9X_HSW_PS_DIFFUSE;
+    if (desc->color_key != 0ul && !textured) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
 
     /* Interpolate what the stages read. */
     if (desc->stage0 != V9X_HSW_PS_TEXTURE) {
@@ -977,6 +1165,9 @@ static v9x_status v9x_hsw_ps_kernel_build_for(
         v9x_hsw_psg_pln(&g, (v9x_u8)(V9X_HSW_PSG_UV0 + 1u),
                         V9X_HSW_PSG_ATTR_UV0, 1u);
         v9x_hsw_psg_sample(&g, V9X_HSW_PSG_TEX0, V9X_HSW_PSG_UV0, 1u, 0u);
+        if (desc->color_key != 0ul) {
+            v9x_hsw_psg_key_test(&g, desc->color_key);
+        }
     }
     if (desc->stage1 != V9X_HSW_PS_STAGE1_NONE) {
         v9x_hsw_psg_pln(&g, V9X_HSW_PSG_UV1, V9X_HSW_PSG_ATTR_UV1, 0u);
@@ -1081,7 +1272,15 @@ static v9x_status v9x_hsw_ps_kernel_build_for(
     }
 
     if (gen6) {
-        v9x_snb_psg_rt_write(&g);
+        v9x_snb_psg_rt_write(&g, desc->color_key != 0ul);
+        if (g.failed) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+        *used = g.used;
+        return V9X_STATUS_OK;
+    }
+    if (desc->color_key != 0ul) {
+        v9x_hsw_psg_rt_write_keyed(&g, desc->kill_by_mask != 0u);
         if (g.failed) {
             return V9X_STATUS_INVALID_ARGUMENT;
         }

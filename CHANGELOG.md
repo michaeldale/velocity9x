@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.13.0 - not yet released
 
+- **`intel-gma` package, Intel HD Graphics on 4th-generation Core (HD 4600
+  class): Direct3D textures with a transparent colour are drawn.** The
+  driver dropped every such draw, which is why Incoming lost its menu text
+  and some textures (GitHub issue 91). Measured with our test program on an
+  HD 4600; Incoming itself has not been run. The same code serves 2nd and
+  3rd-generation Core graphics, where it has not run
+  ([record](docs/decisions/2026-12-27-hsw-colour-key-in-the-pixel-kernel.md)).
 - **Every package: with vsync on, a Direct3D, OpenGL or Glide draw no longer
   changes the picture still on the screen.** Straight after a page flip the
   old page is shown until the monitor's next refresh. On the Radeon X1200,
@@ -28,7 +35,8 @@ build identifier so exact guest-tested binaries remain traceable.
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode
   to use. The driver draws them in system memory and converts the picture to
   a 32-bit screen. Flips are not timed to the monitor's refresh. Tested in a
-  VMware guest; not yet run on a real card
+  VMware guest, and run on an RTX 3080 without errors; what its monitor
+  showed is not confirmed yet
   ([record](docs/decisions/2026-12-27-vbe-converted-16bpp-modes.md)).
 
 ## 1.12.0 - 2026-12-26

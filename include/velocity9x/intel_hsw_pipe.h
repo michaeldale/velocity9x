@@ -105,17 +105,20 @@ v9x_u16 v9x_intel_hsw_pipe_draw_waits(v9x_u16 gdi_may_draw,
  *
  * Word 0 packs the description with a valid bit, so the zeroed page a
  * ring open leaves never matches; words 1 to 3 are the fog colour, and zero
- * without fog, because the builder reads it only with fog (hsw_eu.c).
+ * without fog, because the builder reads it only with fog (hsw_eu.c); word
+ * 4 is the colour key. The fifth word (2026-12-27) grew the table down, to
+ * end where the vertex-kernel tags start (d3d_hsw.c).
  */
-#define V9X_HSW_PIPE_SIG_DWORDS        4ul
+#define V9X_HSW_PIPE_SIG_DWORDS        5ul
 #define V9X_HSW_PIPE_SIG_VALID         ((v9x_u32)0x80000000ul)
-#define V9X_HSW_PIPE_SIG_STATUS_DWORD  ((v9x_u32)0x100ul)
+#define V9X_HSW_PIPE_SIG_STATUS_DWORD  ((v9x_u32)0x0d0ul)
 
 /*
  * The kernel slot a description's kernel lives in: a fixed function of the
  * stages, specular and fog, distinct for every description the builder
  * accepts (6 x 2 x 2 x 2 = 48), so no two descriptions share a slot and only
- * the fog colour can differ within one.
+ * the fog colour can differ within one. The general combines and a colour
+ * key do share (hsw_pipe.c); the signature tells them apart.
  */
 v9x_u32 v9x_intel_hsw_pipe_kernel_slot(const struct v9x_hsw_ps_desc *desc);
 

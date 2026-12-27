@@ -353,6 +353,21 @@ static void test_kernel_signature(void)
     v9x_intel_hsw_pipe_kernel_sig(&b, sb);
     CHECK(v9x_intel_hsw_pipe_kernel_sig_equal(sa, sb) == V9X_FALSE);
 
+    /* The colour key, black included, is a difference; so are two keys,
+     * and each lands in the slot of the two-unit kernel beside its own, so
+     * a scene that mixes keyed and unkeyed draws rewrites neither. */
+    base_desc(&a);
+    base_desc(&b);
+    b.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0ul);
+    v9x_intel_hsw_pipe_kernel_sig(&a, sa);
+    v9x_intel_hsw_pipe_kernel_sig(&b, sb);
+    CHECK(v9x_intel_hsw_pipe_kernel_sig_equal(sa, sb) == V9X_FALSE);
+    CHECK(v9x_intel_hsw_pipe_kernel_slot(&a) !=
+          v9x_intel_hsw_pipe_kernel_slot(&b));
+    a.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0x07e0ul);
+    v9x_intel_hsw_pipe_kernel_sig(&a, sa);
+    CHECK(v9x_intel_hsw_pipe_kernel_sig_equal(sa, sb) == V9X_FALSE);
+
     /* The table fits the status page beside the sequences and the crumb
      * (volatile for the same reason as in test_slot_layout). */
     CHECK(table_start * 4ul > 0x38ul);
@@ -437,6 +452,50 @@ static void test_every_kernel_fits(void)
             }
         }
     }
+}
+
+/*
+ * Every one-unit kernel with a colour key builds within a slot on Haswell
+ * and, with the header's pixel mask, on Ivy Bridge. Sandy Bridge's sends
+ * take more instructions: its MODULATE with specular and fog, 43 of them,
+ * does not fit, and a keyed draw of it stays refused.
+ */
+static void test_keyed_kernels_fit(void)
+{
+    static v9x_u32 words[V9X_HSW_PIPE_KERNEL_DWORDS];
+    struct v9x_hsw_ps_desc desc;
+    unsigned int s0;
+    unsigned int flags;
+    v9x_u32 used;
+
+    for (s0 = V9X_HSW_PS_TEXTURE; s0 <= V9X_HSW_PS_STAGE0_LAST; ++s0) {
+        if (s0 >= V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_DECALALPHA, 0u) &&
+            s0 <= V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_DECALALPHA, 2u)) {
+            continue; /* no one-unit draw maps to it (d3d_hsw.c) */
+        }
+        for (flags = 0u; flags < 8u; ++flags) {
+            memset(&desc, 0, sizeof(desc));
+            desc.stage0 = (v9x_u8)s0;
+            desc.specular = (v9x_u8)(flags & 1u);
+            desc.fog = (v9x_u8)((flags >> 1) & 1u);
+            desc.kill_by_mask = (v9x_u8)(flags >> 2);
+            desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0ul);
+            used = 0ul;
+            CHECK(v9x_intel_hsw_ps_kernel_build(
+                      words, V9X_HSW_PIPE_KERNEL_DWORDS, &desc, &used) ==
+                  V9X_STATUS_OK);
+        }
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.stage0 = V9X_HSW_PS_MODULATE;
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0ul);
+    desc.specular = 1u;
+    CHECK(v9x_intel_snb_ps_kernel_build(words, V9X_HSW_PIPE_KERNEL_DWORDS,
+                                        &desc, &used) == V9X_STATUS_OK);
+    desc.fog = 1u;
+    CHECK(v9x_intel_snb_ps_kernel_build(words, V9X_HSW_PIPE_KERNEL_DWORDS,
+                                        &desc, &used) ==
+          V9X_STATUS_INVALID_ARGUMENT);
 }
 
 /* Instructions a general combine's colour op takes per component: one,
@@ -566,5 +625,6 @@ unsigned int v9x_run_intel_hsw_pipe_tests(void)
     test_kernel_signature();
     test_ring_with_one_outstanding();
     test_every_kernel_fits();
+    test_keyed_kernels_fit();
     return failures;
 }
