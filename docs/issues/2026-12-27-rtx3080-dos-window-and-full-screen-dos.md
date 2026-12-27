@@ -1,6 +1,7 @@
 # RTX 3080: a DOS window draws wrongly, and a full-screen DOS program leaves the desktop fuzzy
 
-**Status: both fixed on the card; the top of KGEN's picture is cut off.** Reported by the owner of
+**Status: both fixed on the card. KGEN's picture sits off centre in plain
+MS-DOS too, which is not the driver's doing.** Reported by the owner of
 M-Y594FB in the remote-help chat, 2026-12-27 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, the nvidia driver with frames copied
@@ -56,11 +57,13 @@ the owner sees every character:
   the fix it was wrong on both runs. Its registers during a good run were not
   read, and the fuzzy desktop's never were.
 
-## Open: the top of the picture
+## Not ours: the picture is off centre
 
 In that good run the picture sat too high: "the top (say 5%) part of the
-screen was cropped". Not known whether the BIOS or the driver places it so.
-The owner was asked to run KGEN in plain MS-DOS mode, without our driver.
+screen was cropped". In MS-DOS mode, without our driver, the owner saw the
+"same behavior", described there as shifted to the top left and filling
+90-95% of the screen. So the card's BIOS, or KGEN itself, places it.
+Nothing was measured in that mode. Left alone.
 
 ## First leads, from before any of this
 
@@ -71,7 +74,3 @@ The owner was asked to run KGEN in plain MS-DOS mode, without our driver.
 - The fuzzy desktop: full-screen DOS sets a VGA mode through the video BIOS.
   A display scaler left set on the way back would blur the picture. The
   registers before and after a full-screen DOS box would show it.
-
-## Next
-
-1. The plain MS-DOS run. The same crop there means the card's BIOS does it.
