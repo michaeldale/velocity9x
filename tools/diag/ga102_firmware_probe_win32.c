@@ -23,6 +23,14 @@
  *            SEC2's program, has it load the graphics engine's two
  *            processors (FECS and GPCCS) and starts those. Draws nothing.
  *            Leaves them running: restart afterwards. Once a boot.
+ *   /setup   /start with the whole of nouveau's engine set-up, then makes
+ *            the first drawing state: a memory map, NVIDIA's lists, FECS
+ *            told to save the result, twice, compared. Writes 14 MiB of
+ *            video memory from 130 MiB. Draws nothing. Restart afterwards.
+ *            Step 1 of docs\plans\nvidia-ga102-3d.md.
+ *   /look    the units present, BAR1's size, the interrupts allowed, and
+ *            how much of the memory from 16 to 144 MiB is not zero. No
+ *            writes.
  *   /parse   reads the three signed files and reports the last one's
  *            layout. Any machine.
  *   /image   builds the image and prints the sum of each 4 KiB. Any
@@ -47,6 +55,9 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/ga102_chan.h"
+#include "velocity9x/ga102_3d.h"
+#include "velocity9x/ga102_gr.h"
 #include "ga102_wpr_image.h"
 
 #ifndef V9X_BUILD_ID
@@ -76,6 +87,11 @@
 #define V9X_OP_RESET         11ul
 #define V9X_OP_VIDEO_DATA    12ul
 #define V9X_OP_VIDEO_BLOCK   13ul
+#define V9X_OP_MASK          14ul
+#define V9X_OP_COPY          15ul
+#define V9X_OP_VIDEO_FILL    16ul
+#define V9X_OP_LOOK          17ul
+#define V9X_OP_WAIT_STUCK    18ul
 #define V9X_OP_TIMEOUT       0xfffffffful
 
 #define V9X_ST_FOUND         0x00000001ul
@@ -188,6 +204,40 @@ typedef char v9x_gafw_header_matches[
 #define V9X_WPR_END_REG      0x1fa820ul
 #define V9X_VIDEO_STEP       0x10000ul
 
+/* What /setup gives the engine to work in, past the region above: from its
+ * start, the channel structures, a second instance block, two drawing
+ * states, and the four buffers of ga102_3d.h. */
+#define V9X_MIB              0x100000ul
+#define V9X_SETUP_BASE       0x08200000ul
+#define V9X_SETUP_BYTES      0x00e00000ul
+#define V9X_SETUP_INSTANCE_B 0x00010000ul
+#define V9X_SETUP_STATE_A    0x00100000ul
+#define V9X_SETUP_STATE_B    0x00300000ul
+#define V9X_SETUP_UNKNOWN    0x00500000ul
+#define V9X_SETUP_PAGEPOOL   0x00580000ul
+#define V9X_SETUP_BUNDLE     0x005a0000ul
+#define V9X_SETUP_ATTRIBUTE  0x00600000ul
+/* A state's memory: a reserved part, then what FECS saves (ctxgf100.c). */
+#define V9X_STATES           2ul
+#define V9X_STATE_RESERVED   0x00080000ul
+#define V9X_STATE_ROOM       0x00180000ul
+#define V9X_INSTANCE_WORDS   0x400ul
+#define V9X_INSTANCE_STATE   0x210ul
+#define V9X_STEPS_MAX        V9X_GA102_INIT_MAX_STEPS
+#define V9X_IDLE_PATIENCE    3ul
+#define V9X_DIFFERENT_LISTED 16ul
+
+#define V9X_BAR_FLUSH        0x070000ul
+/* Interrupts allowed, 32 a register (vfn/tu102.c). */
+#define V9X_INTR_LEAF_ALLOW  0xb81200ul
+#define V9X_INTR_TOP_ALLOW   0xb81608ul
+#define V9X_INTR_LEAVES      16ul
+#define V9X_PCI_MIRROR       0x088000ul
+#define V9X_PCI_RESIZABLE    0x0015ul
+#define V9X_LOOK_FIRST       16ul
+#define V9X_LOOK_LIMIT       144ul
+#define V9X_LOOK_STEP        8ul
+
 /* The processors, and what the file for each must say it is. */
 #define V9X_UNIT_NVDEC       0u
 #define V9X_UNIT_SEC2        1u
@@ -233,6 +283,19 @@ static v9x_u32 v9x_parts[0x50000 / 4];
 static struct v9x_wpr_file v9x_part[V9X_WPR_FILES];
 static v9x_u32 v9x_image[V9X_WPR_BYTES / 4ul];
 static struct v9x_wpr_layout v9x_layout;
+
+static const DWORD v9x_state_instance[V9X_STATES] = {
+    V9X_SETUP_BASE, V9X_SETUP_BASE + V9X_SETUP_INSTANCE_B
+};
+static const DWORD v9x_state_data[V9X_STATES] = {
+    V9X_SETUP_BASE + V9X_SETUP_STATE_A, V9X_SETUP_BASE + V9X_SETUP_STATE_B
+};
+static struct v9x_ga102_gr v9x_gr;
+static struct v9x_ga102_step v9x_steps[V9X_STEPS_MAX];
+static v9x_u32 v9x_region[V9X_GA102_STRUCT_WORDS];
+static v9x_u32 v9x_saved[V9X_STATE_ROOM / 4ul];
+static DWORD v9x_state_bytes;
+static DWORD v9x_idle_timeouts;
 
 static HANDLE v9x_device = INVALID_HANDLE_VALUE;
 static DWORD v9x_config;
@@ -1447,8 +1510,9 @@ static void v9x_sec2_load(const char *section, DWORD falcon, DWORD sequence)
     v9x_text(section, "Result", "LOADED");
 }
 
-/* One region of gr/NET_img: address and value pairs. */
-static const v9x_u32 *v9x_net_list(DWORD id, DWORD *pairs)
+/* One region of gr/NET_img, a list of entries of entry_bytes each. */
+static const v9x_u32 *v9x_net_region(DWORD id, DWORD entry_bytes,
+                                     DWORD *entries)
 {
     const struct v9x_wpr_file *net = &v9x_part[V9X_WPR_NET];
     DWORD index;
@@ -1459,9 +1523,10 @@ static const v9x_u32 *v9x_net_list(DWORD id, DWORD *pairs)
     for (index = 0ul; index < net->words[1]; ++index) {
         row = net->words + 2ul + index * 3ul;
         if (row[0] == id) {
-            v9x_need((row[2] & 3ul) == 0ul && (row[1] & 7ul) == 0ul &&
+            v9x_need((row[2] & 3ul) == 0ul &&
+                     row[1] % entry_bytes == 0ul &&
                      v9x_inside(row[2], row[1], net->bytes), "netlist");
-            *pairs = row[1] / 8ul;
+            *entries = row[1] / entry_bytes;
             return net->words + row[2] / 4ul;
         }
     }
@@ -1469,16 +1534,637 @@ static const v9x_u32 *v9x_net_list(DWORD id, DWORD *pairs)
     return 0;
 }
 
+/* Address and value pairs. */
+static const v9x_u32 *v9x_net_list(DWORD id, DWORD *pairs)
+{
+    return v9x_net_region(id, 8ul, pairs);
+}
+
+/* ---- The drawing state (/setup), and what is there (/look). ---- */
+
+/* What a failure or an exception leaves (gf100_gr_intr, gf100_gr_trap_intr,
+ * tu102_fault_info_fault), and the two waits' registers. */
+static const struct {
+    DWORD offset;
+    const char *name;
+} v9x_setup_state[] = {
+    { 0x000200ul, "PmcEnable" },
+    { 0x020460ul, "Temperature" },
+    { 0x400100ul, "GrInterrupt" },
+    { 0x400108ul, "GrTrap" },
+    { 0x400110ul, "GrDataError" },
+    { 0x400118ul, "GrGpcs" },
+    { 0x400500ul, "Gr400500" },
+    { 0x40060cul, "GrBusy" },
+    { 0x400700ul, "GrStatus" },
+    { 0x400704ul, "GrMethod" },
+    { 0x400708ul, "GrMethodData" },
+    { 0x404000ul, "Dispatch" },
+    { 0x404600ul, "M2mf" },
+    { 0x408030ul, "Ccache" },
+    { 0x405840ul, "Shader" },
+    { 0x406018ul, "Unk6" },
+    { 0x40601cul, "Unk6Code" },
+    { 0x404490ul, "Macro" },
+    { 0x404494ul, "MacroAddress" },
+    { 0x40449cul, "MacroPc" },
+    { 0x407020ul, "Sked" },
+    { 0x404154ul, "IdleLimit" },
+    { 0x404170ul, "PowerMode" },
+    { 0x409800ul, "Fecs800" },
+    { 0x409b00ul, "FecsChannel" },
+    { 0x409c18ul, "FecsInterrupt" },
+    { 0xb83080ul, "FaultAddress" },
+    { 0xb83084ul, "FaultAddressHigh" },
+    { 0xb83088ul, "FaultInstance" },
+    { 0xb8308cul, "FaultInstanceHigh" },
+    { 0xb83090ul, "FaultInfo" },
+    { 0xb83094ul, "FaultStatus" }
+};
+
+#define V9X_SETUP_COUNT (sizeof(v9x_setup_state) / sizeof(v9x_setup_state[0]))
+#define V9X_SETUP_AT_INTERRUPT 2ul
+#define V9X_SETUP_AT_TRAP      3ul
+#define V9X_GPC_TRAP           0x2c90ul
+
+/* "Gpc", 3, "Tpcs". */
+static void v9x_key_of(const char *section, const char *what, DWORD index,
+                       const char *part, DWORD value)
+{
+    char name[32];
+
+    lstrcpyA(name, what);
+    v9x_decimal(name + lstrlenA(name), index);
+    lstrcatA(name, part);
+    v9x_key(section, name, value);
+}
+
+/* Returns whether the engine reports an error. */
+static int v9x_report_setup(const char *section)
+{
+    DWORD gpcs = v9x_gr.read.gpcs;
+    DWORD index;
+    int bad;
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_SETUP_COUNT; ++index) {
+        v9x_read(v9x_setup_state[index].offset);
+    }
+    for (index = 0ul; index < gpcs; ++index) {
+        v9x_read(V9X_GA102_GPC(index, V9X_GPC_TRAP));
+    }
+    v9x_run(section);
+    for (index = 0ul; index < V9X_SETUP_COUNT; ++index) {
+        v9x_key(section, v9x_setup_state[index].name, v9x_value(index));
+    }
+    for (index = 0ul; index < gpcs; ++index) {
+        v9x_key_of(section, "Gpc", index, "Trap",
+                   v9x_value(V9X_SETUP_COUNT + index));
+    }
+    bad = v9x_value(V9X_SETUP_AT_INTERRUPT) != 0ul ||
+          v9x_value(V9X_SETUP_AT_TRAP) != 0ul;
+    return bad;
+}
+
+static void v9x_setup_failed(const char *result)
+{
+    v9x_report_setup("SetupAtFailure");
+    v9x_start_failed(result);
+}
+
+/* The units present, for v9x_ga102_gr_units. nouveau keeps the low byte of
+ * each count. Returns false when they cannot be read or make no sense. */
+static int v9x_units_read(const char *section)
+{
+    struct v9x_ga102_gr_read read;
+    DWORD gpc;
+    DWORD ppc;
+    DWORD at;
+    DWORD value;
+    DWORD per = 2ul + V9X_GA102_PPCS_PER_GPC;
+    int good = 1;
+
+    value = v9x_read_now(section, V9X_GA102_GR_GPCS);
+    v9x_key(section, "Gpcs", value);
+    if ((value & 0xffff0000ul) == 0xbadf0000ul) {
+        return 0;
+    }
+    read.gpcs = value & V9X_GA102_GR_GPCS_MASK;
+    if (read.gpcs == 0ul || read.gpcs > V9X_GA102_MAX_GPCS) {
+        return 0;
+    }
+    v9x_begin();
+    for (gpc = 0ul; gpc < read.gpcs; ++gpc) {
+        v9x_read(V9X_GA102_GPC(gpc, V9X_GA102_GPC_TPCS));
+        v9x_read(V9X_GA102_GPC(gpc, V9X_GA102_GPC_PES));
+        for (ppc = 0ul; ppc < V9X_GA102_PPCS_PER_GPC; ++ppc) {
+            v9x_read(V9X_GA102_GPC(gpc, V9X_GA102_GPC_PPC_MASK + ppc * 4ul));
+        }
+    }
+    v9x_run(section);
+    for (at = 0ul; at < read.gpcs * per; ++at) {
+        good = good && (v9x_value(at) & 0xffff0000ul) != 0xbadf0000ul;
+    }
+    for (gpc = 0ul; gpc < read.gpcs; ++gpc) {
+        at = gpc * per;
+        read.tpcs[gpc] = v9x_value(at) & 0xfful;
+        read.pes[gpc] = v9x_value(at + 1ul);
+        v9x_key_of(section, "Gpc", gpc, "Tpcs", v9x_value(at));
+        v9x_key_of(section, "Gpc", gpc, "Pes", v9x_value(at + 1ul));
+        for (ppc = 0ul; ppc < V9X_GA102_PPCS_PER_GPC; ++ppc) {
+            value = v9x_value(at + 2ul + ppc);
+            read.masks[gpc][ppc] = value & 0xfful;
+            v9x_key_of(section, "Gpc", gpc,
+                       ppc == 0ul ? "Ppc0" : ppc == 1ul ? "Ppc1" : "Ppc2",
+                       value);
+        }
+    }
+    if (!good || v9x_ga102_gr_units(&read, &v9x_gr) != V9X_STATUS_OK) {
+        v9x_gr.read.gpcs = 0ul;
+        return 0;
+    }
+    v9x_number(section, "Tpcs", v9x_gr.total);
+    v9x_number(section, "Ppcs", v9x_gr.ppcs);
+    v9x_number(section, "AttributeBytes",
+               v9x_ga102_attribute_bytes(&v9x_gr.units));
+    return 1;
+}
+
+/* Nothing in Windows 98 answers this engine's interrupt, and the set-up
+ * turns its error reports on. So the run ends if the chip would pass one of
+ * its two vectors on. */
+static void v9x_interrupts_check(void)
+{
+    static const DWORD vectors[2] = { 0x400154ul, 0x400160ul };
+    static const char *const names[2] = { "Vector", "OtherVector" };
+    static const char *const leaves[2] = { "Allowed", "OtherAllowed" };
+    DWORD vector;
+    DWORD allowed;
+    DWORD index;
+
+    v9x_key("Interrupts", "TopAllowed",
+            v9x_read_now("Interrupts", V9X_INTR_TOP_ALLOW));
+    for (index = 0ul; index < 2ul; ++index) {
+        vector = v9x_read_now("Interrupts", vectors[index]);
+        v9x_key("Interrupts", names[index], vector);
+        if ((vector & 0xffff0000ul) == 0xbadf0000ul ||
+            (vector & 0xffful) >= V9X_INTR_LEAVES * 32ul) {
+            v9x_end("INTERRUPT-UNKNOWN", 7u);
+        }
+        vector &= 0xffful;
+        allowed = v9x_read_now("Interrupts",
+                               V9X_INTR_LEAF_ALLOW + vector / 32ul * 4ul);
+        v9x_key("Interrupts", leaves[index], allowed);
+        if ((allowed & (1ul << (vector % 32ul))) != 0ul) {
+            v9x_end("INTERRUPT-ALLOWED", 7u);
+        }
+    }
+}
+
+/* Runs steps from ga102_gr.h. An engine that stays busy is counted and,
+ * after three times, no longer waited for: nouveau goes on too. A bundle
+ * never taken ends the run. */
+static void v9x_play(const char *stage, const struct v9x_ga102_steps *list)
+{
+    static DWORD waits[V9X_GAFW_OP_MAX];
+    const struct v9x_ga102_step *step;
+    DWORD count;
+    DWORD at = 0ul;
+    DWORD index;
+
+    if (list->overflow != 0ul) {
+        v9x_setup_failed("TOO-MANY-STEPS");
+    }
+    while (at < list->count) {
+        v9x_begin();
+        count = 0ul;
+        /* An idle wait takes two. */
+        while (at < list->count &&
+               v9x_request.count + 2ul <= V9X_GAFW_OP_MAX) {
+            step = &list->steps[at++];
+            switch (step->op) {
+            case V9X_GA102_STEP_WRITE:
+                v9x_write(step->address, step->value);
+                break;
+            case V9X_GA102_STEP_MASK:
+                v9x_op(V9X_OP_MASK, step->address, step->mask, step->value);
+                break;
+            case V9X_GA102_STEP_COPY:
+                v9x_op(V9X_OP_COPY, step->address, step->mask, step->value);
+                break;
+            case V9X_GA102_STEP_IDLE:
+                if (v9x_idle_timeouts < V9X_IDLE_PATIENCE) {
+                    v9x_read(V9X_GA102_GR_STATUS);
+                    waits[count++] = v9x_wait(V9X_GA102_GR_BUSY,
+                                              V9X_GA102_GR_BUSY_BIT, 0ul);
+                }
+                break;
+            default:
+                waits[count++] = v9x_op(V9X_OP_WAIT_STUCK,
+                                        V9X_GA102_GR_STATUS,
+                                        V9X_GA102_GR_STATUS_BUNDLE, 0ul);
+                break;
+            }
+        }
+        v9x_run(stage);
+        for (index = 0ul; index < count; ++index) {
+            if (v9x_value(waits[index]) != V9X_OP_TIMEOUT) {
+                continue;
+            }
+            if (v9x_request.ops[waits[index]][0] == V9X_OP_WAIT_STUCK) {
+                v9x_number("Report", "StuckAtOp", waits[index]);
+                v9x_setup_failed("BUNDLE-STUCK");
+            }
+            ++v9x_idle_timeouts;
+        }
+    }
+}
+
+/* One of NET_img's lists for the drawing state. */
+static void v9x_play_list(const char *stage, DWORD id)
+{
+    struct v9x_ga102_net_cursor cursor;
+    struct v9x_ga102_steps list;
+    const v9x_u32 *words;
+    DWORD entries;
+
+    cursor.entry = 0ul;
+    cursor.repeat = 0ul;
+    cursor.low = 0ul;
+    cursor.high = 0ul;
+    cursor.done = 0ul;
+    words = v9x_net_region(id, v9x_ga102_net_entry(id) * 4ul, &entries);
+    for (;;) {
+        v9x_ga102_steps_init(&list, v9x_steps, V9X_STEPS_MAX);
+        if (!v9x_ga102_net_steps(id, words, entries, &cursor, &list)) {
+            return;
+        }
+        v9x_play(stage, &list);
+    }
+}
+
+static void v9x_video_words(DWORD address, const v9x_u32 *words, DWORD count)
+{
+    DWORD first = v9x_request.data_count;
+    DWORD index;
+
+    for (index = 0ul; index < count; ++index) {
+        v9x_request.data[first + index] = words[index];
+    }
+    v9x_request.data_count = first + count;
+    v9x_op(V9X_OP_VIDEO_DATA, address - V9X_WPR_SHADOW, first, count);
+}
+
+/* The memory the state needs, cleared; the page directory that lets the
+ * engine reach it and nothing else; one instance block a state. */
+static void v9x_setup_memory(void)
+{
+    DWORD at;
+    DWORD used = 0ul;
+    DWORD wrong = 0ul;
+    DWORD flushed;
+    DWORD tables;
+    DWORD index;
+
+    v9x_begin();
+    for (at = V9X_SETUP_BASE; at < V9X_SETUP_BASE + V9X_SETUP_BYTES;
+         at += V9X_MIB) {
+        v9x_op(V9X_OP_LOOK, at / V9X_MIB, 0ul, 0ul);
+    }
+    v9x_run("SetupMemoryBefore");
+    for (index = 0ul; index < V9X_SETUP_BYTES / V9X_MIB; ++index) {
+        used += v9x_value(index);
+    }
+    v9x_number("SetupMemory", "NotZeroBefore", used);
+    for (at = V9X_SETUP_BASE; at < V9X_SETUP_BASE + V9X_SETUP_BYTES;
+         at += V9X_MIB) {
+        v9x_begin();
+        v9x_op(V9X_OP_VIDEO_FILL, at - V9X_WPR_SHADOW, V9X_MIB / 4ul, 0ul);
+        v9x_run("SetupMemoryClear");
+    }
+
+    if (v9x_ga102_chan_build(V9X_SETUP_BASE, V9X_SETUP_BASE,
+                             V9X_SETUP_BYTES, 1ul, 0ul, v9x_region,
+                             V9X_GA102_STRUCT_WORDS) != V9X_STATUS_OK) {
+        v9x_setup_failed("CHANNEL-NOT-BUILT");
+    }
+    for (index = 0ul; index < V9X_STATES; ++index) {
+        if (v9x_ga102_channel_graphics(v9x_region, V9X_GA102_STRUCT_WORDS,
+                                       v9x_state_data[index] +
+                                       V9X_STATE_RESERVED) !=
+            V9X_STATUS_OK) {
+            v9x_setup_failed("CHANNEL-NOT-BUILT");
+        }
+        v9x_begin();
+        if (index == 0ul) {
+            v9x_video_words(V9X_SETUP_BASE, v9x_region,
+                            V9X_GA102_STRUCT_WORDS);
+        }
+        v9x_video_words(v9x_state_instance[index], v9x_region,
+                        V9X_INSTANCE_WORDS);
+        v9x_op(V9X_OP_VIDEO_BLOCK, v9x_state_instance[index] -
+                                   V9X_WPR_SHADOW, V9X_INSTANCE_WORDS, 0ul);
+        v9x_run("SetupChannel");
+        for (at = 0ul; at < V9X_INSTANCE_WORDS; ++at) {
+            wrong += v9x_result.block[at] != v9x_region[at] ? 1ul : 0ul;
+        }
+    }
+    v9x_number("SetupMemory", "InstanceWrong", wrong);
+    if (wrong != 0ul) {
+        v9x_setup_failed("CHANNEL-WRONG");
+    }
+
+    /* As the copy engine's channel is made known (ga102_channel_probe). */
+    v9x_begin();
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    flushed = v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+    v9x_write(V9X_GA102_FLUSH_PDB_LOW,
+              (V9X_SETUP_BASE + V9X_GA102_PD3) >> 8);
+    v9x_write(V9X_GA102_FLUSH_PDB_HIGH, 0ul);
+    v9x_write(V9X_GA102_FLUSH_TRIGGER,
+              V9X_GA102_FLUSH_GO | V9X_GA102_FLUSH_PAGE_ALL);
+    tables = v9x_wait(V9X_GA102_FLUSH_TRIGGER, V9X_GA102_FLUSH_GO, 0ul);
+    v9x_run("SetupFlush");
+    v9x_key("SetupMemory", "FlushWait", v9x_value(flushed));
+    v9x_key("SetupMemory", "TableFlushWait", v9x_value(tables));
+    if (v9x_value(flushed) == V9X_OP_TIMEOUT ||
+        v9x_value(tables) == V9X_OP_TIMEOUT) {
+        v9x_setup_failed("FLUSH-TIMEOUT");
+    }
+}
+
+/* A command to FECS with a pointer to an instance block. done is the bit it
+ * sets when finished; the one above says it refused. */
+static void v9x_fecs_pointer(const char *section, const char *key,
+                             DWORD instance, DWORD method, DWORD done)
+{
+    DWORD value;
+
+    v9x_begin();
+    v9x_op(V9X_OP_MASK, 0x409800ul, done * 3ul, 0ul);
+    v9x_write(0x409500ul, 0x80000000ul | (instance >> 12));
+    v9x_write(0x409504ul, method);
+    v9x_run(section);
+    if (!v9x_poll(section, 0x409800ul, done * 3ul, 0ul, &value)) {
+        v9x_text("Report", "Unanswered", key);
+        v9x_setup_failed("FECS-NO-ANSWER");
+    }
+    v9x_key(section, key, value);
+    if ((value & (done * 2ul)) != 0ul) {
+        v9x_setup_failed("FECS-REFUSED");
+    }
+}
+
+/* gf100_grctx_generate: the engine's drawing state set from the lists, then
+ * saved by FECS into this state's memory. Returns whether the engine then
+ * reports an error. */
+static int v9x_state_make(const char *section, DWORD which)
+{
+    static const v9x_u32 pointer_off[2] = { 0ul, 0ul };
+    static const v9x_u32 reserved[5] = { 1ul, 0ul, 0ul, 0ul, 0ul };
+    struct v9x_ga102_buffers buffers;
+    struct v9x_ga102_steps list;
+    DWORD instance = v9x_state_instance[which];
+    DWORD data = v9x_state_data[which];
+    DWORD limit;
+    DWORD on;
+    DWORD automatic;
+    int bad;
+
+    v9x_begin();
+    v9x_write(0x404170ul, 0x12ul);              /* power forced on */
+    on = v9x_wait(0x404170ul, 0x10ul, 0ul);
+    v9x_write(0x409614ul, 0x10ul);              /* ga102_gr_fecs_reset */
+    v9x_write(0x41a614ul, 0x20ul);
+    v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
+    v9x_write(0x409614ul, 0x110ul);
+    v9x_write(0x41a614ul, 0xa20ul);
+    v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
+    v9x_read(0x409614ul);
+    v9x_read(0x41a614ul);
+    v9x_write(0x404170ul, 0x10ul);              /* power automatic */
+    automatic = v9x_wait(0x404170ul, 0x10ul, 0ul);
+    v9x_write(0x40802cul, 1ul);
+    v9x_run(section);
+    v9x_key(section, "PowerOnWait", v9x_value(on));
+    v9x_key(section, "PowerAutomaticWait", v9x_value(automatic));
+
+    v9x_fecs_pointer(section, "Bind", instance, 3ul, 0x10ul);
+    /* nouveau writes these four at the start of the memory, not at the
+     * state's own start, 80000h on; 24h between them is zero already. */
+    v9x_begin();
+    v9x_video_words(data + 0x1cul, reserved, 5ul);
+    v9x_run(section);
+
+    buffers.pagepool = V9X_SETUP_BASE + V9X_SETUP_PAGEPOOL;
+    buffers.bundle = V9X_SETUP_BASE + V9X_SETUP_BUNDLE;
+    buffers.attribute = V9X_SETUP_BASE + V9X_SETUP_ATTRIBUTE;
+    buffers.unknown = V9X_SETUP_BASE + V9X_SETUP_UNKNOWN;
+    v9x_play_list("StateRegisters", V9X_GA102_NET_STATE);
+    limit = v9x_read_now(section, V9X_GA102_GR_IDLE_LIMIT);
+    v9x_ga102_steps_init(&list, v9x_steps, V9X_STEPS_MAX);
+    if (v9x_ga102_gr_state_begin(&v9x_gr, &buffers, &list) !=
+        V9X_STATUS_OK) {
+        v9x_setup_failed("STATE-NOT-BUILT");
+    }
+    v9x_play("StateBegin", &list);
+    v9x_play_list("StateBundles", V9X_GA102_NET_BUNDLES);
+    v9x_play_list("StateBundlesEach", V9X_GA102_NET_BUNDLES_VEID);
+    v9x_play_list("StateBundlesWide", V9X_GA102_NET_BUNDLES_64);
+    v9x_ga102_steps_init(&list, v9x_steps, V9X_STEPS_MAX);
+    v9x_ga102_gr_state_end(limit, &list);
+    v9x_play("StateEnd", &list);
+    v9x_play_list("StateMethods", V9X_GA102_NET_METHODS);
+    v9x_steps[0].op = V9X_GA102_STEP_IDLE;
+    list.count = 1ul;
+    v9x_play("StateIdle", &list);
+    v9x_number(section, "IdleTimeouts", v9x_idle_timeouts);
+
+    v9x_fecs_pointer(section, "Save", instance, 9ul, 1ul);
+    v9x_begin();
+    v9x_op(V9X_OP_MASK, 0x409b00ul, 0x80000000ul, 0ul);
+    v9x_video_words(instance + V9X_INSTANCE_STATE, pointer_off, 2ul);
+    v9x_run(section);
+    bad = v9x_report_setup(section);
+    return bad;
+}
+
+/* What FECS wrote: how much of it, its sum and, for the second, how it
+ * differs from the first. */
+static DWORD v9x_state_read(const char *section, DWORD which,
+                            DWORD *different)
+{
+    DWORD used = 0ul;
+    DWORD last = 0ul;
+    DWORD sum = 0ul;
+    DWORD at;
+    DWORD index;
+    DWORD count;
+    DWORD value;
+
+    *different = 0ul;
+    for (at = 0ul; at < v9x_state_bytes / 4ul; at += count) {
+        count = v9x_state_bytes / 4ul - at;
+        if (count > V9X_GAFW_BLOCK) {
+            count = V9X_GAFW_BLOCK;
+        }
+        v9x_video_read(section, v9x_state_data[which] + V9X_STATE_RESERVED +
+                                at * 4ul - V9X_WPR_SHADOW, count);
+        for (index = 0ul; index < count; ++index) {
+            value = v9x_result.block[index];
+            sum = ((sum << 1) | (sum >> 31)) ^ value;
+            if (value != 0ul) {
+                ++used;
+                last = (at + index) * 4ul;
+            }
+            if (which == 0ul) {
+                v9x_saved[at + index] = value;
+            } else if (value != v9x_saved[at + index]) {
+                if (*different < V9X_DIFFERENT_LISTED) {
+                    v9x_key_of("Compare", "At", *different, "",
+                               (at + index) * 4ul);
+                }
+                ++*different;
+            }
+        }
+    }
+    v9x_number(section, "NotZero", used);
+    v9x_key(section, "LastNotZero", last);
+    v9x_key(section, "Sum", sum);
+    return used;
+}
+
+/* Both states, one after the other. The first one's result is on the disk
+ * before the second starts. */
+static void v9x_setup(void)
+{
+    static const char *const sections[V9X_STATES] = { "StateA", "StateB" };
+    DWORD index;
+    DWORD used = 0ul;
+    DWORD different = 0ul;
+    int bad = 0;
+
+    v9x_number("Setup", "StateBytes", v9x_state_bytes);
+    if (v9x_state_bytes == 0ul || v9x_state_bytes > V9X_STATE_ROOM ||
+        (v9x_state_bytes & 3ul) != 0ul ||
+        v9x_ga102_attribute_bytes(&v9x_gr.units) >
+            V9X_SETUP_BYTES - V9X_SETUP_ATTRIBUTE) {
+        v9x_setup_failed("STATE-TOO-LARGE");
+    }
+    bad = v9x_report_setup("SetupBefore");
+    v9x_setup_memory();
+    for (index = 0ul; index < V9X_STATES; ++index) {
+        if (v9x_state_make(sections[index], index)) {
+            bad = 1;
+        }
+        used = v9x_state_read(sections[index], index, &different);
+        if (used == 0ul) {
+            v9x_setup_failed("STATE-EMPTY");
+        }
+        v9x_text("Setup", sections[index], "SAVED");
+    }
+    v9x_number("Compare", "Different", different);
+    if (bad) {
+        v9x_setup_failed("STATE-WITH-ERRORS");
+    }
+    if (different != 0ul) {
+        v9x_end("STATES-DIFFER", 0u);
+    }
+    v9x_end("STATE-MADE-TWICE", 0u);
+}
+
+/* BAR1's size, from the Resizable BAR capability in the card's own copy of
+ * its PCI configuration: the control's size field is a power of two MiB
+ * (PCI Express specification, 7.8.6). */
+static void v9x_look_bar(void)
+{
+    DWORD at = 0x100ul;
+    DWORD value;
+    DWORD entries;
+    DWORD index;
+    DWORD hops;
+
+    for (hops = 0ul; hops < 48ul && at >= 0x100ul; ++hops) {
+        value = v9x_read_now("LookBar", V9X_PCI_MIRROR + at);
+        if (value == 0ul || value == 0xfffffffful ||
+            (value & 0xffff0000ul) == 0xbadf0000ul) {
+            break;
+        }
+        if ((value & 0xfffful) == V9X_PCI_RESIZABLE) {
+            entries = (v9x_read_now("LookBar", V9X_PCI_MIRROR + at + 8ul) >>
+                       5) & 7ul;
+            for (index = 0ul; index < entries &&
+                              at + 8ul + index * 8ul < 0x1000ul; ++index) {
+                value = v9x_read_now("LookBar", V9X_PCI_MIRROR + at + 8ul +
+                                                index * 8ul);
+                v9x_key_of("LookBar", "Bar", value & 7ul, "Control", value);
+                v9x_key_of("LookBar", "Bar", value & 7ul, "MiBShift",
+                           (value >> 8) & 0x3ful);
+            }
+            return;
+        }
+        at = (value >> 20) & 0xffcul;
+    }
+    v9x_text("LookBar", "Resizable", "NOT-FOUND");
+}
+
+/* Writes nothing to the card: the units, BAR1's size, the temperature,
+ * which interrupts are allowed, and what lies between 16 and 144 MiB. */
+static void v9x_look(void)
+{
+    DWORD mib;
+    DWORD index;
+    DWORD used;
+
+    v9x_look_bar();
+    v9x_text("LookUnits", "Result",
+             v9x_units_read("LookUnits") ? "GOOD" : "NOT-READABLE");
+    v9x_report_setup("LookState");
+    v9x_begin();
+    v9x_read(V9X_INTR_TOP_ALLOW);
+    for (index = 0ul; index < V9X_INTR_LEAVES; ++index) {
+        v9x_read(V9X_INTR_LEAF_ALLOW + index * 4ul);
+    }
+    v9x_run("LookInterrupts");
+    v9x_key("LookInterrupts", "Top", v9x_value(0ul));
+    for (index = 0ul; index < V9X_INTR_LEAVES; ++index) {
+        v9x_key_of("LookInterrupts", "Leaf", index, "",
+                   v9x_value(index + 1ul));
+    }
+    for (mib = V9X_LOOK_FIRST; mib < V9X_LOOK_LIMIT; mib += V9X_LOOK_STEP) {
+        v9x_begin();
+        for (index = 0ul; index < V9X_LOOK_STEP; ++index) {
+            v9x_op(V9X_OP_LOOK, mib + index, 0ul, 0ul);
+        }
+        v9x_run("LookMemory");
+        used = 0ul;
+        for (index = 0ul; index < V9X_LOOK_STEP; ++index) {
+            if (v9x_value(index) == V9X_OP_TIMEOUT) {
+                v9x_end("LOOK-NOT-MAPPED", 7u);
+            }
+            used += v9x_value(index);
+            if (v9x_value(index) != 0ul) {
+                v9x_key_of("LookMemory", "Mib", mib + index, "",
+                           v9x_value(index));
+            }
+        }
+        v9x_key_of("LookMemory", "From", mib, "", used);
+    }
+    v9x_end("LOOKED", 0u);
+}
+
 /* The part of gf100_gr_init that comes before its processors start: the
  * engine off, the memory translation copied to the GPCs, the four lists.
  * What nouveau writes after the lists (depth culling, the shader maps,
- * which errors interrupt) is for drawing and is left out. */
-static void v9x_graphics_prepare(void)
+ * which errors interrupt) is for drawing: only /setup, which sets full,
+ * adds it. */
+static void v9x_graphics_prepare(int full)
 {
     static const DWORD copies[4][2] = {
         { 0x100c80ul, 0x418880ul }, { 0x100cc8ul, 0x4188b4ul },
         { 0x100cccul, 0x4188b8ul }, { 0x100cc4ul, 0x4188b0ul }
     };
+    struct v9x_ga102_steps steps;
     const v9x_u32 *list;
     DWORD values[4];
     DWORD pairs;
@@ -1520,9 +2206,20 @@ static void v9x_graphics_prepare(void)
     v9x_begin();
     v9x_read(0x400700ul);
     waited = v9x_wait(0x40060cul, 1ul, 0ul);
-    v9x_write(0x400500ul, 0x00010001ul);
+    if (!full) {
+        v9x_write(0x400500ul, 0x00010001ul);
+    }
     v9x_run("GraphicsIdle");
     v9x_number("Graphics", "IdleWait", v9x_value(waited));
+    if (full) {
+        if (!v9x_units_read("Units")) {
+            v9x_setup_failed("UNITS-WRONG");
+        }
+        v9x_ga102_steps_init(&steps, v9x_steps, V9X_STEPS_MAX);
+        v9x_ga102_gr_init_steps(&v9x_gr, &steps);
+        v9x_play("GraphicsFull", &steps);
+        v9x_number("Graphics", "FullSteps", steps.count);
+    }
 }
 
 /* nvkm_falcon_v1_start for one of the two. */
@@ -1549,7 +2246,7 @@ static void v9x_fecs_command(DWORD data, DWORD method)
 /* gf100_gr_init_ctxctl_ext: both processors loaded by SEC2 and started,
  * then FECS asked how much memory a program's drawing state takes. An
  * answer shows it runs its program, not only that it started. */
-static void v9x_graphics_start(void)
+static void v9x_graphics_start(int full)
 {
     static const struct {
         DWORD method;
@@ -1562,7 +2259,7 @@ static void v9x_graphics_start(void)
     DWORD value;
     DWORD index;
 
-    v9x_graphics_prepare();
+    v9x_graphics_prepare(full);
     v9x_report_start("GraphicsPrepared");
     v9x_sec2_load("LoadFecs", V9X_FALCON_FECS, 0ul);
     v9x_sec2_load("LoadGpccs", V9X_FALCON_GPCCS, 1ul);
@@ -1587,15 +2284,25 @@ static void v9x_graphics_start(void)
             v9x_start_failed("FECS-NO-ANSWER");
         }
         v9x_key("Graphics", sizes[index].name, value);
+        if (index == 0ul) {
+            v9x_state_bytes = value;
+        }
     }
     v9x_report_start("GraphicsRunning");
 }
 
 void __stdcall V9xGa102FirmwareEntry(void)
 {
-    int start = v9x_switch_given("/start");
+    int setup = v9x_switch_given("/setup");
+    int look = v9x_switch_given("/look");
+    int start = setup || v9x_switch_given("/start");
     int acr = start || v9x_switch_given("/acr");
     int scrub = acr || v9x_switch_given("/scrub");
+    static const DWORD state_lists[5] = {
+        V9X_GA102_NET_STATE, V9X_GA102_NET_BUNDLES,
+        V9X_GA102_NET_BUNDLES_VEID, V9X_GA102_NET_BUNDLES_64,
+        V9X_GA102_NET_METHODS
+    };
     DWORD index;
     DWORD pairs;
 
@@ -1631,7 +2338,7 @@ void __stdcall V9xGa102FirmwareEntry(void)
         v9x_run("Load");
         v9x_end("LOADED", 0u);
     }
-    if (!scrub && !v9x_switch_given("/state")) {
+    if (!scrub && !look && !v9x_switch_given("/state")) {
         v9x_end("NOTHING-ASKED", 0u);
     }
     if (scrub) {
@@ -1649,10 +2356,18 @@ void __stdcall V9xGa102FirmwareEntry(void)
             for (index = 48ul; index <= 51ul; ++index) {
                 v9x_net_list(index, &pairs);
             }
+            for (index = 0ul; index < 5ul; ++index) {
+                v9x_net_region(state_lists[index],
+                               v9x_ga102_net_entry(state_lists[index]) * 4ul,
+                               &pairs);
+            }
         }
     }
     v9x_open();
     v9x_report_state("Before");
+    if (look && !scrub) {
+        v9x_look();
+    }
     if (scrub) {
         if (start && (v9x_read_now("Precheck", V9X_WPR_END_REG) &
                       0xffffff00ul) == 0ul) {
@@ -1663,6 +2378,9 @@ void __stdcall V9xGa102FirmwareEntry(void)
             v9x_op(V9X_OP_RESET, V9X_RESET_GRAPHICS + 1ul, 0ul, 0ul);
             v9x_run("GraphicsReset");
         }
+        if (setup) {
+            v9x_interrupts_check();
+        }
         v9x_scrub();
         if (!acr) {
             v9x_end("UNLOCKED", 0u);
@@ -1672,7 +2390,10 @@ void __stdcall V9xGa102FirmwareEntry(void)
             v9x_end("LOADERS-RAN", 0u);
         }
         v9x_sec2_start();
-        v9x_graphics_start();
+        v9x_graphics_start(setup);
+        if (setup) {
+            v9x_setup();
+        }
         v9x_end("GRAPHICS-PROCESSORS-RUN", 0u);
     }
     v9x_end("STATE-READ", 0u);

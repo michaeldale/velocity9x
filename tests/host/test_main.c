@@ -506,6 +506,7 @@ unsigned int v9x_run_ga102_chan_tests(void);
 unsigned int v9x_run_ga102_shader_tests(void);
 unsigned int v9x_run_ga102_3d_tests(void);
 unsigned int v9x_run_ga102_files_tests(void);
+unsigned int v9x_run_ga102_gr_tests(void);
 
 /* tests\host\test_nv50_init.c: the GT218 register bring-up list against
  * the sequence the step 3 probe ran. */
@@ -1891,6 +1892,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_files_tests();
+    failures += v9x_run_ga102_gr_tests();
     failures += v9x_run_nv50_init_tests();
     failures += v9x_run_nv50_clk_tests();
     failures += v9x_run_nv50_3d_tests();

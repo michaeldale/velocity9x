@@ -8,11 +8,12 @@
 ; It finds PCI 10DE:2216 with configuration mechanism 1, requires BAR0 a
 ; 32-bit memory BAR aligned to 16 MiB, and refuses to run unless PMC_BOOT_0
 ; names chipset 172h and BAR1 has no page table, so that it shows video
-; memory as it is. It maps BAR0 and 512 KiB of BAR1 at + 128 MiB, which
-; docs\decisions\2026-12-27-ga102-copy-engine.md found unused, and
-; allocates one contiguous 64 KiB buffer of system memory that the card's
-; processors read files from. The buffer is never freed: a processor that
-; did not stop may still read it.
+; memory as it is. It maps BAR0 and 16 MiB of BAR1 at + 128 MiB, which
+; docs\decisions\2026-12-27-ga102-copy-engine.md found unused. A BAR's size
+; is a power of two and memory at + 128 MiB answered through this one, so it
+; holds at least 256 MiB. It allocates one contiguous 64 KiB buffer of
+; system memory that the card's processors read files from. The buffer is
+; never freed: a processor that did not stop may still read it.
 ;
 ;   MMIO read32    - the status registers in GFReadWindows.
 ;   MMIO write32   - the video decoder's processor (NVDEC0, 848000h), SEC2
@@ -22,11 +23,19 @@
 ;                    queues; the graphics engine's registers in the lists
 ;                    48 to 51 of gr/NET_img, and the start and command
 ;                    registers of its two processors (engine\gr\gf100.c);
-;                    nothing else.
+;                    what include\velocity9x\ga102_gr.h writes to set the
+;                    engine up; the page table flush; nothing else.
+;   MMIO mask      - a register's bits under a mask, by the same rule.
+;   MMIO copy      - one register, by the read rule, or a value, into
+;                    another, by the write rule.
 ;   buffer data    - a run of the request's data area into the buffer.
 ;   buffer ops     - read, fill, read block, inside the buffer.
 ;   video data     - a run of the data area into the BAR1 window.
 ;   video block    - read a run of the BAR1 window.
+;   video fill     - a run of the BAR1 window set to one value.
+;   look           - how many of a MiB's dwords, every fourth one, are not
+;                    zero, from 16 to 144 MiB. The part below the window is
+;                    mapped by the first of these.
 ;   source         - the buffer's physical address + b, >> 8, into the
 ;                    source register of NVDEC0 (a = 0), SEC2 (1) or the
 ;                    GSP (2), and nowhere else.
@@ -34,6 +43,8 @@
 ;                    NVDEC0's off (a = 0) or on (1), SEC2's (2, 3), the
 ;                    graphics engine's (4, 5).
 ;   wait           - an MMIO dword under a mask equal to a value, bounded.
+;   wait or stuck  - the same, but once one has run out, the list's later
+;                    ones do not wait at all.
 ;   delay          - a count of PTIMER reads.
 
 .386p
@@ -65,7 +76,12 @@ GF_BAR1_ALIGN           equ 0fffffffh
 GF_BAR1_TABLE           equ 0b80f40h
 GF_BAR1_TABLE_ON        equ 80000000h
 GF_VIDEO_OFFSET         equ 08000000h
-GF_VIDEO_BYTES          equ 00080000h
+GF_VIDEO_BYTES          equ 01000000h
+GF_LOOK_FIRST           equ 16        ; MiB
+GF_LOOK_LIMIT           equ 144
+GF_LOOK_OFFSET          equ 01000000h
+GF_LOOK_BYTES           equ (GF_VIDEO_OFFSET - GF_LOOK_OFFSET)
+GF_LOOK_COUNT           equ 10000h    ; reads in a MiB, 16 bytes apart
 GF_MMIO_BYTES           equ 01000000h
 GF_MMIO_ALIGN           equ 00ffffffh
 GF_WINDOW_BYTES         equ 00010000h
@@ -98,6 +114,11 @@ GF_OP_SOURCE            equ 10  ; a processor, b buffer offset
 GF_OP_RESET             equ 11  ; a NVDEC 0 off, 1 on; SEC2 2, 3; GR 4, 5
 GF_OP_VIDEO_DATA        equ 12  ; a window offset, b first dword, c dwords
 GF_OP_VIDEO_BLOCK       equ 13  ; a window offset, b dwords -> block area
+GF_OP_MASK              equ 14  ; a offset, b mask, c value; gives the old
+GF_OP_COPY              equ 15  ; a offset, b source offset, c bits to add
+GF_OP_VIDEO_FILL        equ 16  ; a window offset, b dwords, c value
+GF_OP_LOOK              equ 17  ; a MiB
+GF_OP_WAIT_STUCK        equ 18  ; a offset, b mask, c value
 GF_DELAY_MAX            equ 2000000
 GF_WAIT_MMIO_LIMIT      equ 1000000
 GF_OP_BYTES             equ 16
@@ -139,7 +160,7 @@ GFReadWindows label dword
     dd 118234h, 118238h
     dd 1183a4h, 1183a8h ; memory size
     dd 1fa80ch, 1fa838h ; memory protection and its ranges
-    dd 409000h, 409c00h ; graphics processors
+    dd 409000h, 409c28h ; graphics processors
     dd 41a000h, 41ac00h
     dd 824100h, 824200h ; fuse versions
     dd 840000h, 840700h ; SEC2 processor
@@ -151,22 +172,31 @@ GFReadWindows label dword
     dd 100cc4h, 100cd0h
     dd 400080h, 40014ch ; graphics engine: its register lists
     dd 400500h, 400504h
-    dd 404000h, 404604h
-    dd 40583ch, 405be0h
-    dd 406018h, 4064f0h
-    dd 407010h, 40780ch
-    dd 408030h, 408040h
-    dd 40a220h, 40a7e4h
-    dd 418010h, 418f0ch
-    dd 41900ch, 419e68h
-    dd 41bc38h, 41bfe0h
+    dd 404000h, 404758h
+    dd 405800h, 405be0h
+    dd 406018h, 406518h
+    dd 407010h, 4078c0h
+    dd 408000h, 408088h
+    dd 40a0c8h, 40a7f8h
+    dd 418000h, 418f0ch
+    dd 419000h, 419fc4h
+    dd 41bc00h, 41bfe4h
     dd 481b00h, 481bc8h
     dd 40060ch, 400610h ; graphics engine: busy
-    dd 400700h, 400704h
+    dd 400700h, 40070ch
     dd 840ac0h, 840ac8h ; SEC2: its message memory and queues
     dd 840c00h, 840c40h
     dd 840c80h, 840cc0h
-GF_READ_WINDOW_COUNT    equ 37
+    dd 400110h, 400168h ; its interrupt numbers
+    dd 500000h, 538000h ; each GPC's registers
+    dd 100800h, 100804h ; memory caches in use
+    dd 020460h, 020464h ; temperature
+    dd 088000h, 089000h ; the card's own PCI configuration
+    dd 070000h, 070004h ; writes through BAR1 done
+    dd 0b81000h, 0b81614h ; interrupts pending and allowed
+    dd 0b83080h, 0b83098h ; the last memory fault
+    dd 0b830b0h, 0b830b4h ; page table flush
+GF_READ_WINDOW_COUNT    equ 46
 
 ; Each processor's transfer source register, as GF_OP_SOURCE numbers them.
 GFSources label dword
@@ -224,15 +254,15 @@ GFWriteWindows label dword
     dd 111668h, 11166ch
     dd 400080h, 40014ch ; graphics engine: its register lists
     dd 400500h, 400504h
-    dd 404000h, 404604h
-    dd 40583ch, 405be0h
-    dd 406018h, 4064f0h
-    dd 407010h, 40780ch
-    dd 408030h, 408040h
-    dd 40a220h, 40a7e4h
-    dd 418010h, 418f0ch
-    dd 41900ch, 419e68h
-    dd 41bc38h, 41bfe0h
+    dd 404000h, 404758h
+    dd 405800h, 405be0h
+    dd 406018h, 406518h
+    dd 407010h, 4078c0h
+    dd 408000h, 408088h
+    dd 40a0c8h, 40a7f8h
+    dd 418000h, 418f0ch
+    dd 419000h, 419fc4h
+    dd 41bc00h, 41bfe4h
     dd 481b00h, 481bc8h
     dd 409100h, 409104h ; FECS: start, transfers off, commands
     dd 40910ch, 409110h
@@ -248,7 +278,17 @@ GFWriteWindows label dword
     dd 840ac0h, 840ac8h
     dd 840c00h, 840c40h
     dd 840c80h, 840cc0h
-GF_WRITE_WINDOW_COUNT   equ 69
+    dd 400200h, 400210h ; graphics engine: bundles
+    dd 409614h, 409618h ; FECS and GPCCS: context switching reset
+    dd 41a614h, 41a618h
+    dd 409b00h, 409b04h ; FECS: the current channel
+    dd 409c24h, 409c28h ; FECS: which errors interrupt
+    dd 41ac94h, 41ac98h
+    dd 500000h, 538000h ; each GPC's registers
+    dd 070000h, 070004h ; writes through BAR1 done
+    dd 0b830a0h, 0b830a8h ; page table flush
+    dd 0b830b0h, 0b830b4h
+GF_WRITE_WINDOW_COUNT   equ 79
 
 GFResult label dword
     dd GF_MAGIC                 ; 00 magic
@@ -274,6 +314,9 @@ GFPhys       dd 0
 GFMmio       dd 0
 GFWindow     dd 0
 GFVideo      dd 0
+GFBar1       dd 0
+GFLook       dd 0
+GFStuck      dd 0
 GFData       dd 0
 GFDataCount  dd 0
 VxD_LOCKED_DATA_ENDS
@@ -400,6 +443,7 @@ BeginProc GF_Map
 
     test    dword ptr [eax+GF_BAR1_TABLE], GF_BAR1_TABLE_ON
     jnz     GF_Map_Paged
+    mov     GFBar1, edi
     add     edi, GF_VIDEO_OFFSET
     VMMcall _MapPhysToLinear,<edi,GF_VIDEO_BYTES,0>
     cmp     eax, 0ffffffffh
@@ -758,6 +802,114 @@ GF_Exec_Not_Video_Data:
     jmp     GF_Exec_Done
 GF_Exec_Not_Video_Block:
 
+    cmp     eax, GF_OP_MASK
+    jne     short GF_Exec_Not_Mask
+    call    GF_Write_Allowed
+    jc      GF_Exec_Refused
+    mov     ebx, GFMmio
+    add     edx, ebx
+    mov     eax, [edx]
+    mov     ecx, [esi+8]
+    not     ecx
+    and     ecx, eax
+    or      ecx, [esi+12]
+    mov     [edx], ecx
+    mov     ecx, [ebx]
+    jmp     GF_Exec_Done
+GF_Exec_Not_Mask:
+
+    cmp     eax, GF_OP_COPY
+    jne     short GF_Exec_Not_Copy
+    call    GF_Write_Allowed
+    jc      GF_Exec_Refused
+    mov     edi, edx
+    mov     edx, [esi+8]
+    call    GF_Read_Allowed
+    jc      GF_Exec_Refused
+    mov     ebx, GFMmio
+    mov     eax, [ebx+edx]
+    or      eax, [esi+12]
+    mov     [ebx+edi], eax
+    mov     ecx, [ebx]
+    jmp     GF_Exec_Done
+GF_Exec_Not_Copy:
+
+    cmp     eax, GF_OP_VIDEO_FILL
+    jne     short GF_Exec_Not_Video_Fill
+    mov     ecx, [esi+8]
+    call    GF_Video_Allowed
+    jc      GF_Exec_Refused
+    mov     edi, GFVideo
+    add     edi, edx
+    mov     eax, [esi+12]
+    cld
+    rep     stosd
+    xor     eax, eax
+    jmp     GF_Exec_Done
+GF_Exec_Not_Video_Fill:
+
+    cmp     eax, GF_OP_LOOK
+    jne     GF_Exec_Not_Look
+    cmp     edx, GF_LOOK_FIRST
+    jb      GF_Exec_Refused
+    cmp     edx, GF_LOOK_LIMIT
+    jae     GF_Exec_Refused
+    shl     edx, 20
+    mov     ebx, GFVideo
+    sub     edx, GF_VIDEO_OFFSET
+    jae     short GF_Exec_Look_Count
+    add     edx, GF_LOOK_BYTES
+    mov     ebx, GFLook
+    test    ebx, ebx
+    jnz     short GF_Exec_Look_Count
+    mov     edi, edx
+    mov     ebx, GFBar1
+    add     ebx, GF_LOOK_OFFSET
+    VMMcall _MapPhysToLinear,<ebx,GF_LOOK_BYTES,0>
+    cmp     eax, 0ffffffffh         ; also what the caller is told
+    je      GF_Exec_Done
+    mov     GFLook, eax
+    mov     ebx, eax
+    mov     edx, edi
+GF_Exec_Look_Count:
+    add     ebx, edx
+    mov     ecx, GF_LOOK_COUNT
+    xor     eax, eax
+GF_Exec_Look_Next:
+    cmp     dword ptr [ebx], 0
+    je      short GF_Exec_Look_Zero
+    inc     eax
+GF_Exec_Look_Zero:
+    add     ebx, 16
+    dec     ecx
+    jnz     short GF_Exec_Look_Next
+    jmp     GF_Exec_Done
+GF_Exec_Not_Look:
+
+    cmp     eax, GF_OP_WAIT_STUCK
+    jne     short GF_Exec_Not_Wait_Stuck
+    call    GF_Read_Allowed
+    jc      GF_Exec_Refused
+    mov     eax, GF_TIMEOUT
+    cmp     GFStuck, 0
+    jne     GF_Exec_Done
+    mov     ebx, GFMmio
+    add     ebx, edx
+    xor     eax, eax
+GF_Exec_Wait_Stuck_Next:
+    mov     ecx, [ebx]
+    and     ecx, [esi+8]
+    cmp     ecx, [esi+12]
+    je      GF_Exec_Done
+    inc     eax
+    cmp     eax, GF_WAIT_MMIO_LIMIT
+    jb      short GF_Exec_Wait_Stuck_Next
+    or      GFResult[4], GF_ST_TIMEOUT
+    mov     GFStuck, 1
+    mov     eax, GF_TIMEOUT
+    jmp     GF_Exec_Done
+GF_Exec_Not_Wait_Stuck:
+
     cmp     eax, GF_OP_DELAY
     jne     short GF_Exec_Refused
     mov     ecx, edx
@@ -799,6 +951,7 @@ BeginProc GF_Run
     cmp     eax, GF_DATA_DWORDS
     ja      short GF_Run_Refused
     mov     GFDataCount, eax
+    mov     GFStuck, 0
     lea     eax, [ebp+GF_IN_DATA]
     mov     GFData, eax
     call    GF_Map

@@ -180,6 +180,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\ga102\ga102_shader.c',
         'src\chipsets\nvidia\ga102\ga102_3d.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
+        'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GT218 2D pushbuffer words, split from the channel builder.
         'src\chipsets\nvidia\gt218\nv50_2d.c',
         # GT218 register bring-up as an ordered list, no I/O.
@@ -665,6 +666,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ga102_shader.c',
         'tests\host\test_ga102_3d.c',
         'tests\host\test_ga102_files.c',
+        'tests\host\test_ga102_gr.c',
         'tests\host\test_nv50_init.c',
         'tests\host\test_nv50_clk.c',
         'tests\host\test_nv50_3d.c',
