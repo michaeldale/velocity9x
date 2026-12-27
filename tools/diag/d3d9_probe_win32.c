@@ -8904,6 +8904,161 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
     return failed;
 }
 
+/*
+ * Dyn9 (2026-12-27): one dynamic write-only vertex buffer, filled and
+ * drawn sixteen times a frame, a quad of its own colour in each cell of a
+ * 4 x 4 grid - as 3DMark03 fills its buffers. The driver keeps such a
+ * buffer in the texture pool, read in place, and renames it at a
+ * discarding lock while the GPU still reads it. Pass 0 discards at every
+ * lock, pass 1 appends with NOOVERWRITE after one discard, pass 2 locks
+ * with no flags (the driver waits). Each cell's centre must be its own
+ * quad's colour; Dyn9Pointers is how many addresses the locks returned.
+ */
+#define D9_LOCK_NOOVERWRITE 0x00001000ul
+#define D9_TS_WORLD 256ul
+#define D9_TS_VIEW 2ul
+#define D9_DYN9_QUADS 16ul
+
+typedef HRESULT (WINAPI *d9_draw_fn)(D9_OBJECT *, DWORD, UINT, UINT);
+
+typedef struct d9_dyn9_vertex {
+    float x;
+    float y;
+    float z;
+    DWORD colour;
+} D9_DYN9_VERTEX;
+
+static DWORD d9_dyn9_colour(DWORD pass, DWORD q)
+{
+    return 0xff000000ul | ((q * 16ul + 8ul) << 16) |
+           (((15ul - q) * 16ul) << 8) | (0x30ul + pass * 0x50ul);
+}
+
+static int d9_dyn9(D9_OBJECT *device)
+{
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static DWORD seen[D9_SIDE * D9_SIDE];
+    D9_OBJECT *buffer = 0;
+    DWORD pointers[3 * D9_DYN9_QUADS];
+    DWORD distinct = 0ul;
+    DWORD pass;
+    DWORD q;
+    DWORD i;
+    char key[32];
+    HRESULT hr;
+    int ok = 1;
+
+    d9_line("Stage", "dyn9");
+    hr = ((d9_create_buffer_fn)device->vtbl[DEV9_CREATE_VERTEX_BUFFER])(
+        device, 8192u, D9_USAGE_DYNAMIC | D9_USAGE_WRITEONLY,
+        D9_FVF_XYZ | D9_FVF_DIFFUSE, D9_POOL_DEFAULT, &buffer, 0);
+    d9_hx("Dyn9CreateHr", (DWORD)hr);
+    if (hr != 0 || buffer == 0) {
+        d9_line("Dyn9", "FAIL");
+        return 0;
+    }
+    ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, D9_TS_WORLD,
+                                                        identity);
+    ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, D9_TS_VIEW,
+                                                        identity);
+    ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+        device, D9_TS_PROJECTION, identity);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_LIGHTING,
+                                                       0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZ | D9_FVF_DIFFUSE);
+    for (pass = 0ul; pass < 3ul; ++pass) {
+        DWORD bad = 0ul;
+
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        for (q = 0ul; q < D9_DYN9_QUADS; ++q) {
+            static const BYTE corner[6] = { 0u, 1u, 2u, 1u, 3u, 2u };
+            D9_DYN9_VERTEX *v = 0;
+            float x0 = -1.0f + 0.5f * (float)(q & 3ul) + 0.05f;
+            float y0 = 1.0f - 0.5f * (float)(q >> 2) - 0.05f;
+            UINT at = pass == 1ul ? (UINT)(q * 6ul * sizeof(*v)) : 0u;
+            DWORD flags = pass == 0ul ? D9_LOCK_DISCARD
+                          : pass == 1ul ? (q == 0ul ? D9_LOCK_DISCARD
+                                                    : D9_LOCK_NOOVERWRITE)
+                          : 0ul;
+            DWORD c;
+
+            hr = ((d9_buffer_lock_fn)buffer->vtbl[BUF9_LOCK])(
+                buffer, at, (UINT)(6ul * sizeof(*v)), (void **)&v, flags);
+            if (hr != 0 || v == 0) {
+                ok = 0;
+                break;
+            }
+            pointers[pass * D9_DYN9_QUADS + q] = (DWORD)v - at;
+            for (c = 0ul; c < 6ul; ++c) {
+                v[c].x = x0 + ((corner[c] & 1u) != 0u ? 0.4f : 0.0f);
+                v[c].y = y0 - ((corner[c] & 2u) != 0u ? 0.4f : 0.0f);
+                v[c].z = 0.5f;
+                v[c].colour = d9_dyn9_colour(pass, q);
+            }
+            ((d9_plain_fn)buffer->vtbl[BUF9_UNLOCK])(buffer);
+            ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+                device, 0u, buffer, 0u, (UINT)sizeof(*v));
+            hr = ((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                device, 4ul /* D3DPT_TRIANGLELIST */,
+                pass == 1ul ? (UINT)(q * 6ul) : 0u, 2u);
+            if (hr != 0) {
+                ok = 0;
+            }
+        }
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (!d9_hw9_grab(device, seen)) {
+            ok = 0;
+            continue;
+        }
+        for (q = 0ul; q < D9_DYN9_QUADS; ++q) {
+            DWORD x = (q & 3ul) * 16ul + 8ul;
+            DWORD y = (q >> 2) * 16ul + 8ul;
+            DWORD got = seen[y * D9_SIDE + x];
+
+            if (!d9_matches(got, d9_dyn9_colour(pass, q))) {
+                if (bad == 0ul) {
+                    wsprintfA(key, "Dyn9Pass%luCell%luGot", pass, q);
+                    d9_hx(key, got);
+                    wsprintfA(key, "Dyn9Pass%luCell%luWant", pass, q);
+                    d9_hx(key, d9_dyn9_colour(pass, q));
+                }
+                ++bad;
+            }
+        }
+        wsprintfA(key, "Dyn9Pass%luBad", pass);
+        d9_hx(key, bad);
+        if (bad != 0ul) {
+            ok = 0;
+        }
+    }
+    for (i = 0ul; i < 3ul * D9_DYN9_QUADS; ++i) {
+        DWORD j;
+
+        for (j = 0ul; j < i && pointers[j] != pointers[i]; ++j) {
+        }
+        if (j == i) {
+            ++distinct;
+        }
+    }
+    d9_hx("Dyn9Pointers", distinct);
+    d9_hx("Dyn9First", pointers[0]);
+    ((d9_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(device, 0u, 0, 0u,
+                                                         0u);
+    d9_release(buffer);
+    d9_line("Dyn9", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 static int d9_hw9(D9_OBJECT *d3d, HWND window, D9_PRESENT *present)
 {
     DWORD c;
@@ -8933,6 +9088,9 @@ static int d9_hw9(D9_OBJECT *d3d, HWND window, D9_PRESENT *present)
         failed = d9_hw9_scenes(device, d9_hw9_seen[i]);
         d9_hx(i == 0ul ? "HwVs9SoftwareFailed" : "HwVs9HardwareFailed",
               failed);
+        if (i == 1ul && !d9_dyn9(device)) {
+            pass = 0;
+        }
         d9_release(device);
         if (failed != 0ul) {
             pass = 0;
