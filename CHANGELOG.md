@@ -35,8 +35,8 @@ build identifier so exact guest-tested binaries remain traceable.
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode
   to use. The driver draws them in system memory and converts the picture to
   a 32-bit screen. Flips are not timed to the monitor's refresh. Tested in a
-  VMware guest, and run on an RTX 3080 without errors; what its monitor
-  showed is not confirmed yet
+  VMware guest, and on an RTX 3080, whose owner's photos show the test
+  pictures right
   ([record](docs/decisions/2026-12-27-vbe-converted-16bpp-modes.md)).
 
 ## 1.12.0 - 2026-12-26

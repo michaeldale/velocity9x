@@ -61,7 +61,7 @@ The times are this PC's and VMware's; the RTX 3080's are below. The
 conversion writes 1.2 MB over the bus for each 640x480 flip, 3.1 MB at
 1024x768.
 
-## On the RTX 3080: it works, by its own reports
+## On the RTX 3080: it works
 
 2026-12-27, M-Y594FB, boot 4, build `352ce2db`, no marker file: the BIOS
 has no 16 bpp modes, so the driver took this path by itself
@@ -77,8 +77,11 @@ has no 16 bpp modes, so the driver took this path by itself
 | 256x256 GDI fill, 1024x768 | 197 us |
 | 256x256 GDI screen copy | 191 us |
 
-**What the monitor showed is not known.** A screenshot reads the memory,
-not the screen; the owner was asked for photos of the two test pictures.
+**The monitor showed both pictures right**, page 2 with its white bar after
+the 101 flips: the owner's photos on
+[issue 89](https://github.com/michaeldale/velocity9x/issues/89#issuecomment-8112256850),
+compared by eye with the VMware captures. Exact colours cannot be judged
+from a photo.
 The 800x600 and 1360x768 modes, whose rows are padded, have not run.
 
 ## The restart that hung first
