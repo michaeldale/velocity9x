@@ -1,7 +1,8 @@
 # RTX 3080: a DOS window draws wrongly, and a full-screen DOS program leaves the desktop fuzzy
 
-**Status: open.** Reported by the owner of M-Y594FB in the remote-help chat,
-2026-12-27 (GitHub issue 89). Not reproduced or investigated.
+**Status: both fixed on the card. KGEN's picture sits off centre in plain
+MS-DOS too, which is not the driver's doing.** Reported by the owner of
+M-Y594FB in the remote-help chat, 2026-12-27 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, the nvidia driver with frames copied
 at the flip and hardware flips in the desktop's own mode, desktop
@@ -22,7 +23,49 @@ Beside these, in Windows: Mortal Kombat Trilogy works. Mortal Kombat 4 and
 Disney's Tarzan run in a window but not full screen; the owner thinks they
 want Direct3D or Glide. Not looked at.
 
-## Leads, none checked
+## The DOS window: fixed 2026-12-27
+
+The card's BIOS looks its text mode up by a private register, CR91, that a
+windowed DOS box's virtual VGA does not have, and then writes nothing. The
+mini-VDD answers that read now. Measured before and after on the card, and
+the owner sees every character:
+[the record](../decisions/2026-12-27-nvidia-dos-window-text.md).
+
+## Full screen: what is known
+
+- A full-screen text prompt is right, but for the colours carried over from
+  the window (fixed with it). The owner calls the desktop after it sharp, and
+  its display registers are the ones from before, but for CR22, a read-back
+  latch (`docs/probe/dos-rtx3080-2026-12-27/`, `crtc-*.ini`, `heads-*.ini`).
+- While KGEN was open the display head's timing was no longer the monitor's
+  1920x1080 (2200x1125 at 148.5 MHz) but 640x480 (800x525 at 25.18 MHz), with
+  a 738x414 picture scaled into it. A text prompt had left the timing alone.
+  If that timing were kept on the way back, a 1920x1080 desktop would be
+  scaled down to 640x480, which would look fuzzy. Not shown: that run ended
+  in a black screen with a few blue rectangles after KGEN was closed, and a
+  hard reset. The register tool was reading the card during it and may have
+  caused that.
+
+- **With the DOS window fix (boot 21) KGEN is right.** One run, nothing
+  reading the card meanwhile. The owner: "it showed normal display this time,
+  not garbled", and the desktop after it "was and is sharp and normal". The
+  display head is back at the 1920x1080 timing, every register of it as
+  before; the CRTC registers too, but for CR20 and CR22; `V9XFBCMP` finds the
+  screen equal to the shadow (`*-after-kgen-fixed.ini`).
+- Why the same fix cured it is not proven. KGEN starts from a windowed box
+  (`RUN.BAT`), so the BIOS text calls it makes there were failing too. Before
+  the fix it was wrong on both runs. Its registers during a good run were not
+  read, and the fuzzy desktop's never were.
+
+## Not ours: the picture is off centre
+
+In that good run the picture sat too high: "the top (say 5%) part of the
+screen was cropped". In MS-DOS mode, without our driver, the owner saw the
+"same behavior", described there as shifted to the top left and filling
+90-95% of the screen. So the card's BIOS, or KGEN itself, places it.
+Nothing was measured in that mode. Left alone.
+
+## First leads, from before any of this
 
 - The window: a `vbe` install on QEMU once drew a DOS box's prompt outside
   its window ([2026-12-15](2026-12-15-vm-dos-box-text-without-glyphs.md),
@@ -31,9 +74,3 @@ want Direct3D or Glide. Not looked at.
 - The fuzzy desktop: full-screen DOS sets a VGA mode through the video BIOS.
   A display scaler left set on the way back would blur the picture. The
   registers before and after a full-screen DOS box would show it.
-
-## Next
-
-1. The DOS window on this machine, with a screenshot.
-2. The display registers before and after a full-screen DOS box, with the
-   owner watching.

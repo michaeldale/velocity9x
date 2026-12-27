@@ -501,6 +501,12 @@ unsigned int v9x_run_nv50_chan_tests(void);
  * and copy engine words against nouveau's and NVIDIA's encodings. */
 unsigned int v9x_run_ga102_chan_tests(void);
 
+/* The RTX 3080 3D host step: instruction words and schedules, shader
+ * headers, state and draw words, and the owner-supplied file check. */
+unsigned int v9x_run_ga102_shader_tests(void);
+unsigned int v9x_run_ga102_3d_tests(void);
+unsigned int v9x_run_ga102_files_tests(void);
+
 /* tests\host\test_nv50_init.c: the GT218 register bring-up list against
  * the sequence the step 3 probe ran. */
 unsigned int v9x_run_nv50_init_tests(void);
@@ -1882,6 +1888,9 @@ int main(int argc, char **argv)
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
     failures += v9x_run_ga102_chan_tests();
+    failures += v9x_run_ga102_shader_tests();
+    failures += v9x_run_ga102_3d_tests();
+    failures += v9x_run_ga102_files_tests();
     failures += v9x_run_nv50_init_tests();
     failures += v9x_run_nv50_clk_tests();
     failures += v9x_run_nv50_3d_tests();

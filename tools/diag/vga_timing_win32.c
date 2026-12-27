@@ -15,6 +15,11 @@
  * between pixels across the whole line, which looks soft on the capture and
  * fine on a CRT. This measures what the card is doing; it does not judge.
  *
+ * With /nv it also reads an NVIDIA card's whole CRTC index space, CR00-CRFF,
+ * where the chip keeps the start address, the pitch and its BIOS's scratch
+ * registers. They read only while CR3F holds 57h, the value the RTX 3080's
+ * BIOS writes around its own use of them (C000:1511); CR3F is put back.
+ *
  * Every index port is read first and written back last. Nothing else is
  * written.
  */
@@ -43,6 +48,13 @@
 /* Input Status 1 bit 3: vertical retrace active. */
 #define V9X_VRETRACE       0x08u
 #define V9X_MEASURE_MS     2000ul
+
+/* NVIDIA: the extended CRTC registers' lock, and the value that opens it. */
+#define V9X_NV_CRTC_LOCK   0x3fu
+#define V9X_NV_CRTC_UNLOCK 0x57u
+#define V9X_NV_CRTC_COUNT  256u
+
+static unsigned char v9x_nv_crtc[V9X_NV_CRTC_COUNT];
 
 static unsigned char v9x_in(unsigned short port);
 #pragma aux v9x_in = "in al,dx" parm [dx] value [al] modify exact [al]
@@ -177,7 +189,10 @@ void __stdcall V9xTimingEntry(void)
     unsigned char saved_crtc;
     unsigned char saved_ext = 0u;
     unsigned char misc;
+    unsigned char saved_lock;
+    char nv_key[8];
     int mga = v9x_has_switch(GetCommandLineA(), "/MGA");
+    int nv = v9x_has_switch(GetCommandLineA(), "/NV");
     unsigned index;
     DWORD htotal_chars;
     DWORD hdisplay_chars;
@@ -211,6 +226,24 @@ void __stdcall V9xTimingEntry(void)
                                      (unsigned char)index);
         }
         v9x_out(V9X_CRTCEXT_INDEX, saved_ext);
+    }
+
+    if (nv) {
+        saved_lock = v9x_indexed(V9X_CRTC_INDEX, V9X_CRTC_DATA,
+                                 V9X_NV_CRTC_LOCK);
+        v9x_out(V9X_CRTC_DATA, V9X_NV_CRTC_UNLOCK);
+        for (index = 0u; index < V9X_NV_CRTC_COUNT; ++index) {
+            v9x_nv_crtc[index] = v9x_indexed(V9X_CRTC_INDEX, V9X_CRTC_DATA,
+                                             (unsigned char)index);
+        }
+        v9x_nv_crtc[V9X_NV_CRTC_LOCK] = saved_lock;
+        v9x_out(V9X_CRTC_INDEX, V9X_NV_CRTC_LOCK);
+        v9x_out(V9X_CRTC_DATA, saved_lock);
+        v9x_out(V9X_CRTC_INDEX, saved_crtc);
+        for (index = 0u; index < V9X_NV_CRTC_COUNT; index += 16u) {
+            wsprintfA(nv_key, "NvCr%02X", index);
+            v9x_write_hex_bytes(nv_key, v9x_nv_crtc + index, 16u);
+        }
     }
 
     v9x_write_uint("Mga", mga ? 1ul : 0ul);

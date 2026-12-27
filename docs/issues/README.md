@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-27 RTX 3080 (GitHub issue 89): a DOS window loses its last letter and typed text, and a full-screen DOS program is garbled and leaves the desktop fuzzy; reported only](2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)
+- [2026-12-27 RTX 3080 (GitHub issue 89): a DOS window lost its last letter and typed text, and a full-screen DOS program (KGEN) was garbled and left the desktop fuzzy; both right to the owner since the 2026-12-27 fix, one KGEN run; its picture sits off centre in plain MS-DOS too, not ours](2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)
 - [2026-12-27 HD 4600 (GitHub issue 91): every colour-keyed Direct3D draw is refused (reason 7, 196,144 of 434,614 batches), so Incoming loses its menu, text and textures; fixed and measured with V9XD32, the game not run](2026-12-27-hd4600-incoming-colour-keyed-draws-refused.md)
 - [2026-12-27 HD 4600 on VGA (GitHub issue 91): full-screen DOS games said to run at 60 Hz, not 70 Hz; the video BIOS suspected, not measured](2026-12-27-hd4600-dos-games-at-60hz.md)
 - [2026-12-25 Radeon HD 6450 (Caicos, M-P2BQPT): starting 3DMark 99 gives a black screen and stops the PC; reported only](2026-12-25-hd6450-3dmark99-black-screen-hang.md)

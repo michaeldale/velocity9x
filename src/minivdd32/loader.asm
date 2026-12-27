@@ -424,6 +424,16 @@ V9X_HSW_RCS_START       equ 00002038h
 V9X_HSW_RCS_CTL         equ 0000203ch
 V9X_HSW_CTL_ONE_PAGE    equ 00000001h
 V9X_HSW_CTL_CHECK       equ 001ff001h
+; HDMI audio (HSW PRM Vol 2c). PIPE_DDI_FUNC_CTL_A: bit 31 enable, 30:28 the
+; port (0 none, 1-3 DDI B-D), 26:24 the mode (0 HDMI, 1 DVI, 2-3 DisplayPort,
+; 4 FDI, the VGA output). AUD_PIN_ELD_CP_VLD: bit 2 is Audio Output Enable A,
+; per transcoder and not per port.
+V9X_HSW_DDI_FUNC_A      equ 00060400h
+V9X_HSW_DDI_FUNC_ROUTE  equ 87000000h   ; enable and mode
+V9X_HSW_DDI_FUNC_HDMI   equ 80000000h   ; enabled, HDMI
+V9X_HSW_DDI_FUNC_PORT   equ 70000000h
+V9X_HSW_AUD_PIN         equ 000650c0h
+V9X_HSW_AUD_OUTPUT_A    equ 00000004h
 ; Ivy Bridge's MT forcewake (V9X_HSW_CHIP_IVYBRIDGE), from i915's Ivy Bridge
 ; init (intel_uncore.c) as measured on W9QI4E14
 ; (docs\decisions\2026-10-21-ivybridge-gt-forcewake.md): request A188h as
@@ -1253,6 +1263,80 @@ HswDosUnsupportedMode:
     ret
 EndProc V9xMini_Hsw_Dos_ModeIndex
 
+ENDIF
+
+IFDEF V9X_NV_DOS_TEXT
+; VIRTUALIZE_CRTC_IN: a CRTC data read by a VM whose VGA is virtual. EBX = the
+; VM, ECX = the register index, EDX = the data port. Carry set: AL is the
+; answer; clear: the main VDD answers. EBX, ECX and EDX are preserved
+; (Win98 DDK, src\display\vdd\s3v\S3MINI.ASM, MiniVDD_VirtualCRTCIn, which
+; answers its own BIOS's extended registers here for the same reason).
+;
+; Why: NVIDIA's BIOS keeps the text height in CR91 bits 2:1 (0 = 200 lines,
+; 1 = 350, 2 = 400) and looks the current mode up by it before every text
+; call. The main VDD keeps no CR91 for a windowed DOS box, so the lookup finds
+; no mode: AH=0Eh and 09h then write nothing and AH=08h returns AX as it came,
+; whose AH, 08h, DOS takes for the screen's colour. A DOS prompt was dark
+; grey, with the last letter of each string missing (GeForce RTX 3080,
+; docs\issues\2026-12-27-rtx3080-dos-window-and-full-screen-dos.md). The code
+; is at C000:17C5 in that card's BIOS and C000:1B65 in the GT 630's.
+;
+; A windowed box is always the VDD's 400-line text mode, as the guard below
+; holds its mode sets back, so the answer is a constant.
+V9X_NV_CR_TEXT_LINES     equ 91h
+V9X_NV_CR_TEXT_LINES_400 equ 04h
+
+BeginProc MiniVDD_NvVirtualCrtcIn
+    cmp     cl, V9X_NV_CR_TEXT_LINES
+    jne     short V9xMini_Nv_Crtc_Default
+    mov     al, V9X_NV_CR_TEXT_LINES_400
+    stc
+    ret
+V9xMini_Nv_Crtc_Default:
+    clc
+    ret
+EndProc MiniVDD_NvVirtualCrtcIn
+
+IFDEF V9X_NV_DOS_TEXT_ANY_CARD
+; The vbe family runs on every maker's cards, and CR91 is NVIDIA's own, so it
+; asks whose video BIOS this is. Carry set: NVIDIA's. The registers are kept.
+;
+; The BIOS itself is asked, not PCI: it is the one that reads CR91, and with
+; two cards PCI does not say which one's BIOS is at C0000h. The image starts
+; 55h AAh and has at 18h the offset of its PCI data structure, "PCIR" and
+; then the vendor ID (PCI Firmware Specification 3.0, 5.1.1 and 5.1.2).
+V9X_VBIOS_PHYSICAL       equ 000c0000h
+V9X_VBIOS_BYTES          equ 00008000h
+V9X_ROM_SIGNATURE        equ 0aa55h
+V9X_ROM_PCIR_POINTER     equ 18h
+V9X_ROM_PCIR_SIGNATURE   equ 52494350h  ; "PCIR"
+V9X_ROM_PCIR_VENDOR      equ 04h
+V9X_PCI_VENDOR_NVIDIA    equ 10deh
+
+BeginProc V9xMini_Nv_Bios_Present
+    pushad
+    mov     eax, V9X_VBIOS_PHYSICAL
+    VMMcall _MapPhysToLinear,<eax,V9X_VBIOS_BYTES,0>
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Nv_Bios_No
+    cmp     word ptr [eax], V9X_ROM_SIGNATURE
+    jne     short V9xMini_Nv_Bios_No
+    movzx   ecx, word ptr [eax + V9X_ROM_PCIR_POINTER]
+    cmp     ecx, V9X_VBIOS_BYTES - 8    ; stay inside the mapping
+    ja      short V9xMini_Nv_Bios_No
+    cmp     dword ptr [eax + ecx], V9X_ROM_PCIR_SIGNATURE
+    jne     short V9xMini_Nv_Bios_No
+    cmp     word ptr [eax + ecx + V9X_ROM_PCIR_VENDOR], V9X_PCI_VENDOR_NVIDIA
+    jne     short V9xMini_Nv_Bios_No
+    popad
+    stc
+    ret
+V9xMini_Nv_Bios_No:
+    popad
+    clc
+    ret
+EndProc V9xMini_Nv_Bios_Present
+ENDIF
 ENDIF
 
 IFNDEF V9X_NO_INT10_GUARD
@@ -2504,6 +2588,16 @@ IFDEF V9X_ATI_DPMS
     call    V9xMini_Ati_Set_Dpms
     pop     ecx
 V9xMini_Vesa_Post_Not_Mode:
+ENDIF
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; Restore the output bit when a successful BIOS mode set clears it.
+    ; The helper refuses until the Haswell MMIO mapping exists.
+    cmp     dx, 4f02h
+    jne     short V9xMini_Vesa_Post_Not_Hsw_Mode
+    cmp     word ptr [ebp.Client_AX], 004fh
+    jne     short V9xMini_Vesa_Post_Not_Hsw_Mode
+    call    V9xMini_Hsw_Hdmi_Audio
+V9xMini_Vesa_Post_Not_Hsw_Mode:
 ENDIF
     cmp     dx, 4f10h
     jne     short V9xMini_Vesa_Post_Done
@@ -4211,6 +4305,74 @@ BeginProc V9xMini_Hsw_Rings_Off
     ret
 EndProc V9xMini_Hsw_Rings_Off
 
+; Enable HDMI audio output on Haswell (transcoder A, any port in HDMI mode).
+; A port in DVI mode is left alone: the PRM has it send HDMI packets once
+; audio is on, which a DVI monitor need not accept.
+; Reuse the existing MMIO mapping and validate the PCI BAR and live
+; display route. Leave ELD, timestamps and HDA codec programming alone.
+BeginProc V9xMini_Hsw_Hdmi_Audio
+    pushfd
+    pushad
+    mov     edi, V9xHswMmioLinear
+    test    edi, edi
+    jz      V9xMini_Hsw_Audio_Done
+
+    ; Keep the short PCI checks and read-modify-write together.
+    cli
+    call    V9xMini_I9xx_Pool_Igd_Id
+    ; The family's Haswell rows, one display engine: 0A0E (GitHub PR 90),
+    ; 0412, 0416, 041E.
+    cmp     eax, 00a0e8086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 004128086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 004168086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 0041e8086h
+    jne     V9xMini_Hsw_Audio_Done
+V9xMini_Hsw_Audio_Chip:
+    mov     eax, 80001004h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    test    eax, 2
+    jz      V9xMini_Hsw_Audio_Done
+    mov     eax, 80001014h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    test    eax, eax
+    jnz     V9xMini_Hsw_Audio_Done
+    mov     eax, 80001010h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    and     eax, 0ffc00000h
+    cmp     eax, V9xHswMmioBase
+    jne     V9xMini_Hsw_Audio_Done
+
+    ; Require the live display power well, pipe A and an HDMI route.
+    test    dword ptr [edi+045404h], 40000000h
+    jz      short V9xMini_Hsw_Audio_Done
+    test    dword ptr [edi+070008h], 80000000h
+    jz      short V9xMini_Hsw_Audio_Done
+    mov     eax, [edi+V9X_HSW_DDI_FUNC_A]
+    test    eax, V9X_HSW_DDI_FUNC_PORT
+    jz      short V9xMini_Hsw_Audio_Done
+    and     eax, V9X_HSW_DDI_FUNC_ROUTE
+    cmp     eax, V9X_HSW_DDI_FUNC_HDMI
+    jne     short V9xMini_Hsw_Audio_Done
+
+    ; AUD_PIN_ELD_CP_VLD, bit 2: output presence on transcoder A.
+    ; Leave all other bits intact, including ELD_VALID. Idempotent.
+    mov     eax, [edi+V9X_HSW_AUD_PIN]
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Hsw_Audio_Done
+    test    eax, V9X_HSW_AUD_OUTPUT_A
+    jnz     short V9xMini_Hsw_Audio_Done
+    or      eax, V9X_HSW_AUD_OUTPUT_A
+    mov     [edi+V9X_HSW_AUD_PIN], eax
+    mov     eax, [edi+V9X_HSW_AUD_PIN]  ; posting read
+V9xMini_Hsw_Audio_Done:
+    popad
+    popfd
+    ret
+EndProc V9xMini_Hsw_Hdmi_Audio
+
 ; In EBX = GTTMMADR, ECX = GMADR, EDX = BDSM, V9xHswRequestOffset = the
 ; reserve's aperture offset. Out AX = 1 with EBX = MMIO linear, ECX =
 ; reserve linear, EDX = 0 or 10h (reused); or AX = 0, EBX = ECX = 0, EDX =
@@ -4498,6 +4660,12 @@ V9xMini_Hsw_Open_Refused_Pop:
     xor     ecx, ecx
     xor     ax, ax
 V9xMini_Hsw_Open_Exit:
+    ; Cold Enable and reused DirectDraw descriptors both reach here.
+    ; A refused engine open is unchanged; audio is not a prerequisite.
+    cmp     ax, 1
+    jne     short V9xMini_Hsw_Open_No_Audio
+    call    V9xMini_Hsw_Hdmi_Audio
+V9xMini_Hsw_Open_No_Audio:
     pop     ebp
     pop     edi
     pop     esi
@@ -8596,6 +8764,17 @@ IFNDEF V9X_NO_VRAM_SIZE
     ; VDD's behaviour on a related path.
     MiniVDDDispatch REGISTER_DISPLAY_DRIVER, RegisterDisplayDriver
     MiniVDDDispatch GET_TOTAL_VRAM_SIZE, GetTotalVRAMSize
+ENDIF
+
+IFDEF V9X_NV_DOS_TEXT_ANY_CARD
+    ; Any other maker's card keeps the main VDD's own answer.
+    call    V9xMini_Nv_Bios_Present
+    jnc     short V9xMini_Nv_Dos_Text_Done
+ENDIF
+IFDEF V9X_NV_DOS_TEXT
+    ; Function 16, in the 40-entry table as well as the 49-entry one.
+    MiniVDDDispatch VIRTUALIZE_CRTC_IN, NvVirtualCrtcIn
+V9xMini_Nv_Dos_Text_Done:
 ENDIF
 
 IFDEF V9X_VGA_RETURN
