@@ -335,6 +335,11 @@ struct v9x_hsw_ps_desc {
     v9x_u8 specular;
 };
 
+/* Haswell: the fixed-function kernels v9x_intel_hsw_ps_kernel_build makes
+ * from here on are SIMD16 ones (on) or SIMD8 (off, the default). */
+void v9x_intel_hsw_ps_set_simd16(int on);
+int v9x_intel_hsw_ps_simd16_on(void);
+
 v9x_status v9x_intel_hsw_ps_kernel_build(v9x_u32 *out, v9x_u32 capacity,
                                          const struct v9x_hsw_ps_desc *desc,
                                          v9x_u32 *used);

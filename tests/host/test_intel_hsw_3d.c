@@ -1305,6 +1305,53 @@ static void test_phase_f2_tl(void)
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
+    draw.attributes = V9X_HSW_SHADE_ATTRIBUTES;
+    /* The application's own format (struct v9x_hsw_fvf): a 28-byte vertex,
+     * diffuse at 16, no specular, stage 0's pair at 20, nothing for stage
+     * 1. Pitch 1Ch; diffuse B8G8R8A8 (0C0h) at 16; the absent specular
+     * R32_FLOAT (0D8h) stored 0, 0, 0, 1.0 (22230000h); the pair R32G32
+     * (085h) at 20 (02850014h); the absent pair 0, 0, 0, 1.0. 3DSTATE_SF
+     * turns the viewport transform on (DW1 bit 1), and off again once the
+     * format is cleared. */
+    {
+        struct v9x_hsw_fvf fvf;
+
+        fvf.stride = 28u;
+        fvf.diffuse = 16u;
+        fvf.specular = V9X_HSW_FVF_ABSENT;
+        fvf.tex[0] = 20u;
+        fvf.tex[1] = V9X_HSW_FVF_ABSENT;
+        fvf.tex_floats[0] = 2u;
+        fvf.tex_floats[1] = 0u;
+        v9x_intel_hsw_fvf_source(&fvf);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul,
+                                          &draw, 0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        v9x_intel_hsw_fvf_source(0);
+        CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x7809000bul);
+        CHECK(at < batch.used && dw[at + 3ul] == 0x02000000ul &&
+              dw[at + 5ul] == 0x02c00010ul && dw[at + 6ul] == 0x11110000ul &&
+              dw[at + 7ul] == 0x02d80000ul && dw[at + 8ul] == 0x22230000ul &&
+              dw[at + 9ul] == 0x02850014ul && dw[at + 10ul] == 0x11230000ul &&
+              dw[at + 11ul] == 0x02d80000ul &&
+              dw[at + 12ul] == 0x22230000ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x0000401cul &&
+              dw[at + 3ul] == 0x01812000ul + 12ul * 28ul - 1ul);
+        at = v9x_find_command(dw, batch.used, 0x78130005ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 2ul) != 0ul);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul,
+                                          &draw, 0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x78130005ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 2ul) == 0ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x00004020ul);
+    }
 }
 
 /*

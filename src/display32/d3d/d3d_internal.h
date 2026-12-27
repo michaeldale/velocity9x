@@ -870,6 +870,28 @@ typedef struct v9x_d3d_engine_limits {
  * clipped by the core. The engine returns non-zero when every triangle was
  * emitted, zero on the first it could not; the core does not ask which.
  */
+/*
+ * Pre-transformed vertices in the application's own format, for
+ * draw_indexed_fvf: vertex 0 at `vertices`, `stride` bytes apart, sx sy sz
+ * rhw first; the diffuse and specular D3DCOLORs and the coordinates stage
+ * 0 and stage 1 sample (one or two floats each) at byte offsets, or
+ * V9X_D3D_FVF_NONE for the TL conversion's defaults.
+ */
+#define V9X_D3D_FVF_NONE 0xfffffffful
+
+typedef struct v9x_d3d_fvf_source {
+    const BYTE *vertices;
+    DWORD stride;
+    DWORD diffuse;
+    DWORD specular;
+    DWORD tex[2];
+    DWORD tex_floats[2];
+    /* The indices' smallest and largest, when the core knows them
+     * (index_low V9X_D3D_FVF_NONE when it does not). */
+    DWORD index_low;
+    DWORD index_high;
+} V9X_D3D_FVF_SOURCE;
+
 typedef struct v9x_d3d_engine_ops {
     const V9X_D3D_ENGINE_LIMITS *limits;
 
@@ -1170,6 +1192,34 @@ typedef struct v9x_d3d_engine_ops {
      * always can.
      */
     int (*indexed_available)(void);
+    /*
+     * A surface about to be reached by something other than the engine's
+     * draws - a Blt, a flip, a CPU clear - APPENDED 2026-12-17 under the
+     * same rule: an engine that draws a target into a copy of its own
+     * layout (Haswell's tiled targets) puts the surface's pixels back in
+     * it first, and with `write` forgets its copy, which the access is
+     * about to make stale. A null surface is every surface, with every copy
+     * dropped: GDI is about to own the screen. Null for an engine that
+     * draws targets where they are, which the positional initialisers get
+     * by omission.
+     */
+    void (*surface_access)(const V9X_DD_SURFACE_LCL *surface, int write);
+
+    /*
+     * An indexed triangle list of pre-transformed vertices fetched as they
+     * lie, in the application's format, APPENDED 2026-12-18 under the same
+     * rule: no conversion to the TL vertex and no compaction. index_count
+     * 16-bit indices into `source`, which the core has checked lie inside
+     * the call's vertices; the draw as draw_indexed's, with texcoords1
+     * non-null (and never read) for two stages. -1 when the engine
+     * declines, having drawn nothing: the core then converts as before.
+     * Null for an engine without it, which the positional initialisers get
+     * by omission.
+     */
+    int (*draw_indexed_fvf)(const V9X_R3D_DRAW *draw,
+                            const V9X_D3D_FVF_SOURCE *source,
+                            const v9x_u16 *indices, DWORD index_count,
+                            DWORD cull_mode);
 } V9X_D3D_ENGINE_OPS;
 
 /*

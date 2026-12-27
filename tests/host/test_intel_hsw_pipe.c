@@ -32,7 +32,14 @@ typedef char test_pipe_assert_ps11_cache[
         V9X_INTEL_HSW_PS11_KERNEL_OFF &&
     V9X_INTEL_HSW_PS11_KERNEL_OFF +
             V9X_INTEL_HSW_PS11_KERNEL_SLOTS * V9X_INTEL_HSW_PS11_KERNEL_SLOT ==
-        V9X_INTEL_HSW_RESERVE_BYTES ? 1 : -1];
+        V9X_HSW_PIPE_EXTRA_OFF ? 1 : -1];
+/* 2026-12-17: every slot after the PS kernel cache, to the reserve's end. */
+typedef char test_pipe_assert_extra_slots[
+    V9X_HSW_PIPE_EXTRA_OFF +
+            V9X_HSW_PIPE_SLOTS * V9X_HSW_PIPE_EXTRA_REGION <=
+        V9X_INTEL_HSW_RESERVE_BYTES &&
+    V9X_HSW_PIPE_EXTRA_TNL + V9X_HSW_PIPE_TNL_BYTES <=
+        V9X_HSW_PIPE_EXTRA_REGION ? 1 : -1];
 typedef char test_pipe_assert_pages[
     V9X_INTEL_HSW_RESERVE_BYTES == V9X_INTEL_HSW_RESERVE_PAGES * 4096ul ? 1 : -1];
 
@@ -41,13 +48,14 @@ static int disjoint(v9x_u32 a, v9x_u32 a_bytes, v9x_u32 b, v9x_u32 b_bytes)
     return a + a_bytes <= b || b + b_bytes <= a;
 }
 
-/* Each slot's share of the reserve: inside its area, clear of the other
- * slot and of the kernels, and big enough for what goes in it. */
+/* Each slot's share of the reserve: inside it, clear of every other slot
+ * and of the kernels, and big enough for what goes in it. */
 static void test_slot_layout(void)
 {
-    struct v9x_hsw_pipe_slot s[2];
+    struct v9x_hsw_pipe_slot s[V9X_HSW_PIPE_SLOTS];
     struct v9x_hsw_pipe_slot probe;
     v9x_u32 index;
+    v9x_u32 other;
     /* Read through volatiles: a check of constants alone is folded, and
      * Open Watcom then warns that the failure branch is unreachable. */
     volatile v9x_u32 block = V9X_HSW_PIPE_STATE_BLOCK_BYTES;
@@ -55,71 +63,76 @@ static void test_slot_layout(void)
 
     CHECK(block >= V9X_HSW_SHADE_STATE_BYTES);
     CHECK(kernels_end <= STATE_END);
-    CHECK(v9x_intel_hsw_pipe_slot(0ul, &s[0]) == V9X_STATUS_OK);
-    CHECK(v9x_intel_hsw_pipe_slot(1ul, &s[1]) == V9X_STATUS_OK);
+    for (index = 0ul; index < V9X_HSW_PIPE_SLOTS; ++index) {
+        CHECK(v9x_intel_hsw_pipe_slot(index, &s[index]) == V9X_STATUS_OK);
+        CHECK(s[index].index == index);
+    }
     CHECK(v9x_intel_hsw_pipe_slot(1ul, 0) == V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(s[0].index == 0ul && s[1].index == 1ul);
 
-    /* Today's areas, the first half of each, are slot 0's: a synchronous
-     * build that only ever used slot 0 would draw as before. */
-    CHECK(s[0].state_off == V9X_INTEL_HSW_STATE_OFF);
-    CHECK(s[0].batch_off == V9X_INTEL_HSW_BATCH_OFF);
-    CHECK(s[0].vertex_off == V9X_INTEL_HSW_VERTEX_OFF);
+    CHECK(s[0].state_off == V9X_HSW_PIPE_EXTRA_OFF);
 
     for (index = 0ul; index < V9X_HSW_PIPE_SLOTS; ++index) {
         /* The workload wants a page-aligned base and a whole-page size. */
         CHECK((s[index].state_off & 0xffful) == 0ul);
         CHECK((s[index].state_span & 0xffful) == 0ul);
-        CHECK(s[index].state_off + s[index].state_span == STATE_END);
-        /* The per-draw block holds E's layout and stops at the kernels. */
-        CHECK(s[index].state_off + V9X_HSW_PIPE_STATE_BLOCK_BYTES <=
-              KERNELS_AT);
+        CHECK(s[index].state_off + s[index].state_span <=
+              V9X_INTEL_HSW_RESERVE_BYTES);
+        CHECK(s[index].state_span >= V9X_HSW_PIPE_STATE_BLOCK_BYTES);
+        /* The per-draw block holds E's layout and stays off the kernels. */
+        CHECK(disjoint(s[index].state_off, V9X_HSW_PIPE_STATE_BLOCK_BYTES,
+                       KERNELS_AT, KERNELS_END - KERNELS_AT));
         CHECK(s[index].state_off >= V9X_INTEL_HSW_STATE_OFF);
-        /* The kernels are where they are today, seen from either base. */
-        CHECK(s[index].state_off + s[index].kernel_base == KERNELS_AT);
-        /* Batch and vertices inside today's areas. */
-        CHECK(s[index].batch_bytes == V9X_HSW_PIPE_BATCH_BYTES);
-        CHECK(s[index].batch_off >= V9X_INTEL_HSW_BATCH_OFF &&
-              s[index].batch_off + s[index].batch_bytes <=
-                  V9X_INTEL_HSW_BATCH_OFF + V9X_INTEL_HSW_BATCH_BYTES);
+        /* The kernels are where they are today, from the instruction base
+         * every batch names: the reserve's start. */
+        CHECK(s[index].kernel_base == KERNELS_AT);
+        CHECK(s[index].batch_bytes >= V9X_HSW_PIPE_BATCH_BYTES);
+        CHECK(s[index].state_area >= V9X_HSW_PIPE_STATE_BLOCK_BYTES);
+        CHECK(s[index].vertex_area >= s[index].vertex_bytes);
+        CHECK(s[index].vertex_off + s[index].vertex_area <=
+              V9X_INTEL_HSW_RESERVE_BYTES);
         CHECK(s[index].vertex_bytes == V9X_HSW_PIPE_VERTEX_BYTES);
-        CHECK(s[index].vertex_off >= V9X_INTEL_HSW_VERTEX_OFF &&
-              s[index].vertex_off + s[index].vertex_bytes <=
-                  V9X_INTEL_HSW_VERTEX_OFF + V9X_INTEL_HSW_VERTEX_BYTES);
         CHECK(s[index].vertex_off + s[index].vertex_bytes <=
+              V9X_INTEL_HSW_RESERVE_BYTES);
+        CHECK(s[index].tnl_off + s[index].tnl_bytes <=
               V9X_INTEL_HSW_RESERVE_BYTES);
         /* Vertex fetch reads whole 32-byte vertices from a 4-byte base. */
         CHECK((s[index].vertex_off & 0x3ful) == 0ul);
-        /* The plan's 298 TL triangles a slot, 238 with unit 1's pair. */
+        /* 682 TL triangles a slot, 546 with unit 1's pair: the whole
+         * vertex area since 2026-12-17 (it was 298 and 238). */
         CHECK(s[index].vertex_bytes / (3ul * V9X_HSW_TL_VERTEX_BYTES) ==
-              298ul);
+              682ul);
         CHECK(s[index].vertex_bytes / (3ul * V9X_HSW_TL2_VERTEX_BYTES) ==
-              238ul);
+              546ul);
+        /* T&L segments' state sits in the vertex area's tail, reached from
+         * the state base, so the vertices come after the state block. */
+        CHECK(s[index].vertex_off > s[index].state_off);
+        for (other = 0ul; other < index; ++other) {
+            CHECK(disjoint(s[index].state_off, V9X_HSW_PIPE_STATE_BLOCK_BYTES,
+                           s[other].state_off,
+                           V9X_HSW_PIPE_STATE_BLOCK_BYTES));
+            CHECK(disjoint(s[index].batch_off, s[index].batch_bytes,
+                           s[other].batch_off, s[other].batch_bytes));
+            CHECK(disjoint(s[index].vertex_off, s[index].vertex_bytes,
+                           s[other].vertex_off, s[other].vertex_bytes));
+            CHECK(disjoint(s[index].tnl_off, s[index].tnl_bytes,
+                           s[other].tnl_off, s[other].tnl_bytes));
+        }
     }
-    CHECK(disjoint(s[0].state_off, V9X_HSW_PIPE_STATE_BLOCK_BYTES,
-                   s[1].state_off, V9X_HSW_PIPE_STATE_BLOCK_BYTES));
-    CHECK(disjoint(s[0].batch_off, s[0].batch_bytes,
-                   s[1].batch_off, s[1].batch_bytes));
-    CHECK(disjoint(s[0].vertex_off, s[0].vertex_bytes,
-                   s[1].vertex_off, s[1].vertex_bytes));
-    /* The T&L areas: disjoint, after the vertex-kernel cache, inside the
-     * reserve. */
-    CHECK(disjoint(s[0].tnl_off, s[0].tnl_bytes, s[1].tnl_off,
-                   s[1].tnl_bytes));
-    CHECK(V9X_INTEL_HSW_VS_KERNEL_OFF +
-              V9X_INTEL_HSW_VS_KERNEL_SLOTS * V9X_INTEL_HSW_VS_KERNEL_SLOT <=
-          s[0].tnl_off);
-    CHECK(s[1].tnl_off + s[1].tnl_bytes <= V9X_INTEL_HSW_RESERVE_BYTES);
+    for (index = 0ul; index < V9X_HSW_PIPE_SLOTS; ++index) {
+        CHECK(s[index].state_off >= V9X_HSW_PIPE_EXTRA_OFF);
+    }
+    CHECK(V9X_INTEL_HSW_PS11_KERNEL_OFF +
+              V9X_INTEL_HSW_PS11_KERNEL_SLOTS * V9X_INTEL_HSW_PS11_KERNEL_SLOT <=
+          s[0].state_off);
 
-    /* The low bit, through the wrap. */
-    CHECK(v9x_intel_hsw_pipe_slot(2ul, &probe) == V9X_STATUS_OK &&
-          probe.index == 0ul);
+    /* The low bits, through the wrap. */
+    CHECK(v9x_intel_hsw_pipe_slot(V9X_HSW_PIPE_SLOTS, &probe) ==
+              V9X_STATUS_OK && probe.index == 0ul);
     CHECK(v9x_intel_hsw_pipe_slot(0xfffffffful, &probe) == V9X_STATUS_OK &&
-          probe.index == 1ul);
-    CHECK(v9x_intel_hsw_pipe_slot(0xfffffffeul, &probe) == V9X_STATUS_OK &&
-          probe.index == 0ul);
+          probe.index == V9X_HSW_PIPE_SLOTS - 1ul);
+    CHECK(v9x_intel_hsw_pipe_slot(0ul - V9X_HSW_PIPE_SLOTS, &probe) ==
+              V9X_STATUS_OK && probe.index == 0ul);
 }
-
 /* The biggest draw d3d_hsw.c builds - depth test, two texture units,
  * scissor, a full slot of vertices - fits a slot's batch area. */
 static void test_largest_batch_fits(void)
@@ -175,23 +188,28 @@ static void test_largest_batch_fits(void)
 
 static void test_may_write(void)
 {
-    /* Nothing outstanding, or one: the next slot is free. */
+    /* Up to SLOTS - 1 outstanding: the next slot is free. */
     CHECK(v9x_intel_hsw_pipe_may_write(0ul, 0ul) == V9X_TRUE);
     CHECK(v9x_intel_hsw_pipe_may_write(1ul, 0ul) == V9X_TRUE);
     CHECK(v9x_intel_hsw_pipe_may_write(9ul, 8ul) == V9X_TRUE);
-    /* Two outstanding: sequence 2 is still in the slot sequence 3 needs. */
-    CHECK(v9x_intel_hsw_pipe_may_write(2ul, 0ul) == V9X_FALSE);
-    CHECK(v9x_intel_hsw_pipe_may_write(5ul, 3ul) == V9X_FALSE);
-    CHECK(v9x_intel_hsw_pipe_may_write(5ul, 4ul) == V9X_TRUE);
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS - 1ul, 0ul) ==
+          V9X_TRUE);
+    /* SLOTS outstanding: sequence 0 is still in the slot sequence SLOTS
+     * needs. */
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS, 0ul) == V9X_FALSE);
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS + 3ul, 3ul) ==
+          V9X_FALSE);
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS + 3ul, 4ul) ==
+          V9X_TRUE);
     /* Through the wrap. */
     CHECK(v9x_intel_hsw_pipe_may_write(0ul, 0xfffffffful) == V9X_TRUE);
-    CHECK(v9x_intel_hsw_pipe_may_write(1ul, 0xfffffffful) == V9X_FALSE);
-    CHECK(v9x_intel_hsw_pipe_may_write(0xfffffffful, 0xfffffffeul) ==
-          V9X_TRUE);
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS - 2ul,
+                                       0xfffffffful) == V9X_TRUE);
+    CHECK(v9x_intel_hsw_pipe_may_write(V9X_HSW_PIPE_SLOTS - 1ul,
+                                       0xfffffffful) == V9X_FALSE);
     /* A done ahead of sent is a corrupted page, never a free slot. */
     CHECK(v9x_intel_hsw_pipe_may_write(3ul, 4ul) == V9X_FALSE);
     CHECK(v9x_intel_hsw_pipe_may_write(0ul, 1ul) == V9X_FALSE);
-
     CHECK(v9x_intel_hsw_pipe_idle(7ul, 7ul) == V9X_TRUE);
     CHECK(v9x_intel_hsw_pipe_idle(8ul, 7ul) == V9X_FALSE);
     CHECK(v9x_intel_hsw_pipe_idle(0ul, 0xfffffffful) == V9X_FALSE);
@@ -248,13 +266,13 @@ static void test_two_processes_interleave(void)
     struct v9x_hsw_pipe_slot slot;
     v9x_u32 sent = 0xfffffff0ul;
     v9x_u32 done = 0xfffffff0ul;
-    v9x_u32 last_in_slot[2];
-    int used[2] = { 0, 0 };
+    v9x_u32 last_in_slot[V9X_HSW_PIPE_SLOTS];
+    int used[V9X_HSW_PIPE_SLOTS];
     unsigned int step;
     unsigned int waits = 0u;
 
-    last_in_slot[0] = 0ul;
-    last_in_slot[1] = 0ul;
+    memset(last_in_slot, 0, sizeof(last_in_slot));
+    memset(used, 0, sizeof(used));
     for (step = 0u; step < 64u; ++step) {
         /* Process A on even steps, B on odd; B is slower, so the GPU
          * catches up a sequence before B's submit half the time. */
@@ -277,10 +295,10 @@ static void test_two_processes_interleave(void)
         used[slot.index] = 1;
         last_in_slot[slot.index] = sent + 1ul;
         ++sent;
-        CHECK((v9x_u32)(sent - done) <= 2ul);
+        CHECK((v9x_u32)(sent - done) <= V9X_HSW_PIPE_SLOTS);
     }
-    CHECK(waits != 0u);
-    CHECK(used[0] && used[1]);
+    CHECK(used[0] && used[1] && used[V9X_HSW_PIPE_SLOTS - 1ul]);
+    (void)waits;
 }
 
 static void base_desc(struct v9x_hsw_ps_desc *desc)

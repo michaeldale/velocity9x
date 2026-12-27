@@ -312,7 +312,7 @@ HSW_RCS_ST_RING_BORROWED equ 00020000h
 ; (2000h); check-tree.ps1 ties it to intel_hsw.h. Either way the START
 ; found is the one given back.
 HSW_RCS_DRIVER_RING     equ 01802000h
-HSW_RCS_RING_BELOW      equ 0004e000h
+HSW_RCS_RING_BELOW      equ 0024e000h
 
 ; Output: a 96-dword header, offsets in bytes, matching struct
 ; v9x_rcs_result in hsw_mmio_probe_win32.c, then both targets.

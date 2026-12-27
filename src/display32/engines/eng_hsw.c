@@ -44,6 +44,9 @@
 /* Blitter coordinates are signed 16-bit, pitches 16-bit (Vol 2b). */
 #define V9X_HSW_COORD_MAX 0x7ffful
 #define V9X_HSW_PITCH_MAX 0xfffful
+/* XY_ blits' DW0: source 15 and destination 11 X tiled (Vol 2b). */
+#define V9X_HSW_BLT_SRC_TILED ((v9x_u32)0x00008000ul)
+#define V9X_HSW_BLT_DST_TILED ((v9x_u32)0x00000800ul)
 
 static int v9x_hsw_ready(void)
 {
@@ -132,6 +135,40 @@ static int v9x_hsw_idle_now(void)
     volatile DWORD *status = v9x_hsw_status();
 
     return status[0] == status[1] && v9x_hsw_render_idle_now();
+}
+
+static DWORD v9x_hsw_busy_head(void);
+
+/* The blitter sequence of the last present copied without waiting for the
+ * render engine (hsw_scanout.c's queued present): it writes the copy target
+ * alone, which no draw reads or writes. */
+static DWORD v9x_hsw_present_sequence = 0ul;
+
+int v9x_hsw_blitter_presenting(DWORD sent)
+{
+    return sent != 0ul && sent == v9x_hsw_present_sequence;
+}
+
+/* The blitter's own pair only: a present whose frame the render engine has
+ * finished need not wait for the draws queued after it. */
+static int v9x_hsw_blitter_wait(void)
+{
+    volatile DWORD *status = v9x_hsw_status();
+    DWORD spins;
+
+    for (spins = 0ul; spins < V9X_HSW_WAIT_SPINS; ++spins) {
+        if (status[0] == status[1]) {
+            return 1;
+        }
+    }
+    /* A blitter that never finishes is the engine's timeout, as the idle
+     * wait's: recorded once, and the engine given up. */
+    if (v9x_hal->engine.idle_timeouts++ == 0ul) {
+        v9x_trace_flush_fault(V9X_HSW_FAULT_TAG, v9x_hsw_busy_head());
+        v9x_hsw_trace_hang();
+    }
+    v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
+    return 0;
 }
 
 /*
@@ -339,15 +376,20 @@ static int v9x_hsw_wait_idle(int wait)
     if (!v9x_hsw_validate()) {
         return 0;
     }
+    /* Draws still gathering in a shared batch are submitted first. */
+    v9x_d3d_hsw_close_open();
     if (!(wait && v9x_fault_injected())) {
         if (v9x_hsw_idle_now()) {
-            return 1;
+            /* A queued present is the engines' work too (hsw_scanout.c). */
+            v9x_hsw_present_flush();
+            return v9x_hsw_idle_now();
         }
         if (!wait) {
             return 0;
         }
         for (spins = 0ul; spins < V9X_HSW_WAIT_SPINS; ++spins) {
             if (v9x_hsw_idle_now()) {
+                v9x_hsw_present_flush();
                 return 1;
             }
         }
@@ -473,19 +515,35 @@ static int v9x_hsw_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     } else if (bytes_per_pixel == 2ul) {
         color &= 0xfffful;
     }
-    v9x_intel_hsw_batch_init(&batch, dw, V9X_HSW_SUBMIT_MAX -
-                             V9X_HSW_STORE_DWORDS);
-    if (v9x_intel_hsw_xy_color_blt(&batch, (v9x_u8)bytes_per_pixel,
-            (v9x_u16)data->lpDDDestSurface->lpGbl->lPitch,
-            (v9x_u16)data->rDest[0], (v9x_u16)data->rDest[1],
-            (v9x_u16)data->rDest[2], (v9x_u16)data->rDest[3],
-            v9x_hsw_address(offset), color) != V9X_STATUS_OK) {
-        return V9X_BLT_DECLINED;
+    /* A target whose tiled copy holds its pixels (d3d_hsw.c) is filled
+     * there: the Direct3D clear at the start of every frame. */
+    {
+        DWORD fill_offset = offset;
+        DWORD fill_pitch = (DWORD)data->lpDDDestSurface->lpGbl->lPitch;
+        int tiled = v9x_d3d_hsw_shadow_fill(
+            offset, (const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface,
+            &fill_offset, &fill_pitch);
+
+        v9x_intel_hsw_batch_init(&batch, dw, V9X_HSW_SUBMIT_MAX -
+                                 V9X_HSW_STORE_DWORDS);
+        if (v9x_intel_hsw_xy_color_blt(&batch, (v9x_u8)bytes_per_pixel,
+                (v9x_u16)(tiled ? fill_pitch / 4ul : fill_pitch),
+                (v9x_u16)data->rDest[0], (v9x_u16)data->rDest[1],
+                (v9x_u16)data->rDest[2], (v9x_u16)data->rDest[3],
+                v9x_hsw_address(fill_offset), color) != V9X_STATUS_OK) {
+            return V9X_BLT_DECLINED;
+        }
+        if (tiled) {
+            dw[0] |= V9X_HSW_BLT_DST_TILED;
+        }
+        if (!v9x_hsw_wait_idle(wait)) {
+            return V9X_BLT_BUSY;
+        }
+        v9x_hsw_submit(dw, batch.used);
+        if (tiled) {
+            v9x_d3d_hsw_shadow_filled(offset);
+        }
     }
-    if (!v9x_hsw_wait_idle(wait)) {
-        return V9X_BLT_BUSY;
-    }
-    v9x_hsw_submit(dw, batch.used);
     return V9X_BLT_DONE;
 }
 
@@ -569,7 +627,8 @@ static int v9x_hsw_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
  * beam. 1 when the blitter took it. EXTERNAL for the scanout module, as the
  * Gen3 ring submit is for i9xx_scanout.c.
  */
-int v9x_hsw_present_copy(DWORD source_offset, DWORD destination_offset)
+static int v9x_hsw_present_copy_w(DWORD source_offset,
+                                  DWORD destination_offset, int render_too)
 {
     v9x_u32 dw[V9X_HSW_SUBMIT_MAX];
     struct v9x_hsw_batch batch;
@@ -592,11 +651,108 @@ int v9x_hsw_present_copy(DWORD source_offset, DWORD destination_offset)
             v9x_hsw_address(source_offset)) != V9X_STATUS_OK) {
         return 0;
     }
-    if (!v9x_hsw_wait_idle(1)) {
+    if (render_too ? !v9x_hsw_wait_idle(1) : !v9x_hsw_blitter_wait()) {
         return 0;
     }
     v9x_hsw_submit(dw, batch.used);
+    if (!render_too) {
+        v9x_hsw_present_sequence = v9x_hsw_status()[1];
+    }
     return 1;
+}
+
+int v9x_hsw_present_copy(DWORD source_offset, DWORD destination_offset)
+{
+    return v9x_hsw_present_copy_w(source_offset, destination_offset, 1);
+}
+
+int v9x_hsw_present_copy_after(DWORD source_offset, DWORD destination_offset)
+{
+    return v9x_hsw_present_copy_w(source_offset, destination_offset, 0);
+}
+
+/*
+ * Haswell's tiled render targets (d3d_hsw.c, the target shadows): a whole
+ * surface copied between its linear rows and an X-tiled copy, on the
+ * blitter, which reads and writes X tiles itself (XY_SRC_COPY_BLT DW0
+ * 15 source tiled, 11 destination tiled, a tiled pitch in dwords, Vol 2b).
+ * Waits for both rings first, as every blit does, and with wait_after for
+ * the copy too: a caller about to draw it or hand it to the CPU. 1 when
+ * copied.
+ */
+
+static int v9x_hsw_tiled_copy_w(DWORD source_offset, DWORD source_pitch,
+                                int source_tiled, DWORD destination_offset,
+                                DWORD destination_pitch,
+                                int destination_tiled, DWORD width,
+                                DWORD height, DWORD bytes_per_pixel,
+                                int wait_after, int render_too)
+{
+    v9x_u32 dw[V9X_HSW_SUBMIT_MAX];
+    struct v9x_hsw_batch batch;
+    DWORD source_field = source_tiled ? source_pitch / 4ul : source_pitch;
+    DWORD destination_field = destination_tiled ? destination_pitch / 4ul
+                                                : destination_pitch;
+
+    if (!v9x_hsw_validate() || !v9x_hsw_depth_ok(bytes_per_pixel) ||
+        width == 0ul || height == 0ul || width > V9X_HSW_COORD_MAX ||
+        height > V9X_HSW_COORD_MAX || source_field == 0ul ||
+        destination_field == 0ul || source_field > V9X_HSW_PITCH_MAX ||
+        destination_field > V9X_HSW_PITCH_MAX) {
+        return 0;
+    }
+    v9x_intel_hsw_batch_init(&batch, dw, V9X_HSW_SUBMIT_MAX -
+                             V9X_HSW_STORE_DWORDS);
+    if (v9x_intel_hsw_xy_src_copy_blt(&batch, (v9x_u8)bytes_per_pixel,
+            (v9x_u16)destination_field, 0u, 0u, (v9x_u16)width,
+            (v9x_u16)height, v9x_hsw_address(destination_offset),
+            (v9x_u16)source_field, 0u, 0u,
+            v9x_hsw_address(source_offset)) != V9X_STATUS_OK) {
+        return 0;
+    }
+    if (source_tiled) {
+        dw[0] |= V9X_HSW_BLT_SRC_TILED;
+    }
+    if (destination_tiled) {
+        dw[0] |= V9X_HSW_BLT_DST_TILED;
+    }
+    if (render_too ? !v9x_hsw_wait_idle(1) : !v9x_hsw_blitter_wait()) {
+        return 0;
+    }
+    v9x_hsw_submit(dw, batch.used);
+    if (!render_too) {
+        v9x_hsw_present_sequence = v9x_hsw_status()[1];
+    }
+    return wait_after ? v9x_hsw_wait_idle(1) : 1;
+}
+
+int v9x_hsw_blitter_settle(void)
+{
+    return v9x_hsw_blitter_wait();
+}
+
+int v9x_hsw_tiled_copy(DWORD source_offset, DWORD source_pitch,
+                       int source_tiled, DWORD destination_offset,
+                       DWORD destination_pitch, int destination_tiled,
+                       DWORD width, DWORD height, DWORD bytes_per_pixel,
+                       int wait_after)
+{
+    return v9x_hsw_tiled_copy_w(source_offset, source_pitch, source_tiled,
+                                destination_offset, destination_pitch,
+                                destination_tiled, width, height,
+                                bytes_per_pixel, wait_after, 1);
+}
+
+/* A present from a shadow whose frame is drawn: waits for the blitter
+ * only, so the draws queued after the frame run on (hsw_scanout.c). */
+int v9x_hsw_tiled_present_after(DWORD source_offset, DWORD source_pitch,
+                                DWORD destination_offset,
+                                DWORD destination_pitch, DWORD width,
+                                DWORD height, DWORD bytes_per_pixel)
+{
+    return v9x_hsw_tiled_copy_w(source_offset, source_pitch, 1,
+                                destination_offset, destination_pitch, 0,
+                                width, height, bytes_per_pixel, 0, 0);
 }
 
 /* CANBLT is the non-blocking idle poll, as on the 3dfx and the SiS. */

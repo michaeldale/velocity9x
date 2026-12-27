@@ -829,6 +829,37 @@ struct v9x_hsw_draw {
 };
 
 /*
+ * A pre-transformed draw's vertices fetched in the application's own
+ * format (2026-12-18), not converted to the TL vertex first: position (sx
+ * sy sz rhw) at 0, then each of the TL vertex's four attributes from its
+ * own byte offset - diffuse and specular as D3DCOLORs, the two texture
+ * coordinate attributes as one or two floats - or, at V9X_HSW_FVF_ABSENT,
+ * the TL conversion's default (diffuse white, specular black with alpha 1,
+ * coordinates 0). A separate structure, as struct v9x_hsw_vs_draw is,
+ * since struct v9x_hsw_draw is filled field by field at its call sites.
+ *
+ * The half-pixel move the TL copy makes on the CPU is SF's viewport
+ * transform instead, through the SF_CLIP_VIEWPORT at
+ * V9X_HSW_INIT_SF_CLIP_VIEWPORT, which the caller has filled with the
+ * identity and a translation of +0.5 in x and y
+ * (v9x_intel_hsw_sf_clip_viewport).
+ */
+#define V9X_HSW_FVF_ABSENT ((v9x_u16)0xffffu)
+
+struct v9x_hsw_fvf {
+    v9x_u16 stride;
+    v9x_u16 diffuse;
+    v9x_u16 specular;
+    v9x_u16 tex[2];
+    v9x_u8 tex_floats[2];
+};
+
+/* The format the next draw's vertices are fetched in, until called again
+ * with null: the shared-batch open and append (and the one-batch draw
+ * workload) read it for their SF and vertex elements. */
+void v9x_intel_hsw_fvf_source(const struct v9x_hsw_fvf *fvf);
+
+/*
  * Hardware T&L, step 3 (docs\plans\hardware-tnl.md): what a draw with the
  * vertex stage on adds. A separate structure, not fields appended to
  * struct v9x_hsw_draw, because that one is filled field by field at most
@@ -1123,8 +1154,104 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
 #define V9X_HSW_OMIT_ALLOC    ((v9x_u32)0x10ul)
 #define V9X_HSW_OMIT_LEAD     ((v9x_u32)0x20ul)
 
+/*
+ * Measurement only, in the same mask: the Memory Object Control State
+ * (Haswell's MEMORY_OBJECT_CONTROL_STATE: L3 cacheability bit 0, LLC/eLLC
+ * cacheability 2:1, 0 meaning "the PTE's", 2 write-back) given to one class
+ * of surface. Every class is 0 by default, so the GPU follows the GTT entry,
+ * which the BIOS leaves uncached for stolen memory, and nothing is cached in
+ * L3 (Mesa's brw_state.h: zero means uncached in L3 on Haswell).
+ *
+ *   MOCS_DEPTH_L3   the depth and stencil buffers in L3
+ *   MOCS_DEPTH_LLC  the depth and stencil buffers write-back in the LLC
+ *   MOCS_TEX_L3     sampled surfaces in L3
+ *   MOCS_TEX_LLC    sampled surfaces write-back in the LLC
+ *   MOCS_VB_L3      vertex and index buffers in L3
+ *   MOCS_STATE_L3   STATE_BASE_ADDRESS's five bases in L3
+ *   MOCS_RT_L3      the render target in L3
+ */
+#define V9X_HSW_MOCS_DEPTH_L3  ((v9x_u32)0x0100ul)
+#define V9X_HSW_MOCS_DEPTH_LLC ((v9x_u32)0x0200ul)
+#define V9X_HSW_MOCS_TEX_L3    ((v9x_u32)0x0400ul)
+#define V9X_HSW_MOCS_TEX_LLC   ((v9x_u32)0x0800ul)
+#define V9X_HSW_MOCS_VB_L3     ((v9x_u32)0x1000ul)
+#define V9X_HSW_MOCS_STATE_L3  ((v9x_u32)0x2000ul)
+#define V9X_HSW_MOCS_RT_L3     ((v9x_u32)0x4000ul)
+/* The same three classes write-back in the LLC. */
+#define V9X_HSW_MOCS_RT_LLC    ((v9x_u32)0x8000ul)
+#define V9X_HSW_MOCS_VB_LLC    ((v9x_u32)0x10000ul)
+#define V9X_HSW_MOCS_STATE_LLC ((v9x_u32)0x20000ul)
+/* Measuring, Haswell only: 3DSTATE_PS's thread limit at GT2's 204 (Mesa's
+ * max_wm_threads) instead of 64. */
+#define V9X_HSW_PS_THREADS_204 ((v9x_u32)0x40000ul)
+/* Measuring: 256 or 512 VS URB entries instead of GT2's minimum of 64. */
+#define V9X_HSW_URB_256        ((v9x_u32)0x80000ul)
+#define V9X_HSW_URB_512        ((v9x_u32)0x100000ul)
+/* Measuring, and scrambles the picture: the render target described as X
+ * tiled over its linear memory, to price a tiled target. */
+#define V9X_HSW_RT_TILE_X      ((v9x_u32)0x200000ul)
+/* Measuring, and blends twice: every draw's primitive sent twice, to price
+ * a draw's GPU work against its batch's. */
+#define V9X_HSW_DRAW_TWICE     ((v9x_u32)0x400000ul)
+/* Measuring, and scrambles the picture: a tiled target walked as Y tiles. */
+#define V9X_HSW_RT_TILE_Y      ((v9x_u32)0x800000ul)
+/* Measuring, scrambles textures: every sampled surface described Y tiled. */
+#define V9X_HSW_TEX_TILE_Y     ((v9x_u32)0x1000000ul)
+/* Measuring: every draw a batch of its own, as before 2026-12-17. */
+#define V9X_HSW_NO_SHARED_BATCHES ((v9x_u32)0x2000000ul)
+/* Measuring: a shared batch held while 4 (or 1) batches are queued, not 2. */
+#define V9X_HSW_HOLD_4         ((v9x_u32)0x4000000ul)
+#define V9X_HSW_HOLD_1         ((v9x_u32)0x8000000ul)
+/* The fixed-function pixel kernels built and dispatched 16 wide. */
+#define V9X_HSW_PS_SIMD16      ((v9x_u32)0x10000000ul)
+/* Measuring: every target drawn in its own rows, no tiled shadow. */
+#define V9X_HSW_NO_SHADOWS     ((v9x_u32)0x20000000ul)
+/* Measuring: every vsync-off flip drained, its present copied at once. */
+#define V9X_HSW_NO_QUEUED_FLIPS ((v9x_u32)0x40000000ul)
+
+/*
+ * What Haswell itself runs with, OR'd into every mask the HAL hands over
+ * (2026-12-17, docs\decisions\2026-12-17-hd4600m-tiled-render-targets.md):
+ * GT2's 204 PS threads (Mesa's max_wm_threads), 256 VS URB entries, and L3
+ * caching for what the render engine only reads and every batch
+ * invalidates first - sampled surfaces, vertices and indices, and the
+ * state, constants and kernels behind STATE_BASE_ADDRESS, and since the
+ * eight-slot, shared-batch build the fixed-function kernels 16 wide
+ * (V9X_HSW_PS_SIMD16, 8247 to 8445). Once the target
+ * was tiled and seven batches could queue, these took 3DMark 2001 SE on the
+ * M4800's HD 4600 from 6297 to about 6900; before, they moved nothing.
+ * Not the depth buffer or the target, which the GPU writes and the CPU
+ * may read after a drain, nor LLC caching, which the CPU's uncached
+ * aperture writes would alias.
+ */
+#define V9X_HSW_TUNED_HASWELL (V9X_HSW_PS_THREADS_204 | V9X_HSW_URB_256 | \
+                               V9X_HSW_MOCS_TEX_L3 | V9X_HSW_MOCS_VB_L3 | \
+                               V9X_HSW_MOCS_STATE_L3 | V9X_HSW_PS_SIMD16)
+
+/* Every STATE_BASE_ADDRESS from now on names ase as its instruction base
+ * and ound as that base's upper bound, page aligned, whatever its caller
+ * passed; 0 restores the caller's. The HAL keeps its kernels at reserve
+ * offsets so that a draw slot's state may sit above them. */
+void v9x_intel_hsw_set_instruction_base(v9x_u32 base, v9x_u32 bound);
+
+/* Several draws in one batch (hsw_3d.c says what each sends): the first
+ * draw's workload without its end, each further draw's commands, the end. */
+v9x_status v9x_intel_hsw_draw_workload_open(struct v9x_hsw_batch *batch,
+                                            v9x_u32 state_base,
+                                            v9x_u32 state_bytes,
+                                            const struct v9x_hsw_draw *draw);
+v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
+                                     const struct v9x_hsw_draw *draw);
+v9x_status v9x_intel_hsw_draw_close(struct v9x_hsw_batch *batch, v9x_u32 cc,
+                                    v9x_u32 done_address,
+                                    v9x_u32 done_value);
+
 /* The omit mask the next draw workloads are built with (V9X_HSW_OMIT_*). */
 void v9x_intel_hsw_set_omit(v9x_u32 omit);
+
+/* A render target's RENDER_SURFACE_STATE takes the target's MOCS in place
+ * of the sampled surfaces' one surface_2d wrote. */
+void v9x_intel_hsw_surface_rt_mocs(v9x_u32 out[8]);
 
 /* The init batch's state with the draw's in place of the zeroed stages,
  * one TRILIST of three vertices, then the same end and breadcrumb. */

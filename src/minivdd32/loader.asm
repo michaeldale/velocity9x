@@ -393,8 +393,9 @@ V9X_HSW_BAR0_ALIGN      equ 003fffffh
 ; in ESI since 2026-10-20 (docs\plans\intel-haswell-heap-beyond-16-mib.md);
 ; it was a fixed 1800000h. 320 KB since pixel shaders step 5b, for the PS
 ; kernel cache at 40000h.
-V9X_HSW_RESERVE_BYTES   equ 00050000h
-V9X_HSW_RESERVE_PAGES   equ 80
+; 2368 KB since 2026-12-17: sixteen render draw slots (intel_hsw_pipe.h).
+V9X_HSW_RESERVE_BYTES   equ 00250000h
+V9X_HSW_RESERVE_PAGES   equ 592
 V9X_HSW_RCS_RING_OFF    equ 2000h
 V9X_HSW_RESERVE_ALIGN   equ 0000ffffh
 V9X_HSW_STOLEN_RSVD     equ 001082c0h
@@ -4506,6 +4507,11 @@ EndProc V9xMini_Hsw_Engine_Open
 ; not something the PRM describes the outcome of, so the close first waits,
 ; bounded, for the render sequences in the status page (dwords 8 and 9,
 ; intel_hsw.h) to agree. It closes either way: Disable cannot be refused.
+; Since 2026-12-17 the vsync-off present is a blit queued behind its frame
+; (hsw_scanout.c), so the blitter's pair (dwords 0 and 1) is waited for
+; the same way, within the same bound.
+V9X_HSW_STATUS_BCS_DONE equ 00h
+V9X_HSW_STATUS_BCS_SENT equ 04h
 V9X_HSW_STATUS_RCS_DONE equ 20h
 V9X_HSW_STATUS_RCS_SENT equ 24h
 V9X_HSW_CLOSE_POLLS     equ 00400000h
@@ -4524,7 +4530,11 @@ BeginProc V9xMini_Hsw_Engine_Close
 V9xMini_Hsw_Close_Poll:
     mov     eax, [esi+V9X_HSW_STATUS_RCS_DONE]
     cmp     eax, [esi+V9X_HSW_STATUS_RCS_SENT]
+    jne     short V9xMini_Hsw_Close_Busy
+    mov     eax, [esi+V9X_HSW_STATUS_BCS_DONE]
+    cmp     eax, [esi+V9X_HSW_STATUS_BCS_SENT]
     je      short V9xMini_Hsw_Close_Idle
+V9xMini_Hsw_Close_Busy:
     inc     ecx
     cmp     ecx, V9X_HSW_CLOSE_POLLS
     jb      short V9xMini_Hsw_Close_Poll
@@ -4600,6 +4610,20 @@ V9xMini_Api_HswStolenReserved_Refused:
 V9X_HSW_RPNSWREQ        equ 0000a008h
 V9X_HSW_RPSTAT1         equ 0000a01ch
 V9X_HSW_RP_STATE_CAP    equ 00145998h
+; GEN6_RP_CONTROL (i915). The BIOS of the M4800 leaves Haswell's turbo in
+; hardware mode (0B92h: enabled, media HW mode, busy/idle averaging), which
+; ignores the request and dropped the GT to 400 MHz whenever it idled -
+; between a frame's draws and at every flip - so 3DMark 2001 SE ran at
+; 837 MHz on average against 1300 requested. Normal mode (media mode 10b,
+; i915's GEN6_RP_MEDIA_HW_NORMAL_MODE) leaves the frequency to the request:
+; 8911 -> 10945 (docs\decisions\2026-12-17-hd4600m-tiled-render-
+; targets.md). Zero, turbo off, froze the clock where it was: at 400 MHz
+; when written at engine open. Haswell only; the other two chips are not
+; measured. A register found 0 takes the M4800's BIOS value in normal mode.
+V9X_HSW_RP_CONTROL      equ 0000a024h
+V9X_HSW_RP_MEDIA_MODE   equ 00000600h
+V9X_HSW_RP_MEDIA_NORMAL equ 00000400h
+V9X_HSW_RP_CONTROL_BIOS equ 00000b92h
 V9X_HSW_RPS_REQ_LOW     equ 00ffffffh
 V9X_HSW_RPS_REQ_SHIFT   equ 24
 V9X_HSW_RPS_CAGF_SHIFT  equ 7
@@ -4636,6 +4660,17 @@ V9xMini_Api_HswRps_Fields:
     mov     [ebp.Client_AX], 1
     test    eax, eax
     jz      short V9xMini_Api_HswRps_Read
+    cmp     V9xHswChip, V9X_HSW_CHIP_HASWELL
+    jne     short V9xMini_Api_HswRps_Request
+    mov     edx, [edi+V9X_HSW_RP_CONTROL]
+    test    edx, edx
+    jnz     short V9xMini_Api_HswRps_Mode
+    mov     edx, V9X_HSW_RP_CONTROL_BIOS
+V9xMini_Api_HswRps_Mode:
+    and     edx, NOT V9X_HSW_RP_MEDIA_MODE
+    or      edx, V9X_HSW_RP_MEDIA_NORMAL
+    mov     [edi+V9X_HSW_RP_CONTROL], edx
+V9xMini_Api_HswRps_Request:
     mov     [edi+V9X_HSW_RPNSWREQ], eax
     ; The PCU's answer took 106 reads on the i5-4570; the bound is the
     ; forcewake one, about a thousand times that.

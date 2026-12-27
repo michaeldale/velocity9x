@@ -21,6 +21,7 @@
 #include "ddhal_internal.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/intel_hsw_display.h"
+#include "velocity9x/intel_hsw_3d.h"
 
 /* The base the last flip wrote, so its completion can be recognised. */
 static DWORD v9x_hsw_scanout_surf = 0ul;
@@ -42,6 +43,11 @@ static DWORD v9x_hsw_copy_block = 0ul;
 static DWORD v9x_hsw_copy_offset = 0ul;
 static DWORD v9x_hsw_note_dd = 0ul;
 #define V9X_HSW_COPY_ALIGN 0x1000ul
+/* A queued present (v9x_hsw_set_display_start_now): the page, and the
+ * render sequence its frame's draws end with. */
+static int v9x_hsw_present_waiting = 0;
+static DWORD v9x_hsw_present_page = 0ul;
+static DWORD v9x_hsw_present_after = 0ul;
 
 /* Give the copy target back to the heap it came from. */
 static void v9x_hsw_copy_release(void)
@@ -52,11 +58,17 @@ static void v9x_hsw_copy_release(void)
     v9x_hsw_copy_dd = 0ul;
     v9x_hsw_copy_block = 0ul;
     v9x_hsw_copy_offset = 0ul;
+    v9x_hsw_present_waiting = 0;
 }
 
 void v9x_hsw_scanout_note_dd(DWORD lpDD)
 {
     v9x_hsw_note_dd = lpDD;
+}
+
+DWORD v9x_hsw_scanout_dd(void)
+{
+    return v9x_hsw_note_dd;
 }
 
 static volatile DWORD *v9x_hsw_scanout_reg(DWORD offset)
@@ -252,14 +264,145 @@ static int v9x_hsw_write_base(DWORD byte_offset, int async)
     return 1;
 }
 
+/*
+ * Haswell's turbo left to the request. The mini-VDD puts the GT's turbo in
+ * normal mode when it requests RP0 at engine open (loader.asm,
+ * V9X_HSW_RP_CONTROL): in the hardware mode the M4800's BIOS leaves, the
+ * GT fell to 400 MHz whenever it idled, between a frame's draws and at
+ * each flip, and 3DMark 2001 SE ran at 837 MHz on average against 1300
+ * requested. A flip checks, in two uncached reads a frame, that the mode
+ * is still normal and the clock at RP0, and makes both so again if not:
+ * in one run the mode was found changed 17 times and the clock below RP0
+ * at 389 flips. Ivy Bridge and Sandy Bridge are not measured and are
+ * left alone.
+ */
+#define V9X_HSW_RP_CONTROL      0x0000a024ul
+#define V9X_HSW_RP_MEDIA_MODE   0x00000600ul
+#define V9X_HSW_RP_MEDIA_NORMAL 0x00000400ul
+#define V9X_HSW_RP_CONTROL_BIOS 0x00000b92ul
+#define V9X_HSW_RPNSWREQ        0x0000a008ul
+#define V9X_HSW_RPSTAT1         0x0000a01cul
+#define V9X_HSW_RP_STATE_CAP    0x00145998ul
+
+/* RP_STATE_CAP's RP0, read once (V9XHAL's statics are every process's). */
+static DWORD v9x_hsw_rp0 = 0ul;
+
+static void v9x_hsw_rps_hold(void)
+{
+    DWORD control;
+    DWORD wanted;
+    DWORD rp0;
+
+    if ((v9x_hal->engine.engine_caps &
+         (V9X_DD_ENGINE_CAP_GEN7_IVB | V9X_DD_ENGINE_CAP_GEN6_SNB)) != 0ul ||
+        v9x_hal->engine.mapped_aperture_bytes <= V9X_HSW_RP_STATE_CAP + 4ul) {
+        return;
+    }
+    if (v9x_hsw_rp0 == 0ul) {
+        v9x_hsw_rp0 = *v9x_hsw_scanout_reg(V9X_HSW_RP_STATE_CAP) & 0xfful;
+    }
+    rp0 = v9x_hsw_rp0;
+    if (rp0 == 0ul) {
+        return;
+    }
+    control = *v9x_hsw_scanout_reg(V9X_HSW_RP_CONTROL);
+    wanted = ((control != 0ul ? control : V9X_HSW_RP_CONTROL_BIOS) &
+              ~V9X_HSW_RP_MEDIA_MODE) | V9X_HSW_RP_MEDIA_NORMAL;
+    if (control != wanted) {
+        *v9x_hsw_scanout_reg(V9X_HSW_RP_CONTROL) = wanted;
+        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << 24;
+    } else if (((*v9x_hsw_scanout_reg(V9X_HSW_RPSTAT1) >> 7) & 0x7ful) <
+               rp0) {
+        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << 24;
+    }
+}
+
 /* Synced: the plane leaves the copy target, if it was on it, and the
  * target goes back to the heap. */
 int v9x_hsw_set_display_start(DWORD byte_offset)
 {
-    int written = v9x_hsw_write_base(byte_offset, 0);
+    int written;
+
+    v9x_hsw_rps_hold();
+    /* A queued flip did not drain (v9x_hsw_flip_queues): the frame is
+     * finished before the plane is moved to it. */
+    if (!v9x_engine32_hsw.wait_idle(1)) {
+        return 0;
+    }
+    /* A page drawn in a tiled shadow (d3d_hsw.c) is scanned as its rows. */
+    v9x_d3d_hsw_shadow_present(byte_offset);
+    written = v9x_hsw_write_base(byte_offset, 0);
 
     v9x_hsw_copy_release();
     return written;
+}
+
+/*
+ * The vsync-off present queued behind its frame (2026-12-17). A Flip used
+ * to wait for the render engine to finish the frame before the blitter
+ * copied it to the copy target, so the CPU never built the next frame
+ * while the GPU drew this one: with the GT at its clock, 3DMark 2001 SE
+ * spent a tenth of its time in that wait. Once the plane scans the copy
+ * target, a Flip only notes the page and the render sequence its draws end
+ * with (v9x_d3d_hsw_render_mark) and returns. The copy is made, waiting for
+ * the blitter alone, as soon as the render engine has passed that
+ * sequence: at the next draw's slot wait, at any wait for the engines, and
+ * at the latest at the next Flip, so at most one frame is ever waiting.
+ * Not while GDI's cursor is drawn into flipped pages (ddhal_core.c skips it
+ * for a queued flip), on Ivy Bridge or Sandy Bridge, or with
+ * V9X_HSW_NO_QUEUED_FLIPS in the measurement mask.
+ */
+int v9x_hsw_flip_queues(void)
+{
+    return v9x_hal != 0 &&
+           (v9x_hal->engine.engine_caps &
+            (V9X_DD_ENGINE_CAP_GEN7_IVB | V9X_DD_ENGINE_CAP_GEN6_SNB)) ==
+               0ul &&
+           (v9x_hal->hsw_flush_omit & V9X_HSW_NO_QUEUED_FLIPS) == 0ul &&
+           v9x_hal->flip_cursor.shown == 0u;
+}
+
+/* The waiting present's copy, its frame drawn. Cleared first: a shadow
+ * resolve below waits for the engines, which flush presents. */
+static void v9x_hsw_present_run(void)
+{
+    DWORD page = v9x_hsw_present_page;
+    DWORD source = 0ul;
+    DWORD source_pitch = 0ul;
+
+    v9x_hsw_present_waiting = 0;
+    if (v9x_hsw_copy_block == 0ul) {
+        return;
+    }
+    if (v9x_d3d_hsw_shadow_source(page, &source, &source_pitch)) {
+        (void)v9x_hsw_tiled_present_after(source, source_pitch,
+                                          v9x_hsw_copy_offset,
+                                          v9x_hal->fb.pitch,
+                                          v9x_hal->fb.width,
+                                          v9x_hal->fb.height,
+                                          v9x_hal->fb.bits_per_pixel / 8ul);
+    } else {
+        v9x_d3d_hsw_shadow_present(page);
+        (void)v9x_hsw_present_copy_after(page, v9x_hsw_copy_offset);
+    }
+}
+
+void v9x_hsw_present_poll(void)
+{
+    if (v9x_hsw_present_waiting &&
+        v9x_d3d_hsw_render_reached(v9x_hsw_present_after)) {
+        v9x_hsw_present_run();
+    }
+}
+
+/* With the engines idle: a waiting present is copied, and its copy waited
+ * for, so whoever waited sees the frame on the copy target. */
+void v9x_hsw_present_flush(void)
+{
+    if (v9x_hsw_present_waiting) {
+        v9x_hsw_present_run();
+        (void)v9x_engine32_hsw.wait_idle(1);
+    }
 }
 
 /*
@@ -281,9 +424,43 @@ int v9x_hsw_set_display_start_now(DWORD byte_offset)
 {
     DWORD rows = v9x_hal->fb.height;
     DWORD row_bytes = v9x_hal->fb.pitch;
+    DWORD source = 0ul;
+    DWORD source_pitch = 0ul;
+    int presented = 0;
 
     if (!v9x_hsw_scanout_live()) {
         return 0;
+    }
+    v9x_hsw_rps_hold();
+    if (v9x_hsw_flip_queues()) {
+        if (v9x_hsw_copy_scanning && v9x_hsw_copy_block != 0ul) {
+            DWORD after = v9x_d3d_hsw_render_mark();
+
+            /* The frame before still waiting: it goes first, once drawn -
+             * the engines' own bounded wait, which flushes it (and gives a
+             * stuck engine up as every other wait does). Then its copy is
+             * waited for: the page it read is the application's to draw in
+             * again from this flip on. */
+            v9x_hsw_present_poll();
+            if (v9x_hsw_present_waiting &&
+                !v9x_engine32_hsw.wait_idle(1)) {
+                return 0;
+            }
+            if (v9x_hsw_present_waiting || !v9x_hsw_blitter_settle()) {
+                return 0;
+            }
+            v9x_hsw_present_page = byte_offset;
+            v9x_hsw_present_after = after;
+            v9x_hsw_present_waiting = 1;
+            v9x_hsw_present_poll();
+            v9x_hsw_scanout_pending = 0;
+            return 1;
+        }
+        /* The first unsynced flip, or one without a copy target: drained
+         * here, as the flip body did not. */
+        if (!v9x_engine32_hsw.wait_idle(1)) {
+            return 0;
+        }
     }
     if (v9x_hsw_copy_block == 0ul && v9x_hsw_note_dd != 0ul &&
         v9x_d3d_place_raw(v9x_hsw_note_dd, row_bytes, rows,
@@ -291,8 +468,22 @@ int v9x_hsw_set_display_start_now(DWORD byte_offset)
                           &v9x_hsw_copy_offset)) {
         v9x_hsw_copy_dd = v9x_hsw_note_dd;
     }
+    /* A page drawn in a tiled shadow is copied from the shadow, as it
+     * is: the blitter reads X tiles itself, and the page's own rows need
+     * not be brought up for the copy. */
     if (v9x_hsw_copy_block != 0ul &&
-        v9x_hsw_present_copy(byte_offset, v9x_hsw_copy_offset)) {
+        v9x_d3d_hsw_shadow_source(byte_offset, &source, &source_pitch)) {
+        presented = v9x_hsw_tiled_copy(source, source_pitch, 1,
+                                       v9x_hsw_copy_offset,
+                                       v9x_hal->fb.pitch, 0,
+                                       v9x_hal->fb.width,
+                                       v9x_hal->fb.height,
+                                       v9x_hal->fb.bits_per_pixel / 8ul, 0);
+    } else if (v9x_hsw_copy_block != 0ul) {
+        v9x_d3d_hsw_shadow_present(byte_offset);
+        presented = v9x_hsw_present_copy(byte_offset, v9x_hsw_copy_offset);
+    }
+    if (presented) {
         if (v9x_hsw_copy_scanning) {
             v9x_hsw_scanout_pending = 0;
             return 1;
@@ -303,7 +494,16 @@ int v9x_hsw_set_display_start_now(DWORD byte_offset)
         v9x_hsw_copy_scanning = 1;
         return 1;
     }
+    v9x_d3d_hsw_shadow_present(byte_offset);
     return v9x_hsw_write_base(byte_offset, 1);
+}
+
+/* The frame grab's page (ddhal_core.c): the copy target while the plane
+ * scans it, which is what the display was given. */
+DWORD v9x_hsw_scanout_grab_offset(DWORD offset)
+{
+    return v9x_hsw_copy_scanning && v9x_hsw_copy_block != 0ul
+               ? v9x_hsw_copy_offset : offset;
 }
 
 /* Pending until the live base is the one written. A plane that stopped
@@ -363,4 +563,9 @@ void v9x_hsw_scanout_reset(void)
     v9x_hsw_copy_dd = 0ul;
     v9x_hsw_copy_block = 0ul;
     v9x_hsw_copy_offset = 0ul;
+    v9x_hsw_present_waiting = 0;
+    /* So are the tiled target shadows' blocks (d3d_hsw.c), and whether the
+     * ring's initialising mark was seen: a new mode reopened the ring. */
+    v9x_d3d_hsw_shadow_forget_all();
+    v9x_d3d_hsw_mark_forget();
 }

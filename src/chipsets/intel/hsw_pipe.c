@@ -16,6 +16,7 @@ v9x_status v9x_intel_hsw_pipe_slot(v9x_u32 sequence,
                                    struct v9x_hsw_pipe_slot *slot)
 {
     v9x_u32 index;
+    v9x_u32 base;
 
     if (slot == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -23,27 +24,24 @@ v9x_status v9x_intel_hsw_pipe_slot(v9x_u32 sequence,
     index = sequence & (V9X_HSW_PIPE_SLOTS - 1ul);
 
     /*
-     * Slot 0 is the first half of each of today's areas, so a build that
-     * only ever used slot 0 would place everything where the synchronous
-     * path does. The state blocks are contiguous below the kernels; the
-     * span runs to the end of the state area, so the workload's state size
-     * covers the kernels from either base.
+     * Every slot is a region of its own after the PS kernel cache
+     * (intel_hsw_pipe.h): its state area, batch, vertices and T&L data.
+     * The state span runs to the reserve's end, so the T&L segments' state
+     * in the vertex area's tail is inside it.
      */
     slot->index = index;
-    slot->state_off = V9X_INTEL_HSW_STATE_OFF +
-                      index * V9X_HSW_PIPE_STATE_BLOCK_BYTES;
-    slot->state_span = V9X_INTEL_HSW_STATE_OFF + V9X_INTEL_HSW_STATE_BYTES -
-                       slot->state_off;
-    slot->kernel_base = V9X_INTEL_HSW_STATE_OFF + V9X_INTEL_HSW_KERNEL_OFF -
-                        slot->state_off;
-    slot->batch_off = V9X_INTEL_HSW_BATCH_OFF +
-                      index * V9X_HSW_PIPE_BATCH_BYTES;
-    slot->batch_bytes = V9X_HSW_PIPE_BATCH_BYTES;
-    slot->vertex_off = V9X_INTEL_HSW_VERTEX_OFF +
-                       index * V9X_HSW_PIPE_VERTEX_BYTES;
+    slot->kernel_base = V9X_INTEL_HSW_STATE_OFF + V9X_INTEL_HSW_KERNEL_OFF;
+    base = V9X_HSW_PIPE_EXTRA_OFF + index * V9X_HSW_PIPE_EXTRA_REGION;
+    slot->state_off = base;
+    slot->state_span = V9X_INTEL_HSW_RESERVE_BYTES - base;
+    slot->batch_off = base + V9X_HSW_PIPE_EXTRA_BATCH;
+    slot->batch_bytes = V9X_HSW_PIPE_EXTRA_BATCH_BYTES;
+    slot->vertex_off = base + V9X_HSW_PIPE_EXTRA_VERTEX;
     slot->vertex_bytes = V9X_HSW_PIPE_VERTEX_BYTES;
-    slot->tnl_off = V9X_INTEL_HSW_TNL_OFF + index * V9X_HSW_PIPE_TNL_BYTES;
+    slot->tnl_off = base + V9X_HSW_PIPE_EXTRA_TNL;
     slot->tnl_bytes = V9X_HSW_PIPE_TNL_BYTES;
+    slot->state_area = V9X_HSW_PIPE_EXTRA_BATCH;
+    slot->vertex_area = V9X_HSW_PIPE_EXTRA_VERTEX_AREA;
     return V9X_STATUS_OK;
 }
 
@@ -51,7 +49,8 @@ v9x_u16 v9x_intel_hsw_pipe_may_write(v9x_u32 sent, v9x_u32 done)
 {
     /* Outstanding submissions, modulo 2^32. A done ahead of sent wraps to
      * a huge count, so it is never free. */
-    return (v9x_u32)(sent - done) <= 1ul ? V9X_TRUE : V9X_FALSE;
+    return (v9x_u32)(sent - done) <= V9X_HSW_PIPE_SLOTS - 1ul ? V9X_TRUE
+                                                              : V9X_FALSE;
 }
 
 v9x_u16 v9x_intel_hsw_pipe_idle(v9x_u32 sent, v9x_u32 done)

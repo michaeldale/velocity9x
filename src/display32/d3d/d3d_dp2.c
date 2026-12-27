@@ -1412,6 +1412,18 @@ void v9x_dp2_fvf_texcoords(const V9X_DP2_FVF *layout, v9x_u32 set,
         tex = layout->tex[0];
         floats = layout->tex_floats[0];
     }
+    /* Both on a dword boundary, as v9x_dp2_fvf_convert_set copies: every
+     * layout offset is whole dwords. */
+    if (((unsigned long)source & 3ul) == 0ul &&
+        ((unsigned long)pair & 3ul) == 0ul) {
+        const v9x_u32 *from = (const v9x_u32 *)source;
+        v9x_u32 *to = (v9x_u32 *)pair;
+
+        to[0] = tex != V9X_DP2_FVF_ABSENT ? from[tex / 4ul] : 0ul;
+        to[1] = tex != V9X_DP2_FVF_ABSENT && floats >= 2ul
+                    ? from[tex / 4ul + 1ul] : 0ul;
+        return;
+    }
     v9x_dp2_put(pair, tex != V9X_DP2_FVF_ABSENT
                           ? v9x_dp2_dword(source + tex) : 0ul);
     v9x_dp2_put(pair + 4, tex != V9X_DP2_FVF_ABSENT && floats >= 2ul
@@ -1674,9 +1686,14 @@ int v9x_dp2_negative_base(V9X_DP2_DRAW *draw, const v9x_u8 *stream,
     return 1;
 }
 
+const v9x_u8 *v9x_dp2_range_of;
+v9x_u32 v9x_dp2_range_low;
+v9x_u32 v9x_dp2_range_high;
+
 v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
                      V9X_DP2_RESULT *result)
 {
+    const v9x_u8 *ranged = 0;
     v9x_u32 span;
     v9x_u32 number;
     v9x_u32 i;
@@ -1701,10 +1718,56 @@ v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
         return V9X_DP2_MALFORMED;
     }
 
-    /* Every vertex first, so a bad draw draws nothing. */
-    for (i = 0ul; i < span; ++i) {
-        if (!v9x_dp2_draw_number(draw, i, &number)) {
+    /* Every vertex first, so a bad draw draws nothing. A 16-bit index list
+     * over a base that is not negative - the indexed draws 3DMark 2001 SE
+     * sends by the million - in one pass for its largest index, which is
+     * v9x_dp2_draw_number's test for each (raw + base < vertex_count). */
+    if (draw->indices != 0 && draw->index_bytes == 2ul && draw->base >= 0l) {
+        const v9x_u8 *index = draw->indices + draw->first * 2ul;
+        v9x_u32 largest = 0ul;
+        v9x_u32 smallest = 0xfffful;
+
+        if ((v9x_u32)draw->base >= draw->vertex_count) {
             return V9X_DP2_MALFORMED;
+        }
+        /* Aligned, as every index buffer is, a word at a time; the
+         * smallest too, for the sink (v9x_dp2_range_of). */
+        if (((unsigned long)index & 1ul) == 0ul) {
+            const v9x_u16 *words = (const v9x_u16 *)index;
+
+            for (i = 0ul; i < span; ++i) {
+                number = (v9x_u32)words[i];
+                if (number > largest) {
+                    largest = number;
+                }
+                if (number < smallest) {
+                    smallest = number;
+                }
+            }
+        } else {
+            for (i = 0ul; i < span; ++i) {
+                number = v9x_dp2_word(index + i * 2ul);
+                if (number > largest) {
+                    largest = number;
+                }
+                if (number < smallest) {
+                    smallest = number;
+                }
+            }
+        }
+        if (largest >= draw->vertex_count - (v9x_u32)draw->base) {
+            return V9X_DP2_MALFORMED;
+        }
+        if (span != 0ul) {
+            ranged = index;
+            v9x_dp2_range_low = smallest;
+            v9x_dp2_range_high = largest;
+        }
+    } else {
+        for (i = 0ul; i < span; ++i) {
+            if (!v9x_dp2_draw_number(draw, i, &number)) {
+                return V9X_DP2_MALFORMED;
+            }
         }
     }
 
@@ -1744,14 +1807,21 @@ v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
         /* The indexed-list sink takes WORD indices relative to a vertex
          * that exists, so only a 16-bit list whose base is not negative. */
         if (draw->index_bytes == 2ul && draw->base >= 0l &&
-            sink->indexed_list != 0 &&
-            sink->indexed_list(sink->user,
-                               draw->vertices + (v9x_u32)draw->base *
-                                                    draw->vertex_stride,
-                               (v9x_u32)draw->base,
-                               draw->indices + draw->first * 2ul,
-                               draw->count)) {
-            break;
+            sink->indexed_list != 0) {
+            int taken;
+
+            /* The bounds for this call only. */
+            v9x_dp2_range_of = ranged;
+            taken = sink->indexed_list(sink->user,
+                                       draw->vertices + (v9x_u32)draw->base *
+                                                            draw->vertex_stride,
+                                       (v9x_u32)draw->base,
+                                       draw->indices + draw->first * 2ul,
+                                       draw->count);
+            v9x_dp2_range_of = 0;
+            if (taken) {
+                break;
+            }
         }
         for (i = 0ul; i < draw->count; ++i) {
             sink->triangle(sink->user, v9x_dp2_draw_vertex(draw, i * 3ul),

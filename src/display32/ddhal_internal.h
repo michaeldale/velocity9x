@@ -658,8 +658,61 @@ int v9x_hsw_set_display_start(DWORD byte_offset);
  * the plane scans (engines\hsw_scanout.c); failing that, the base written
  * with DSPACNTR's async-flip bit set. */
 int v9x_hsw_set_display_start_now(DWORD byte_offset);
-/* The whole visible frame copied on the blitter, in engines\eng_hsw.c. */
+/* The whole visible frame copied on the blitter, in engines\eng_hsw.c.
+ * render_too: wait for the render engine as well as the blitter first, as
+ * every blit does; 0 when the caller knows the frame's draws are done. */
 int v9x_hsw_present_copy(DWORD source_offset, DWORD destination_offset);
+int v9x_hsw_present_copy_after(DWORD source_offset,
+                               DWORD destination_offset);
+int v9x_hsw_tiled_present_after(DWORD source_offset, DWORD source_pitch,
+                                DWORD destination_offset,
+                                DWORD destination_pitch, DWORD width,
+                                DWORD height, DWORD bytes_per_pixel);
+/* hsw_scanout.c's queued vsync-off present: whether a flip need not drain
+ * first; a present still waiting for its frame's draws, made now when they
+ * are done (poll) or with the engine idle (flush, which waits for its copy
+ * too). d3d_hsw.c: the render sequence that ends what is submitted, the
+ * open shared batch closed, and whether it is done. */
+int v9x_hsw_flip_queues(void);
+/* eng_hsw.c: whether the blitter's last submission, `sent`, is a queued
+ * present's copy; and a wait for the blitter's own work. */
+int v9x_hsw_blitter_presenting(DWORD sent);
+int v9x_hsw_blitter_settle(void);
+void v9x_hsw_present_poll(void);
+void v9x_hsw_present_flush(void);
+DWORD v9x_d3d_hsw_render_mark(void);
+int v9x_d3d_hsw_render_reached(DWORD sequence);
+/* Haswell's tiled render-target copies (d3d_hsw.c): a whole surface between
+ * linear rows and X tiles on the blitter, waited for (eng_hsw.c); whether a
+ * fill at a surface offset goes to its tiled copy, and where, and that it
+ * did; the DirectDraw object the last flip named (hsw_scanout.c). */
+int v9x_hsw_tiled_copy(DWORD source_offset, DWORD source_pitch,
+                       int source_tiled, DWORD destination_offset,
+                       DWORD destination_pitch, int destination_tiled,
+                       DWORD width, DWORD height, DWORD bytes_per_pixel,
+                       int wait_after);
+void v9x_d3d_hsw_shadow_present(DWORD offset);
+int v9x_d3d_hsw_shadow_source(DWORD offset, DWORD *shadow_offset,
+                              DWORD *shadow_pitch);
+int v9x_d3d_hsw_shadow_fill(DWORD offset,
+                            const V9X_DD_SURFACE_LCL *surface,
+                            DWORD *shadow_offset, DWORD *shadow_pitch);
+void v9x_d3d_hsw_shadow_filled(DWORD offset);
+DWORD v9x_hsw_scanout_dd(void);
+/* d3d_hsw.c: submit the draws gathered in a shared render batch. */
+void v9x_d3d_hsw_close_open(void);
+/* d3d_hsw.c: every tiled target shadow forgotten, unread. */
+void v9x_d3d_hsw_shadow_forget_all(void);
+/* d3d_hsw.c: a Direct3D colour clear queued on the render engine; 0 for
+ * the blitter's fill. */
+int v9x_d3d_hsw_color_fill(const V9X_DD_SURFACE_LCL *surface, DWORD format,
+                           LONG x1, LONG y1, LONG x2, LONG y2, DWORD color);
+/* d3d_hsw.c: the calling process's shadows forgotten, unread. */
+void v9x_d3d_hsw_shadow_forget_process(void);
+/* d3d_hsw.c: the ring's initialising mark read again at the next draw. */
+void v9x_d3d_hsw_mark_forget(void);
+/* hsw_scanout.c: the page a frame grab reads for a flip to offset. */
+DWORD v9x_hsw_scanout_grab_offset(DWORD offset);
 /* The DirectDraw object the next unsynced flip may take its copy target
  * from. */
 void v9x_hsw_scanout_note_dd(DWORD lpDD);
@@ -1274,6 +1327,9 @@ void v9x_d3d_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data);
  * (d3d_internal.h, lock_surface). */
 void v9x_d3d_lock_surface(const V9X_DD_SURFACE_LCL *surface);
 void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
+/* The engine's surface_access op (d3d_internal.h): a surface, or with 0
+ * every surface, about to be reached other than by the engine's draws. */
+void v9x_d3d_surface_access(const V9X_DD_SURFACE_LCL *surface, int write);
 /* A surface changed outside the engine: an Unlock or a Blt's destination
  * (d3d_internal.h, surface_written). */
 void v9x_d3d_surface_written(const V9X_DD_SURFACE_LCL *surface);

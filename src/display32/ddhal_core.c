@@ -1416,6 +1416,9 @@ static void v9x_frame_grab_flip(DWORD offset)
     ++d->frame_grab_written;
     d->frame_grab_sequence[index] = v9x_present_seq;
     d->frame_grab_offset[index] = offset;
+    /* Haswell's vsync-off present: the copy target is what the display
+     * was given. */
+    offset = v9x_hsw_scanout_grab_offset(offset);
     if (v9x_frame_grab_plan(offset, v9x_hal->fb.width, v9x_hal->fb.height,
                             v9x_hal->fb.pitch, v9x_hal->fb.bits_per_pixel,
                             v9x_hal->fb.vram_bytes, pf->dwRBitMask,
@@ -1428,6 +1431,9 @@ static void v9x_frame_grab_flip(DWORD offset)
         d->frame_grab_status = V9X_D3D_IMAGE_WRITE_FAILED;
         return;
     }
+    /* A Haswell page presented from its tiled shadow: its rows brought up,
+     * so the grab is the frame the display was given. */
+    v9x_d3d_hsw_shadow_present(offset);
     status = v9x_frame_grab_write(&plan, index);
     d->frame_grab_status = status;
     v9x_d3d_frame_grab_depth(index);
@@ -2126,6 +2132,8 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
     v9x_trace_enter(V9X_TRACE_FLIPTOGDI, data->dwToGDI);
     v9x_d3d_dp2_flush_pending();
     if (data->dwToGDI != 0ul) {
+        /* GDI's again: every page as its own pixels, no copies kept. */
+        v9x_d3d_surface_access(0, 1);
         if (v9x_engine_status_validated() && !v9x_wait_idle(1)) {
             data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
             v9x_trace_exit(V9X_TRACE_FLIPTOGDI, data->ddRVal);
@@ -2168,6 +2176,7 @@ DWORD __stdcall V9xHalSetExclusiveMode(
     v9x_trace_enter(V9X_TRACE_SETEXCLUSIVE, data->dwEnterExcl);
     v9x_d3d_dp2_flush_pending();
     if (data->dwEnterExcl == 0ul) {
+        v9x_d3d_surface_access(0, 1);
         if (v9x_engine_status_validated() && !v9x_wait_idle(1)) {
             data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
             v9x_trace_exit(V9X_TRACE_SETEXCLUSIVE, data->ddRVal);
@@ -3322,6 +3331,12 @@ DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
     if (data != 0) {
         v9x_d3d_color_key_touch(data->lpDDDestSurface);
         v9x_d3d_alpha_mask_touch(data->lpDDDestSurface);
+        /* A target an engine draws into a copy of its own layout: its
+         * pixels back before the blit reads or writes them. */
+        v9x_d3d_surface_access(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDSrcSurface, 0);
+        v9x_d3d_surface_access(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface, 1);
         v9x_d3d_surface_written(
             (const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface);
         /* The clipped-blit tail is read and counted, never acted on: the

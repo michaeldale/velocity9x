@@ -2325,6 +2325,54 @@ static int v9x_d3d_draw_indexed_whole(
     return result;
 }
 
+/*
+ * An indexed list of pre-transformed vertices to an engine that fetches
+ * them as they lie (ops->draw_indexed_fvf), as v9x_d3d_draw_indexed_whole
+ * hands a converted pool over. -1 when it declines.
+ */
+static float v9x_d3d_fvf_two_marker[2];
+
+static int v9x_d3d_draw_indexed_fvf_whole(
+    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context,
+    const V9X_D3D_FVF_SOURCE *source, const v9x_u16 *indices,
+    DWORD index_count, int two)
+{
+    V9X_R3D_DRAW draw;
+    DWORD misc = v9x_hal->d3d_global.hwCaps.dpcTriCaps.dwMiscCaps;
+    DWORD cull = v9x_r3d_cull_honoured(
+        context->cull_mode,
+        (misc & V9X_D3DPMISCCAPS_CULLCW) != 0ul,
+        (misc & V9X_D3DPMISCCAPS_CULLCCW) != 0ul);
+    DWORD before = v9x_present_submissions();
+    int result;
+    int submitted;
+
+    v9x_d3d_describe_draw(ops, context, &draw);
+    if (two) {
+        if (!v9x_d3d_describe_unit1(ops, context, &draw)) {
+            return -1;
+        }
+        /* Two stages, said as the pool path says it; never read. */
+        draw.texcoords1 = v9x_d3d_fvf_two_marker;
+    }
+    result = ops->draw_indexed_fvf(&draw, source, indices, index_count,
+                                   cull);
+    if (result < 0) {
+        return -1;
+    }
+    ++v9x_hal->d3d_diagnostics.indexed_engine_calls;
+    submitted = v9x_present_submissions() != before ? 1 : 0;
+    if (submitted && context->target_offset == v9x_present_flip_offset()) {
+        ++v9x_hal->d3d_diagnostics.draws_into_presented;
+    }
+    if (v9x_present_draw_record(submitted)) {
+        v9x_present_trace(V9X_PRESENT_TRACE_DRAW,
+                          (DWORD)(context - v9x_d3d_contexts),
+                          context->target_offset);
+    }
+    return result;
+}
+
 /* A DrawOneIndexedPrimitive call, whole (v9x_d3d_draw_indexed_whole). */
 static int v9x_d3d_draw_indexed_engine(
     const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context,
@@ -2712,6 +2760,16 @@ void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface)
         return;
     }
     ops->unlock_surface(surface);
+}
+
+void v9x_d3d_surface_access(const V9X_DD_SURFACE_LCL *surface, int write)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == 0 || ops->surface_access == 0) {
+        return;
+    }
+    ops->surface_access(surface, write);
 }
 
 void v9x_d3d_surface_written(const V9X_DD_SURFACE_LCL *surface)
@@ -7331,9 +7389,13 @@ static void v9x_d3d_dp2_vertex(const V9X_D3D_DP2_USER *user,
     } else {
         v9x_dp2_fvf_convert_set(user->fvf, user->context->stage_texcoord,
                                 source, (v9x_u8 *)vertex);
-        v9x_dp2_fvf_project(user->fvf, user->context->stage_texcoord,
-                            user->context->stage_ttff, source,
-                            &vertex->tu);
+        /* Only a projected stage divides (v9x_dp2_fvf_project's own
+         * first test): no call a vertex for the rest. */
+        if ((user->context->stage_ttff & V9X_DP2_TTFF_PROJECTED) != 0ul) {
+            v9x_dp2_fvf_project(user->fvf, user->context->stage_texcoord,
+                                user->context->stage_ttff, source,
+                                &vertex->tu);
+        }
     }
 }
 
@@ -7740,6 +7802,64 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
     }
     if (count == 0ul) {
         return 0;
+    }
+    /* An engine that fetches the vertices as they lie (2026-12-18), for
+     * what needs no change to them: no projected stage, D3DCOLOR colours,
+     * no depth cut. Declined, the pool path below converts as before. */
+    if (ops->draw_indexed_fvf != 0 && user->layout != 0 &&
+        user->layout->diffuse_floats == 0ul &&
+        user->layout->specular_floats == 0ul &&
+        (context->stage_ttff & V9X_DP2_TTFF_PROJECTED) == 0ul &&
+        (!two || (context->stage1_ttff & V9X_DP2_TTFF_PROJECTED) == 0ul) &&
+        !v9x_d3d_depth_clipped(context)) {
+        const V9X_DP2_FVF *layout = user->layout;
+        V9X_D3D_FVF_SOURCE source;
+        DWORD unit;
+
+        source.vertices = first;
+        source.stride = layout->stride;
+        /* The walker's own pass found the list's bounds. */
+        source.index_low = V9X_D3D_FVF_NONE;
+        source.index_high = 0ul;
+        if ((const v9x_u8 *)words == v9x_dp2_range_of) {
+            source.index_low = v9x_dp2_range_low;
+            source.index_high = v9x_dp2_range_high;
+        }
+        source.diffuse = layout->diffuse != V9X_DP2_FVF_ABSENT
+                             ? layout->diffuse : V9X_D3D_FVF_NONE;
+        source.specular = layout->specular != V9X_DP2_FVF_ABSENT
+                              ? layout->specular : V9X_D3D_FVF_NONE;
+        /* Each stage's set as v9x_dp2_fvf_convert_set and
+         * v9x_dp2_fvf_texcoords read it: the stage's own if the vertex has
+         * it, else set 0. The TL vertex itself (user->fvf null) is copied
+         * whole, its one pair for stage 0 whatever TEXCOORDINDEX says. */
+        for (unit = 0ul; unit < 2ul; ++unit) {
+            DWORD set = unit == 0ul ? context->stage_texcoord
+                                    : context->stage1_texcoord;
+
+            source.tex[unit] = V9X_D3D_FVF_NONE;
+            source.tex_floats[unit] = 0ul;
+            if (unit == 0ul && user->fvf == 0) {
+                set = 0ul;
+            }
+            if (set >= layout->tex_sets) {
+                set = 0ul;
+            }
+            if (layout->tex_sets != 0ul &&
+                layout->tex[set] != V9X_DP2_FVF_ABSENT &&
+                layout->tex_floats[set] != 0ul) {
+                source.tex[unit] = layout->tex[set];
+                source.tex_floats[unit] =
+                    layout->tex_floats[set] >= 2ul ? 2ul : 1ul;
+            }
+        }
+        if (user->run->pending != 0ul) {
+            v9x_d3d_dp2_draw_run();
+        }
+        if (v9x_d3d_draw_indexed_fvf_whole(ops, context, &source, words,
+                                           count, two) >= 0) {
+            return 1;
+        }
     }
     pool_max = ops->limits->indexed_pool_vertices;
     if (pool_max != 0ul) {
@@ -8883,6 +9003,10 @@ static DWORD __stdcall V9xDdDestroyDDLocal(
 {
     V9X_D3D_HANDLES *table = v9x_d3d_handles_here(0);
 
+    /* Its pages too: an engine's copies of them are forgotten. */
+    if (v9x_d3d_engine() == &v9x_d3d_engine_hsw) {
+        v9x_d3d_hsw_shadow_forget_process();
+    }
     if (data != 0) {
         if (table != 0) {
             (void)v9x_d3d_handles_drop_local(table, data->pDDLcl);
@@ -9342,6 +9466,9 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
     source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
     (void)v9x_render_drain(1);
+    /* A source drawn as a target is read here by the CPU. */
+    v9x_d3d_surface_access(source, 0);
+    v9x_d3d_surface_access(destination, 1);
     /* As a Blt: an engine that keeps a copy of the texture must not sample
      * the old one. */
     v9x_d3d_surface_written(destination);
@@ -17609,7 +17736,16 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                           ? (LONG)context->height : rect->y2;
 
             if (x1 < x2 && y1 < y2) {
-                filled = v9x_hal_color_fill(context->target, x1, y1, x2, y2,
+                /* Haswell queues it on the render engine, behind the
+                 * frame's draws, and into the target's tiled shadow. */
+                filled = (v9x_d3d_engine() == &v9x_d3d_engine_hsw &&
+                          v9x_d3d_hsw_color_fill(
+                              (const V9X_DD_SURFACE_LCL *)context->target,
+                              context->target_format, x1, y1, x2, y2,
+                              context->target_format ==
+                                      V9X_D3D_TARGET_FORMAT_XRGB8888
+                                  ? packed : (rgb | 0xff000000ul))) ||
+                         v9x_hal_color_fill(context->target, x1, y1, x2, y2,
                                             packed);
             }
         }
@@ -17631,7 +17767,12 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
 
     /* The CPU part. Bounded: each call is itself a bounded wait, and BUSY
      * forever is an engine that will not drain, which must refuse the clear
-     * rather than spin inside a callback that holds the Win16 lock. */
+     * rather than spin inside a callback that holds the Win16 lock. The
+     * CPU writes the target's own pixels, so an engine drawing it into a
+     * copy puts them back first and forgets the copy. */
+    if (clear.clear_color && context->target != 0) {
+        v9x_d3d_surface_access(context->target, 1);
+    }
     {
         DWORD tries = 0ul;
 
