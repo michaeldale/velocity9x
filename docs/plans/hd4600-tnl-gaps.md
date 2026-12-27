@@ -9,6 +9,65 @@ Each item says what is missing, what a program sees, and how sure we are:
 **read** (from the code, not run), **measured** (seen on the M4800), or
 **untested**.
 
+## Next, agreed with the owner (2026-12-22), in this order
+
+1. **The texture pool under stress on the M4800:** a DOS box and back,
+   Alt+Tab out of a game, mode changes in a row, a long soak (30 Max Payne
+   cold starts). Done (2026-12-26) with the pool at 24 MiB, then 32 MiB
+   again (2026-12-27, eleven hard resets and a regression): all pass,
+   30 cold starts included; DOS boxes need `MaxFileCache` in SYSTEM.INI
+   (see docs\plans\intel-haswell-system-memory-textures.md).
+2. **A 64 MiB pool** (2 GiB of RAM; the mapping must end where the pool
+   does: `V9X_HSW_MAP_BYTES_MOBILE`, `V9X_POOL_MAPPED_HSW_M`). Deferred by
+   the owner; the system arena refused 30 MiB on some boots, so 64 MiB
+   would need another home for the pages.
+3. **A broader DirectX 9 pass** now that VS 3.0 is claimed: 3DMark05, Far
+   Cry, the Splinter Cell: Chaos Theory demo; what breaks, and which of the
+   items below they need.
+4. **Float textures and render targets** (R16F to A32B32G32R32F; HDR).
+   Textures done (2026-12-26): the six formats are published on Haswell
+   (`limits.float_textures`, `v9x_d3d_hsw_float_format`), filtered, and a
+   channel a format lacks reads 1 through the surface's channel selects,
+   as Direct3D 9 has it. V9XD9's Float9 rows pass on the M4800 (red 1.5
+   survives the shader, so the texel is a float one). Ivy Bridge has no
+   channel selects and is left without. Render targets done too
+   (2026-12-27): the six formats are published with
+   OFFSCREEN_RENDERTARGET (`limits.float_targets`), drawn in their own
+   rows (no tiled shadow), cleared by the engine's 3D fill; the CPU and
+   blitter fills refuse them. Nothing clamps: V9XD9's FloatRt9 draws 2.0
+   into each and reads it back as 2.0. Blending is the hardware's on all
+   six (Gen7.5 blends 32-bit floats too).
+5. **The GPU's own time in Game Tests 2 and 3:** the 7 % fill-rate gap to
+   the merged driver first, then HiZ (depth read back by programs makes it
+   risky).
+6. **Dynamic vertex buffers in the pool**, read in place instead of copied
+   per draw. Built and measured 2026-12-27 (4bdaf46b), then reverted on
+   the owner's word: 3DMark03 3,775 -> 3,805 and 3,799, about noise, for
+   870 lines of renaming and pool placement. The 3DMark03 profile showed
+   GT4 limited by the CPU, the vertex copy 12-17 % of its time; but that
+   copy reads buffers the driver never sees locked, not the dynamic ones.
+   Read back through the aperture by the CPU, the large dynamic buffers
+   cost 8 % (3,776 -> 3,481): any return needs a buffer the CPU reads
+   sent back to system memory, as 4bdaf46b did. Kept: V9XD9's Dyn9 and
+   V9XPS.LOG's vs-res, vs-vb and vs-exb counters. Left: why GT1-4's other
+   buffers never reach the execute-buffer callbacks.
+7. **Leftovers:** points under a pixel shader on the vertex stage; Mother
+   Nature's 2D texture on a sampler its ps declares cube (vs-state3).
+8. **Multiple render targets and vertex texture fetch**, only if item 3
+   shows something needs them.
+
+After the upstream pull request, agreed 2026-12-27:
+
+9. **HiZ** for Game Tests 2 and 3's depth and stencil work. Every path
+   that clears, locks or samples a depth buffer must resolve it first.
+10. **Antialiasing (multisampling)** for DirectX 8 and 9: 2x/4x/8x
+    surfaces, sample positions and mask, and a GPU resolve at Present
+    and StretchRect.
+11. **3DMark 2001 SE's 1.2 % since the rebase onto 1.12.0**: 27,932 and
+    27,949 against 28,249-28,342 before, on the M4800 (2026-12-27);
+    3DMark03 the same as before (3,771 and 3,775). Not yet looked into:
+    a profile against the pre-rebase build's first.
+
 ## DirectX 7 (DDI 7)
 
 What works: object-space triangles on the GPU's vertex stage (lights,
@@ -57,7 +116,8 @@ buffers, and a CPU path for what the vertex stage does not do.
   (see the waiting work below). (read)
 - **Dynamic vertex buffers are copied every draw.** Only static ones are
   kept on the GPU; a buffer with HINTDYNAMIC, or one locked eight
-  times, is copied per draw as before. (read)
+  times, is copied per draw as before. Reading them in place was built
+  and reverted (item 6 above). (measured)
 - **Points under a pixel shader, and lines.** CPU path. (read)
 - **CLIPTLVERTS.** Claimed with point sizes. The driver cuts
   pre-transformed triangles to 0 <= z <= 1 in screen space, which is
