@@ -59,8 +59,8 @@ About 364 KB, so size is not the obstacle. Two things are:
    2026-12-27 ([record](../decisions/2026-12-27-ga102-runs-signed-firmware.md)).
 2. **Work.** After the files load, everything above them is new: a secure
    boot sequence, Ampere's 3D class (C797h) and its shader encoding. The
-   Mesa copy here stops at Turing for this driver, so the shader reference
-   would have to come from Mesa's newer Vulkan driver, not read yet.
+   Mesa copy here stops at Turing for this driver; current Mesa has both
+   ([3D plan](nvidia-ga102-3d.md)).
 
 Without the files nouveau creates no graphics engine (`gm200_gr_nofw`),
 and the 2D class 902Dh belongs to that engine, so it goes too. Glide,
@@ -196,6 +196,9 @@ goes on in a probe, not the driver:
    ([record](../decisions/2026-12-27-ga102-graphics-processors-run.md), with what
    is left before a triangle).
 
+The steps from there and the choices for the files are in
+[nvidia-ga102-3d.md](nvidia-ga102-3d.md).
+
 ## Package
 
 A `nvidia` row for GA102 must fall back to the plain VBE path when a
@@ -214,7 +217,8 @@ survives a card change.
 ## Decisions for Michael
 
 1. Phase 2 on its own, now? **Yes** (2026-12-27).
-2. Firmware: leave 3D closed (this plan's advice), or ask NVIDIA?
+2. Firmware: open. The options are set out in
+   [nvidia-ga102-3d.md](nvidia-ga102-3d.md).
 
 ## Not planned
 
