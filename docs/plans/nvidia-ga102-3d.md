@@ -1,8 +1,9 @@
 # NVIDIA GeForce RTX 3080 (GA102): a 3D driver
 
-Date: 2026-12-27. Status: proposed, nothing built. Two decisions come
-first, both Michael's: how the NVIDIA-signed files reach the card, and
-whether to start at all.
+Date: 2026-12-27. Status: started. Michael decided the same day: **option
+A**, the owner fetches the NVIDIA-signed files and we ship none. Step 0 is
+done on the host ([record](../decisions/2026-12-27-ga102-3d-host-step.md));
+nothing of it has run on the card. The stop after Step 3 stands.
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-27 RTX 3080 3D, Step 0: shader encoder equal to both Mesa encoders on 48,000 random instructions (NAK by a hand port), shader header, graphics channel, state buffers, first-draw words and the check of the twelve owner-fetched files; host tests only, nothing run on the card](2026-12-27-ga102-3d-host-step.md)
 - [2026-12-27 NVIDIA's BIOS writes no text in a DOS window without its CR91: the mini-VDD answers that read, and the RTX 3080's DOS prompt is right on `nvidia` and `vbe`; the GT 630's BIOS has the same lookup, not tried](2026-12-27-nvidia-dos-window-text.md)
 - [2026-12-27 The RTX 3080's graphics processors run under Windows 98: SEC2 loads FECS and GPCCS, both start, FECS answers with its context sizes; first run; nothing drawn, no 3D driver](2026-12-27-ga102-graphics-processors-run.md)
 - [2026-12-27 The RTX 3080's secure loader runs under Windows 98: both files accepted on the first run, a protected region where we asked, SEC2 prepared; a restart undoes it; the graphics engine still not started](2026-12-27-ga102-secure-loader-runs.md)
