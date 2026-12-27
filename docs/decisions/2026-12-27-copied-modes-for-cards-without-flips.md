@@ -68,8 +68,23 @@ its frame back gains about 900 times.
 
 ## Road Rash
 
-Not run on this build yet. The owner of M-Y594FB has been asked for one
-race; the build is installed there.
+Boot 11, the owner playing: "gameplay was butter smooth with no
+graphical glitches. No problems encountered." On the build before, the
+dashboard flickered and the frame rate was "incredibly low".
+
+| | Before (boot 10) | Copied modes (boot 11) |
+|---|---:|---:|
+| Flips handled | 0 | 12,805 |
+| Flips declined | 334 | 0 |
+| Back-buffer locks | 662 | 25,604 |
+
+Two locks a flip, before and after, and about 38 times the frames, in a
+session no longer than the first (at most 5 minutes against about 6). So
+the slowness was the frame's place in video memory; the locks fit the
+CPU's slow reads there, which were not timed in the game. The driver's
+report read `ScreenShadow=copy` while the game ran, so it was in a copied
+mode and not a converted one at that moment; its size and depth were not
+captured. The desktop came back at 1024x768x32, no fault file.
 
 ## Limits
 

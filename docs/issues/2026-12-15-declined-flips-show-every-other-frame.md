@@ -40,7 +40,8 @@ may flicker.
 video memory is a block of system memory and the driver copies the page
 to the screen at each flip. On the VMware guest both pages of a flip
 chain were shown exactly at 8, 16 and 32 bpp, captured by the host; on
-the RTX 3080 101 of 101 flips were handled
+the RTX 3080 Road Rash's race went from flickering, 334 of 334 flips
+declined, to smooth by its owner's account, 12,805 handled
 ([record](../decisions/2026-12-27-copied-modes-for-cards-without-flips.md)).
 
 ## Open

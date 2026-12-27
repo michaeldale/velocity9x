@@ -131,7 +131,8 @@ checked by someone at the screen.
 `vbe` package; the test pictures are right on the card at four sizes, a
 flip taking 0.83 ms at 640x480 and 2.12 ms at 1024x768. Road Rash, the
 one game run (`nvidia` package): its 16 bpp screens look right to the
-owner; its race flickers and is very slow, most likely in another mode
+owner; its race flickered and was very slow, in another mode, until
+flips were copied (Phase 4)
 ([record](../decisions/2026-12-27-ga102-driver-copy-engine.md)).
 
 ### Phase 3: copy engine

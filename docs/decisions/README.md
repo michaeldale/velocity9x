@@ -1,5 +1,5 @@
 # Decision records
-- [2026-12-27 Copied modes: on `vbe` and the RTX 3080, outside the desktop's own mode, programs draw in system memory and each flip is copied to the screen; both pages exact at 8, 16 and 32 bpp in a VMware guest, 101 of 101 flips handled on the RTX 3080, where reading back 512x512 goes from 70 to 0.07 ms](2026-12-27-copied-modes-for-cards-without-flips.md)
+- [2026-12-27 Copied modes: on `vbe` and the RTX 3080, outside the desktop's own mode, programs draw in system memory and each flip is copied to the screen; both pages exact at 8, 16 and 32 bpp in a VMware guest, 101 of 101 flips handled on the RTX 3080, where reading back 512x512 goes from 70 to 0.07 ms and Road Rash's race is smooth](2026-12-27-copied-modes-for-cards-without-flips.md)
 - [2026-12-27 HD 4600: source colour keys tested in the pixel kernel; V9XD32's keyed blocks drawn right on the i5-4570, DirectX 9 unchanged; Incoming not run, nor Ivy Bridge or Sandy Bridge](2026-12-27-hsw-colour-key-in-the-pixel-kernel.md)
 - [2026-12-27 The RTX 3080's copy engine in the driver: 458 fills and copies byte-exact at 8 and 32 bpp, a 512x512 copy in 0.07 ms against 352](2026-12-27-ga102-driver-copy-engine.md)
 - [2026-12-27 GA102 copy engine on the GeForce RTX 3080: fills and copies byte-exact, 10,000 submissions at 8 us each, with no firmware loaded](2026-12-27-ga102-copy-engine.md)

@@ -9,7 +9,8 @@ facts this rests on.
 **It works on the card.** 458 DirectDraw fills and copies compared byte for
 byte, none wrong; a copy inside video memory of 512x512 at 32 bpp takes
 0.07 ms where the CPU takes 352 ms. The first game, Road Rash, shows
-right menus and videos, but its race flickers and is very slow. The
+right menus and videos, but its race flickers and is very slow; fixed the
+same day by [copied modes](2026-12-27-copied-modes-for-cards-without-flips.md). The
 package has not been installed through its INF.
 
 ## On the card
