@@ -1255,7 +1255,7 @@ EndProc V9xMini_Hsw_Dos_ModeIndex
 
 ENDIF
 
-IFDEF V9X_NV3_MMIO
+IFDEF V9X_NV_DOS_TEXT
 ; VIRTUALIZE_CRTC_IN: a CRTC data read by a VM whose VGA is virtual. EBX = the
 ; VM, ECX = the register index, EDX = the data port. Carry set: AL is the
 ; answer; clear: the main VDD answers. EBX, ECX and EDX are preserved
@@ -1286,6 +1286,47 @@ V9xMini_Nv_Crtc_Default:
     clc
     ret
 EndProc MiniVDD_NvVirtualCrtcIn
+
+IFDEF V9X_NV_DOS_TEXT_ANY_CARD
+; The vbe family runs on every maker's cards, and CR91 is NVIDIA's own, so it
+; asks whose video BIOS this is. Carry set: NVIDIA's. The registers are kept.
+;
+; The BIOS itself is asked, not PCI: it is the one that reads CR91, and with
+; two cards PCI does not say which one's BIOS is at C0000h. The image starts
+; 55h AAh and has at 18h the offset of its PCI data structure, "PCIR" and
+; then the vendor ID (PCI Firmware Specification 3.0, 5.1.1 and 5.1.2).
+V9X_VBIOS_PHYSICAL       equ 000c0000h
+V9X_VBIOS_BYTES          equ 00008000h
+V9X_ROM_SIGNATURE        equ 0aa55h
+V9X_ROM_PCIR_POINTER     equ 18h
+V9X_ROM_PCIR_SIGNATURE   equ 52494350h  ; "PCIR"
+V9X_ROM_PCIR_VENDOR      equ 04h
+V9X_PCI_VENDOR_NVIDIA    equ 10deh
+
+BeginProc V9xMini_Nv_Bios_Present
+    pushad
+    mov     eax, V9X_VBIOS_PHYSICAL
+    VMMcall _MapPhysToLinear,<eax,V9X_VBIOS_BYTES,0>
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Nv_Bios_No
+    cmp     word ptr [eax], V9X_ROM_SIGNATURE
+    jne     short V9xMini_Nv_Bios_No
+    movzx   ecx, word ptr [eax + V9X_ROM_PCIR_POINTER]
+    cmp     ecx, V9X_VBIOS_BYTES - 8    ; stay inside the mapping
+    ja      short V9xMini_Nv_Bios_No
+    cmp     dword ptr [eax + ecx], V9X_ROM_PCIR_SIGNATURE
+    jne     short V9xMini_Nv_Bios_No
+    cmp     word ptr [eax + ecx + V9X_ROM_PCIR_VENDOR], V9X_PCI_VENDOR_NVIDIA
+    jne     short V9xMini_Nv_Bios_No
+    popad
+    stc
+    ret
+V9xMini_Nv_Bios_No:
+    popad
+    clc
+    ret
+EndProc V9xMini_Nv_Bios_Present
+ENDIF
 ENDIF
 
 IFNDEF V9X_NO_INT10_GUARD
@@ -8631,9 +8672,15 @@ IFNDEF V9X_NO_VRAM_SIZE
     MiniVDDDispatch GET_TOTAL_VRAM_SIZE, GetTotalVRAMSize
 ENDIF
 
-IFDEF V9X_NV3_MMIO
+IFDEF V9X_NV_DOS_TEXT_ANY_CARD
+    ; Any other maker's card keeps the main VDD's own answer.
+    call    V9xMini_Nv_Bios_Present
+    jnc     short V9xMini_Nv_Dos_Text_Done
+ENDIF
+IFDEF V9X_NV_DOS_TEXT
     ; Function 16, in the 40-entry table as well as the 49-entry one.
     MiniVDDDispatch VIRTUALIZE_CRTC_IN, NvVirtualCrtcIn
+V9xMini_Nv_Dos_Text_Done:
 ENDIF
 
 IFDEF V9X_VGA_RETURN

@@ -155,6 +155,10 @@ $mgaMmio = ($Family -eq 'matrox')
 $tdfxMmio = ($Family -eq '3dfx')
 # The RIVA 128's BAR0 map for its 2D engine.
 $nv3Mmio = ($Family -eq 'nvidia')
+# The CR91 answer NVIDIA's BIOS needs to write text in a DOS window. The vbe
+# family, which runs on any card, first checks that the BIOS is NVIDIA's.
+$nvDosText = ($Family -eq 'nvidia') -or ($Family -eq 'vbe')
+$nvDosTextAnyCard = ($Family -eq 'vbe')
 # The vm family's block of guest RAM for VMware's SVGA3D objects.
 $vmPool = ($Family -eq 'vm')
 
@@ -484,6 +488,12 @@ if ($mgaMmio) {
 if ($tdfxMmio) {
     $assemblerArguments = @("-DV9X_TDFX_MMIO") + $assemblerArguments
 }
+if ($nvDosText) {
+    $assemblerArguments = @("-DV9X_NV_DOS_TEXT") + $assemblerArguments
+}
+if ($nvDosTextAnyCard) {
+    $assemblerArguments = @("-DV9X_NV_DOS_TEXT_ANY_CARD") + $assemblerArguments
+}
 if ($nv3Mmio) {
     $assemblerArguments = @("-DV9X_NV3_MMIO") + $assemblerArguments
 }
@@ -592,8 +602,8 @@ if (-not $NoInt10Guard) {
 }
 $sourceText = Get-Content -LiteralPath $sourcePath -Raw
 # Every dispatch the source declares, paired with the IFDEF it sits inside.
-# The six audited callbacks are unguarded; the nvidia family ships one more,
-# the CR91 answer for windowed DOS boxes. Every other one belongs to an
+# The six audited callbacks are unguarded; the nvidia and vbe families ship
+# one more, the CR91 answer for windowed DOS boxes. Every other one belongs to an
 # experiment or an instrument and may appear only inside that switch's guard,
 # because a shipping build that picked one up would install untested behaviour
 # on the DOS-box path without anyone asking for it.
@@ -610,7 +620,7 @@ $expectedDispatches = @(
     "/GET_MONITOR_POWER_STATE_CAPS,GetMonitorPowerStateCaps",
     "!V9X_NO_VRAM_SIZE/REGISTER_DISPLAY_DRIVER,RegisterDisplayDriver",
     "!V9X_NO_VRAM_SIZE/GET_TOTAL_VRAM_SIZE,GetTotalVRAMSize",
-    "V9X_NV3_MMIO/VIRTUALIZE_CRTC_IN,NvVirtualCrtcIn",
+    "V9X_NV_DOS_TEXT/VIRTUALIZE_CRTC_IN,NvVirtualCrtcIn",
     "V9X_VGA_RETURN/PRE_HIRES_TO_VGA,PreHiResToVGA",
     "V9X_NO_SCREEN_SWITCH/CHECK_SCREEN_SWITCH_OK,CheckScreenSwitchOK",
     "V9X_SCREEN_SWITCH_HOOKS/CHECK_SCREEN_SWITCH_OK,TraceCheckScreenSwitchOK",

@@ -55,8 +55,10 @@ BIOS's registers through the same hook (98DDK `S3MINI.ASM`). A constant is
 enough because the INT 10h guard keeps a windowed box in its 400-line text
 mode.
 
-It is in the nvidia family's mini-VDD only. The `vbe` package on an NVIDIA
-card keeps the fault.
+The nvidia family's mini-VDD always has it. The `vbe` family's, which runs
+on any card, installs the hook only when the BIOS at C0000h is NVIDIA's: its
+image header names the vendor, 10DEh. The BIOS is asked and not PCI, because
+the BIOS is what reads CR91.
 
 ## Checked
 
@@ -68,6 +70,13 @@ card keeps the fault.
   left the desktop fuzzy: one run, right on screen and after. The link is
   likely, not proven; [the issue](../issues/2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)
   has it.
-- `run-checks` passed.
+- The `vbe` package, same day. VMware guest, boot 104: CR91 still reads 0 in
+  a window, so the hook stays out on another maker's BIOS, and text is right.
+  RTX 3080, boot 23, all three installed files checked by hash: the owner
+  says the test's letters "look right" and the MS-DOS prompt is fine "both in
+  window and full screen". The report file fetched then equals the nvidia
+  run's, and could be that run's, so it is not counted. `vbe` was never
+  watched failing on this card before the fix.
+- `run-checks` passed, for both builds.
 
 Evidence: `docs/probe/dos-rtx3080-2026-12-27/`, `window-*.txt`.
