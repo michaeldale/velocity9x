@@ -142,7 +142,8 @@ Gate: byte-exact fills and copies at 8 and 32 bpp, overlap included,
 **Engine proven 2026-12-27**
 ([record](../decisions/2026-12-27-ga102-copy-engine.md)), ahead of the
 GT 630's: byte-exact, 10,000 submissions at 8 us each, six runs, one of
-them after a Windows restart. Next, the driver's part: where the channel
+them after a Windows restart. A 512x512 copy inside video memory takes
+0.08 ms, against 352 ms by the CPU. Next, the driver's part: where the channel
 lives in video memory, who starts it, GDI and DirectDraw fills and
 copies, and the fall-back to plain `vbe`.
 

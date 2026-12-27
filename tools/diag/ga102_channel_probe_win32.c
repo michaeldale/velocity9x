@@ -16,12 +16,14 @@
  *   blits    fills and copies at 8, 16 and 32 bpp, overlap included, each
  *            compared over the whole 64 KiB surface, not only the
  *            rectangle;
+ *   speed    fills and copies of 64, 256 and 512 pixel squares, 32 bpp,
+ *            sent and waited for one at a time, by the card's own clock;
  *   soak     10,000 submissions, alternating fills and copies;
  *   stop     the channel stopped, the runlist emptied, the doorbell put
  *            back; then a second channel started from nothing and stopped.
  *
- * /stop:regs, /stop:window, /stop:host and /stop:blits end the run after
- * that stage, with the channel taken down. /selftest runs everything
+ * /stop:regs, /stop:window, /stop:host, /stop:blits and /stop:speed end
+ * the run after that stage, with the channel taken down. /selftest runs everything
  * against ga102_channel_model.c instead of a card, and /break:colour,
  * /break:stray, /break:doorbell and /break:writes make the model wrong.
  *
@@ -947,6 +949,98 @@ static void v9x_stage_blits(const char *section)
     }
 }
 
+/* The speed surfaces: 512 x 512 at 32 bpp, 1 MiB each, over the test ones,
+ * and the last 64 KiB of each, the part compared. */
+#define V9X_SPEED_A          0x00200000ul
+#define V9X_SPEED_B          0x00300000ul
+#define V9X_SPEED_PITCH      2048ul
+#define V9X_SPEED_TAIL       0x000f0000ul
+#define V9X_SPEED_MAX        32ul
+/* PTIMER's low half, nanoseconds. */
+#define V9X_PTIMER           0x009400ul
+
+static void v9x_stage_speed(void)
+{
+    static const DWORD sides[] = { 64ul, 256ul, 512ul };
+    static const DWORD counts[] = { V9X_SPEED_MAX, V9X_SPEED_MAX, 8ul };
+    v9x_u32 push[V9X_GA102_PUSH_MAX_WORDS];
+    struct v9x_ga102_blt blt;
+    DWORD waits[V9X_SPEED_MAX];
+    DWORD start;
+    DWORD stop;
+    DWORD words;
+    DWORD copy;
+    DWORD size;
+    DWORD index;
+    DWORD bad = 0ul;
+    char key[24];
+
+    v9x_log("run", "speed");
+    blt.source = V9X_WINDOW_VRAM + V9X_SPEED_A;
+    blt.source_pitch = V9X_SPEED_PITCH;
+    blt.dest_pitch = V9X_SPEED_PITCH;
+    blt.bytes_per_pixel = 4ul;
+    blt.colour = v9x_random();
+    for (copy = 0ul; copy < 2ul; ++copy) {
+        /* Fills write A, then copies take it, with a random tail, to B. */
+        blt.dest = V9X_WINDOW_VRAM +
+                   (copy == 0ul ? V9X_SPEED_A : V9X_SPEED_B);
+        if (copy != 0ul) {
+            for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+                v9x_expect_a[index] = v9x_random();
+            }
+            v9x_begin();
+            v9x_vram_data(V9X_SPEED_A + V9X_SPEED_TAIL, v9x_expect_a,
+                          V9X_SURFACE_WORDS);
+            if (!v9x_run("speed")) {
+                v9x_fail("SPEED-REFUSED", 13u);
+            }
+        }
+        for (size = 0ul; size < 3ul; ++size) {
+            blt.width = sides[size];
+            blt.height = sides[size];
+            v9x_begin();
+            start = v9x_read(V9X_PTIMER);
+            for (index = 0ul; index < counts[size]; ++index) {
+                ++v9x_payload;
+                words = copy == 0ul ?
+                    v9x_ga102_push_fill(push, &blt, V9X_WINDOW_VRAM +
+                                        V9X_GA102_SEMAPHORE, v9x_payload) :
+                    v9x_ga102_push_copy(push, &blt, V9X_WINDOW_VRAM +
+                                        V9X_GA102_SEMAPHORE, v9x_payload);
+                waits[index] = v9x_kick(push, words, v9x_payload,
+                                        V9X_RUNLIST +
+                                        V9X_GA102_RL_DOORBELL);
+            }
+            stop = v9x_read(V9X_PTIMER);
+            if (!v9x_run("speed")) {
+                v9x_fail("SPEED-REFUSED", 13u);
+            }
+            for (index = 0ul; index < counts[size]; ++index) {
+                if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
+                    v9x_fail("SPEED-TIMEOUT", 13u);
+                }
+            }
+            lstrcpyA(key, copy == 0ul ? "Fill" : "Copy");
+            v9x_decimal(key + 4, sides[size]);
+            lstrcatA(key, "Ns");
+            v9x_number("Speed", key, (v9x_value(stop) - v9x_value(start)) /
+                       counts[size]);
+        }
+        if (copy == 0ul) {
+            for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+                v9x_expect_a[index] = blt.colour;
+            }
+        }
+        bad += v9x_compare("Speed", copy == 0ul ? "Fill" : "Copy",
+                           (blt.dest - V9X_WINDOW_VRAM) + V9X_SPEED_TAIL,
+                           v9x_expect_a);
+    }
+    if (bad != 0ul) {
+        v9x_fail("SPEED-FAILED", 13u);
+    }
+}
+
 /* Even submissions fill 16x16 pixels of surface A, odd ones copy the last
  * filled block to surface B. */
 static void v9x_stage_soak(void)
@@ -1113,6 +1207,11 @@ void __stdcall V9xGa102ChannelEntry(void)
     if (v9x_switch_given("/stop:blits")) {
         v9x_stop_or_fail("Stop");
         v9x_end("STOPPED-AFTER-BLITS", 0u);
+    }
+    v9x_stage_speed();
+    if (v9x_switch_given("/stop:speed")) {
+        v9x_stop_or_fail("Stop");
+        v9x_end("STOPPED-AFTER-SPEED", 0u);
     }
     v9x_stage_soak();
     v9x_stop_or_fail("Stop");

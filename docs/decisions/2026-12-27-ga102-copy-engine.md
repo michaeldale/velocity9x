@@ -31,7 +31,31 @@ The full sequence ran six times, five on boot 4 and once on boot 5, after
 a restart with `reset`; none failed. The 10,000 submissions took 79 to
 81 ms:
 **8 us each** for a 16x16 32 bpp operation, sent and waited for one at a
-time, CPU writes included. Throughput on large rectangles was not measured.
+time, CPU writes included.
+
+## Against the CPU
+
+Same day, boot 5, 32 bpp. Engine: `V9XGACH /stop:speed`, build `gach2`,
+one operation at a time, sent and waited for, timed by the card's clock.
+CPU: DirectDraw between off-screen surfaces in the `vbe` package,
+`V9XDDTM.EXE` (new, `scripts/build-ddraw-time-probe.ps1`). Microseconds:
+
+| Operation | 64x64 | 256x256 | 512x512 |
+|---|---:|---:|---:|
+| Fill, engine | 9.5 | 26 | 79 |
+| Fill, CPU | 9.6 | 84 | 322 |
+| Copy inside video memory, engine | 9.9 | 27 | 80 |
+| Copy inside video memory, CPU | 5,520 | 95,278 | 352,358 |
+| System to video, CPU | 12 | 110 | 428 |
+| Video to system, CPU | 2,234 | 32,735 | 131,054 |
+
+The CPU reads this card's memory at about 1 us a dword, 4 MB/s, so a
+copy inside video memory is 560 to 4,400 times faster on the engine. A
+program that draws its frame in video memory and copies it to a window
+pays that on every frame. Fills are even at 64x64 and 4 times faster at
+512x512. **The driver's part is worth building, for DirectDraw first.**
+The desktop itself draws in a system-memory shadow and does not read the
+card, so it has less to gain.
 
 ## What it needed
 
@@ -83,6 +107,6 @@ flash, flicker or black screen.
 
 ## Not covered
 
-- Copies from system memory, and large rectangles.
+- Copies to and from system memory by the engine.
 - The driver: nothing in the `vbe` or `nvidia` package uses this yet.
 - Any other GA102 card. The VxD insists on the addresses this one reported.
