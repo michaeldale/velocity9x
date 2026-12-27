@@ -87,10 +87,18 @@ that run on by themselves. That is an inference: no source we have names
 them. The plan's gate asked for "the same thing twice"; taken as every
 dword it fails, taken as everything but these it passes.
 
-**The restart afterwards is open.** The PC was reset with `v9xctl reset`
-at 13:42 UTC and had not checked in nine minutes later. The cause is not
-known: a stop on the way up, or the PC switched off. It had answered normally for two
-minutes after the run, and the restart after `/start` on boot 18 was clean.
+**The restart afterwards: Windows came up, the network did not.** After
+`v9xctl reset` at 13:42 UTC the PC never checked in. The owner reports that
+it reached the desktop normally, with nothing unusual on the screen, but
+the LAN connection was down; they switched it off and on, and it came back.
+Why the network was down is not known. It had survived earlier resets,
+the one after `/start` among them.
+
+`/look` on boot 31, after that power-off, equals the look before the
+set-up in every register but the temperature (40004130h) and the fault
+registers, whose status says not valid both times. The memory from 130 to
+144 MiB is zero again. As the PC was powered off in between, this does not
+show that a reset alone clears it.
 
 **The memory fault it reports is ours.** B83080h to B83094h show a valid
 fault at 08040000h, before the first state and unchanged after both. The
