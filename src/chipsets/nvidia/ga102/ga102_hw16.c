@@ -8,9 +8,11 @@
  *
  * DirectDraw's fills and copies run on a copy engine, which needs no
  * firmware (engines\eng_ga102.c). Its channel lives in the last 2 MiB of the
- * 16 (ga102_fb.h). GDI is the CPU's, in the screen shadow. No flips, and no
- * hardware Direct3D: NVIDIA's signed firmware, which that needs, may not be
- * shipped for Windows 98.
+ * 16 (ga102_fb.h). GDI is the CPU's, in the screen shadow. Page flips are
+ * writes to the VGA display start (eng_nv50.c), in the mode Windows
+ * started in; other modes are copied ones (hw16.h), because the CPU reads
+ * this card's memory at about 1 us a dword. No hardware Direct3D: NVIDIA's
+ * signed firmware, which that needs, may not be shipped for Windows 98.
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
@@ -83,7 +85,8 @@ static void v9x_ga102_fill_engine(unsigned long framebuffer_linear_base,
     *mapped_aperture_bytes = V9X_GA102_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_GA102;
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
-                   V9X_DD_ENGINE_CAP_SCREEN_COPY;
+                   V9X_DD_ENGINE_CAP_SCREEN_COPY |
+                   V9X_DD_ENGINE_CAP_FLIP;
 }
 
 /* Not static: resolved by name in the link map by the per-object audit. */

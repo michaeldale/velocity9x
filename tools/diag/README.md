@@ -99,6 +99,14 @@ retrace for two seconds, and writes the totals, refresh, line rate and pixel
 clock to `C:\V9XDIAG\V9XTIME.INI`. Read-only apart from restoring the index
 ports. See [2026-10-09 soft capture](../../docs/issues/2026-10-09-mga2064w-capture-looks-soft.md).
 
+`ga102_start_probe_win32.c` is `V9XGAFL.EXE`, built by
+`scripts/build-ga102-start-probe.ps1`: whether the GeForce RTX 3080 follows
+the VGA display start. It **writes the card**: CR0C, CR0D, CR34 and CR35
+behind CR3F, moving the picture up 48 and then 128 rows for someone at the
+monitor, each put back after `/hold:` seconds (6). Refuses any other card
+without `/anycard`. See
+[2026-12-27 hardware flips](../../docs/decisions/2026-12-27-ga102-hardware-flips.md).
+
 `mga2d.asm` and `mga2d_win32.c` are the Matrox MGA-2064W and MGA-2164W
 drawing engine write probe. Build them with `scripts/build-mga2d.ps1`; run
 `MGA2D.EXE` beside `MGA2D.VXD` under Velocity9x at 8, 16 or 32 bpp. It

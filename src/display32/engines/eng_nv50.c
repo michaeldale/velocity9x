@@ -983,15 +983,19 @@ static int v9x_nv50_can_blt(void)
  * it at once is not measured, and under the second this tears.
  *
  * The GT 630 (GF100) flips here too: its VBIOS writes the same registers
- * behind the same lock (4F07h's writer at C000:637C). Not run there. This
- * and the function below are all it uses of this file.
+ * behind the same lock (4F07h's writer at C000:637C). Not run there. So
+ * does the RTX 3080 (GA102), whose VBIOS has no 4F07h: the writes moved
+ * M-Y594FB's picture 48 and 128 rows, cleanly
+ * (docs\decisions\2026-12-27-ga102-hardware-flips.md). This and the
+ * function below are all either uses of this file.
  */
 int v9x_nv50_scanout_active(void)
 {
     if (v9x_hal == 0 ||
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) == 0ul ||
         (v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_NV50 &&
-         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_GF100)) {
+         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_GF100 &&
+         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_GA102)) {
         return 0;
     }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;

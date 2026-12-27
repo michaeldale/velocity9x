@@ -613,6 +613,12 @@ static int v9x_can_set_display_start(void)
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) == 0ul) {
         return 0;
     }
+    /* In a converted or a copied mode the pages are in system memory,
+     * where no scanout reaches: the flip is a copy to the screen, also
+     * on a card that could move its start (the RTX 3080). */
+    if (v9x_hal->convert_screen != 0ul) {
+        return 0;
+    }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;
 }
 
@@ -860,8 +866,8 @@ static BYTE *v9x_shadow_for(DWORD aperture_offset)
  * A program that keeps writing through a pointer from a Lock it never
  * unlocks is not seen until something else is converted over it.
  *
- * A copied mode is the same with one depth on both sides, on a card with no
- * flips: shown here, a flipped frame is on the screen whole, where one
+ * A copied mode is the same with one depth on both sides, for a card with no
+ * flips or slow reads of its memory: shown here, a flipped frame is on the screen whole, where one
  * DirectDraw flips by itself is seen every other time.
  */
 static int v9x_convert_active(void)

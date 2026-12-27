@@ -227,7 +227,8 @@
 #define V9X_DD_ENGINE_TYPE_GF100        24ul
 /*
  * NVIDIA GA102 (the GeForce RTX 3080): DirectDraw fills and copies on a
- * copy engine (engines\eng_ga102.c). No flips and no Direct3D of its own
+ * copy engine (engines\eng_ga102.c), and flips through the same registers
+ * as NV50 (engines\eng_nv50.c). No Direct3D of its own
  * (docs\plans\nvidia-ga102-rtx3080.md).
  */
 #define V9X_DD_ENGINE_TYPE_GA102        25ul

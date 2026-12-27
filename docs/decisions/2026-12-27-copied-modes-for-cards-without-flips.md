@@ -89,7 +89,8 @@ captured. The desktop came back at 1024x768x32, no fault file.
 ## Limits
 
 - A program that runs in the mode the desktop started in is not covered: it
-  still gets declined flips.
+  still gets declined flips on `vbe`. The RTX 3080 flips in hardware there
+  since later the same day ([record](2026-12-27-ga102-hardware-flips.md)).
 - Changing the desktop's mode in Display Properties makes the new one a
   copied mode until the next start, so the RTX 3080's copy engine is idle
   there.

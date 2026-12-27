@@ -13,7 +13,7 @@
     SchemaVersion = 1
     Id = 'nvidia'
     DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT, GeForce FX 5200, GeForce GT 630 and GeForce RTX 3080'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise. GeForce GT 630 (PCI 10DE:0F00): VBE mode set, page flips, CPU drawing. GeForce RTX 3080 (PCI 10DE:2216): VBE mode set, 16 bpp modes converted to a 32 bpp screen, a copy engine for DirectDraw fill and copy at 8 and 32 bpp, CPU drawing otherwise.'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise. GeForce GT 630 (PCI 10DE:0F00): VBE mode set, page flips, CPU drawing. GeForce RTX 3080 (PCI 10DE:2216): VBE mode set, 16 bpp modes converted to a 32 bpp screen, a copy engine for DirectDraw fill and copy at 8 and 32 bpp, page flips, CPU drawing otherwise.'
 
     Chips = @(
         @{
@@ -381,13 +381,15 @@
             ClockDetector = 'nvidia-ga102-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
             # DirectDraw's fills and copies on a copy engine, which needs no
-            # firmware (eng_ga102.c). GDI draws in the screen shadow. No
-            # flips yet, and Direct3D would need NVIDIA's signed firmware
+            # firmware (eng_ga102.c). GDI draws in the screen shadow.
+            # Flips move the VGA display start, in the mode Windows started
+            # in; elsewhere a flip is a copy (hw16.h, SCREEN_SHADOW_COPY).
+            # Direct3D would need NVIDIA's signed firmware
             # (docs\plans\nvidia-ga102-rtx3080.md).
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'GA102'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 16777216
 

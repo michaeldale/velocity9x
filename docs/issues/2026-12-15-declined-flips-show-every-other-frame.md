@@ -46,8 +46,9 @@ declined, to smooth by its owner's account, 12,805 handled
 
 ## Open
 
-- **`vbe` and the RTX 3080 in the desktop's own mode,** or where a quarter
-  of the RAM does not hold two pages: flips are declined as before.
+- **`vbe` in the desktop's own mode,** or where a quarter of the RAM does
+  not hold two pages: flips are declined as before. The RTX 3080 flips in
+  hardware there ([record](../decisions/2026-12-27-ga102-hardware-flips.md)).
 - **VMware with 3D turned off, or with the software rasterizer chosen:** no
   engine, so flips are still declined. Every full-screen flipping program
   there is affected.

@@ -35,17 +35,19 @@ build identifier so exact guest-tested binaries remain traceable.
   DirectDraw fills and copies at 8 and 32 bpp run on one of the card's
   copy engines, which needs no NVIDIA firmware: copying a 512x512 picture
   inside video memory takes 0.07 ms where the CPU takes 352 ms. 16 bpp
-  modes are the converted ones below, drawn by the CPU. No page flips and
-  no hardware Direct3D: that would need firmware NVIDIA does not let us
+  modes are the converted ones below, drawn by the CPU. Page flips run in
+  hardware, timed to the refresh, in the mode Windows started in
+  ([record](docs/decisions/2026-12-27-ga102-hardware-flips.md)). No
+  hardware Direct3D: that would need firmware NVIDIA does not let us
   ship. Road Rash, the one game run, plays smoothly with the change below
   ([record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md)).
 - **`vbe` package and the RTX 3080: full-screen programs that flip show
-  every frame.** These cards have no page flips here, and every other
+  every frame.** Their flips were declined, and every other
   frame was seen while it was being drawn. In a mode other than the one
   Windows started in, programs now draw in system memory and the driver
   copies each finished frame to the screen; reading a frame back is far
-  faster too. A game run in the desktop's own mode is not helped, and
-  flips are not timed to the refresh
+  faster too. On `vbe` a game run in the desktop's own mode is not helped.
+  Copied frames are not timed to the refresh
   ([record](docs/decisions/2026-12-27-copied-modes-for-cards-without-flips.md)).
 - **`vbe` package: 16 bpp modes on a card whose BIOS has none**, such as the
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode

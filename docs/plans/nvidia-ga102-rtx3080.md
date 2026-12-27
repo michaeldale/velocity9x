@@ -2,8 +2,8 @@
 
 Date: 2026-12-27
 
-Status: **Phases 1 to 3 done; flips are shown by copying outside the
-desktop's own mode; hardware flips (Phase 4) not started.** DirectDraw's fills and
+Status: **Phases 1 to 3 done, and Phase 4's flips: in hardware in the
+desktop's own mode, by copying in the others. Native modes not started.** DirectDraw's fills and
 copies run on the copy engine under the `nvidia` package. Before that the
 card ran the generic `vbe` package at up to 1920x1080x32, unaccelerated
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
@@ -170,8 +170,15 @@ would need: a project of its own, to be planned then.
 ([record](../decisions/2026-12-27-copied-modes-for-cards-without-flips.md)):
 outside the desktop's own mode the surfaces are in system memory and the
 driver copies the frame to the screen at the flip, on `vbe` too. The
-engine then has nothing to do in such games. Hardware flips would still
-bring pacing to the refresh, and flips in the desktop's own mode.
+engine then has nothing to do in such games.
+
+**Hardware flips work, 2026-12-27**
+([record](../decisions/2026-12-27-ga102-hardware-flips.md)): 4F07 is not
+implemented in this BIOS, but the CRTC write moves the picture. The driver
+uses it in the desktop's own mode, 60 flips a second. The copied modes keep
+their copies, because the CPU reads video memory too slowly; they are not
+paced to the refresh. Other display sizes and a true 16 bpp scanout still
+need a window channel.
 
 **Stop here.** 3D is reopened only by a decision on the firmware.
 
