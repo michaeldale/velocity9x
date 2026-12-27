@@ -188,7 +188,8 @@ goes on in a probe, not the driver:
 
 1. `nvdec/scrubber`: unlock the memory. **Ran, 2026-12-27.**
 2. `acr/ucode_ahesasc` on SEC2, then `acr/ucode_asb` on the GSP: a
-   protected region holding the files below, checked by the card.
+   protected region holding the files below, checked by the card. **Ran,
+   2026-12-27** ([record](../decisions/2026-12-27-ga102-secure-loader-runs.md)).
 3. `sec2/image`, which then starts the graphics processors with
    `gr/fecs_*`, `gr/gpccs_*` and `gr/NET_img`. Done looks like both
    reporting ready; it draws nothing.

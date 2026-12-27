@@ -13,13 +13,23 @@
  *   /state   reads the processors, the fuses and the protection. No writes.
  *   /scrub   /state, then loads SCRUBBER.BIN from the program's folder,
  *            starts it and reads what it left. Writes the card.
- *   /parse   reads SCRUBBER.BIN and reports its layout. Any machine.
+ *   /acr     /scrub if the memory is still locked, then the secure loader:
+ *            AHESASC.BIN on SEC2 checks an image of the three programs the
+ *            graphics engine needs and copies it into a region only signed
+ *            programs can write; ASB.BIN on the GSP then prepares SEC2.
+ *            It starts none of the three. Writes the card, and 256 KiB of
+ *            video memory at 128 MiB. Once a boot.
+ *   /parse   reads the three signed files and reports the last one's
+ *            layout. Any machine.
+ *   /image   builds the image and prints the sum of each 4 KiB. Any
+ *            machine.
  *   /load    loads the VxD with an empty list. Any machine; without the
  *            card the VxD must say it found none.
  *
- * SCRUBBER.BIN is NVIDIA's, under linux-firmware's LICENCE.nvidia: it is not
- * in this repository and not ours to hand out. The program changes nothing
- * in it but the place for the signature, as nouveau does.
+ * The .BIN files are NVIDIA's, under linux-firmware's LICENCE.nvidia: they
+ * are not in this repository and not ours to hand out. The program changes
+ * nothing in them but the place for the signature and, in the loader, the
+ * address of the region, as nouveau does.
  *
  * The steps are nouveau's (Linux master, read 2026-12-27): nvkm_falcon_reset
  * (falcon/gm200.c), ga102_flcn_fw_load and ga102_flcn_fw_boot
@@ -33,6 +43,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/diagpaths.h"
+#include "ga102_wpr_image.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -59,6 +70,8 @@
 #define V9X_OP_DELAY         9ul
 #define V9X_OP_SOURCE        10ul
 #define V9X_OP_RESET         11ul
+#define V9X_OP_VIDEO_DATA    12ul
+#define V9X_OP_VIDEO_BLOCK   13ul
 #define V9X_OP_TIMEOUT       0xfffffffful
 
 #define V9X_ST_FOUND         0x00000001ul
@@ -123,6 +136,9 @@ typedef char v9x_gafw_header_matches[
 #define V9X_F2_UCODE         0x198ul
 #define V9X_F2_ENGINE        0x19cul
 #define V9X_F2_SIGNATURE     0x210ul
+#define V9X_F2_SELECT        0x668ul
+#define V9X_F2_SELECT_RISCV  0x00000010ul
+#define V9X_FL_RESET         0x3c0ul
 
 #define V9X_FL_MEM_CLEARING  0x00001000ul
 #define V9X_FL_START         0x00000002ul
@@ -130,18 +146,55 @@ typedef char v9x_gafw_header_matches[
 #define V9X_FL_DMA_IDLE      0x00000002ul
 /* 256 bytes a transfer; into code memory, marked secure; into data. */
 #define V9X_DMA_BYTES        256ul
+#define V9X_TRANSFERS        64ul     /* in one op list */
 #define V9X_DMA_CODE         0x00000614ul
 #define V9X_DMA_DATA         0x00000600ul
 /* Physical addresses, coherent system memory. */
 #define V9X_TARGET_MASK      0x00010007ul
 #define V9X_TARGET_SYSTEM    0x00000005ul
 
-/* What the file must say it is: NVDEC's, file 14. */
 #define V9X_FW_MAGIC         0x000010deul
-#define V9X_FW_ENGINE        4ul
-#define V9X_FW_UCODE         14ul
-#define V9X_FW_FUSES         0x824100ul
 #define V9X_FW_FILE_MAX      0x10000ul
+
+/* The image in video memory, then the region it is copied to: GAFW.VXD's
+ * window of BAR1. */
+#define V9X_WPR_SHADOW       0x08000000ul
+#define V9X_WPR_BASE         (V9X_WPR_SHADOW + V9X_WPR_BYTES)
+#define V9X_WPR_START_REG    0x1fa81cul
+#define V9X_WPR_END_REG      0x1fa820ul
+#define V9X_VIDEO_STEP       0x10000ul
+
+/* The processors, and what the file for each must say it is. */
+#define V9X_UNIT_NVDEC       0u
+#define V9X_UNIT_SEC2        1u
+#define V9X_UNIT_GSP         2u
+#define V9X_NO_RESET_BIT     0xfffffffful
+
+struct v9x_unit {
+    const char *file;
+    const char *section;
+    const char *after;      /* the state's section afterwards */
+    DWORD base;
+    DWORD second;
+    DWORD source;           /* the VxD's number for it */
+    DWORD reset_off;        /* the VxD's reset op; + 1 is on */
+    int has_select;         /* two cores, and a reset of its own */
+    DWORD fuses;
+    DWORD engine;
+    DWORD ucode;
+    void (*setup)(void);    /* after signing, before loading */
+};
+
+static void v9x_acr_setup(void);
+
+static const struct v9x_unit v9x_units[] = {
+    { "SCRUBBER.BIN", "Scrub", "AfterScrub", V9X_NVDEC, V9X_NVDEC_2,
+      0ul, 0ul, 0, 0x824100ul, 4ul, 14ul, 0 },
+    { "AHESASC.BIN", "Ahesasc", "AfterAhesasc", 0x840000ul, 0x841000ul,
+      1ul, 2ul, 1, 0x824140ul, 1ul, 1ul, v9x_acr_setup },
+    { "ASB.BIN", "Asb", "AfterAsb", 0x110000ul, 0x111000ul,
+      2ul, V9X_NO_RESET_BIT, 1, 0x8241c0ul, 0x400ul, 1ul, 0 }
+};
 
 static DWORD v9x_inpd(WORD port);
 #pragma aux v9x_inpd = "in eax,dx" parm [dx] value [eax] modify exact [eax]
@@ -151,6 +204,11 @@ static void v9x_outpd(WORD port, DWORD value);
 static struct v9x_gafw_request v9x_request;
 static struct v9x_gafw_result v9x_result;
 static v9x_u32 v9x_file[V9X_FW_FILE_MAX / 4ul];
+static const struct v9x_unit *v9x_unit = &v9x_units[V9X_UNIT_NVDEC];
+static v9x_u32 v9x_parts[0x50000 / 4];
+static struct v9x_wpr_file v9x_part[V9X_WPR_FILES];
+static v9x_u32 v9x_image[V9X_WPR_BYTES / 4ul];
+static struct v9x_wpr_layout v9x_layout;
 
 static HANDLE v9x_device = INVALID_HANDLE_VALUE;
 static DWORD v9x_config;
@@ -438,16 +496,13 @@ static int v9x_inside(DWORD start, DWORD count, DWORD limit)
     return start <= limit && count <= limit - start;
 }
 
-/* The container nouveau's nvkm_falcon_fw_ctor_hs_v2 reads. */
-static void v9x_load_file(void)
+/* A file from the program's folder. Returns its size; ends the program if it
+ * is missing or larger than the room. */
+static DWORD v9x_read_file(const char *name, v9x_u32 *to, DWORD room)
 {
     char path[MAX_PATH];
     HANDLE file;
-    DWORD header;
-    DWORD load;
-    DWORD meta;
-    DWORD sum = 0ul;
-    DWORD index;
+    DWORD bytes = 0ul;
     int length;
 
     length = (int)GetModuleFileNameA(0, path, sizeof(path));
@@ -457,18 +512,35 @@ static void v9x_load_file(void)
     if (length == 0 || length + 13 > (int)sizeof(path)) {
         v9x_end("NO-FILE", 5u);
     }
-    lstrcpyA(path + length, "SCRUBBER.BIN");
+    lstrcpyA(path + length, name);
     file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
                        0, 0);
     if (file == INVALID_HANDLE_VALUE) {
+        v9x_text("Files", "Missing", name);
         v9x_end("NO-FILE", 5u);
     }
-    if (GetFileSize(file, 0) > sizeof(v9x_file) ||
-        !ReadFile(file, v9x_file, sizeof(v9x_file), &v9x_fw.bytes, 0)) {
+    if (GetFileSize(file, 0) > room ||
+        !ReadFile(file, to, room, &bytes, 0)) {
         CloseHandle(file);
+        v9x_text("Files", "Unreadable", name);
         v9x_end("BAD-FILE", 5u);
     }
     CloseHandle(file);
+    return bytes;
+}
+
+/* v9x_unit's file, in the container nouveau's nvkm_falcon_fw_ctor_hs_v2
+ * reads. */
+static void v9x_load_file(void)
+{
+    DWORD header;
+    DWORD load;
+    DWORD meta;
+    DWORD sum = 0ul;
+    DWORD index;
+
+    v9x_text("File", "Name", v9x_unit->file);
+    v9x_fw.bytes = v9x_read_file(v9x_unit->file, v9x_file, sizeof(v9x_file));
     for (index = 0ul; index < v9x_fw.bytes / 4ul; ++index) {
         sum = ((sum << 1) | (sum >> 31)) ^ v9x_file[index];
     }
@@ -526,8 +598,8 @@ static void v9x_load_file(void)
     v9x_number("File", "FuseVersion", v9x_fw.fuse_version);
     v9x_key("File", "Engine", v9x_fw.engine);
     v9x_number("File", "Ucode", v9x_fw.ucode);
-    v9x_need(v9x_fw.engine == V9X_FW_ENGINE && v9x_fw.ucode == V9X_FW_UCODE,
-             "not the scrubber");
+    v9x_need(v9x_fw.engine == v9x_unit->engine &&
+             v9x_fw.ucode == v9x_unit->ucode, "not the file it is named");
 }
 
 /* The signature for the card's fuse version, copied into the image, as
@@ -544,7 +616,7 @@ static void v9x_sign(DWORD fuse)
         ++version;
         fuse >>= 1;
     }
-    v9x_number("Scrub", "CardFuseVersion", version);
+    v9x_number(v9x_unit->section, "CardFuseVersion", version);
     if (version == 0ul) {
         chosen = v9x_fw.signature_count - 1ul;
     } else {
@@ -556,7 +628,7 @@ static void v9x_sign(DWORD fuse)
     if (chosen >= v9x_fw.signature_count) {
         v9x_end("NO-SIGNATURE-FOR-CARD", 6u);
     }
-    v9x_number("Scrub", "SignatureChosen", chosen);
+    v9x_number(v9x_unit->section, "SignatureChosen", chosen);
     for (index = 0ul; index < v9x_fw.signature_bytes / 4ul; ++index) {
         v9x_file[(v9x_fw.image + v9x_fw.signature_at) / 4ul + index] =
             v9x_file[(v9x_fw.signatures +
@@ -654,63 +726,116 @@ static void v9x_change(const char *stage, DWORD offset, DWORD mask,
     v9x_run(stage);
 }
 
-/* nvkm_falcon_reset for NVDEC: interfaces and interrupts off, the engine's
- * reset bit, its memories cleared by the hardware, the chip's identity. */
+/* ga102_flcn_select: SEC2 and the GSP each hold two cores; this picks the
+ * one that runs these files. */
+static void v9x_select(void)
+{
+    DWORD waited;
+
+    if ((v9x_read_now("Select", v9x_unit->second + V9X_F2_SELECT) &
+         V9X_F2_SELECT_RISCV) == 0ul) {
+        return;
+    }
+    v9x_begin();
+    v9x_write(v9x_unit->second + V9X_F2_SELECT, 0ul);
+    waited = v9x_wait(v9x_unit->second + V9X_F2_SELECT, 1ul, 1ul);
+    v9x_run("Select");
+    v9x_number(v9x_unit->section, "SelectWait", v9x_value(waited));
+    if (v9x_value(waited) == V9X_OP_TIMEOUT) {
+        v9x_report_state("AfterFailure");
+        v9x_end("SELECT-TIMEOUT", 7u);
+    }
+}
+
+/* nvkm_falcon_reset: interfaces and interrupts off, the engine's reset bit
+ * where it has one, the processor's own reset where nouveau uses it, its
+ * memories cleared by the hardware, the chip's identity. nouveau gives
+ * SEC2 its own reset both with the engine off and before turning it on;
+ * here it is once, after, when the processor can answer. */
 static void v9x_reset(void)
 {
     DWORD boot0;
+    DWORD own;
     DWORD waited;
 
-    v9x_change("ResetOff", V9X_NVDEC + V9X_FL_ITFEN, 0x3ul, 0ul);
+    if (v9x_unit->has_select) {
+        v9x_select();
+    }
+    v9x_change("ResetOff", v9x_unit->base + V9X_FL_ITFEN, 0x3ul, 0ul);
     boot0 = v9x_read_now("ResetOff", 0ul);
     v9x_begin();
-    v9x_write(V9X_NVDEC + V9X_FL_IRQMCLR, 0xfffffffful);
-    v9x_read(V9X_NVDEC + V9X_FL_HWCFG2);
+    v9x_write(v9x_unit->base + V9X_FL_IRQMCLR, 0xfffffffful);
+    v9x_read(v9x_unit->base + V9X_FL_HWCFG2);
     v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
-    v9x_op(V9X_OP_RESET, 0ul, 0ul, 0ul);
-    v9x_op(V9X_OP_RESET, 1ul, 0ul, 0ul);
-    waited = v9x_wait(V9X_NVDEC + V9X_FL_HWCFG2, V9X_FL_MEM_CLEARING, 0ul);
-    v9x_write(V9X_NVDEC + V9X_FL_IDENTITY, boot0);
+    if (v9x_unit->reset_off != V9X_NO_RESET_BIT) {
+        v9x_op(V9X_OP_RESET, v9x_unit->reset_off, 0ul, 0ul);
+        v9x_op(V9X_OP_RESET, v9x_unit->reset_off + 1ul, 0ul, 0ul);
+    }
     v9x_run("Reset");
-    v9x_number("Scrub", "ResetWait", v9x_value(waited));
+    if (v9x_unit->has_select) {
+        own = v9x_read_now("Reset", v9x_unit->base + V9X_FL_RESET);
+        v9x_begin();
+        v9x_read(v9x_unit->base + V9X_FL_HWCFG2);
+        v9x_op(V9X_OP_DELAY, 1000ul, 0ul, 0ul);
+        v9x_write(v9x_unit->base + V9X_FL_RESET, own | 1ul);
+        v9x_op(V9X_OP_DELAY, 100ul, 0ul, 0ul);
+        v9x_write(v9x_unit->base + V9X_FL_RESET, own & ~1ul);
+        v9x_wait(v9x_unit->base + V9X_FL_HWCFG2,
+                 V9X_FL_MEM_CLEARING, 0ul);
+        v9x_run("Reset");
+        v9x_select();
+    }
+    v9x_begin();
+    waited = v9x_wait(v9x_unit->base + V9X_FL_HWCFG2, V9X_FL_MEM_CLEARING, 0ul);
+    v9x_write(v9x_unit->base + V9X_FL_IDENTITY, boot0);
+    v9x_run("Reset");
+    v9x_number(v9x_unit->section, "ResetWait", v9x_value(waited));
     if (v9x_value(waited) == V9X_OP_TIMEOUT) {
         v9x_report_state("AfterFailure");
         v9x_end("RESET-TIMEOUT", 7u);
     }
 }
 
-/* One memory's worth of 256-byte transfers. The source register holds the
- * buffer plus base; each transfer names its offset from there. */
+/* One memory's worth of 256-byte transfers, in lists the VxD's limit
+ * allows. The source register holds the buffer plus base; each transfer
+ * names its offset from there. */
 static void v9x_transfer(const char *stage, DWORD base, DWORD first,
                          DWORD bytes, DWORD command)
 {
     DWORD at;
-    DWORD waits[V9X_FW_FILE_MAX / V9X_DMA_BYTES];
+    DWORD waits[V9X_TRANSFERS];
     DWORD count = 0ul;
     DWORD index;
 
     v9x_begin();
-    v9x_op(V9X_OP_SOURCE, 0ul, base, 0ul);
-    v9x_write(V9X_NVDEC + V9X_FL_DMA_HIGH, 0ul);
+    v9x_op(V9X_OP_SOURCE, v9x_unit->source, base, 0ul);
+    v9x_write(v9x_unit->base + V9X_FL_DMA_HIGH, 0ul);
     for (at = 0ul; at < bytes; at += V9X_DMA_BYTES) {
-        v9x_write(V9X_NVDEC + V9X_FL_DMA_DEST, at);
-        v9x_write(V9X_NVDEC + V9X_FL_DMA_OFFSET, first + at);
-        v9x_write(V9X_NVDEC + V9X_FL_DMA_COMMAND, command);
-        waits[count++] = v9x_wait(V9X_NVDEC + V9X_FL_DMA_COMMAND,
+        v9x_write(v9x_unit->base + V9X_FL_DMA_DEST, at);
+        v9x_write(v9x_unit->base + V9X_FL_DMA_OFFSET, first + at);
+        v9x_write(v9x_unit->base + V9X_FL_DMA_COMMAND, command);
+        waits[count++] = v9x_wait(v9x_unit->base + V9X_FL_DMA_COMMAND,
                                   V9X_FL_DMA_IDLE, V9X_FL_DMA_IDLE);
-    }
-    v9x_run(stage);
-    for (index = 0ul; index < count; ++index) {
-        if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
-            v9x_number("Scrub", "TransferStuck", index);
-            v9x_report_state("AfterFailure");
-            v9x_end("TRANSFER-TIMEOUT", 8u);
+        if (count != V9X_TRANSFERS && at + V9X_DMA_BYTES < bytes) {
+            continue;
         }
+        v9x_run(stage);
+        for (index = 0ul; index < count; ++index) {
+            if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
+                v9x_number(v9x_unit->section, "TransferStuck", index);
+                v9x_report_state("AfterFailure");
+                v9x_end("TRANSFER-TIMEOUT", 8u);
+            }
+        }
+        count = 0ul;
+        v9x_begin();
     }
-    v9x_number("Scrub", stage, count);
+    v9x_number(v9x_unit->section, stage, bytes / V9X_DMA_BYTES);
 }
 
-static void v9x_scrub(void)
+/* Signs, loads and starts the file in v9x_file on v9x_unit, and waits for
+ * it to halt. Ends the program unless the file reports success. */
+static void v9x_start_file(void)
 {
     DWORD fuse;
     DWORD words = v9x_fw.image_bytes / 4ul;
@@ -719,30 +844,32 @@ static void v9x_scrub(void)
     DWORD wait_2;
     DWORD mailbox;
     DWORD control;
-    DWORD lock;
 
-    lock = v9x_read_now("Precheck", V9X_MEM_LOCK);
-    if ((lock & V9X_MEM_LOCKED) == 0ul) {
-        v9x_end("NOT-LOCKED", 0u);
-    }
     /* Read, not assumed: the processor answers and is not running. */
-    control = v9x_read_now("Precheck", V9X_NVDEC + V9X_FL_CPUCTL);
-    v9x_key("Scrub", "CpuctlBefore", control);
+    if (v9x_unit->has_select) {
+        v9x_select();
+    }
+    control = v9x_read_now("Precheck", v9x_unit->base + V9X_FL_CPUCTL);
+    v9x_key(v9x_unit->section, "CpuctlBefore", control);
     if ((control & 0xffff0000ul) == 0xbadf0000ul) {
         v9x_end("PROCESSOR-NOT-READABLE", 7u);
     }
-    fuse = v9x_read_now("Precheck", V9X_FW_FUSES + (v9x_fw.ucode - 1ul) * 4ul);
-    v9x_key("Scrub", "Fuse", fuse);
+    fuse = v9x_read_now("Precheck", v9x_unit->fuses + (v9x_fw.ucode - 1ul) * 4ul);
+    v9x_key(v9x_unit->section, "Fuse", fuse);
     if ((fuse & 0xffff0000ul) == 0xbadf0000ul) {
         v9x_end("FUSE-NOT-READABLE", 7u);
     }
     v9x_sign(fuse);
 
+    if (v9x_unit->setup != 0) {
+        v9x_unit->setup();
+    }
+
     v9x_begin();
     v9x_vram_data(0ul, v9x_file + v9x_fw.image / 4ul, words);
     v9x_op(V9X_OP_VRAM_BLOCK, 0ul, words, 0ul);
     v9x_run("Buffer");
-    v9x_key("Scrub", "BufferPhysical", v9x_result.buffer_phys);
+    v9x_key(v9x_unit->section, "BufferPhysical", v9x_result.buffer_phys);
     for (index = 0ul; index < words; ++index) {
         if (v9x_result.block[index] !=
             v9x_file[v9x_fw.image / 4ul + index]) {
@@ -751,11 +878,11 @@ static void v9x_scrub(void)
     }
 
     v9x_reset();
-    v9x_change("Target", V9X_NVDEC + V9X_FL_624, 0x80ul, 0x80ul);
+    v9x_change("Target", v9x_unit->base + V9X_FL_624, 0x80ul, 0x80ul);
     v9x_begin();
-    v9x_write(V9X_NVDEC + V9X_FL_DMACTL, 0ul);
+    v9x_write(v9x_unit->base + V9X_FL_DMACTL, 0ul);
     v9x_run("Target");
-    v9x_change("Target", V9X_NVDEC + V9X_FL_TARGET, V9X_TARGET_MASK,
+    v9x_change("Target", v9x_unit->base + V9X_FL_TARGET, V9X_TARGET_MASK,
                V9X_TARGET_SYSTEM);
     v9x_transfer("CodeBlocks", 0ul, v9x_fw.code, v9x_fw.code_bytes,
                  V9X_DMA_CODE);
@@ -764,40 +891,274 @@ static void v9x_scrub(void)
     v9x_report_state("Loaded");
 
     v9x_begin();
-    v9x_write(V9X_NVDEC_2 + V9X_F2_SIGNATURE,
+    v9x_write(v9x_unit->second + V9X_F2_SIGNATURE,
               v9x_fw.signature_at - v9x_fw.data);
-    v9x_write(V9X_NVDEC_2 + V9X_F2_ENGINE, v9x_fw.engine);
-    v9x_write(V9X_NVDEC_2 + V9X_F2_UCODE, v9x_fw.ucode);
-    v9x_write(V9X_NVDEC_2 + V9X_F2_ALGORITHM, 1ul);
+    v9x_write(v9x_unit->second + V9X_F2_ENGINE, v9x_fw.engine);
+    v9x_write(v9x_unit->second + V9X_F2_UCODE, v9x_fw.ucode);
+    v9x_write(v9x_unit->second + V9X_F2_ALGORITHM, 1ul);
     /* Not 0, which is the file's word for success. */
-    v9x_write(V9X_NVDEC + V9X_FL_MAILBOX0, 0xcafebeeful);
-    v9x_write(V9X_NVDEC + V9X_FL_BOOTVEC, v9x_fw.code);
-    v9x_write(V9X_NVDEC + V9X_FL_CPUCTL, V9X_FL_START);
-    wait_1 = v9x_wait(V9X_NVDEC + V9X_FL_CPUCTL, V9X_FL_HALTED,
+    v9x_write(v9x_unit->base + V9X_FL_MAILBOX0, 0xcafebeeful);
+    v9x_write(v9x_unit->base + V9X_FL_BOOTVEC, v9x_fw.code);
+    v9x_write(v9x_unit->base + V9X_FL_CPUCTL, V9X_FL_START);
+    wait_1 = v9x_wait(v9x_unit->base + V9X_FL_CPUCTL, V9X_FL_HALTED,
                       V9X_FL_HALTED);
-    wait_2 = v9x_wait(V9X_NVDEC + V9X_FL_CPUCTL, V9X_FL_HALTED,
+    wait_2 = v9x_wait(v9x_unit->base + V9X_FL_CPUCTL, V9X_FL_HALTED,
                       V9X_FL_HALTED);
     v9x_run("Start");
-    v9x_number("Scrub", "HaltWait1", v9x_value(wait_1));
-    v9x_number("Scrub", "HaltWait2", v9x_value(wait_2));
-    v9x_report_state("After");
-    mailbox = v9x_read_now("Verdict", V9X_NVDEC + V9X_FL_MAILBOX0);
-    lock = v9x_read_now("Verdict", V9X_MEM_LOCK);
-    v9x_key("Scrub", "Mailbox0", mailbox);
-    v9x_key("Scrub", "LockAfter", lock);
-    if (v9x_value(0ul) != lock || mailbox == 0xcafebeeful) {
+    v9x_number(v9x_unit->section, "HaltWait1", v9x_value(wait_1));
+    v9x_number(v9x_unit->section, "HaltWait2", v9x_value(wait_2));
+    v9x_begin();
+    v9x_read(v9x_unit->base + V9X_FL_MAILBOX0);
+    v9x_read(v9x_unit->base + V9X_FL_MAILBOX1);
+    v9x_read(v9x_unit->base + V9X_FL_SCTL);
+    v9x_run("Mailbox");
+    mailbox = v9x_value(0ul);
+    v9x_key(v9x_unit->section, "Mailbox0", mailbox);
+    v9x_key(v9x_unit->section, "Mailbox1", v9x_value(1ul));
+    v9x_key(v9x_unit->section, "Sctl", v9x_value(2ul));
+    v9x_report_state(v9x_unit->after);
+    if (mailbox == 0xcafebeeful) {
         v9x_end("DID-NOT-RUN", 10u);
     }
     if (mailbox != 0ul) {
         v9x_end("FILE-REPORTED-ERROR", 10u);
     }
-    v9x_end((lock & V9X_MEM_LOCKED) == 0ul ? "UNLOCKED" : "RAN-STILL-LOCKED",
-            (lock & V9X_MEM_LOCKED) == 0ul ? 0u : 10u);
+}
+
+/* Returns when the memory is unlocked, by this run or before it. */
+static void v9x_scrub(void)
+{
+    DWORD lock = v9x_read_now("Precheck", V9X_MEM_LOCK);
+
+    if ((lock & V9X_MEM_LOCKED) == 0ul) {
+        v9x_text("Scrub", "Result", "NOT-LOCKED");
+        return;
+    }
+    v9x_unit = &v9x_units[V9X_UNIT_NVDEC];
+    v9x_load_file();
+    v9x_start_file();
+    lock = v9x_read_now("Verdict", V9X_MEM_LOCK);
+    v9x_key("Scrub", "LockAfter", lock);
+    if ((lock & V9X_MEM_LOCKED) != 0ul) {
+        v9x_end("RAN-STILL-LOCKED", 10u);
+    }
+    v9x_text("Scrub", "Result", "UNLOCKED");
+}
+
+/* ---- The secure loader. ---- */
+
+/* gp102_acr_load_setup: where the loader finds the image and where the
+ * protected region goes, in its own data (struct flcn_acr_desc_v1). */
+static void v9x_acr_setup(void)
+{
+    v9x_u32 *desc = v9x_file + (v9x_fw.image + v9x_fw.data) / 4ul;
+
+    v9x_need(v9x_fw.data_bytes >= 0x240ul, "loader data");
+    desc[0x210 / 4] = 1ul;                              /* region */
+    desc[0x21c / 4] = 2ul;                              /* regions */
+    desc[0x220 / 4] = V9X_WPR_BASE >> 8;
+    desc[0x224 / 4] = (V9X_WPR_BASE + V9X_WPR_BYTES) >> 8;
+    desc[0x228 / 4] = 1ul;
+    desc[0x22c / 4] = 0xful;                            /* read */
+    desc[0x230 / 4] = 0xcul;                            /* write */
+    desc[0x234 / 4] = 2ul;                              /* clients */
+    desc[0x238 / 4] = V9X_WPR_SHADOW >> 8;
+}
+
+/* The nine files of the image into v9x_parts, one after another. */
+static void v9x_load_parts(void)
+{
+    static const char *const names[V9X_WPR_FILES] = {
+        "FECSBL.BIN", "FECSSIG.BIN", "GPCCSBL.BIN", "GPCCSSIG.BIN",
+        "NETIMG.BIN", "SEC2IMG.BIN", "SEC2DESC.BIN", "SEC2SIG.BIN",
+        "SEC2HSBL.BIN"
+    };
+    DWORD at = 0ul;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_WPR_FILES; ++index) {
+        v9x_part[index].words = v9x_parts + at;
+        v9x_part[index].bytes =
+            v9x_read_file(names[index], v9x_parts + at,
+                          sizeof(v9x_parts) - at * 4ul);
+        v9x_key("Files", names[index], v9x_part[index].bytes);
+        at += (v9x_part[index].bytes + 3ul) / 4ul;
+    }
+}
+
+static DWORD v9x_sum(const v9x_u32 *words, DWORD count)
+{
+    DWORD sum = 0ul;
+    DWORD index;
+
+    for (index = 0ul; index < count; ++index) {
+        sum = ((sum << 1) | (sum >> 31)) ^ words[index];
+    }
+    return sum;
+}
+
+static void v9x_build_image(DWORD fuse)
+{
+    static const char *const names[V9X_WPR_ENTRIES] = {
+        "Fecs", "Gpccs", "Sec2"
+    };
+    const char *bad;
+    DWORD index;
+
+    bad = v9x_ga102_wpr_build(v9x_part, V9X_WPR_BASE, fuse, v9x_image,
+                              &v9x_layout);
+    if (bad != 0) {
+        v9x_text("Image", "Bad", bad);
+        v9x_end("BAD-IMAGE", 5u);
+    }
+    v9x_key("Image", "Used", v9x_layout.used);
+    v9x_key("Image", "Sum", v9x_sum(v9x_image, V9X_WPR_BYTES / 4ul));
+    v9x_number("Image", "Sec2Signature", v9x_layout.sec2_signature);
+    for (index = 0ul; index < V9X_WPR_ENTRIES; ++index) {
+        v9x_key("Image", names[index], v9x_layout.program[index]);
+    }
+}
+
+/* Off the card: the sum of each 4 KiB, to compare with another builder's. */
+static void v9x_print_image(void)
+{
+    char name[12];
+    DWORD page;
+
+    for (page = 0ul; page < V9X_WPR_BYTES / 0x1000ul; ++page) {
+        lstrcpyA(name, "Page");
+        v9x_hex(name + 4, page, 2);
+        v9x_key("Pages", name, v9x_sum(v9x_image + page * 0x400ul, 0x400ul));
+    }
+}
+
+/* A run of the BAR1 window into the result's block. */
+static void v9x_video_read(const char *stage, DWORD offset, DWORD dwords)
+{
+    v9x_begin();
+    v9x_op(V9X_OP_VIDEO_BLOCK, offset, dwords, 0ul);
+    v9x_run(stage);
+}
+
+/* The image into video memory, below the region it will be copied to, and
+ * read back. The region itself is only looked at. */
+static void v9x_place_image(void)
+{
+    DWORD at;
+    DWORD index;
+    DWORD used = 0ul;
+    DWORD wrong = 0ul;
+
+    for (at = 0ul; at < 2ul * V9X_WPR_BYTES; at += V9X_VIDEO_STEP) {
+        v9x_video_read("WindowBefore", at, V9X_VIDEO_STEP / 4ul);
+        for (index = 0ul; index < V9X_VIDEO_STEP / 4ul; ++index) {
+            used += v9x_result.block[index] != 0ul ? 1ul : 0ul;
+        }
+    }
+    v9x_number("Image", "WindowNotZero", used);
+    for (at = 0ul; at < V9X_WPR_BYTES; at += V9X_VIDEO_STEP) {
+        v9x_begin();
+        for (index = 0ul; index < V9X_VIDEO_STEP / 4ul; ++index) {
+            v9x_request.data[index] = v9x_image[at / 4ul + index];
+        }
+        v9x_request.data_count = V9X_VIDEO_STEP / 4ul;
+        v9x_op(V9X_OP_VIDEO_DATA, at, 0ul, V9X_VIDEO_STEP / 4ul);
+        v9x_op(V9X_OP_VIDEO_BLOCK, at, V9X_VIDEO_STEP / 4ul, 0ul);
+        v9x_run("PlaceImage");
+        for (index = 0ul; index < V9X_VIDEO_STEP / 4ul; ++index) {
+            wrong += v9x_result.block[index] != v9x_image[at / 4ul + index] ?
+                1ul : 0ul;
+        }
+    }
+    v9x_number("Image", "ReadBackWrong", wrong);
+    if (wrong != 0ul) {
+        v9x_end("IMAGE-WRONG", 7u);
+    }
+}
+
+/* What the CPU sees of the protected copy: the state of each entry, and how
+ * much of it matches the image. A refusal is a result too. */
+static void v9x_report_region(const char *section)
+{
+    static const char *const names[V9X_WPR_ENTRIES] = {
+        "FecsStatus", "GpccsStatus", "Sec2Status"
+    };
+    DWORD index;
+
+    v9x_video_read(section, V9X_WPR_BYTES, V9X_VIDEO_STEP / 4ul);
+    v9x_key(section, "RegionFirst", v9x_result.block[0]);
+    for (index = 0ul; index < V9X_WPR_ENTRIES; ++index) {
+        v9x_key(section, names[index],
+                v9x_result.block[(index * V9X_WPR_ENTRY_BYTES +
+                                  V9X_WPR_ENTRY_STATUS) / 4ul]);
+    }
+}
+
+static int v9x_region_set(const char *section)
+{
+    DWORD start;
+    DWORD end;
+
+    v9x_begin();
+    v9x_read(V9X_WPR_START_REG);
+    v9x_read(V9X_WPR_END_REG);
+    v9x_run("Region");
+    start = v9x_value(0ul);
+    end = v9x_value(1ul);
+    v9x_key(section, "RegionStart", start);
+    v9x_key(section, "RegionEnd", end);
+    /* ga100_acr_wpr_check: 256-byte units, the end 128 KiB short. */
+    return (start & 0xffffff00ul) == V9X_WPR_BASE >> 8 &&
+           (end & 0xffffff00ul) ==
+               (V9X_WPR_BASE + V9X_WPR_BYTES - 0x20000ul) >> 8;
+}
+
+/* tu102_acr_init: the first file on SEC2 checks the image, copies it into
+ * the region and protects it; the second, on the GSP, starts SEC2's own
+ * program from there. */
+static void v9x_acr(void)
+{
+    DWORD fuse;
+
+    v9x_begin();
+    v9x_read(V9X_WPR_START_REG);
+    v9x_read(V9X_WPR_END_REG);
+    v9x_run("Precheck");
+    if ((v9x_value(1ul) & 0xffffff00ul) != 0ul) {
+        /* A region exists: only a restart or the unload file clears it. */
+        v9x_end("ALREADY-PROTECTED", 0u);
+    }
+    fuse = v9x_read_now("Precheck", v9x_ga102_wpr_fuse_register(v9x_part));
+    v9x_key("Image", "Fuse", fuse);
+    if ((fuse & 0xffff0000ul) == 0xbadf0000ul) {
+        v9x_end("FUSE-NOT-READABLE", 7u);
+    }
+    v9x_build_image(fuse);
+    v9x_place_image();
+
+    v9x_unit = &v9x_units[V9X_UNIT_SEC2];
+    v9x_load_file();
+    v9x_start_file();
+    v9x_report_region("Ahesasc");
+    if (!v9x_region_set("Ahesasc")) {
+        v9x_end("NO-REGION", 10u);
+    }
+
+    v9x_unit = &v9x_units[V9X_UNIT_GSP];
+    v9x_load_file();
+    v9x_start_file();
+    v9x_report_region("Asb");
+    if (!v9x_region_set("Asb")) {
+        v9x_end("REGION-LOST", 10u);
+    }
+    v9x_end("LOADERS-RAN", 0u);
 }
 
 void __stdcall V9xGa102FirmwareEntry(void)
 {
-    int scrub = v9x_switch_given("/scrub");
+    int acr = v9x_switch_given("/acr");
+    int scrub = acr || v9x_switch_given("/scrub");
+    DWORD index;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_GAFW_PATH);
@@ -805,8 +1166,20 @@ void __stdcall V9xGa102FirmwareEntry(void)
     v9x_text("Report", "Tool", "V9XGAFW");
     v9x_text("Report", "Build", V9X_BUILD_ID);
     if (v9x_switch_given("/parse")) {
-        v9x_load_file();
+        for (index = 0ul; index < 3ul; ++index) {
+            v9x_unit = &v9x_units[index];
+            v9x_load_file();
+        }
         v9x_end("PARSED", 0u);
+    }
+    if (v9x_switch_given("/image")) {
+        v9x_load_parts();
+        v9x_key("Image", "FuseRegister",
+                v9x_ga102_wpr_fuse_register(v9x_part));
+        /* Fuse version 1, the only one SEC2's file has: a stand-in. */
+        v9x_build_image(1ul);
+        v9x_print_image();
+        v9x_end("BUILT", 0u);
     }
     if (v9x_switch_given("/load")) {
         v9x_device = CreateFileA(V9X_GAFW_VXD, 0, 0, 0, CREATE_NEW,
@@ -824,12 +1197,26 @@ void __stdcall V9xGa102FirmwareEntry(void)
     }
     if (scrub) {
         /* A bad file ends the run before the card is touched. */
-        v9x_load_file();
+        for (index = 0ul; index < (acr ? 3ul : 1ul); ++index) {
+            v9x_unit = &v9x_units[index];
+            v9x_load_file();
+        }
+        if (acr) {
+            v9x_load_parts();
+            if (v9x_ga102_wpr_fuse_register(v9x_part) == 0ul) {
+                v9x_end("BAD-FILE", 5u);
+            }
+            v9x_build_image(0ul);
+        }
     }
     v9x_open();
     v9x_report_state("Before");
     if (scrub) {
         v9x_scrub();
+        if (!acr) {
+            v9x_end("UNLOCKED", 0u);
+        }
+        v9x_acr();
     }
     v9x_end("STATE-READ", 0u);
 }

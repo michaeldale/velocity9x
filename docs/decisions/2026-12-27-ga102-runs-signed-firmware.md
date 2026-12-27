@@ -48,8 +48,8 @@ range as before. Nothing is written to the card's flash.
 - The GSP (110000h) is halted and has run a signed file already, the BIOS's
   (110240h = 3002h). The second file (`acr/ucode_asb`) runs there.
 - The graphics engine's own processors (409100h, 41A100h) are halted.
-- No protected region of the kind those files make exists yet (1FA824h
-  above 1FA828h).
+- No protected region of the kind those files make exists yet (1FA81Ch
+  above 1FA820h, and 1FA824h above 1FA828h).
 
 ## The files
 
@@ -72,7 +72,8 @@ without the card.
 
 ## Not known
 
-- Whether SEC2 and the GSP accept their files, whether the graphics
+- Whether SEC2 and the GSP accept their files
+  ([they do](2026-12-27-ga102-secure-loader-runs.md)), whether the graphics
   engine's processors then start, and anything about 3D itself.
 - What the unlocked range held. Nothing was read there.
 - Any other card.

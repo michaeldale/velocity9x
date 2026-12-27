@@ -89,7 +89,8 @@ if (-not [Text.Encoding]::ASCII.GetString($vxdBytes).Contains('GAFW_DDB')) {
 
 # The publisher.
 $sources = @(
-    (Join-Path $repoRoot 'tools\diag\ga102_firmware_probe_win32.c')
+    (Join-Path $repoRoot 'tools\diag\ga102_firmware_probe_win32.c'),
+    (Join-Path $repoRoot 'tools\diag\ga102_wpr_image.c')
 )
 $objects = @()
 foreach ($source in $sources) {
