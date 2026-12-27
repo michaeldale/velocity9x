@@ -99,6 +99,16 @@ retrace for two seconds, and writes the totals, refresh, line rate and pixel
 clock to `C:\V9XDIAG\V9XTIME.INI`. Read-only apart from restoring the index
 ports. See [2026-10-09 soft capture](../../docs/issues/2026-10-09-mga2064w-capture-looks-soft.md).
 
+`ga102_firmware_probe.asm` and `ga102_firmware_probe_win32.c` are
+`GAFW.VXD` and `V9XGAFW.EXE`, built by
+`scripts/build-ga102-firmware-probe.ps1`: whether the GeForce RTX 3080
+runs a file NVIDIA signed. `/state` only reads. `/scrub` **writes the
+card**: it resets the video decoder's processor, loads `SCRUBBER.BIN` from
+its own folder and starts it. That file is NVIDIA's and is not in this
+repository; do not add it. `/parse` checks the file on any machine,
+`/load` loads the VxD on any Windows 98. See
+[2026-12-27 signed firmware](../../docs/decisions/2026-12-27-ga102-runs-signed-firmware.md).
+
 `ga102_start_probe_win32.c` is `V9XGAFL.EXE`, built by
 `scripts/build-ga102-start-probe.ps1`: whether the GeForce RTX 3080 follows
 the VGA display start. It **writes the card**: CR0C, CR0D, CR34 and CR35

@@ -55,6 +55,8 @@ About 364 KB, so size is not the obstacle. Two things are:
    open source license". Windows 98 is not one. 2.1.1 covers a customer's
    own use. Whether an owner fetching the files themselves is acceptable
    is not something this plan can settle.
+   The chain's first file, `nvdec/scrubber`, ran on the card on
+   2026-12-27 ([record](../decisions/2026-12-27-ga102-runs-signed-firmware.md)).
 2. **Work.** After the files load, everything above them is new: a secure
    boot sequence, Ampere's 3D class (C797h) and its shader encoding. The
    Mesa copy here stops at Turing for this driver, so the shader reference
@@ -180,7 +182,16 @@ their copies, because the CPU reads video memory too slowly; they are not
 paced to the refresh. Other display sizes and a true 16 bpp scanout still
 need a window channel.
 
-**Stop here.** 3D is reopened only by a decision on the firmware.
+**Stop here for the driver.** 3D is reopened only by a decision on the
+firmware. Michael asked for the start-up to be tested (2026-12-27); that
+goes on in a probe, not the driver:
+
+1. `nvdec/scrubber`: unlock the memory. **Ran, 2026-12-27.**
+2. `acr/ucode_ahesasc` on SEC2, then `acr/ucode_asb` on the GSP: a
+   protected region holding the files below, checked by the card.
+3. `sec2/image`, which then starts the graphics processors with
+   `gr/fecs_*`, `gr/gpccs_*` and `gr/NET_img`. Done looks like both
+   reporting ready; it draws nothing.
 
 ## Package
 
