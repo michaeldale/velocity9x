@@ -1136,6 +1136,14 @@ static v9x_u32 v9x_hsw_v11_temps(V9X_HSW_V11 *g, const V9X_VS11_PROGRAM *p,
     return count;
 }
 
+/* Every relative read pulled (v9x_intel_hsw_vs11_set_pull_relative). */
+static int v9x_hsw_vs11_pull_relative;
+
+void v9x_intel_hsw_vs11_set_pull_relative(int pull)
+{
+    v9x_hsw_vs11_pull_relative = pull != 0;
+}
+
 v9x_status v9x_intel_hsw_vs11_build(const V9X_VS11_PROGRAM *program,
                                     const struct v9x_hsw_vs11_options *options,
                                     v9x_u32 *out, v9x_u32 capacity,
@@ -1177,7 +1185,8 @@ v9x_status v9x_intel_hsw_vs11_build(const V9X_VS11_PROGRAM *program,
     kernel->pull_slot = 0u;
     kernel->pull_constants = 0u;
     range = constants;
-    if (program->relative && constants > V9X_HSW_VS11_PUSH_MAX) {
+    if (program->relative &&
+        (constants > V9X_HSW_VS11_PUSH_MAX || v9x_hsw_vs11_pull_relative)) {
         /* Pulled (2026-12-22): the constants named directly pushed,
          * packed, the base after them. */
         constants = v9x_hsw_v11_pack(program, kernel, slot, 1);

@@ -115,6 +115,14 @@ struct v9x_hsw_vs11_kernel {
  * instruction is stored as four whole words. UNSUPPORTED for a program
  * this compiler does not take; INSUFFICIENT_MEMORY when it does not fit.
  */
+/*
+ * Nonzero: a program that reads constants relatively pulls them all
+ * (sampler LD, as past V9X_HSW_VS11_PUSH_MAX), never through a0. Ivy
+ * Bridge's a0 reads came back wrong on the HD 4000 (V9XTNLP VsAlt and the
+ * bones, 2026-12-27); Mesa's Gen7 vertex shaders pull theirs too.
+ */
+void v9x_intel_hsw_vs11_set_pull_relative(int pull);
+
 v9x_status v9x_intel_hsw_vs11_build(const V9X_VS11_PROGRAM *program,
                                     const struct v9x_hsw_vs11_options *options,
                                     v9x_u32 *out, v9x_u32 capacity,

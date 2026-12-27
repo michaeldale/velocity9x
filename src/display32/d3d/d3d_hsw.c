@@ -1700,10 +1700,12 @@ static int v9x_d3d_hsw_ready(void)
         /* GT1's thread limits, by the part (ABI 2026112001). */
         v9x_intel_hsw_3d_set_gt1(v9x_hal->engine.pci_device ==
                                  (DWORD)V9X_PCI_DEVICE_HD2500_IVB);
+        v9x_intel_hsw_vs11_set_pull_relative(1);
     } else {
         (void)v9x_intel_hsw_3d_set_chip(V9X_HSW_3D_CHIP_HASWELL, 0ul);
         v9x_intel_hsw_3d_set_gt1(v9x_hal->engine.pci_device ==
                                  (DWORD)V9X_PCI_DEVICE_HD_HSW_ULT_GT1);
+        v9x_intel_hsw_vs11_set_pull_relative(0);
     }
     /* Kernels are reserve offsets (intel_hsw_pipe.h, kernel_base): every
      * batch's instruction base is the reserve's start, its bound the end. */
@@ -4180,11 +4182,13 @@ static DWORD v9x_d3d_hsw_vs_last;
 
 static v9x_u8 v9x_d3d_hsw_cull_of(DWORD cull_mode);
 
+/* Haswell, and Ivy Bridge since 2026-12-27 (the same vertex stage, its
+ * VS thread field and workaround flushes in hsw_3d.c); not Sandy Bridge. */
 static int v9x_d3d_hsw_tnl_available(void)
 {
     return v9x_hal != 0 &&
            v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
-           (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) == 0ul;
+           (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN6_SNB) == 0ul;
 }
 
 /* What the generated kernels run here: any well-formed key but a two-sided
@@ -6400,7 +6404,7 @@ static int v9x_d3d_hsw_vertex_resident(DWORD start, DWORD bytes,
 {
     V9X_D3D_HSW_VB *vb;
 
-    if (v9x_d3d_hsw_vb_count == 0ul || !v9x_d3d_hsw_on_haswell()) {
+    if (v9x_d3d_hsw_vb_count == 0ul || !v9x_d3d_hsw_on_gen7()) {
         return 0;
     }
     vb = v9x_d3d_hsw_vb_ready(start, start + bytes);
@@ -6655,7 +6659,7 @@ static int v9x_d3d_hsw_draw_tnl_fvf(const V9X_R3D_DRAW *draw,
              ? tnl->index_count < (lines ? 2ul : 3ul) ||
                    tnl->index_count % (lines ? 2ul : 3ul) != 0ul
              : tnl->index_count == 0ul) ||
-        tnl->segment_count != 0ul || !v9x_d3d_hsw_on_haswell() ||
+        tnl->segment_count != 0ul || !v9x_d3d_hsw_on_gen7() ||
         !v9x_d3d_hsw_tnl_available() ||
         (vs11 != 0 && (source->points != 0ul) != (vs11->points != 0u)) ||
         (vs11 == 0 &&
@@ -7648,7 +7652,7 @@ static int v9x_d3d_hsw_draw_vs11(const V9X_R3D_DRAW *draw,
                V9X_D3D_HSW_VS11_ALONE
              : tnl->index_count < (vs11->lines ? 2ul : 3ul) ||
                    tnl->index_count % (vs11->lines ? 2ul : 3ul) != 0ul) ||
-        !v9x_d3d_hsw_on_haswell() || !v9x_d3d_hsw_tnl_available() ||
+        !v9x_d3d_hsw_on_gen7() || !v9x_d3d_hsw_tnl_available() ||
         tnl->viewport_width > 2.0f * V9X_D3D_HSW_GUARD_HALF ||
         tnl->viewport_height > 2.0f * V9X_D3D_HSW_GUARD_HALF) {
         v9x_d3d_vs_decline = 30ul;
@@ -9100,7 +9104,7 @@ static void v9x_d3d_hsw_describe_caps(V9X_DD_SHARED *shared)
      * "Range Fog: No". The W-buffer since 2026-12-20: a pre-transformed
      * vertex's depth made from its rhw (v9x_d3d_w_depth in d3d_core.c).
      */
-    if (v9x_d3d_hsw_on_haswell()) {
+    if (v9x_d3d_hsw_on_gen7()) {
         tri->dwRasterCaps |= V9X_D3DPRASTERCAPS_WBUFFER |
                              V9X_D3DPRASTERCAPS_ANISOTROPY |
                              V9X_D3DPRASTERCAPS_MIPMAPLODBIAS |
@@ -9854,7 +9858,7 @@ static int v9x_d3d_hsw_draw_shader_tnl(const V9X_R3D_DRAW *draw,
         tnl->index_count < (lines ? 2ul : 3ul) ||
         tnl->index_count % (lines ? 2ul : 3ul) != 0ul ||
         tnl->segment_count != 0ul ||
-        !v9x_d3d_hsw_on_haswell() || !v9x_d3d_hsw_tnl_available() ||
+        !v9x_d3d_hsw_on_gen7() || !v9x_d3d_hsw_tnl_available() ||
         (vs11 == 0 &&
          (v9x_r3d_tnl_key_check(tnl->key) != V9X_STATUS_OK ||
           (tnl->key->flags & V9X_R3D_TNL_WIDE) == 0ul ||

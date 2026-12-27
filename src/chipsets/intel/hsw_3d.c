@@ -15,6 +15,9 @@
 #define V9X_HSW_MI_BATCH_BUFFER_END ((v9x_u32)(0x0aul << 23))
 #define V9X_HSW_MI_STORE_DATA_IMM   ((v9x_u32)(0x20ul << 23))
 #define V9X_HSW_MI_LOAD_REGISTER_IMM ((v9x_u32)(0x22ul << 23))
+/* INSTPM and its Constant Buffer Address Offset Disable, bit 6 (masked). */
+#define V9X_HSW_INSTPM             ((v9x_u32)0x000020c0ul)
+#define V9X_HSW_INSTPM_CB_ABSOLUTE ((v9x_u32)0x00000040ul)
 #define V9X_HSW_MI_BATCH_BUFFER_START ((v9x_u32)(0x31ul << 23))
 #define V9X_HSW_MI_USE_GGTT         ((v9x_u32)0x00400000ul) /* bit 22 */
 
@@ -2726,6 +2729,15 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * after any PIPELINE_SELECT that is enabling 3D mode". */
         v9x_hsw_ivb_cs_stall_flush(batch);
         v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_POINTLIST, 0ul, 0ul);
+        /* Ivy Bridge pushes constants only from buffer 0 (Mesa's gen7
+         * paths use no other), whose pointer is relative to the dynamic
+         * state base unless INSTPM's Constant Buffer Address Offset
+         * Disable is set: set it, so the pointer is the GGTT address the
+         * callers give (v9x_hsw_constant). */
+        v9x_intel_hsw_mi_load_register_imm(batch, V9X_HSW_INSTPM,
+                                           V9X_HSW_INSTPM_CB_ABSOLUTE |
+                                               (V9X_HSW_INSTPM_CB_ABSOLUTE
+                                                << 16));
     }
     omit = draw != 0 ? v9x_hsw_omit : 0ul;
     if ((omit & V9X_HSW_OMIT_LEAD) == 0ul) {
@@ -3436,6 +3448,8 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
  * above, which Gen7 reads as 70 threads, under its 128. */
 #define V9X_IVB_GT1_VS_MAX_THREADS_FIELD ((v9x_u32)35ul)
 #define V9X_IVB_VS_MAX_THREADS_SHIFT     25u
+/* Ivy Bridge GT2: 128 threads (Mesa's ivb_gt2 max_vs_threads). */
+#define V9X_IVB_GT2_VS_MAX_THREADS_FIELD ((v9x_u32)127ul)
 #define V9X_HSW_VS_STATISTICS        ((v9x_u32)0x00000400ul)
 #define V9X_HSW_VS_ENABLE            ((v9x_u32)0x00000001ul)
 
@@ -3462,7 +3476,10 @@ v9x_status v9x_intel_hsw_vs(struct v9x_hsw_batch *batch, v9x_u32 kernel,
     if (v9x_hsw_3d_is_ivb_gt1()) {
         threads = V9X_IVB_GT1_VS_MAX_THREADS_FIELD <<
                   V9X_IVB_VS_MAX_THREADS_SHIFT;
-    } else if (!v9x_hsw_3d_is_ivb() && v9x_hsw_3d_gt1) {
+    } else if (v9x_hsw_3d_is_ivb()) {
+        threads = V9X_IVB_GT2_VS_MAX_THREADS_FIELD <<
+                  V9X_IVB_VS_MAX_THREADS_SHIFT;
+    } else if (v9x_hsw_3d_gt1) {
         threads = V9X_HSW_GT1_VS_MAX_THREADS_FIELD << 23;
     } else {
         threads = V9X_HSW_VS_MAX_THREADS_FIELD << 23;
@@ -3513,8 +3530,14 @@ static v9x_status v9x_hsw_constant(struct v9x_hsw_batch *batch,
     if (status != V9X_STATUS_OK) {
         return status;
     }
-    body[1] = (v9x_u32)grfs << 16;
-    body[5] = address;
+    if (v9x_hsw_3d_is_ivb()) {
+        /* Buffer 0: read length 15:0 of body DW0, pointer DW2. */
+        body[0] = (v9x_u32)grfs;
+        body[2] = address;
+    } else {
+        body[1] = (v9x_u32)grfs << 16;
+        body[5] = address;
+    }
     return v9x_intel_hsw_3d_emit(batch, command, body, 6ul);
 }
 

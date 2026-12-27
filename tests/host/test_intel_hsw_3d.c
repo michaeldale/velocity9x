@@ -2260,8 +2260,8 @@ static void test_ivb_variant(void)
 
     /* Ivy Bridge GT1 (HD 2500): 48 PS threads, 47 at 31:24, 2F000401h;
      * 36 VS threads, 35 at Gen7's 31:25 with statistics and enable,
-     * 46000401h, where GT2 keeps 8B800401h. Clearing GT1 gives GT2's
-     * words back. */
+     * 46000401h, where GT2's 128 write 127 there, FE000401h. Clearing
+     * GT1 gives GT2's words back. */
     v9x_intel_hsw_3d_set_gt1(1);
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_ps_simd8(&batch, 0x00004000ul, 1u, 0u, 1u, 4u) ==
@@ -2273,7 +2273,7 @@ static void test_ivb_variant(void)
     v9x_intel_hsw_3d_set_gt1(0);
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_vs(&batch, 0x1b40ul, 3u) == V9X_STATUS_OK);
-    CHECK(dw[5] == 0x8b800401ul);
+    CHECK(dw[5] == 0xfe000401ul);
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_ps_simd8(&batch, 0x00004000ul, 1u, 0u, 1u, 4u) ==
           V9X_STATUS_OK);
@@ -2329,8 +2329,18 @@ static void test_ivb_variant(void)
     /* Phase C's 172 dwords on Haswell; 27 more here (a PIPE_CONTROL and
      * the primitive after the select, a CS stall after the allocation, two
      * VS workarounds), less the MI_NOOP that no longer pads the end to a
-     * qword. */
-    CHECK(batch.used == 198ul);
+     * qword; and 3 for INSTPM's Constant Buffer Address Offset Disable
+     * (bit 6 with its mask bit 22), which makes push constant buffer 0's
+     * pointer an address, and the MI_NOOP that pads its odd end again. */
+    CHECK(batch.used == 202ul);
+    forced = 0ul;
+    for (at = 0ul; at + 2ul < batch.used; ++at) {
+        if (dw[at] == 0x11000001ul && dw[at + 1ul] == 0x000020c0ul &&
+            dw[at + 2ul] == 0x00400040ul) {
+            ++forced;
+        }
+    }
+    CHECK(forced == 1ul);
 
     CHECK(v9x_intel_hsw_3d_set_chip(V9X_HSW_3D_CHIP_HASWELL, 0ul) ==
           V9X_STATUS_OK);
