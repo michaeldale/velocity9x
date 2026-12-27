@@ -497,6 +497,10 @@ unsigned int v9x_run_nv50_grctx_tests(void);
  * pushbuffer words against nouveau's encodings. */
 unsigned int v9x_run_nv50_chan_tests(void);
 
+/* tests\host\test_ga102_chan.c: the RTX 3080's channel, page directory
+ * and copy engine words against nouveau's and NVIDIA's encodings. */
+unsigned int v9x_run_ga102_chan_tests(void);
+
 /* tests\host\test_nv50_init.c: the GT218 register bring-up list against
  * the sequence the step 3 probe ran. */
 unsigned int v9x_run_nv50_init_tests(void);
@@ -1877,6 +1881,7 @@ int main(int argc, char **argv)
     failures += v9x_run_nv3_3d_tests();
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
+    failures += v9x_run_ga102_chan_tests();
     failures += v9x_run_nv50_init_tests();
     failures += v9x_run_nv50_clk_tests();
     failures += v9x_run_nv50_3d_tests();

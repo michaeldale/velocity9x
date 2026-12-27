@@ -74,6 +74,9 @@ has no 16 bpp modes, so the driver took this path by itself
 | V9XGDI `/auto` | PASS |
 | V9XFRNT, 640x480x16 | DONE, no call failed |
 | One flip, 640x480 | 0.83 ms (101 in 83.7 ms) |
+| One flip, 800x600 | 1.30 ms (101 in 130.9 ms) |
+| One flip, 1024x768 | 2.12 ms (101 in 214.6 ms) |
+| One flip, 1360x768 | 2.81 ms (101 in 284.1 ms) |
 | 256x256 GDI fill, 1024x768 | 197 us |
 | 256x256 GDI screen copy | 191 us |
 
@@ -82,7 +85,10 @@ the 101 flips: the owner's photos on
 [issue 89](https://github.com/michaeldale/velocity9x/issues/89#issuecomment-8112256850),
 compared by eye with the VMware captures. Exact colours cannot be judged
 from a photo.
-The 800x600 and 1360x768 modes, whose rows are padded, have not run.
+
+The 800x600 and 1360x768 modes, whose rows are padded, ran the same day
+with a white line added down the last column: no call failed, and the
+owner, watching, reported none slanted and the line present.
 
 ## The restart that hung first
 
@@ -113,7 +119,7 @@ its first `reboot`. The old files are kept in `C:\V9XC16` as `V9XODRV.BIN`,
   instructions between reading and writing that pixel. Read from the code,
   not seen.
 - The guest's 32 bpp modes have no padding at the end of a row. The
-  RTX 3080's 800x600 and 1360x768 do; only the host tests cover that.
+  RTX 3080's 800x600 and 1360x768 do, and were right there.
 
 ## Checks
 

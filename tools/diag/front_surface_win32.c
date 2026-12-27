@@ -7,7 +7,7 @@
  * program drew to. So the picture is held for someone at the monitor, or for
  * a capture from outside the guest.
  *
- * On a dark blue background, in 640x480 (cells 48 square, 60 apart):
+ * On a dark blue background, in 640x480 unless told otherwise (cells 48 square, 60 apart):
  *
  *   top row: red Lock of a rectangle, green Lock of the whole surface, blue
  *   Blt colour fill, yellow Blt from video memory, magenta Blt from system
@@ -18,8 +18,10 @@
  *
  * The grid is drawn once before any flip and once after an odd number of
  * flips, when the other page is the one shown (a white bar under the ramps
- * marks it). The flips between are timed. Usage: V9XFRNT [seconds], how long
- * each is held, 5 by default. Writes C:\V9XDIAG\V9XFRNT.INI.
+ * marks it). The flips between are timed. Usage: V9XFRNT [seconds [width
+ * height]]: how long each is held, 5 by default, and the 16 bpp mode. A white
+ * line one pixel wide runs down the last column, so a wrong row length shows
+ * as a slant or a missing edge. Writes C:\V9XDIAG\V9XFRNT.INI.
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -43,6 +45,8 @@
 
 typedef HRESULT (WINAPI *V9X_FRNT_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
+static LONG v9x_frnt_width = V9X_FRNT_WIDTH;
+static LONG v9x_frnt_height = V9X_FRNT_HEIGHT;
 static LPDIRECTDRAWSURFACE v9x_frnt_front;
 static LPDIRECTDRAWSURFACE v9x_frnt_video;
 static LPDIRECTDRAWSURFACE v9x_frnt_system;
@@ -176,10 +180,13 @@ static void v9x_frnt_grid(int grid)
     source.bottom = V9X_FRNT_CELL;
     all.left = 0;
     all.top = 0;
-    all.right = V9X_FRNT_WIDTH;
-    all.bottom = V9X_FRNT_HEIGHT;
+    all.right = v9x_frnt_width;
+    all.bottom = v9x_frnt_height;
     v9x_frnt_hr(grid, "Background",
                 v9x_frnt_lock_fill(v9x_frnt_front, &all, 0x0008u, 1));
+    all.left = v9x_frnt_width - 1;
+    v9x_frnt_hr(grid, "Edge",
+                v9x_frnt_lock_fill(v9x_frnt_front, &all, 0xffffu, 1));
 
     v9x_frnt_cell(0, &cell);
     v9x_frnt_hr(grid, "LockRect",
@@ -268,11 +275,29 @@ static LPDIRECTDRAWSURFACE v9x_frnt_source(LPDIRECTDRAW dd, DWORD memory)
     return surface;
 }
 
-/* The first number after the program's name, or 5. */
-static DWORD v9x_frnt_seconds(void)
+/* The next number of a command line, moving past it; 0 without one. */
+static DWORD v9x_frnt_number(const char **at)
+{
+    DWORD value = 0ul;
+
+    while (**at == ' ') {
+        ++*at;
+    }
+    while (**at >= '0' && **at <= '9') {
+        value = value * 10ul + (DWORD)(**at - '0');
+        ++*at;
+    }
+    return value;
+}
+
+/* Reads the command line: the seconds are returned, 5 without any, and a
+ * mode the grid fits in replaces 640x480. */
+static DWORD v9x_frnt_arguments(void)
 {
     const char *at = GetCommandLineA();
-    DWORD value = 0ul;
+    DWORD seconds;
+    DWORD width;
+    DWORD height;
     int quoted = 0;
 
     while (*at != '\0' && (quoted || *at != ' ')) {
@@ -281,14 +306,15 @@ static DWORD v9x_frnt_seconds(void)
         }
         ++at;
     }
-    while (*at == ' ') {
-        ++at;
+    seconds = v9x_frnt_number(&at);
+    width = v9x_frnt_number(&at);
+    height = v9x_frnt_number(&at);
+    if (width >= V9X_FRNT_WIDTH && width <= 4096ul &&
+        height >= V9X_FRNT_HEIGHT && height <= 4096ul) {
+        v9x_frnt_width = (LONG)width;
+        v9x_frnt_height = (LONG)height;
     }
-    while (*at >= '0' && *at <= '9') {
-        value = value * 10ul + (DWORD)(*at - '0');
-        ++at;
-    }
-    return value == 0ul || value > 600ul ? 5ul : value;
+    return seconds == 0ul || seconds > 600ul ? 5ul : seconds;
 }
 
 /* The whole run. Returns the word for Result=. */
@@ -310,8 +336,8 @@ static const char *v9x_frnt_run(HWND window, DWORD hold)
                                         DDSCL_FULLSCREEN) != DD_OK) {
         return "FAIL-SETUP";
     }
-    if (IDirectDraw_SetDisplayMode(dd, V9X_FRNT_WIDTH, V9X_FRNT_HEIGHT,
-                                   16) != DD_OK) {
+    if (IDirectDraw_SetDisplayMode(dd, (DWORD)v9x_frnt_width,
+                                   (DWORD)v9x_frnt_height, 16) != DD_OK) {
         IDirectDraw_Release(dd);
         return "FAIL-MODE";
     }
@@ -366,7 +392,9 @@ void __stdcall V9xFrontSurfaceProbeEntry(void)
 {
     WNDCLASSA window_class;
     HWND window;
+    DWORD hold;
 
+    hold = v9x_frnt_arguments();
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     v9x_frnt_text("Build", V9X_BUILD_ID);
     if (!v9x_probe_lock_take()) {
@@ -374,6 +402,8 @@ void __stdcall V9xFrontSurfaceProbeEntry(void)
         ExitProcess(3u);
     }
     v9x_frnt_text("Result", "RUNNING");
+    v9x_frnt_uint("Width", (DWORD)v9x_frnt_width);
+    v9x_frnt_uint("Height", (DWORD)v9x_frnt_height);
     v9x_frnt_zero(&window_class, sizeof(window_class));
     window_class.lpfnWndProc = v9x_frnt_window_proc;
     window_class.hInstance = GetModuleHandleA(0);
@@ -381,13 +411,13 @@ void __stdcall V9xFrontSurfaceProbeEntry(void)
     RegisterClassA(&window_class);
     window = CreateWindowExA(WS_EX_TOPMOST, window_class.lpszClassName,
                              "Velocity9x front surface probe",
-                             WS_POPUP | WS_VISIBLE, 0, 0, V9X_FRNT_WIDTH,
-                             V9X_FRNT_HEIGHT, 0, 0, window_class.hInstance, 0);
+                             WS_POPUP | WS_VISIBLE, 0, 0, v9x_frnt_width,
+                             v9x_frnt_height, 0, 0, window_class.hInstance, 0);
     if (window == 0) {
         v9x_frnt_text("Result", "FAIL-WINDOW");
         ExitProcess(1u);
     }
     ShowCursor(FALSE);
-    v9x_frnt_text("Result", v9x_frnt_run(window, v9x_frnt_seconds()));
+    v9x_frnt_text("Result", v9x_frnt_run(window, hold));
     ExitProcess(0u);
 }

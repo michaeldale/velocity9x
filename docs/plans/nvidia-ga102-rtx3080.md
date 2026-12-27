@@ -2,9 +2,9 @@
 
 Date: 2026-12-27
 
-Status: **Phase 2 written and tested in a VMware guest, not run on the
-card; the rest proposed.** The card runs the generic `vbe`
-package at up to 1920x1080x32, no acceleration
+Status: **Phases 1 and 2 done but for one game; the copy engine works
+from a probe (Phase 3), no driver uses it yet.** The card runs the
+generic `vbe` package at up to 1920x1080x32, no acceleration
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are read from nouveau and NVIDIA's class headers, not from
 the running chip.
@@ -125,11 +125,11 @@ This is the phase that helps the owner most, and it suits software 3D.
 Gate: a 16 bpp full-screen DirectDraw program runs and its colours are
 checked by someone at the screen.
 
-**Written 2026-12-27, gate open**
+**Run 2026-12-27**
 ([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)): in the
-`vbe` package, right to the pixel in a VMware guest. Owed on the card: the
-`vbe` package installed, `V9XFRNT.EXE` watched by the owner, the flip time
-at 640x480 and 1024x768, and one 16 bpp game.
+`vbe` package; the test pictures are right on the card at four sizes, a
+flip taking 0.83 ms at 640x480 and 2.12 ms at 1024x768. Owed: one 16 bpp
+game.
 
 ### Phase 3: copy engine
 
@@ -138,6 +138,13 @@ Page directory, channel, runlist, doorbell, then fill and copy.
 
 Gate: byte-exact fills and copies at 8 and 32 bpp, overlap included,
 10,000 submissions, clean restart.
+
+**Engine proven 2026-12-27**
+([record](../decisions/2026-12-27-ga102-copy-engine.md)), ahead of the
+GT 630's: byte-exact, 10,000 submissions at 8 us each, six runs, one of
+them after a Windows restart. Next, the driver's part: where the channel
+lives in video memory, who starts it, GDI and DirectDraw fills and
+copies, and the fall-back to plain `vbe`.
 
 ### Phase 4: flips and native modes
 

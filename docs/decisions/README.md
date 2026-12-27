@@ -1,5 +1,6 @@
 # Decision records
 - [2026-12-27 HD 4600: source colour keys tested in the pixel kernel; V9XD32's keyed blocks drawn right on the i5-4570, DirectX 9 unchanged; Incoming not run, nor Ivy Bridge or Sandy Bridge](2026-12-27-hsw-colour-key-in-the-pixel-kernel.md)
+- [2026-12-27 GA102 copy engine on the GeForce RTX 3080: fills and copies byte-exact, 10,000 submissions at 8 us each, with no firmware loaded](2026-12-27-ga102-copy-engine.md)
 - [2026-12-27 16 bpp modes on a card whose BIOS has none: drawn in system memory and converted to a 32 bpp screen; every pixel right in a VMware guest, 0.43 ms a flip there; runs on the RTX 3080 at 0.83 ms a flip, both test pictures right on its monitor](2026-12-27-vbe-converted-16bpp-modes.md)
 - [2026-12-27 GA102 register probe on the GeForce RTX 3080: 10,240 MiB, 8 runlists and 5 copy engines whose registers answer the CPU, so the 2D plan goes on; whether they take writes is not known](2026-12-27-ga102-register-probe.md)
 - [2026-12-27 GF108 register probe on the GeForce GT 630: chipset C1h, 1,024 MiB, no BAR page tables, graphics and copy engines off, nothing refused; by nouveau's formula the memory runs at 324 MHz; the BIOS already drives the monitor at 1440x900](2026-12-27-gf108-register-probe.md)
