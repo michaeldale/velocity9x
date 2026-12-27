@@ -1,6 +1,6 @@
 # RTX 3080: a DOS window draws wrongly, and a full-screen DOS program leaves the desktop fuzzy
 
-**Status: the DOS window is fixed, KGEN is open.** Reported by the owner of
+**Status: both fixed on the card; the top of KGEN's picture is cut off.** Reported by the owner of
 M-Y594FB in the remote-help chat, 2026-12-27 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, the nvidia driver with frames copied
@@ -45,7 +45,24 @@ the owner sees every character:
   hard reset. The register tool was reading the card during it and may have
   caused that.
 
-## First leads
+- **With the DOS window fix (boot 21) KGEN is right.** One run, nothing
+  reading the card meanwhile. The owner: "it showed normal display this time,
+  not garbled", and the desktop after it "was and is sharp and normal". The
+  display head is back at the 1920x1080 timing, every register of it as
+  before; the CRTC registers too, but for CR20 and CR22; `V9XFBCMP` finds the
+  screen equal to the shadow (`*-after-kgen-fixed.ini`).
+- Why the same fix cured it is not proven. KGEN starts from a windowed box
+  (`RUN.BAT`), so the BIOS text calls it makes there were failing too. Before
+  the fix it was wrong on both runs. Its registers during a good run were not
+  read, and the fuzzy desktop's never were.
+
+## Open: the top of the picture
+
+In that good run the picture sat too high: "the top (say 5%) part of the
+screen was cropped". Not known whether the BIOS or the driver places it so.
+The owner was asked to run KGEN in plain MS-DOS mode, without our driver.
+
+## First leads, from before any of this
 
 - The window: a `vbe` install on QEMU once drew a DOS box's prompt outside
   its window ([2026-12-15](2026-12-15-vm-dos-box-text-without-glyphs.md),
@@ -57,4 +74,4 @@ the owner sees every character:
 
 ## Next
 
-1. The display registers after KGEN closes, with nothing read while it runs.
+1. The plain MS-DOS run. The same crop there means the card's BIOS does it.

@@ -64,6 +64,10 @@ card keeps the fault.
   window, text as before.
 - RTX 3080, boot 21: the table's last column, and the owner: "All good now,
   no missing characters. Colors seem normal."
+- The same build cured KGEN in full screen, which had been garbled and had
+  left the desktop fuzzy: one run, right on screen and after. The link is
+  likely, not proven; [the issue](../issues/2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)
+  has it.
 - `run-checks` passed.
 
 Evidence: `docs/probe/dos-rtx3080-2026-12-27/`, `window-*.txt`.
