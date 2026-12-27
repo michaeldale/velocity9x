@@ -238,7 +238,16 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
     0ul,                        /* depth32_shift: depth in the low bits */
     /* A decal stage as the general combine INPUT x its alpha op
      * (V9X_HSW_PS_OP_INPUT). */
-    1ul                         /* color_input */
+    1ul,                        /* color_input */
+    0ul,                        /* specular_fog_program */
+    0ul,                        /* cube_textures_off */
+    0ul,                        /* pool_targets: targets in stolen memory */
+    /* The six float formats (v9x_d3d_hsw_float_format), each channel a
+     * format lacks read 1 through the channel selects (surface_2d). */
+    1ul,                        /* float_textures */
+    /* And as targets (v9x_d3d_hsw_target), drawn in their own rows: the
+     * X-tiled shadow is for 16- and 32-bit targets. */
+    1ul                         /* float_targets */
 };
 
 /*
@@ -812,6 +821,9 @@ static int v9x_d3d_hsw_shadow_target(const V9X_R3D_DRAW *draw, DWORD *base,
     V9X_D3D_HSW_SHADOW *shadow = v9x_d3d_hsw_shadow_at(draw->target.offset);
     DWORD bytes = draw->target.format == V9X_D3D_TARGET_FORMAT_XRGB8888 ? 4ul
                                                                         : 2ul;
+    /* A float target is drawn in its own rows: the shadow's resolve is the
+     * blitter's, which copies 1, 2 or 4 bytes a pixel. */
+    int float_target = V9X_D3D_TARGET_IS_FLOAT(draw->target.format);
     DWORD index;
     DWORD dd;
     DWORD rows;
@@ -819,7 +831,7 @@ static int v9x_d3d_hsw_shadow_target(const V9X_R3D_DRAW *draw, DWORD *base,
 
     if (!v9x_d3d_hsw_on_haswell() || v9x_present_gdi_may_draw() ||
         (v9x_hal->hsw_flush_omit & V9X_HSW_NO_SHADOWS) != 0ul ||
-        surface == 0 ||
+        float_target || surface == 0 ||
         (surface->ddsCaps & (V9X_DDSCAPS_TEXTURE | V9X_DDSCAPS_ZBUFFER |
                              V9X_DDSCAPS_SYSTEMMEMORY)) != 0ul ||
         (draw->target.offset & 0xffful) != 0ul ||
@@ -1727,7 +1739,11 @@ static int v9x_d3d_hsw_texture_format_of(const V9X_DD_SURFACE_LCL *surface,
                !v9x_d3d_hsw_luminance_format(pf->dwFlags, pf->dwFourCC,
                                              pf->dwRGBBitCount,
                                              pf->dwRBitMask, format,
-                                             has_alpha, &texel_bytes)) {
+                                             has_alpha, &texel_bytes) &&
+               !(v9x_d3d_hsw_limits.float_textures != 0ul &&
+                 v9x_d3d_hsw_on_haswell() &&
+                 v9x_d3d_hsw_float_format(pf->dwFlags, pf->dwFourCC, format,
+                                          has_alpha, &texel_bytes))) {
         return 0;
     }
     if (bytes != 0) {
@@ -8030,8 +8046,8 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
  * drawn in the target's colour, behind the draws already queued, into the
  * target's tiled shadow when it has one (v9x_d3d_hsw_target_surface), as a
  * draw is. The blitter's fill, which Clear2 used, drained both rings first
- * at every frame's clear. Haswell's 32-bit and 565 targets; 1 when queued,
- * 0 for the blitter's fill. `color` is the clear's D3DCOLOR, alpha as the
+ * at every frame's clear. Haswell's 32-bit, 565 and float targets; 1 when
+ * queued, 0 for the blitter's fill. `color` is the clear's D3DCOLOR, alpha as the
  * fill would write it (d3d_core.c packs it the same way).
  */
 int v9x_d3d_hsw_color_fill(const V9X_DD_SURFACE_LCL *surface, DWORD format,
@@ -8060,6 +8076,13 @@ int v9x_d3d_hsw_color_fill(const V9X_DD_SURFACE_LCL *surface, DWORD format,
         hsw_format = V9X_HSW_FMT_B8G8R8A8_UNORM;
     } else if (format == V9X_D3D_TARGET_FORMAT_RGB565) {
         hsw_format = V9X_HSW_FMT_B5G6R5_UNORM;
+    } else if (V9X_D3D_TARGET_IS_FLOAT(format)) {
+        /* The float targets: the vertex colour's 0-1 written as floats. */
+        v9x_u8 unused;
+
+        if (!v9x_d3d_hsw_target(format, 1ul, &hsw_format, &unused)) {
+            return 0;
+        }
     } else {
         return 0;
     }

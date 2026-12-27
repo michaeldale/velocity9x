@@ -731,9 +731,23 @@ v9x_status v9x_intel_hsw_surface_2d(v9x_u32 out[8], v9x_u16 format,
     if (v9x_hsw_3d_is_ivb()) {
         return V9X_STATUS_OK;
     }
+    /* The one- and two-channel float formats read their missing green and
+     * blue as 1, as Direct3D 9 has them (R16F reads r, 1, 1, 1), where
+     * the sampler would give 0. Alpha is already 1. A render target
+     * ignores the selects. */
     out[7] = ((v9x_u32)V9X_HSW_SCS_RED << 25) |
-             ((v9x_u32)V9X_HSW_SCS_GREEN << 22) |
-             ((v9x_u32)V9X_HSW_SCS_BLUE << 19) |
+             ((v9x_u32)(format == V9X_HSW_FMT_R16_FLOAT ||
+                                format == V9X_HSW_FMT_R32_FLOAT
+                            ? V9X_HSW_SCS_ONE
+                            : V9X_HSW_SCS_GREEN)
+              << 22) |
+             ((v9x_u32)(format == V9X_HSW_FMT_R16_FLOAT ||
+                                format == V9X_HSW_FMT_R32_FLOAT ||
+                                format == V9X_HSW_FMT_R16G16_FLOAT ||
+                                format == V9X_HSW_FMT_R32G32_FLOAT
+                            ? V9X_HSW_SCS_ONE
+                            : V9X_HSW_SCS_BLUE)
+              << 19) |
              ((v9x_u32)V9X_HSW_SCS_ALPHA << 16);
     return V9X_STATUS_OK;
 }

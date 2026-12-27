@@ -27,6 +27,14 @@
 #define V9X_D3DFMT_L16      81ul
 #define V9X_D3DFMT_D24X8    77ul
 #define V9X_D3DFMT_D24S8    75ul
+/* Direct3D 9's float formats, channels from the lowest address: R16F,
+ * G16R16F (R first), A16B16G16R16F (R, G, B, A), and the 32-bit forms. */
+#define V9X_D3DFMT_R16F          111ul
+#define V9X_D3DFMT_G16R16F       112ul
+#define V9X_D3DFMT_A16B16G16R16F 113ul
+#define V9X_D3DFMT_R32F          114ul
+#define V9X_D3DFMT_G32R32F       115ul
+#define V9X_D3DFMT_A32B32G32R32F 116ul
 /* MAKEFOURCC('D','X','T','1') and so on. */
 #define V9X_D3DFMT_DXT1     0x31545844ul
 #define V9X_D3DFMT_DXT3     0x33545844ul
@@ -35,6 +43,7 @@
 /* D3DFORMAT_OP_*, the DDK's ddrawi.h. */
 #define V9X_D3DFORMAT_OP_TEXTURE                  0x00000001ul
 #define V9X_D3DFORMAT_OP_CUBETEXTURE              0x00000004ul
+#define V9X_D3DFORMAT_OP_OFFSCREEN_RENDERTARGET   0x00000008ul
 #define V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET 0x00000010ul
 #define V9X_D3DFORMAT_OP_ZSTENCIL                 0x00000040ul
 #define V9X_D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH 0x00000080ul

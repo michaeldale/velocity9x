@@ -3584,6 +3584,120 @@ static int d9_volume9(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Float9: Direct3D 9's float textures, R16F, G16R16F, A16B16G16R16F, R32F,
+ * G32R32F and A32B32G32R32F (111-116), each a managed 4 x 4 texture of
+ * red 1.5, green 0.25, blue 0.5, alpha 1 in the channels it has, sampled
+ * by the ps_2_0 texture shader (s15, times c31 = 0.5, 0.5, 0.5, 1). Red
+ * 0.75 (BFh) shows the value above 1 survived, so the format is a float
+ * one; a channel the format lacks reads 1, so 0.5 (80h), as Direct3D 9
+ * has it. A format the HAL does not publish fails to create and is
+ * skipped. 1 when every created one is right, or skipped.
+ */
+#define D9_FMT_R16F 111ul
+
+static D9_OBJECT *d9_float_texture(D9_OBJECT *device, DWORD format)
+{
+    static const WORD halves[4] = { 0x3e00u, 0x3400u, 0x3800u, 0x3c00u };
+    static const float floats[4] = { 1.5f, 0.25f, 0.5f, 1.0f };
+    static const UINT channels[6] = { 1u, 2u, 4u, 1u, 2u, 4u };
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT n = channels[format - D9_FMT_R16F];
+    int half = format < D9_FMT_R16F + 3ul;
+    UINT x;
+    UINT y;
+    UINT c;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_TEXTURE_SIDE, D9_TEXTURE_SIDE, 1u, 0ul, format,
+        D9_POOL_MANAGED, &texture, 0);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < D9_TEXTURE_SIDE; ++y) {
+        BYTE *row = (BYTE *)locked.bits + (INT)y * locked.pitch;
+
+        for (x = 0u; x < D9_TEXTURE_SIDE; ++x) {
+            for (c = 0u; c < n; ++c) {
+                if (half) {
+                    ((WORD *)row)[x * n + c] = halves[c];
+                } else {
+                    ((DWORD *)row)[x * n + c] = d9_float_bits(floats[c]);
+                }
+            }
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+static int d9_float9(D9_OBJECT *device)
+{
+    static const char *const names[6] = {
+        "Float9R16F", "Float9G16R16F", "Float9A16B16G16R16F",
+        "Float9R32F", "Float9G32R32F", "Float9A32B32G32R32F"
+    };
+    static const DWORD want[6] = {
+        0xffbf8080ul, 0xffbf2080ul, 0xffbf2040ul,
+        0xffbf8080ul, 0xffbf2080ul, 0xffbf2040ul
+    };
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *shader = 0;
+    HRESULT hr;
+    DWORD i;
+    int created = 0;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Float9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "float9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &shader);
+    if (hr != 0 || shader == 0) {
+        d9_line("Float9", "NO-SHADER");
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, half, 1u);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    for (i = 0ul; i < 6ul; ++i) {
+        D9_OBJECT *texture = d9_float_texture(device, D9_FMT_R16F + i);
+
+        if (texture == 0) {
+            d9_line(names[i], "SKIP-NOT-CREATED");
+            continue;
+        }
+        ++created;
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        pass = d9_ps_quad(device, names[i], want[i]) && pass;
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+        d9_release(texture);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    d9_line("Float9", created == 0 ? "SKIP-NOT-CREATED"
+                                   : (pass ? "PASS" : "FAIL"));
+    return pass;
+}
+
 /* Slice 5f6: D3DCAPS9 FVFCaps (35) and MaxPointSize (44);
  * D3DFVFCAPS_PSIZE 100000h; D3DPMISCCAPS_CLIPPLANESCALEDPOINTS 100h and
  * CLIPTLVERTS 200h; D3DRS_CLIPPING 136, POINTSIZE 154, POINTSIZE_MIN
@@ -5047,6 +5161,145 @@ static int d9_rtflip9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
     d9_release(texture);
     d9_release(device);
     d9_line("RTFlip9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * FloatRt9: each float format as a 64 x 64 render-target texture.
+ * Cleared to FF408020h, then sampled (ps_2_0 texture shader, times 0.5):
+ * the clear's colour halved, a missing channel 1 halved (80h). Then a
+ * ps_2_0 constant (2, 0.25, 0.5, 1) drawn into it and sampled the same
+ * way: red 2 x 0.5 reads FFh where the target kept the value above 1
+ * (80h if it clamped), green 20h, blue 40h, missing channels 80h. A
+ * format that does not create as a render target is skipped.
+ */
+static void d9_floatrt_quad(D9_OBJECT *device)
+{
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = 1.0f; v[1].v = 0.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = 0.0f; v[2].v = 1.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = 1.0f; v[4].v = 1.0f;
+    v[5] = v[2];
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+}
+
+static int d9_floatrt9(D9_OBJECT *device)
+{
+    static const char *const names[6] = {
+        "FloatRt9R16F", "FloatRt9G16R16F", "FloatRt9A16B16G16R16F",
+        "FloatRt9R32F", "FloatRt9G32R32F", "FloatRt9A32B32G32R32F"
+    };
+    static const DWORD cleared[6] = {
+        0xff208080ul, 0xff204080ul, 0xff204010ul,
+        0xff208080ul, 0xff204080ul, 0xff204010ul
+    };
+    static const DWORD drawn[6] = {
+        0xffff8080ul, 0xffff2080ul, 0xffff2040ul,
+        0xffff8080ul, 0xffff2080ul, 0xffff2040ul
+    };
+    static const float value[4] = { 2.0f, 0.25f, 0.5f, 1.0f };
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *constant = 0;
+    D9_OBJECT *sample = 0;
+    D9_OBJECT *back = 0;
+    char key[48];
+    HRESULT hr;
+    DWORD i;
+    int created = 0;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("FloatRt9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "floatrt9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &constant);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &sample);
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &back);
+    if (constant == 0 || sample == 0 || hr != 0 || back == 0) {
+        d9_line("FloatRt9", "NO-SHADER");
+        d9_release(constant);
+        d9_release(sample);
+        d9_release(back);
+        return 0;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    for (i = 0ul; i < 6ul; ++i) {
+        D9_OBJECT *texture = 0;
+        D9_OBJECT *level = 0;
+        int step;
+
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, 64u, 64u, 1u, D9_USAGE_RENDERTARGET, D9_FMT_R16F + i,
+            D9_POOL_DEFAULT, &texture, 0);
+        if (hr == 0 && texture != 0) {
+            hr = ((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+                texture, 0u, &level);
+        }
+        if (hr != 0 || texture == 0 || level == 0) {
+            d9_line(names[i], "SKIP-NOT-CREATED");
+            d9_release(level);
+            d9_release(texture);
+            continue;
+        }
+        ++created;
+        for (step = 0; step < 2; ++step) {
+            hr = ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+                device, 0ul, level);
+            wsprintfA(key, "%s%sSetHr", names[i], step ? "Drawn" : "Cleared");
+            d9_hx(key, (DWORD)hr);
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+                device, 0ul, 0, D9_CLEAR_TARGET, 0xff408020ul, 1.0f, 0ul);
+            if (step) {
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                                    constant);
+                ((d9_ps_const_fn)
+                     device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+                    device, 31u, value, 1u);
+                d9_floatrt_quad(device);
+            }
+            ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+                device, 0ul, back);
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                                sample);
+            ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+                device, 31u, half, 1u);
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                                 texture);
+            wsprintfA(key, "%s%s", names[i], step ? "Drawn" : "Cleared");
+            pass = d9_ps_quad(device, key, step ? drawn[i] : cleared[i]) &&
+                   pass;
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                                 0);
+        }
+        d9_release(level);
+        d9_release(texture);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(constant);
+    d9_release(sample);
+    d9_release(back);
+    d9_line("FloatRt9", created == 0 ? "SKIP-NOT-CREATED"
+                                     : (pass ? "PASS" : "FAIL"));
     return pass;
 }
 
@@ -8895,6 +9148,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_size9(device) && pass;
     pass = d9_stencil9(device) && pass;
     pass = d9_volume9(device) && pass;
+    pass = d9_float9(device) && pass;
     pass = d9_point9(device, d3d) && pass;
     pass = d9_line9(device) && pass;
     pass = d9_mip9(device) && pass;
@@ -8909,6 +9163,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_temps(device) && pass;
     pass = d9_sm3_long(device) && pass;
     pass = d9_sm3_limits(device) && pass;
+    pass = d9_floatrt9(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

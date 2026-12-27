@@ -112,9 +112,10 @@ v9x_u32 v9x_d3d_caps8_format_of(v9x_u32 flags, v9x_u32 bits, v9x_u32 red,
     return 0ul;
 }
 
-/* The most texture formats any engine publishes is five (the shared
- * block's slots); the list is built whole here, then copied. */
-#define V9X_CAPS8_TEXTURES_MAX 16ul
+/* The shared block's five slots and the D3DFORMATs added past them, at
+ * most 19 (Haswell's with the float formats); the list is built whole
+ * here, then copied. */
+#define V9X_CAPS8_TEXTURES_MAX 24ul
 /* The textures, two render formats and three depth formats. */
 #define V9X_CAPS8_FORMATS_MAX  (V9X_CAPS8_TEXTURES_MAX + 5ul)
 

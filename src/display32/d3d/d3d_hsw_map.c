@@ -486,6 +486,31 @@ int v9x_d3d_hsw_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
     return 1;
 }
 
+int v9x_d3d_hsw_float_format(v9x_u32 flags, v9x_u32 fourcc,
+                             v9x_u16 *format, int *has_alpha,
+                             v9x_u32 *bytes)
+{
+    static const v9x_u16 formats[6] = {
+        V9X_HSW_FMT_R16_FLOAT, V9X_HSW_FMT_R16G16_FLOAT,
+        V9X_HSW_FMT_R16G16B16A16_FLOAT, V9X_HSW_FMT_R32_FLOAT,
+        V9X_HSW_FMT_R32G32_FLOAT, V9X_HSW_FMT_R32G32B32A32_FLOAT
+    };
+    static const v9x_u8 sizes[6] = { 2u, 4u, 8u, 4u, 8u, 16u };
+    v9x_u32 index;
+
+    if ((flags & (V9X_D3D_HSW_DDPF_D3DFORMAT | V9X_D3D_HSW_DDPF_FOURCC)) ==
+            0ul ||
+        fourcc < V9X_D3D_HSW_D3DFMT_R16F ||
+        fourcc > V9X_D3D_HSW_D3DFMT_A32B32G32R32F) {
+        return 0;
+    }
+    index = fourcc - V9X_D3D_HSW_D3DFMT_R16F;
+    *format = formats[index];
+    *has_alpha = index == 2ul || index == 5ul;
+    *bytes = (v9x_u32)sizes[index];
+    return 1;
+}
+
 int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u32 target_alpha,
                        v9x_u16 *format, v9x_u8 *write_disable)
 {
@@ -501,6 +526,19 @@ int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u32 target_alpha,
         *format = V9X_HSW_FMT_B8G8R8A8_UNORM;
         *write_disable =
             target_alpha != 0ul ? 0u : V9X_D3D_HSW_DISABLE_ALPHA;
+    } else if (r3d_format >= V9X_R3D_FORMAT_R16F &&
+               r3d_format <= V9X_R3D_FORMAT_A32B32G32R32F) {
+        /* The float targets as the sampler's float formats (Vol 2a
+         * SURFACE_FORMAT: each renders and blends on Gen7.5); the
+         * channels a format lacks are not written. */
+        static const v9x_u16 floats[6] = {
+            V9X_HSW_FMT_R16_FLOAT, V9X_HSW_FMT_R16G16_FLOAT,
+            V9X_HSW_FMT_R16G16B16A16_FLOAT, V9X_HSW_FMT_R32_FLOAT,
+            V9X_HSW_FMT_R32G32_FLOAT, V9X_HSW_FMT_R32G32B32A32_FLOAT
+        };
+
+        *format = floats[r3d_format - V9X_R3D_FORMAT_R16F];
+        *write_disable = 0u;
     } else {
         return 0;
     }

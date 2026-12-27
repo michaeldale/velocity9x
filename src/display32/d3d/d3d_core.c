@@ -3924,6 +3924,26 @@ static int v9x_d3d_target_format_of(const V9X_DDPIXELFORMAT *format,
 }
 
 /*
+ * A float render target's layout (V9X_D3D_TARGET_FORMAT_R16F up) by its
+ * D3DFORMAT, under DDPF_D3DFORMAT or DDPF_FOURCC, where the engine draws
+ * them (limits.float_targets). 0 for anything else.
+ */
+static int v9x_d3d_target_float_of(const V9X_D3D_ENGINE_LIMITS *limits,
+                                   const V9X_DDPIXELFORMAT *format,
+                                   DWORD *format_out)
+{
+    if (limits == 0 || limits->float_targets == 0ul || format == 0 ||
+        (format->dwFlags & (V9X_DDPF_D3DFORMAT | V9X_DDPF_FOURCC)) == 0ul ||
+        format->dwFourCC < V9X_D3DFMT_R16F ||
+        format->dwFourCC > V9X_D3DFMT_A32B32G32R32F) {
+        return 0;
+    }
+    *format_out = V9X_D3D_TARGET_FORMAT_R16F +
+                  (format->dwFourCC - V9X_D3DFMT_R16F);
+    return 1;
+}
+
+/*
  * Whether a context's target keeps an alpha: a 32-bit surface with its own
  * format whose alpha is the top byte (A8R8G8B8), on an engine that keeps
  * what it draws there (limits.alpha_targets). Classified as XRGB8888 like
@@ -3941,6 +3961,13 @@ static int v9x_d3d_target_alpha(const V9X_DD_SURFACE_LCL *target)
         return 0;
     }
     format = &target->lpGbl->ddpfSurface;
+    /* A16B16G16R16F and A32B32G32R32F keep theirs too. */
+    if (ops->limits->float_targets != 0ul &&
+        (format->dwFlags & (V9X_DDPF_D3DFORMAT | V9X_DDPF_FOURCC)) != 0ul &&
+        (format->dwFourCC == V9X_D3DFMT_A16B16G16R16F ||
+         format->dwFourCC == V9X_D3DFMT_A32B32G32R32F)) {
+        return 1;
+    }
     return (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul &&
            format->dwRGBBitCount == 32ul &&
            format->dwRGBAlphaBitMask == 0xff000000ul;
@@ -3949,6 +3976,11 @@ static int v9x_d3d_target_alpha(const V9X_DD_SURFACE_LCL *target)
 /* Bytes a pixel of a classified target layout occupies. */
 static DWORD v9x_d3d_target_bytes(DWORD format)
 {
+    static const BYTE float_bytes[6] = { 2u, 4u, 8u, 4u, 8u, 16u };
+
+    if (V9X_D3D_TARGET_IS_FLOAT(format)) {
+        return (DWORD)float_bytes[format - V9X_D3D_TARGET_FORMAT_R16F];
+    }
     return format == V9X_D3D_TARGET_FORMAT_XRGB8888 ? 4ul : 2ul;
 }
 
@@ -3965,6 +3997,12 @@ static DWORD v9x_d3d_target_bytes(DWORD format)
 static int v9x_d3d_engine_renders(const V9X_D3D_ENGINE_LIMITS *limits,
                                   DWORD format)
 {
+    /* A float target is offscreen and cleared by the engine alone
+     * (v9x_d3d_hsw_color_fill): no fill at the mode's width reaches it. */
+    if (V9X_D3D_TARGET_IS_FLOAT(format)) {
+        return v9x_hal != 0 && limits->float_targets != 0ul &&
+               limits->target_pitch_max_xrgb8888 != 0ul;
+    }
     if (v9x_hal == 0 ||
         v9x_hal->fb.bits_per_pixel != v9x_d3d_target_bytes(format) * 8ul) {
         return 0;
@@ -3979,7 +4017,8 @@ static int v9x_d3d_engine_renders(const V9X_D3D_ENGINE_LIMITS *limits,
 static DWORD v9x_d3d_target_pitch_max(const V9X_D3D_ENGINE_LIMITS *limits,
                                       DWORD format)
 {
-    return format == V9X_D3D_TARGET_FORMAT_XRGB8888
+    return format == V9X_D3D_TARGET_FORMAT_XRGB8888 ||
+                   V9X_D3D_TARGET_IS_FLOAT(format)
                ? limits->target_pitch_max_xrgb8888
                : limits->target_pitch_max;
 }
@@ -4129,7 +4168,9 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
                 ? &global->ddpfSurface
                 : &v9x_hal->info.vmiData.ddpfDisplay;
 
-        if (!v9x_d3d_target_format_of(format, &target_format)) {
+        if (!v9x_d3d_target_format_of(format, &target_format) &&
+            ((target->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul ||
+             !v9x_d3d_target_float_of(limits, format, &target_format))) {
             return 0;
         }
     }
@@ -11861,6 +11902,12 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
         /* By its code alone, with no bit count (3DMark03's volumes;
          * V9XD9 Volume9L16 read them black). */
         *bytes = 2ul;
+    } else if (pf->dwFourCC >= V9X_D3DFMT_R16F &&
+               pf->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
+        /* The float formats, likewise by code: 2, 4, 8, 4, 8, 16. */
+        static const BYTE float_bytes[6] = { 2u, 4u, 8u, 4u, 8u, 16u };
+
+        *bytes = (DWORD)float_bytes[pf->dwFourCC - V9X_D3DFMT_R16F];
     }
 }
 
@@ -20886,12 +20933,12 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 21ul
+#define V9X_D3D_FORMATS8_ROOM 29ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-    DWORD textures[13];
+    DWORD textures[19];
     DWORD count = v9x_hal->d3d_global.dwNumTextureFormats;
     DWORD depths = v9x_hal->d3d_global.hwCaps.dwDeviceRenderBitDepth;
     DWORD renders = 0ul;
@@ -20940,6 +20987,18 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
     if (ops != 0 && ops->limits != 0 && ops->limits->luminance16 != 0ul) {
         textures[count++] = V9X_D3DFMT_L16;
     }
+    /* Direct3D 9's float textures where the engine samples them
+     * (limits->float_textures): HDR and shadow-map paths of DirectX 9
+     * applications (3DMark05's among them) look for them. Textures only:
+     * no float render target is published. */
+    if (ops != 0 && ops->limits != 0 && ops->limits->float_textures != 0ul) {
+        textures[count++] = V9X_D3DFMT_R16F;
+        textures[count++] = V9X_D3DFMT_G16R16F;
+        textures[count++] = V9X_D3DFMT_A16B16G16R16F;
+        textures[count++] = V9X_D3DFMT_R32F;
+        textures[count++] = V9X_D3DFMT_G32R32F;
+        textures[count++] = V9X_D3DFMT_A32B32G32R32F;
+    }
     if ((depths & V9X_DDBD_16) != 0ul) {
         renders |= V9X_D3D_RENDERS_16;
     }
@@ -20951,13 +21010,27 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
     if (ops != 0 && ops->limits != 0 && ops->limits->alpha_targets != 0ul) {
         renders |= V9X_D3D_RENDERS_32_ALPHA;
     }
-    return v9x_d3d_caps8_formats(
+    count = v9x_d3d_caps8_formats(
         textures, count, renders,
         ops != 0 && ops->limits != 0 ? ops->limits->depth_bits_per_pixel
                                      : 0ul,
         ops != 0 && ops->limits != 0 ? ops->limits->depth32_bits : 0ul,
         ops != 0 && ops->limits != 0 ? ops->limits->stencil_bits : 0ul,
         list, V9X_D3D_FORMATS8_ROOM);
+    /* The float textures as offscreen targets too, where the engine draws
+     * them (limits.float_targets): render-target textures and surfaces of
+     * those formats. */
+    if (ops != 0 && ops->limits != 0 && ops->limits->float_targets != 0ul) {
+        for (index = 0ul; index < count && index < V9X_D3D_FORMATS8_ROOM;
+             ++index) {
+            if (list[index].format >= V9X_D3DFMT_R16F &&
+                list[index].format <= V9X_D3DFMT_A32B32G32R32F) {
+                list[index].operations |=
+                    V9X_D3DFORMAT_OP_OFFSCREEN_RENDERTARGET;
+            }
+        }
+    }
+    return count;
 }
 
 /* E_INVALIDARG, which DDERR_INVALIDPARAMS is. */
@@ -21814,6 +21887,10 @@ typedef char v9x_d3d_assert_r3d_abi_numbers[
      V9X_R3D_ABI_FORMAT_RGB565 == V9X_R3D_FORMAT_RGB565 &&
      V9X_R3D_ABI_FORMAT_XRGB1555 == V9X_R3D_FORMAT_XRGB1555 &&
      V9X_R3D_ABI_FORMAT_XRGB8888 == V9X_R3D_FORMAT_XRGB8888 &&
+     V9X_D3D_TARGET_FORMAT_R16F == V9X_R3D_FORMAT_R16F &&
+     V9X_D3D_TARGET_FORMAT_A32B32G32R32F == V9X_R3D_FORMAT_A32B32G32R32F &&
+     V9X_D3DFMT_A32B32G32R32F - V9X_D3DFMT_R16F ==
+         V9X_D3D_TARGET_FORMAT_A32B32G32R32F - V9X_D3D_TARGET_FORMAT_R16F &&
      V9X_R3D_ABI_ADDRESS_WRAP == V9X_R3D_ADDRESS_WRAP &&
      V9X_R3D_ABI_ADDRESS_CLAMP == V9X_R3D_ADDRESS_CLAMP &&
      V9X_R3D_ABI_FILTER_NEAREST == V9X_R3D_FILTER_NEAREST &&
@@ -23328,6 +23405,38 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                 ++v9x_hal->d3d_diagnostics.dp2_clear2_engine_color;
             }
         }
+    }
+    /* A float target: the engine's draw of the clear colour (D3DCOLOR,
+     * so 0-1, as Direct3D 9 clears one), or nothing - no CPU or blitter
+     * fill writes its layout. */
+    if (clear.clear_color && context->target != 0 &&
+        V9X_D3D_TARGET_IS_FLOAT(context->target_format)) {
+        DWORD r;
+        int filled = 1;
+
+        for (r = 0ul; r < data->dwNumRects && filled; ++r) {
+            const V9X_D3DRECT *rect = &data->lpRects[r];
+            LONG x1 = rect->x1 < 0 ? 0 : rect->x1;
+            LONG y1 = rect->y1 < 0 ? 0 : rect->y1;
+            LONG x2 = rect->x2 > (LONG)context->width ? (LONG)context->width
+                                                      : rect->x2;
+            LONG y2 = rect->y2 > (LONG)context->height
+                          ? (LONG)context->height : rect->y2;
+
+            if (x1 < x2 && y1 < y2) {
+                filled = v9x_d3d_engine() == &v9x_d3d_engine_hsw &&
+                         v9x_d3d_hsw_color_fill(
+                             (const V9X_DD_SURFACE_LCL *)context->target,
+                             context->target_format, x1, y1, x2, y2,
+                             clear.color_value);
+            }
+        }
+        if (!filled) {
+            ok = 0;
+        } else if (v9x_hal != 0) {
+            ++v9x_hal->d3d_diagnostics.dp2_clear2_engine_color;
+        }
+        clear.clear_color = 0;
     }
     if (!clear.clear_color && !clear.clear_depth) {
         if (!ok) {

@@ -62,6 +62,24 @@ static void test_state(void)
     CHECK(surface[3] == 0x000009fful);
     /* Identity channel selects, not the all-zero SCS_ZERO default. */
     CHECK(surface[7] == 0x09770000ul);
+    /* The float formats Direct3D 9 reads missing channels of as 1: green
+     * and blue ONE for R16F and R32F, blue ONE for the two-channel ones;
+     * the four-channel ones identity. */
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16_FLOAT, 0ul, 4u,
+                                   4u, 8ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x084f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R32_FLOAT, 0ul, 4u,
+                                   4u, 16ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x084f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16G16_FLOAT, 0ul,
+                                   4u, 4u, 16ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x094f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R32G32_FLOAT, 0ul,
+                                   4u, 4u, 32ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x094f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16G16B16A16_FLOAT,
+                                   0ul, 4u, 4u, 32ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x09770000ul);
     CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_B5G6R5_UNORM,
                                    0ul, 0u, 480u, 1280ul) ==
           V9X_STATUS_INVALID_ARGUMENT);

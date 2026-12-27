@@ -469,6 +469,13 @@ typedef struct v9x_d3d_context {
 #define V9X_D3D_TARGET_FORMAT_RGB565   1ul
 #define V9X_D3D_TARGET_FORMAT_XRGB1555 2ul
 #define V9X_D3D_TARGET_FORMAT_XRGB8888 5ul
+/* The float targets, V9X_R3D_FORMAT_R16F to _A32B32G32R32F (16-21), in
+ * D3DFORMAT order (111-116). */
+#define V9X_D3D_TARGET_FORMAT_R16F          16ul
+#define V9X_D3D_TARGET_FORMAT_A32B32G32R32F 21ul
+#define V9X_D3D_TARGET_IS_FLOAT(f) \
+    ((f) >= V9X_D3D_TARGET_FORMAT_R16F && \
+     (f) <= V9X_D3D_TARGET_FORMAT_A32B32G32R32F)
 
 /*
  * A texture handle is the address of one of these, and it is valid for the
@@ -822,6 +829,21 @@ typedef struct v9x_d3d_engine_limits {
      * zero.
      */
     DWORD pool_targets;
+    /*
+     * Nonzero when the engine samples Direct3D 9's float textures, R16F,
+     * G16R16F, A16B16G16R16F, R32F, G32R32F and A32B32G32R32F (111-116),
+     * and they are published as textures. Channels a format lacks read 1,
+     * as Direct3D 9 has them. Appended 2026-12-26; an initialiser that
+     * stops short leaves it zero.
+     */
+    DWORD float_textures;
+    /*
+     * Nonzero when the engine draws into those six formats as offscreen
+     * render targets (V9X_D3D_TARGET_FORMAT_R16F up), clears included,
+     * and they are published as such (D3DFORMAT_OP_OFFSCREEN_RENDERTARGET).
+     * Appended 2026-12-27.
+     */
+    DWORD float_targets;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
