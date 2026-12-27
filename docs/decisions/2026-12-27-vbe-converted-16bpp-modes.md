@@ -61,6 +61,22 @@ The times are this PC's and VMware's. **A real card's are not known**: the
 conversion writes 1.2 MB over the bus for each 640x480 flip, 3.1 MB at
 1024x768.
 
+## On the RTX 3080: the PC did not come back from the restart
+
+2026-12-27, M-Y594FB, build `352ce2db`. The three driver files were staged
+in `C:\V9XC16` with a `WININIT.INI` rename, and the PC was restarted at
+01:23:48 UTC with the agent's `reboot`. It had not answered more than 15
+minutes later. Nothing was tested.
+
+Not known: whether it hung shutting down, with the old driver still
+installed, or starting up with the new one. The earlier install on this PC
+restarted it with `reset`, not `reboot`, so this was also its first
+`reboot`. When it returns, before anything else: boot counter (3 before
+this), hashes of `V9XDISP.DRV`, `V9XHAL.DLL` and `V9XMINI.VXD`, whether
+`C:\V9XC16\V9XNDRV.BIN` is still there (then the rename never ran), and
+`V9XBOOT.INI`. The old files are beside them as `V9XODRV.BIN`,
+`V9XOHAL.BIN` and `V9XOVXD.BIN`.
+
 ## Limits
 
 - Flips are not timed to the monitor's refresh, so a picture may tear and a
