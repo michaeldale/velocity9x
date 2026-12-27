@@ -684,6 +684,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_r6_dma.c',
         'tests\host\test_r6_3d.c',
         'tests\host\test_eg_shader.c',
+        # The TeraScale shader core model and its tests.
+        'tests\host\ts_sim.c',
+        'tests\host\test_ts_sim.c',
         'tests\host\test_eg_3d.c',
         'tests\host\test_cm_shader.c',
         'tests\host\test_cm_3d.c',

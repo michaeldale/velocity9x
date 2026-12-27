@@ -1,0 +1,79 @@
+/*
+ * A model of the TeraScale shader core as Evergreen encodes it: step 1 of
+ * docs\plans\ati-terascale-ps11.md. It decodes the words eg_shader.c emits
+ * and runs one vertex or one pixel through them.
+ *
+ * It also refuses what the hardware does not allow, or what it would do
+ * something undefined with: a register read port used twice in a cycle,
+ * more constants than a group can fetch, a group with no end, slots out of
+ * order, a clause that is misaligned or too long, a fetch that depends on
+ * another in its clause, a register read before it is written or past the
+ * number the draw allocates, a program with no last export. The rules are
+ * Mesa's r600_asm.c (check_vector, check_scalar, reserve_cfile,
+ * assign_alu_units, r600_bytecode_add_tex), field layouts its eg_sq.h.
+ * What the model does not know, it refuses too.
+ *
+ * What it cannot show is the hardware disagreeing with Mesa; step 3's
+ * probe is for that. R6xx words and VLIW4 (Trinity) are not modelled yet.
+ */
+#ifndef V9X_TEST_TS_SIM_H
+#define V9X_TEST_TS_SIM_H
+
+#include "velocity9x/types.h"
+
+#define V9X_TS_SIM_GPRS      128ul
+#define V9X_TS_SIM_PARAMS    32ul
+#define V9X_TS_SIM_BUFFERS   16ul
+
+#define V9X_TS_SIM_VERTEX    0ul
+#define V9X_TS_SIM_PIXEL     1ul
+
+/* A texture lookup: the resource and sampler unit, the four coordinates
+ * as the instruction picks them, bit c of normalised for coordinate c;
+ * rgba out, before the destination swizzle. */
+typedef void (*v9x_ts_sim_sample_fn)(void *user, v9x_u32 unit,
+                                     v9x_u32 normalised,
+                                     const float coords[4], float rgba[4]);
+
+struct v9x_ts_sim {
+    v9x_u32 stage;          /* V9X_TS_SIM_VERTEX or _PIXEL               */
+    v9x_u32 gprs;           /* registers the draw allocates              */
+    float r[V9X_TS_SIM_GPRS][4];
+    v9x_u8 state[V9X_TS_SIM_GPRS][4];   /* unwritten, a value, or i or j */
+
+    /* A pixel's inputs: what INTERP yields for each parameter (the model
+     * does not interpolate), and how many the draw has. */
+    float param_in[V9X_TS_SIM_PARAMS][4];
+    v9x_u32 params_in;
+    /* A vertex's: the bytes of vertex buffer 0's one record. */
+    const v9x_u8 *vertex;
+    v9x_u32 vertex_bytes;
+    /* Constant buffers, in four-float constants. */
+    const float *constants[V9X_TS_SIM_BUFFERS];
+    v9x_u32 constant_count[V9X_TS_SIM_BUFFERS];
+    v9x_ts_sim_sample_fn sample;
+    void *user;
+
+    /* Results. */
+    float colour[4];
+    v9x_u32 colour_exported;
+    float pos[4];
+    v9x_u32 pos_exported;
+    float param[V9X_TS_SIM_PARAMS][4];
+    v9x_u32 params_exported;    /* bit n: parameter n */
+    v9x_u32 killed;
+    v9x_u32 groups;             /* ALU groups run */
+    v9x_u32 error_at;           /* the dword that stopped the model */
+    const char *error;
+};
+
+/* Clear sim for a stage: a pixel starts with its barycentrics in R0.xy, a
+ * vertex with its index in R0.x. The caller then fills the inputs. */
+void v9x_ts_sim_reset(struct v9x_ts_sim *sim, v9x_u32 stage, v9x_u32 gprs);
+
+/* Run code to its end of program. 1 when it ended there with its exports
+ * complete, else 0 with error and error_at set. */
+int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
+                   v9x_u32 count);
+
+#endif

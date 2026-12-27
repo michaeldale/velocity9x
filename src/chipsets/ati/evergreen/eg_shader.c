@@ -210,6 +210,86 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
     return count;
 }
 
+/* ALU_WORD0's SRC0_NEG; ALU_WORD1_OP2's OMOD; ALU_WORD1_OP3's third
+ * source and its five-bit opcode (eg_sq.h). */
+#define EG_ALU_SRC0_NEG_BIT     0x00001000ul
+#define EG_ALU_OMOD_SHIFT       5
+#define EG_ALU_SRC2_CHAN_SHIFT  10
+#define EG_ALU_SRC2_NEG_BIT     0x00001000ul
+#define EG_ALU_OP3_INST_SHIFT   13
+
+v9x_u32 v9x_eg_alu_encode(const struct v9x_eg_alu *alu, v9x_u32 *out)
+{
+    v9x_u32 word;
+
+    word = (alu->bank_swizzle << EG_ALU_BANK_SWIZZLE_SHIFT) |
+           (alu->dst_gpr << EG_ALU_DST_GPR_SHIFT) |
+           (alu->dst_chan << EG_ALU_DST_CHAN_SHIFT) |
+           (alu->clamp != 0ul ? EG_ALU_CLAMP_BIT : 0ul);
+    if ((alu->inst & V9X_EG_ALU_OP3) != 0ul) {
+        /* The bits these would need hold the third source. */
+        if (alu->src[0].abs != 0ul || alu->src[1].abs != 0ul ||
+            alu->src[2].abs != 0ul || alu->omod != V9X_EG_ALU_OMOD_NONE ||
+            alu->write == 0ul) {
+            return 0ul;
+        }
+        word |= alu->src[2].sel |
+                (alu->src[2].chan << EG_ALU_SRC2_CHAN_SHIFT) |
+                (alu->src[2].neg != 0ul ? EG_ALU_SRC2_NEG_BIT : 0ul) |
+                ((alu->inst & ~V9X_EG_ALU_OP3) << EG_ALU_OP3_INST_SHIFT);
+    } else {
+        word |= (alu->src[0].abs != 0ul ? EG_ALU_SRC0_ABS_BIT : 0ul) |
+                (alu->src[1].abs != 0ul ? EG_ALU_SRC1_ABS_BIT : 0ul) |
+                (alu->write != 0ul ? EG_ALU_WRITE_MASK : 0ul) |
+                (alu->omod << EG_ALU_OMOD_SHIFT) |
+                (alu->inst << EG_ALU_INST_SHIFT);
+    }
+    out[0] = alu->src[0].sel | (alu->src[0].chan << EG_ALU_SRC0_CHAN_SHIFT) |
+             (alu->src[0].neg != 0ul ? EG_ALU_SRC0_NEG_BIT : 0ul) |
+             (alu->src[1].sel << EG_ALU_SRC1_SEL_SHIFT) |
+             (alu->src[1].chan << EG_ALU_SRC1_CHAN_SHIFT) |
+             (alu->src[1].neg != 0ul ? EG_ALU_SRC1_NEG_BIT : 0ul) |
+             (alu->last != 0ul ? EG_ALU_LAST : 0ul);
+    out[1] = word;
+    return 2ul;
+}
+
+/* CF_ALU_WORD0's KCACHE_BANK0 and KCACHE_MODE0, CF_ALU_WORD1's
+ * KCACHE_ADDR0. The mode's value is the number of lines locked. */
+#define EG_CF_KCACHE_BANK0_SHIFT 22
+#define EG_CF_KCACHE_MODE0_SHIFT 30
+#define EG_CF_KCACHE_ADDR0_SHIFT 2
+
+v9x_u32 v9x_eg_cf_alu_constants(v9x_u32 addr, v9x_u32 count, v9x_u32 buffer,
+                                v9x_u32 line, v9x_u32 lines, v9x_u32 *out)
+{
+    v9x_u32 words = v9x_eg_cf_alu(addr, count, out);
+
+    out[0] |= (buffer << EG_CF_KCACHE_BANK0_SHIFT) |
+              (lines << EG_CF_KCACHE_MODE0_SHIFT);
+    out[1] |= line << EG_CF_KCACHE_ADDR0_SHIFT;
+    return words;
+}
+
+/* TEX_WORD0's RESOURCE_ID, TEX_WORD1's COORD_TYPE_X on, TEX_WORD2's
+ * SAMPLER_ID. */
+#define EG_TEX_RESOURCE_SHIFT   8
+#define EG_TEX_COORD_TYPE_SHIFT 28
+#define EG_TEX_SAMPLER_SHIFT    15
+
+v9x_u32 v9x_eg_tex_sample_unit(v9x_u32 unit, v9x_u32 src_gpr,
+                               v9x_u32 src_swizzle, v9x_u32 normalised,
+                               v9x_u32 dst_gpr, v9x_u32 *out)
+{
+    v9x_u32 words = v9x_eg_tex_sample(src_gpr, dst_gpr, out);
+
+    out[0] |= unit << EG_TEX_RESOURCE_SHIFT;
+    out[1] |= normalised << EG_TEX_COORD_TYPE_SHIFT;
+    out[2] = (unit << EG_TEX_SAMPLER_SHIFT) |
+             (src_swizzle << EG_TEX_SRC_SEL_X_SHIFT);
+    return words;
+}
+
 /* Pads to a 16-byte boundary: fetch clauses start on one. */
 static v9x_u32 v9x_eg_pad(v9x_u32 *out, v9x_u32 at)
 {

@@ -100,6 +100,74 @@ v9x_u32 v9x_eg_tex_sample(v9x_u32 src_gpr, v9x_u32 dst_gpr, v9x_u32 *out);
 v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
                                      v9x_u32 *out);
 
+/*
+ * One ALU instruction, every field the pixel shader translator needs
+ * (docs\plans\ati-terascale-ps11.md step 1). The opcode numbers are the
+ * Evergreen column of Mesa's r600_isa.c, the fields its eg_sq.h; the host
+ * test holds the words to ones built from Mesa's own macros.
+ *
+ * A three-source op (V9X_EG_ALU_OP3 set in inst) always writes its result
+ * and has no absolute-value bits and no output scale: v9x_eg_alu_encode
+ * returns 0 and writes nothing when asked for either.
+ */
+#define V9X_EG_ALU_OP3          0x10000ul   /* not a hardware bit */
+#define V9X_EG_ALU_MOV          0x19ul
+#define V9X_EG_ALU_RECIP_IEEE   0x86ul      /* the scalar slot only */
+#define V9X_EG_ALU_DOT4         0xbeul      /* all four vector slots */
+#define V9X_EG_ALU_CUBE         0xc0ul      /* all four vector slots */
+#define V9X_EG_ALU_MULADD       (V9X_EG_ALU_OP3 | 0x14ul)
+#define V9X_EG_ALU_CNDE         (V9X_EG_ALU_OP3 | 0x19ul)
+#define V9X_EG_ALU_CNDGT        (V9X_EG_ALU_OP3 | 0x1aul)
+#define V9X_EG_ALU_CNDGE        (V9X_EG_ALU_OP3 | 0x1bul)
+
+/* Sources beside the GPRs: constants the clause has locked (32 through
+ * each of two sets), and the inline values. */
+#define V9X_EG_ALU_SRC_KCACHE0  128ul
+#define V9X_EG_ALU_SRC_KCACHE1  160ul
+#define V9X_EG_ALU_SRC_0        0xf8ul
+#define V9X_EG_ALU_SRC_1        0xf9ul
+#define V9X_EG_ALU_SRC_HALF     0xfcul
+
+/* The output scale, applied before the clamp. */
+#define V9X_EG_ALU_OMOD_NONE    0ul
+#define V9X_EG_ALU_OMOD_MUL2    1ul
+#define V9X_EG_ALU_OMOD_MUL4    2ul
+#define V9X_EG_ALU_OMOD_DIV2    3ul
+
+struct v9x_eg_alu_src {
+    v9x_u32 sel;            /* a GPR number or V9X_EG_ALU_SRC_* */
+    v9x_u32 chan;
+    v9x_u32 neg;
+    v9x_u32 abs;            /* taken before neg */
+};
+
+struct v9x_eg_alu {
+    v9x_u32 inst;           /* V9X_EG_ALU_* */
+    struct v9x_eg_alu_src src[3];
+    v9x_u32 dst_gpr;
+    v9x_u32 dst_chan;
+    v9x_u32 write;
+    v9x_u32 omod;
+    v9x_u32 clamp;
+    v9x_u32 bank_swizzle;   /* 0 VEC_012, the order sources are read in */
+    v9x_u32 last;           /* ends its group */
+};
+v9x_u32 v9x_eg_alu_encode(const struct v9x_eg_alu *alu, v9x_u32 *out);
+
+/* An ALU clause that reads constants: `lines` (1 or 2) lines of 16
+ * four-float constants from `line` of constant buffer `buffer`, seen as
+ * V9X_EG_ALU_SRC_KCACHE0 on. */
+#define V9X_EG_KCACHE_LINE_CONSTANTS 16ul
+v9x_u32 v9x_eg_cf_alu_constants(v9x_u32 addr, v9x_u32 count, v9x_u32 buffer,
+                                v9x_u32 line, v9x_u32 lines, v9x_u32 *out);
+
+/* SAMPLE from resource and sampler `unit` at R(src), its four coordinates
+ * picked by src_swizzle (V9X_EG_SEL_* in threes of bits, x lowest), bit c
+ * of normalised set where coordinate c runs 0 to 1. */
+v9x_u32 v9x_eg_tex_sample_unit(v9x_u32 unit, v9x_u32 src_gpr,
+                               v9x_u32 src_swizzle, v9x_u32 normalised,
+                               v9x_u32 dst_gpr, v9x_u32 *out);
+
 /* The shaders. Each writes up to V9X_EG_SHADER_DWORDS_MAX dwords and
  * returns the count. */
 #define V9X_EG_SHADER_DWORDS_MAX 128u

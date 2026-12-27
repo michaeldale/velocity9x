@@ -467,6 +467,132 @@ static void test_d3d_modulate_rgb(void)
     CHECK(differ <= 4ul);
 }
 
+/* The instructions the pixel shader translator needs, held to words built
+ * from Mesa's eg_sq.h macros and r600_isa.c opcode numbers alone, without
+ * this encoder (docs\decisions\
+ * 2026-12-27-terascale-ps11-step1-model.md). */
+static void alu_src(struct v9x_eg_alu *alu, v9x_u32 n, v9x_u32 sel,
+                    v9x_u32 chan, v9x_u32 neg, v9x_u32 abs)
+{
+    alu->src[n].sel = sel;
+    alu->src[n].chan = chan;
+    alu->src[n].neg = neg;
+    alu->src[n].abs = abs;
+}
+
+static void alu_begin(struct v9x_eg_alu *alu, v9x_u32 inst, v9x_u32 dst_gpr,
+                      v9x_u32 dst_chan, v9x_u32 last)
+{
+    memset(alu, 0, sizeof(*alu));
+    alu->inst = inst;
+    alu->dst_gpr = dst_gpr;
+    alu->dst_chan = dst_chan;
+    alu->write = 1ul;
+    alu->last = last;
+}
+
+static void check_alu(const struct v9x_eg_alu *alu, v9x_u32 w0, v9x_u32 w1)
+{
+    v9x_u32 out[2];
+
+    out[0] = 0ul;
+    out[1] = 0ul;
+    CHECK(v9x_eg_alu_encode(alu, out) == 2ul);
+    CHECK(out[0] == w0);
+    CHECK(out[1] == w1);
+}
+
+static void test_alu_words(void)
+{
+    struct v9x_eg_alu alu;
+    v9x_u32 out[4];
+    v9x_u32 old[2];
+
+    alu_begin(&alu, V9X_EG_ALU_MULADD, 4ul, 3ul, 1ul);
+    alu_src(&alu, 0ul, 1ul, 0ul, 0ul, 0ul);
+    alu_src(&alu, 1ul, 2ul, 1ul, 1ul, 0ul);
+    alu_src(&alu, 2ul, 3ul, 2ul, 1ul, 0ul);
+    alu.clamp = 1ul;
+    check_alu(&alu, 0x82804001ul, 0xe0829803ul);
+
+    alu_begin(&alu, V9X_EG_ALU_CNDGT, 8ul, 1ul, 0ul);
+    alu_src(&alu, 0ul, 5ul, 3ul, 1ul, 0ul);
+    alu_src(&alu, 1ul, 6ul, 0ul, 0ul, 0ul);
+    alu_src(&alu, 2ul, 7ul, 1ul, 0ul, 0ul);
+    check_alu(&alu, 0x0000dc05ul, 0x21034407ul);
+    alu.inst = V9X_EG_ALU_CNDGE;
+    alu.src[0].neg = 0ul;
+    alu.bank_swizzle = 2ul;
+    check_alu(&alu, 0x0000cc05ul, 0x210b6407ul);
+    alu.inst = V9X_EG_ALU_CNDE;
+    alu.bank_swizzle = 0ul;
+    alu_src(&alu, 1ul, V9X_EG_ALU_SRC_0, 0ul, 0ul, 0ul);
+    alu_src(&alu, 2ul, V9X_EG_ALU_SRC_1, 0ul, 0ul, 0ul);
+    check_alu(&alu, 0x001f0c05ul, 0x210320f9ul);
+
+    /* What a three-source word has no room for is refused. */
+    alu.omod = V9X_EG_ALU_OMOD_MUL2;
+    CHECK(v9x_eg_alu_encode(&alu, out) == 0ul);
+    alu.omod = V9X_EG_ALU_OMOD_NONE;
+    alu.src[1].abs = 1ul;
+    CHECK(v9x_eg_alu_encode(&alu, out) == 0ul);
+    alu.src[1].abs = 0ul;
+    alu.write = 0ul;
+    CHECK(v9x_eg_alu_encode(&alu, out) == 0ul);
+
+    alu_begin(&alu, V9X_EG_ALU_DOT4, 3ul, 2ul, 0ul);
+    alu_src(&alu, 0ul, 1ul, 2ul, 0ul, 0ul);
+    alu_src(&alu, 1ul, 2ul, 2ul, 0ul, 0ul);
+    alu.omod = V9X_EG_ALU_OMOD_MUL4;
+    alu.clamp = 1ul;
+    check_alu(&alu, 0x01004801ul, 0xc0605f50ul);
+
+    alu_begin(&alu, V9X_EG_ALU_CUBE, 2ul, 0ul, 0ul);
+    alu_src(&alu, 0ul, 1ul, 2ul, 0ul, 0ul);
+    alu_src(&alu, 1ul, 1ul, 1ul, 0ul, 0ul);
+    check_alu(&alu, 0x00802801ul, 0x00406010ul);
+
+    alu_begin(&alu, V9X_EG_ALU_RECIP_IEEE, 2ul, 2ul, 1ul);
+    alu_src(&alu, 0ul, 2ul, 2ul, 0ul, 1ul);
+    check_alu(&alu, 0x80000802ul, 0x40404311ul);
+
+    alu_begin(&alu, V9X_EG_ALU_MOV, 5ul, 0ul, 1ul);
+    alu_src(&alu, 0ul, V9X_EG_ALU_SRC_KCACHE0 + 31ul, 3ul, 1ul, 0ul);
+    alu.omod = V9X_EG_ALU_OMOD_DIV2;
+    check_alu(&alu, 0x80001c9ful, 0x00a00cf0ul);
+
+    alu_begin(&alu, V9X_EG_ALU_ADD, 5ul, 1ul, 1ul);
+    alu_src(&alu, 0ul, V9X_EG_ALU_SRC_KCACHE1, 1ul, 0ul, 1ul);
+    alu_src(&alu, 1ul, V9X_EG_ALU_SRC_HALF, 0ul, 1ul, 1ul);
+    alu.omod = V9X_EG_ALU_OMOD_MUL2;
+    check_alu(&alu, 0x821f84a0ul, 0x20a00033ul);
+
+    /* Where the shipped encoder can say the same thing, it does. */
+    alu_begin(&alu, V9X_EG_ALU_KILLGT, 0ul, 0ul, 1ul);
+    alu_src(&alu, 0ul, V9X_EG_ALU_SRC_LITERAL, 0ul, 0ul, 0ul);
+    alu_src(&alu, 1ul, 3ul, 0ul, 0ul, 1ul);
+    alu.write = 0ul;
+    (void)v9x_eg_alu_op2_ex(V9X_EG_ALU_KILLGT, V9X_EG_ALU_SRC_LITERAL, 0ul,
+                            3ul, 0ul,
+                            V9X_EG_ALU_NO_WRITE | V9X_EG_ALU_ABS_SRC1, 0ul,
+                            0ul, 1ul, old);
+    check_alu(&alu, old[0], old[1]);
+
+    /* An ALU clause with constants: one line, then two from line 5 of
+     * buffer 3. */
+    CHECK(v9x_eg_cf_alu_constants(9ul, 128ul, 0ul, 0ul, 1ul, out) == 2ul);
+    CHECK(out[0] == 0x40000009ul && out[1] == 0xa1fc0000ul);
+    CHECK(v9x_eg_cf_alu_constants(9ul, 12ul, 3ul, 5ul, 2ul, out) == 2ul);
+    CHECK(out[0] == 0x80c00009ul && out[1] == 0xa02c0014ul);
+
+    /* Unit 3, a cube's coordinates: y, x, w and one, x to z normalised. */
+    CHECK(v9x_eg_tex_sample_unit(3ul, 6ul,
+              V9X_EG_SEL_Y | (V9X_EG_SEL_X << 3) | (V9X_EG_SEL_W << 6) |
+              (V9X_EG_SEL_1 << 9), 7ul, 7ul, out) == 4ul);
+    CHECK(out[0] == 0x00060310ul && out[1] == 0x700d1007ul);
+    CHECK(out[2] == 0xac118000ul && out[3] == 0ul);
+}
+
 unsigned int v9x_run_eg_shader_tests(void)
 {
     failures = 0u;
@@ -479,5 +605,6 @@ unsigned int v9x_run_eg_shader_tests(void)
     test_d3d_lit();
     test_d3d_color_key();
     test_d3d_modulate_rgb();
+    test_alu_words();
     return failures;
 }

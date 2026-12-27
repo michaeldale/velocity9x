@@ -636,6 +636,10 @@ unsigned int v9x_run_vi_ps20_tests(void);
  * blit shaders bit for bit, and the Gouraud shaders' fields. */
 unsigned int v9x_run_eg_shader_tests(void);
 
+/* tests\host\test_ts_sim.c: the TeraScale shader core model, and the
+ * shipped Evergreen shaders run in it against pixels read off a card. */
+unsigned int v9x_run_ts_sim_tests(void);
+
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
 unsigned int v9x_run_cm_shader_tests(void);
@@ -1921,6 +1925,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vi_ps11_tests();
     failures += v9x_run_vi_ps20_tests();
     failures += v9x_run_eg_shader_tests();
+    failures += v9x_run_ts_sim_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();
