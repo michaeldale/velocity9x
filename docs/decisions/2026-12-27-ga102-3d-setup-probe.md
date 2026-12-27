@@ -1,10 +1,11 @@
-# RTX 3080 3D, Step 1: the graphics set-up probe, written and not yet run
+# RTX 3080 3D, Step 1: the graphics set-up runs, and the drawing state is saved
 
-Date: 2026-12-27
+Date: 2026-12-27, run 2026-12-28
 
-Status: **the probe is built and passes on this PC. It has not run on the
-card.** Step 1 of [the 3D plan](../plans/nvidia-ga102-3d.md). No driver
-package contains any of it.
+Status: **the set-up ran on the card, first time. FECS saved the first
+drawing state twice, with no error.** Step 1 of
+[the 3D plan](../plans/nvidia-ga102-3d.md). Nothing was drawn, and no
+driver package contains any of it.
 
 ## Written
 
@@ -42,8 +43,64 @@ differ.
 400 random masked writes and copies, the fill and the look at both ends of
 their range, and 130 requests it must refuse.
 
-None of this shows that the card accepts the set-up. The model answers as
-nouveau's source says a card should.
+None of this showed that the card accepts the set-up. The model answers as
+nouveau's source says a card should. The runs below are the evidence.
+
+## The look, on the card
+
+M-Y594FB, boot 28, 2026-12-28, build `1f6d985d`, desktop 1920x1080x32. It
+writes nothing to the card.
+
+- **Units.** 34 TPCs in 6 GPCs, as assumed: 5, 5, 6, 6, 6, 6. Three PPCs in
+  each. The two short GPCs lack different units: masks 09h, 12h, 04h and
+  01h, 0Ah, 14h. The attribute buffer comes to 7,222,272 bytes.
+- **BAR1.** Its control register gives 256 MiB, as inferred before.
+- **Interrupts.** The top and all sixteen leaves allow none.
+- **Memory.** One dword in every 16 bytes from 16 to 144 MiB: 28 are not
+  zero, all in MiB 16. The set-up's 130 to 144 MiB is readable and zero.
+- **Before the set-up** the engine reports no interrupt, trap or error.
+
+## The set-up, on the card
+
+Same boot, the owner at the PC. `/setup`, once, 5.5 seconds. The owner saw
+nothing change on the screen.
+
+- The start-up chain ran as on boot 18, then all 454 steps of the set-up.
+- FECS took our context both times (409800h read 10h) and saved it both
+  times (1h). No wait timed out and no list entry stuck.
+- After each state no interrupt, trap, data error or GPC trap was set, and
+  every unit's error register read as before the run.
+- Each state: 1,219,328 bytes, 27,042 of its 304,832 dwords not zero, the
+  last at 128708h.
+
+**The two differ in 71 dwords.** `/keep`, added after the run, copied both
+states to files in the same boot. The differences:
+
+| Count | Where | What |
+|---|---|---|
+| 3 | D0h, F0h, F4h of the header | 1 in the first, 2 in the second |
+| 34 | one for each TPC | lower in the second, by one amount for all TPCs of a GPC and a different one for each GPC |
+| 34 | one for each TPC, F78h later | no pattern seen |
+
+34 is the number of TPCs, so the last two rows read as counters or similar
+that run on by themselves. That is an inference: no source we have names
+them. The plan's gate asked for "the same thing twice"; taken as every
+dword it fails, taken as everything but these it passes.
+
+**The restart afterwards is open.** The PC was reset with `v9xctl reset`
+at 13:42 UTC and had not checked in nine minutes later. The cause is not
+known: a stop on the way up, or the PC switched off. It had answered normally for two
+minutes after the run, and the restart after `/start` on boot 18 was clean.
+
+**The memory fault it reports is ours.** B83080h to B83094h show a valid
+fault at 08040000h, before the first state and unchanged after both. The
+look, before the chain ran, showed none valid. That is the start of the protected
+region, which `/acr` reads on purpose to see that the CPU cannot
+(BAD0ACF2h came back).
+
+The states stay out of the repository: they are made by NVIDIA's lists and
+programs. Evidence, registers and the list of differences only:
+[ga102-3d-setup-2026-12-28](../probe/ga102-3d-setup-2026-12-28/).
 
 ## Differences from nouveau, on purpose
 
@@ -61,13 +118,12 @@ nouveau's source says a card should.
 
 020460h read 40004148h on the last run. nouveau calls a reading valid when
 bit 29 is set, and it is clear; bit 30 says "shadowed". The field would be
-65 degrees. The probe reports the register before and after, so a change
-with load would show whether it can be used.
+65 degrees. Across the run it went 40004228h, 40004248h, 40004248h,
+40004230h, about 66 degrees if the field is one. A load of seconds is too
+short to show whether it can be used.
 
 ## Not known
 
-- Everything the card decides: whether FECS binds our instance block, saves
-  the state, and gives the same one twice. Two states could differ for a
-  harmless reason, so the probe lists where they do.
-- Which units are switched off. 34 TPCs in 6 GPCs is assumed in the tests,
-  not read.
+- Whether a channel using a copy of this state draws: Step 2 and 3.
+- What the 68 changing dwords are, and whether a copied state needs them
+  cleared. nouveau copies the whole state as it was saved.

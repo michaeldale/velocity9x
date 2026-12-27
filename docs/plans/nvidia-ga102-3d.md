@@ -3,9 +3,9 @@
 Date: 2026-12-27. Status: started. Michael decided the same day: **option
 A**, the owner fetches the NVIDIA-signed files and we ship none. Step 0 is
 done on the host ([record](../decisions/2026-12-27-ga102-3d-host-step.md)).
-Step 1's probe is written and passes against a model of the card
-([record](../decisions/2026-12-27-ga102-3d-setup-probe.md)). Nothing of
-either has run on the card. The stop after Step 3 stands.
+Step 1 ran on the card on 2026-12-28 and FECS saved the drawing state
+([record](../decisions/2026-12-27-ga102-3d-setup-probe.md)). Nothing has
+been drawn. The stop after Step 3 stands.
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue

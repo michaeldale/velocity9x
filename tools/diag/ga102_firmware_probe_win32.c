@@ -31,6 +31,9 @@
  *   /look    the units present, BAR1's size, the interrupts allowed, and
  *            how much of the memory from 16 to 144 MiB is not zero. No
  *            writes.
+ *   /keep    copies the two states /setup left in video memory to
+ *            STATEA.BIN and STATEB.BIN. Same boot as /setup. Writes
+ *            nothing to the card.
  *   /parse   reads the three signed files and reports the last one's
  *            layout. Any machine.
  *   /image   builds the image and prints the sum of each 4 KiB. Any
@@ -221,6 +224,7 @@ typedef char v9x_gafw_header_matches[
 #define V9X_STATES           2ul
 #define V9X_STATE_RESERVED   0x00080000ul
 #define V9X_STATE_ROOM       0x00180000ul
+#define V9X_KEEP_BYTES       0x00129b00ul
 #define V9X_INSTANCE_WORDS   0x400ul
 #define V9X_INSTANCE_STATE   0x210ul
 #define V9X_STEPS_MAX        V9X_GA102_INIT_MAX_STEPS
@@ -2291,10 +2295,50 @@ static void v9x_graphics_start(int full)
     v9x_report_start("GraphicsRunning");
 }
 
+/* The two states a /setup of this boot left in video memory, each to a file.
+ * The size is FECS's own answer on this card, as /setup is not run here. */
+static void v9x_keep(void)
+{
+    static const char *const paths[V9X_STATES] = {
+        V9X_DIAG_PATH("STATEA.BIN"), V9X_DIAG_PATH("STATEB.BIN")
+    };
+    HANDLE file;
+    DWORD index;
+    DWORD at;
+    DWORD count;
+    DWORD written;
+
+    for (index = 0ul; index < V9X_STATES; ++index) {
+        file = CreateFileA(paths[index], GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+        if (file == INVALID_HANDLE_VALUE) {
+            v9x_end("FILE-NOT-WRITTEN", 6u);
+        }
+        for (at = 0ul; at < V9X_KEEP_BYTES; at += count) {
+            count = V9X_KEEP_BYTES - at;
+            if (count > V9X_GAFW_BLOCK * 4ul) {
+                count = V9X_GAFW_BLOCK * 4ul;
+            }
+            v9x_video_read("Keep", v9x_state_data[index] +
+                                   V9X_STATE_RESERVED + at -
+                                   V9X_WPR_SHADOW, count / 4ul);
+            written = 0ul;
+            WriteFile(file, v9x_result.block, count, &written, 0);
+            if (written != count) {
+                CloseHandle(file);
+                v9x_end("FILE-NOT-WRITTEN", 6u);
+            }
+        }
+        CloseHandle(file);
+    }
+    v9x_end("KEPT", 0u);
+}
+
 void __stdcall V9xGa102FirmwareEntry(void)
 {
     int setup = v9x_switch_given("/setup");
     int look = v9x_switch_given("/look");
+    int keep = v9x_switch_given("/keep");
     int start = setup || v9x_switch_given("/start");
     int acr = start || v9x_switch_given("/acr");
     int scrub = acr || v9x_switch_given("/scrub");
@@ -2338,7 +2382,7 @@ void __stdcall V9xGa102FirmwareEntry(void)
         v9x_run("Load");
         v9x_end("LOADED", 0u);
     }
-    if (!scrub && !look && !v9x_switch_given("/state")) {
+    if (!scrub && !look && !keep && !v9x_switch_given("/state")) {
         v9x_end("NOTHING-ASKED", 0u);
     }
     if (scrub) {
@@ -2364,6 +2408,9 @@ void __stdcall V9xGa102FirmwareEntry(void)
         }
     }
     v9x_open();
+    if (keep && !scrub) {
+        v9x_keep();
+    }
     v9x_report_state("Before");
     if (look && !scrub) {
         v9x_look();
