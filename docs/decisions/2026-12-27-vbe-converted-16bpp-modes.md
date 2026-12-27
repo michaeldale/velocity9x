@@ -57,24 +57,45 @@ The native column's missing second page is
 [the known declined-flip fault](../issues/2026-12-15-declined-flips-show-every-other-frame.md),
 now measured on `vbe`. Converted modes do not have it.
 
-The times are this PC's and VMware's. **A real card's are not known**: the
+The times are this PC's and VMware's; the RTX 3080's are below. The
 conversion writes 1.2 MB over the bus for each 640x480 flip, 3.1 MB at
 1024x768.
 
-## On the RTX 3080: the PC did not come back from the restart
+## On the RTX 3080: it works, by its own reports
+
+2026-12-27, M-Y594FB, boot 4, build `352ce2db`, no marker file: the BIOS
+has no 16 bpp modes, so the driver took this path by itself
+(`ScreenShadow=convert-16bpp`). Reports:
+[conv16-rtx3080-2026-12-27](../probe/conv16-rtx3080-2026-12-27/).
+
+| Test | RTX 3080 |
+|---|---|
+| Desktop to 1024x768x16 and back to 32 | done |
+| V9XGDI `/auto` | PASS |
+| V9XFRNT, 640x480x16 | DONE, no call failed |
+| One flip, 640x480 | 0.83 ms (101 in 83.7 ms) |
+| 256x256 GDI fill, 1024x768 | 197 us |
+| 256x256 GDI screen copy | 191 us |
+
+**What the monitor showed is not known.** A screenshot reads the memory,
+not the screen; the owner was asked for photos of the two test pictures.
+The 800x600 and 1360x768 modes, whose rows are padded, have not run.
+
+## The restart that hung first
 
 2026-12-27, M-Y594FB, build `352ce2db`. The three driver files were staged
 in `C:\V9XC16` with a `WININIT.INI` rename, and the PC was restarted at
 01:23:48 UTC with the agent's `reboot`. It had not answered more than 15
 minutes later. Nothing was tested.
 
-Not known: whether it hung shutting down, with the old driver still
-installed, or starting up with the new one. The earlier install on this PC
-restarted it with `reset`, not `reboot`, so this was also its first
-`reboot`. When it returns, before anything else: boot counter (3 before
-this), hashes of `V9XDISP.DRV`, `V9XHAL.DLL` and `V9XMINI.VXD`, whether
-`C:\V9XC16\V9XNDRV.BIN` is still there (then the rename never ran), and
-`V9XBOOT.INI`. The old files are beside them as `V9XODRV.BIN`,
+It hung shutting down, with the old 1.12.0 driver: the owner found
+"Windows is shutting down" on the screen and switched it off and on. The
+rename then ran and the new driver started (boot 4, all three files
+matching the build). The cause of the hang is not known. Use `reset` on
+this PC.
+
+The earlier install on this PC restarted it with `reset`, so this was also
+its first `reboot`. The old files are kept in `C:\V9XC16` as `V9XODRV.BIN`,
 `V9XOHAL.BIN` and `V9XOVXD.BIN`.
 
 ## Limits
