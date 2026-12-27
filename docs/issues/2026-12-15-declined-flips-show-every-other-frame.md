@@ -41,7 +41,10 @@ may flicker.
   included, takes the same path. Measured on `vbe` 2026-12-27, VMware
   guest: after 101 flips the second page was never shown
   ([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)). That
-  package's converted 16 bpp modes do not have the fault. The other
+  package's converted 16 bpp modes do not have the fault. Seen in a game
+  on the RTX 3080 with the `nvidia` package the same day: Road Rash's race
+  flickers, 334 flips of 334 declined
+  ([record](../decisions/2026-12-27-ga102-driver-copy-engine.md)). The other
   families are not checked; for them this is read from the code.
 - The [Haswell laptop's declined flips](2026-12-13-haswell-edp-flips-declined.md)
   fit this: `FlipDeclined=3297`, `DrawsIntoPresented=311108` and visible

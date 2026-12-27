@@ -8,7 +8,8 @@ facts this rests on.
 
 **It works on the card.** 458 DirectDraw fills and copies compared byte for
 byte, none wrong; a copy inside video memory of 512x512 at 32 bpp takes
-0.07 ms where the CPU takes 352 ms. No game has run on it, and the
+0.07 ms where the CPU takes 352 ms. The first game, Road Rash, shows
+right menus and videos, but its race flickers and is very slow. The
 package has not been installed through its INF.
 
 ## On the card
@@ -65,8 +66,43 @@ hook off this card's registers held (`PramdacGeneralBefore555=0`).
 The PC went back to its `vbe` files afterwards, on boot 8, because its
 owner swaps cards and `vbe` starts on any of them.
 
-Not covered: a game, a Have Disk install of the package, the owner's
-eyes, and any other RTX 3080.
+### Road Rash, boot 10
+
+The same driver files again, the owner playing. Road Rash (the Windows
+version, DirectDraw) ran for about six minutes and exited with code 0; no
+engine timeout, no fault file, and the desktop came back at 1024x768x32.
+
+What the owner saw: menus and videos fine; in the race the dashboard
+flickers on and off, there is slight corruption elsewhere, and the frame
+rate is "incredibly low". They closed the game themselves.
+
+| Snapshot | Mode | Blits | By the engine | Flips |
+|---|---|---:|---:|---:|
+| 45 s after the game attached | 640x480x16 | 8 | 0 | 0 |
+| 4.5 min | 640x480x16 | 2,844 | 2,414 | 334 |
+| after it closed | 1024x768x32 | 3,271 | 2,414 | 334 |
+
+The engine stands aside in the converted 16 bpp modes, so its 2,414 blits
+were in another mode. Two more mode sets fall between the first two
+snapshots, which fits a visit to one and back; 8 bpp is the likely one,
+but no snapshot caught it. That it was the race is inferred: it is the
+part that looked wrong, and the only part with flips the driver declined.
+
+**The flicker** fits a known fault. All 334 flips were declined
+(`FlipDeclined=334`, `FlipHandled=0`), and DirectDraw then exchanges the
+buffers' addresses and shows nothing new, so the screen gets every other
+frame while it is being drawn
+([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
+The converted 16 bpp modes show their flips by copying and do not have
+it. `vbe` declines flips the same way, so this is not new with the engine,
+but the race was not run on `vbe` to compare.
+
+**The slowness** is not explained by a measurement. The candidate: the
+game locked the back buffer 662 times, that buffer is in video memory,
+and the CPU reads video memory here at about 1 us a dword. A game that
+blends or reads back its frame would crawl.
+
+Not covered: a Have Disk install of the package and any other RTX 3080.
 
 ## Design
 

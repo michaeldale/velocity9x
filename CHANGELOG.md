@@ -37,7 +37,9 @@ build identifier so exact guest-tested binaries remain traceable.
   inside video memory takes 0.07 ms where the CPU takes 352 ms. 16 bpp
   modes are the converted ones below, drawn by the CPU. No page flips and
   no hardware Direct3D: that would need firmware NVIDIA does not let us
-  ship. Tested with our own programs on one owner's card; no game yet
+  ship. Without flips, full-screen games outside the 16 bpp modes can
+  flicker and run slowly: Road Rash's race does, its menus and videos are
+  right
   ([record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md)).
 - **`vbe` package: 16 bpp modes on a card whose BIOS has none**, such as the
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode

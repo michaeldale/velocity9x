@@ -2,7 +2,8 @@
 
 Date: 2026-12-27
 
-Status: **Phases 1 to 3 done but for one game.** DirectDraw's fills and
+Status: **Phases 1 to 3 done; full-screen games that flip outside the
+converted 16 bpp modes flicker, which needs Phase 4 or a copy.** DirectDraw's fills and
 copies run on the copy engine under the `nvidia` package. Before that the
 card ran the generic `vbe` package at up to 1920x1080x32, unaccelerated
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
@@ -128,8 +129,10 @@ checked by someone at the screen.
 **Run 2026-12-27**
 ([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)): in the
 `vbe` package; the test pictures are right on the card at four sizes, a
-flip taking 0.83 ms at 640x480 and 2.12 ms at 1024x768. Owed: one 16 bpp
-game.
+flip taking 0.83 ms at 640x480 and 2.12 ms at 1024x768. Road Rash, the
+one game run (`nvidia` package): its 16 bpp screens look right to the
+owner; its race flickers and is very slow, most likely in another mode
+([record](../decisions/2026-12-27-ga102-driver-copy-engine.md)).
 
 ### Phase 3: copy engine
 
@@ -161,6 +164,12 @@ it**, so what 4F07 does here is unknown. Try the CRTC write on the card
 with the owner watching. If the picture does not move, flips need a window
 channel, which is also what other display sizes and a true 16 bpp scanout
 would need: a project of its own, to be planned then.
+
+A way without display registers: keep the surfaces in system memory in
+every full-screen mode, as the converted 16 bpp modes do, and copy the
+frame to the screen at the flip. It should end the flicker on any card
+without flips, `vbe` included, and make the CPU's reads of a frame fast;
+the engine would then have little to do in such games. Not tried.
 
 **Stop here.** 3D is reopened only by a decision on the firmware.
 
