@@ -272,6 +272,8 @@ $required = @(
     "include\velocity9x\eg_3d.h",
     "src\chipsets\ati\evergreen\eg_3d.c",
     "tests\host\test_eg_3d.c",
+    "tools\diag\eg_ps11_probe.h",
+    "tests\host\test_eg_ps11_draw.c",
     "include\velocity9x\cm_shader.h",
     "src\chipsets\ati\cayman\cm_shader.c",
     "tests\host\test_cm_shader.c",

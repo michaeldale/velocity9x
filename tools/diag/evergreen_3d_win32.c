@@ -41,6 +41,10 @@
  *             green 1, blue 0.5, alpha 1): Direct3D's default stage,
  *             with two interpolants, checked per pixel, +-2.
  *
+ * /ps11:N draws pixel shader 1.1 program N, 0 to 6, translated by
+ * ts_ps11.c, into a 64x48 target, 32 bpp or with /bpp16 565, and judges
+ * every pixel: eg_ps11_probe.h, step 3 of docs\plans\ati-terascale-ps11.md.
+ *
  * Call 1 is read-only: the CP's registers and every gpu_init register.
  * The run goes ahead only if the CP is halted, as POST leaves it. /readonly
  * stops there.
@@ -75,6 +79,7 @@
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/eg_3d.h"
+#include "eg_ps11_probe.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -310,6 +315,10 @@ static DWORD v9x_mip_level;
 #define V9X_FLOAT_16                0x41800000ul
 static DWORD v9x_specular;
 static DWORD v9x_mode = V9X_MODE_BLIT;
+/* /ps11:N, a translated pixel shader; /bpp16 a 565 target. */
+#define V9X_MODE_PS11               13ul
+static DWORD v9x_ps11_variant = 0xfffffffful;
+static DWORD v9x_ps11_bpp16;
 /* PA_SU_VTX_CNTL's PIX_CENTER_HALF for the Direct3D draws; /centre0
  * clears it. */
 static DWORD v9x_centre_half = 1ul;
@@ -1029,6 +1038,17 @@ static void v9x_ring_draw_d3d(DWORD g)
     v9x_stage_end();
 }
 
+static void v9x_ring_draw_ps11(DWORD g)
+{
+    struct v9x_eg_pm4 *stream = v9x_stage_begin();
+
+    if (v9x_egp_stream(g, v9x_ps11_bpp16, stream) != V9X_STATUS_OK) {
+        stream->overflow = 1ul;
+    }
+    v9x_eg_3d_fence(stream, V9X_SCRATCH_DRAWN);
+    v9x_stage_end();
+}
+
 /* evergreen_gpu_init's writes for Cedar (eg_3d.c's table), from call 1's
  * reads where Linux reads first; GB_ADDR_CONFIG as /gbaddr: gives it. */
 static void v9x_gpu_init(void)
@@ -1266,12 +1286,44 @@ static void v9x_build_draw(void)
              V9X_FLOAT_0, V9X_FLOAT_0, V9X_FLOAT_1);
 }
 
+/* count dwords after those the request already carries, and the op that
+ * puts them in the window. */
+static void v9x_load(DWORD offset, const DWORD *words, DWORD count)
+{
+    DWORD first = v9x_request.data_count;
+    DWORD index;
+
+    /* Past the end the count still grows, and the entry refuses the run. */
+    for (index = 0ul; index < count && first + index < V9X_EGCP_DATA;
+         ++index) {
+        v9x_request.data[first + index] = words[index];
+    }
+    v9x_request.data_count = first + count;
+    v9x_op(V9X_OP_VRAM_DATA, offset, first, count);
+}
+
+/* /ps11's window: the target guarded, then everything the draw reads. */
+static void v9x_load_ps11(void)
+{
+    v9x_op(V9X_OP_VRAM_FILL, V9X_EGP_TARGET, V9X_EGP_READBACK_DWORDS,
+           V9X_EGP_GUARD);
+    v9x_load(V9X_EGP_VS, v9x_egp_vs, v9x_egp_vs_dwords);
+    v9x_load(V9X_EGP_PS, v9x_egp_ps, v9x_egp_ps_dwords);
+    v9x_load(V9X_EGP_TABLE, v9x_egp_table, V9X_TS_PS11_TABLE_DWORDS);
+    v9x_load(V9X_EGP_VERTICES, v9x_egp_vertices,
+             V9X_EGP_VERTEX_COUNT * V9X_EGP_VERTEX_FLOATS);
+    v9x_load(V9X_EGP_TEXTURES, v9x_egp_texels,
+             V9X_EGP_STAGES * V9X_EGP_TEXTURE_DWORDS);
+}
+
 static void v9x_build_run(DWORD g)
 {
     DWORD index;
     DWORD data;
 
-    v9x_build_draw();
+    if (v9x_mode != V9X_MODE_PS11) {
+        v9x_build_draw();
+    }
 
     /* The ring: four submissions, each closed to 16 dwords. */
     v9x_ring_count = 0ul;
@@ -1282,7 +1334,9 @@ static void v9x_build_run(DWORD g)
     v9x_wptr_preamble = v9x_ring_close();
     v9x_set_config(V9X_EG_SCRATCH_REG0, V9X_SCRATCH_TEST);
     v9x_wptr_test = v9x_ring_close();
-    if (v9x_mode >= V9X_MODE_D3D_FIRST) {
+    if (v9x_mode == V9X_MODE_PS11) {
+        v9x_ring_draw_ps11(g);
+    } else if (v9x_mode >= V9X_MODE_D3D_FIRST) {
         v9x_ring_draw_d3d(g);
     } else {
         v9x_ring_draw(g);
@@ -1291,6 +1345,9 @@ static void v9x_build_run(DWORD g)
 
     /* The data area after the microcode: ring, VS, PS, vertices. */
     data = V9X_DATA_RING;
+    if (v9x_ring_count > V9X_RING_MAX) {
+        return;
+    }
     for (index = 0ul; index < v9x_ring_count; ++index) {
         v9x_request.data[data + index] = v9x_ring[index];
     }
@@ -1324,13 +1381,18 @@ static void v9x_build_run(DWORD g)
                V9X_MIP_SEED);
     }
     v9x_op(V9X_OP_VRAM_DATA, 0ul, V9X_DATA_RING, v9x_ring_count);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_VS_OFFSET, V9X_DATA_RING + v9x_ring_count,
-           v9x_vs_dwords);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_PS_OFFSET,
-           V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords, v9x_ps_dwords);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_VB_OFFSET,
-           V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords + v9x_ps_dwords,
-           v9x_vertex_dwords);
+    if (v9x_mode == V9X_MODE_PS11) {
+        v9x_load_ps11();
+    } else {
+        v9x_op(V9X_OP_VRAM_DATA, V9X_VS_OFFSET,
+               V9X_DATA_RING + v9x_ring_count, v9x_vs_dwords);
+        v9x_op(V9X_OP_VRAM_DATA, V9X_PS_OFFSET,
+               V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords,
+               v9x_ps_dwords);
+        v9x_op(V9X_OP_VRAM_DATA, V9X_VB_OFFSET,
+               V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords +
+                   v9x_ps_dwords, v9x_vertex_dwords);
+    }
 
     v9x_at_config_first = v9x_request.count;
     v9x_gpu_init();
@@ -1412,8 +1474,13 @@ static void v9x_build_run(DWORD g)
     v9x_at_after_me_cntl = v9x_read(V9X_EG_CP_ME_CNTL);
     v9x_at_after_grbm = v9x_read(V9X_EG_GRBM_STATUS);
     v9x_write(V9X_EG_HDP_MEM_FLUSH, 1ul);
-    v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_DST_OFFSET,
-                          V9X_READBACK_DWORDS, 0ul);
+    if (v9x_mode == V9X_MODE_PS11) {
+        v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_EGP_TARGET,
+                              V9X_EGP_READBACK_DWORDS, 0ul);
+    } else {
+        v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_DST_OFFSET,
+                              V9X_READBACK_DWORDS, 0ul);
+    }
     v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
 
     v9x_key("Run", "RingDwords", v9x_ring_count);
@@ -2001,6 +2068,41 @@ static void v9x_verify_565(void)
     v9x_key("Result", "PixelAfter", got[pixel_dwords]);
 }
 
+static void v9x_number(const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_decimal(text, value);
+    v9x_text("Ps11", key, text);
+}
+
+static void v9x_verify_ps11(void)
+{
+    struct v9x_egp_verdict verdict;
+    const DWORD *got = v9x_result.block;
+    DWORD corner = V9X_EGP_Y0 * V9X_EGP_PITCH + V9X_EGP_X0;
+
+    v9x_egp_judge(v9x_ps11_variant, v9x_ps11_bpp16, got, &verdict);
+    v9x_number("Judged", verdict.judged);
+    v9x_number("Bad", verdict.bad);
+    v9x_number("Unjudged", verdict.unjudged);
+    v9x_number("Killed", verdict.killed);
+    v9x_number("OutsideBad", verdict.outside_bad);
+    v9x_number("WorstStep", verdict.worst_step);
+    v9x_key("Ps11", "Corner", v9x_ps11_bpp16 != 0ul ?
+            (DWORD)((const WORD *)got)[corner] : got[corner]);
+    if (verdict.bad != 0ul) {
+        v9x_number("FirstBadX", verdict.first_bad % V9X_EGP_PITCH);
+        v9x_number("FirstBadY", verdict.first_bad / V9X_EGP_PITCH);
+        v9x_key("Ps11", "FirstBadPixel", verdict.first_bad_pixel);
+        v9x_key("Ps11", "FirstBadExpected", verdict.first_bad_expected);
+    }
+    /* A target nothing was drawn on is all guard, and all of it bad but
+     * for Kill's killed part: judged pixels are what a pass needs. */
+    v9x_text("Result", "Draw", verdict.judged != 0ul && verdict.bad == 0ul &&
+             verdict.outside_bad == 0ul ? "PASS" : "FAIL");
+}
+
 /* The hex value after a switch such as "/cbmode:", or fallback when the
  * switch is absent. */
 static DWORD v9x_switch_hex(const char *switch_text, DWORD fallback)
@@ -2166,6 +2268,25 @@ void __stdcall V9xEvergreen3dEntry(void)
         v9x_mode = V9X_MODE_D3D_MIP;
         v9x_mip_level = v9x_switch_hex("/d3dmip:", 0ul);
     }
+    if (v9x_switch_given("/ps11:")) {
+        v9x_mode = V9X_MODE_PS11;
+        v9x_ps11_variant = v9x_switch_hex("/ps11:", V9X_EGP_VARIANTS);
+        v9x_ps11_bpp16 = v9x_switch_given("/bpp16") ? 1ul : 0ul;
+        v9x_number("Bpp", v9x_ps11_bpp16 != 0ul ? 16ul : 32ul);
+        index = v9x_ps11_variant >= V9X_EGP_VARIANTS ? 0xfffffffful :
+                v9x_egp_prepare(v9x_ps11_variant);
+        v9x_key("Ps11", "BuildStatus", index);
+        if (index != 0ul) {
+            CloseHandle(device);
+            v9x_finish("PS11-NOT-BUILT", 7u);
+        }
+        v9x_text("Ps11", "Program",
+                 v9x_egp_programs[v9x_ps11_variant].name);
+        v9x_number("Words", v9x_egp_ps_dwords);
+        v9x_number("Gprs", v9x_egp_list.gprs);
+        v9x_number("Clauses", v9x_egp_list.clause_count);
+        v9x_number("Kills", v9x_egp_list.kills);
+    }
     v9x_key("Run", "TexWidth", v9x_tex_width);
     v9x_key("Run", "TexPitch", v9x_tex_pitch);
     if (v9x_switch_given("/centre0")) {
@@ -2246,6 +2367,8 @@ void __stdcall V9xEvergreen3dEntry(void)
         v9x_verify_1555();
     } else if (v9x_mode == V9X_MODE_D3D_MIP) {
         v9x_verify_mip();
+    } else if (v9x_mode == V9X_MODE_PS11) {
+        v9x_verify_ps11();
     } else {
         v9x_verify_colour();
     }

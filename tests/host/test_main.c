@@ -655,6 +655,7 @@ unsigned int v9x_run_cm_3d_tests(void);
 /* tests\host\test_eg_3d.c: Evergreen PM4 streams, each packet's count
  * walked, against the words V9XEG3D sent. */
 unsigned int v9x_run_eg_3d_tests(void);
+unsigned int v9x_run_eg_ps11_draw_tests(void);
 
 /* tests\host\test_d3d_eg_map.c: the neutral draw to Evergreen batch
  * state, its refusals, and the builder taking what it maps. */
@@ -1934,6 +1935,7 @@ int main(int argc, char **argv)
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();
+    failures += v9x_run_eg_ps11_draw_tests();
     failures += v9x_run_d3d_eg_map_tests();
     failures += v9x_run_d3d_r6_map_tests();
     failures += v9x_run_d3d_vi_map_tests();

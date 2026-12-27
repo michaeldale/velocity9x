@@ -871,6 +871,9 @@ static int ts_run_fetches(struct v9x_ts_sim *sim, const v9x_u32 *code,
                           v9x_u32 at, v9x_u32 count, int vertex)
 {
     v9x_u8 written[V9X_TS_SIM_GPRS];
+    v9x_u32 mega_from = 0ul;
+    v9x_u32 mega_to = 0ul;
+    v9x_u32 offset;
     v9x_u32 n;
 
     if ((at & 3ul) != 0ul) {
@@ -886,6 +889,18 @@ static int ts_run_fetches(struct v9x_ts_sim *sim, const v9x_u32 *code,
          * of theirs and draw correctly, so that is held to samples. */
         if (!vertex && written[FIELD(code[at], 16, 7)] != 0u) {
             return ts_fail(sim, at, "fetch depends on its own clause");
+        }
+        /* A mega-fetch brings up to 64 bytes; a mini-fetch after it reads
+         * those, so it must lie within them. */
+        if (vertex) {
+            offset = FIELD(code[at + 2ul], 0, 16);
+            if (FIELD(code[at + 2ul], 19, 1) != 0ul) {
+                mega_from = offset;
+                mega_to = offset + FIELD(code[at], 26, 6) + 1ul;
+            } else if (offset < mega_from ||
+                       offset + FIELD(code[at], 26, 6) + 1ul > mega_to) {
+                return ts_fail(sim, at, "mini-fetch past its mega-fetch");
+            }
         }
         if (!(vertex ? ts_run_vertex(sim, code + at, at)
                      : ts_run_sample(sim, code + at, at))) {

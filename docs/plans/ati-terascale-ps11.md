@@ -1,11 +1,13 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **steps 1 and 2 built, host only**. Step 1, the
+Date: 2026-12-23. Status: **steps 1 to 3 done; the HAL is unchanged**. Step 1, the
 encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
 has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
 ([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
 matches the interpreter on the shared corpus and 4,000 random programs.
-Nothing has run on a card. Step 3 is next and needs one.
+Step 3 drew seven translated programs right on an HD 5450 on 2026-12-28
+([record](../decisions/2026-12-28-terascale-ps11-step3-first-draws.md)).
+Step 4 is next.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -113,6 +115,8 @@ model, within the tolerance the GCN test uses.
 `/ps11:0-5`: the six programs V9XSICP ran on the Oland.
 *Gate:* every judged pixel in tolerance at 32 and 16 bpp, the CP idle
 afterwards. A failure here costs a probe run, not a broken desktop.
+Passed on the HD 5450 on 2026-12-28, with a seventh program of 21
+registers.
 
 **4. Two texture stages for fixed function.** A second texture resource and
 sampler, a vertex shader with the second coordinate, `texture_stages = 2`.

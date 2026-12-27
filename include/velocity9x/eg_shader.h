@@ -261,6 +261,18 @@ struct v9x_eg_d3d_ps {
 v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
                                    v9x_u32 *out);
 
+/*
+ * The vertex shader for a translated pixel shader: a 112-byte vertex, the
+ * position and then six four-float parameters (diffuse, specular and four
+ * coordinate sets, V9X_TS_PARAM_*'s order), exported as POS0 and PARAM0 to
+ * PARAM5. Each fetch is a mega-fetch of its own 16 bytes: one covers 64
+ * at most, so no one fetch can cover this vertex for the others.
+ */
+#define V9X_EG_WIDE_PARAMS      6ul
+#define V9X_EG_WIDE_STRIDE      112ul
+#define V9X_EG_WIDE_VS_GPRS     7ul
+v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out);
+
 /* value / max as an IEEE single's bits, rounded to nearest, without
  * floating point: a unorm channel as the sampler reads it. max is 1 to
  * 65535, value at most max. */

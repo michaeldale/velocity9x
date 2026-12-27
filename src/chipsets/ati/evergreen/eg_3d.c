@@ -1198,6 +1198,145 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
                                    : V9X_STATUS_OK;
 }
 
+/* evergreend.h, and evergreen_emit_constant_buffers for the units: both the
+ * size and the address count 256 bytes. */
+#define EG_SQ_ALU_CONST_BUFFER_SIZE_PS_0 0x28140ul
+#define EG_SQ_ALU_CONST_CACHE_PS_0       0x28940ul
+#define EG_CB_COLOR0_INFO           0x28c70ul
+#define EG_CB_COMP_SWAP_ALT         0x00008000ul /* COMP_SWAP(1) << 15 */
+#define EG_CB_COMP_SWAP_STD_REV     0x00010000ul /* COMP_SWAP(2) << 15 */
+#define EG_WIDE_EXPORTS             6ul
+#define EG_SEMANTICS_PER_ID         4ul
+#define EG_RESOURCE_DWORDS          8ul
+#define EG_SAMPLER_DWORDS           3ul
+/* DST_SEL Z Y X W: red, the third byte in memory, into x. */
+#define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
+#define EG_TEX_SWIZZLE_ZYX1         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (5ul << 25))
+
+static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
+{
+    const struct v9x_eg_3d_texture *texture;
+    v9x_u32 bytes;
+    v9x_u32 n;
+
+    if (ps11->input_count == 0ul ||
+        ps11->input_count > V9X_EG_PS11_INPUTS_MAX ||
+        ps11->constants_bytes == 0ul ||
+        (ps11->constants_gpu & (V9X_EG_CONSTANTS_ALIGN - 1ul)) != 0ul) {
+        return 0;
+    }
+    for (n = 0ul; n < ps11->input_count; ++n) {
+        if (ps11->input[n] >= EG_WIDE_EXPORTS) {
+            return 0;
+        }
+    }
+    for (n = 0ul; n < V9X_EG_PS11_STAGES; ++n) {
+        if ((ps11->textures & (1ul << n)) == 0ul) {
+            continue;
+        }
+        texture = &ps11->texture[n];
+        bytes = v9x_eg_3d_texel_bytes(texture->format);
+        if (bytes == 0ul || !v9x_eg_3d_aligned(texture->gpu) ||
+            texture->width == 0ul || texture->height == 0ul ||
+            texture->width > EG_SCISSOR_MAX ||
+            texture->height > EG_SCISSOR_MAX ||
+            texture->pitch < texture->width ||
+            ((texture->pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) != 0ul) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
+                                const struct v9x_eg_3d_ps11 *ps11,
+                                struct v9x_eg_pm4 *stream)
+{
+    const struct v9x_eg_3d_texture *texture;
+    v9x_u32 id[2];
+    v9x_u32 n;
+
+    if (state == 0 || ps11 == 0 || stream == 0 ||
+        !v9x_eg_3d_ps11_valid(ps11)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Export n carries semantic n, all six whether the program reads them
+     * or not, and input n takes the semantic the program names. */
+    id[0] = 0ul;
+    id[1] = 0ul;
+    for (n = 0ul; n < EG_WIDE_EXPORTS; ++n) {
+        id[n / EG_SEMANTICS_PER_ID] |=
+            n << (EG_SPI_SEMANTIC_BITS * (n % EG_SEMANTICS_PER_ID));
+    }
+    v9x_eg_pm4_set_context(stream, EG_SPI_VS_OUT_ID_0, id, 2ul);
+    v9x_eg_pm4_set_context1(stream, EG_SPI_VS_OUT_CONFIG,
+                            (EG_WIDE_EXPORTS - 1ul) << 1);
+    for (n = 0ul; n < ps11->input_count; ++n) {
+        v9x_eg_pm4_set_context1(stream, EG_SPI_PS_INPUT_CNTL_0 + 4ul * n,
+                                ps11->input[n] | EG_SPI_PS_INPUT_DEFAULT_1);
+    }
+    v9x_eg_pm4_set_context1(stream, EG_SPI_PS_IN_CONTROL_0,
+                            ps11->input_count |
+                            (state->perspective != 0ul ?
+                             EG_SPI_PERSP_GRADIENT_ENA :
+                             EG_SPI_LINEAR_GRADIENT_ENA));
+
+    v9x_eg_pm4_set_context1(stream, EG_CB_COLOR0_INFO,
+                            (state->target_format << 2) |
+                            (V9X_EG_ARRAY_LINEAR_GENERAL << 8) |
+                            (state->target_format == V9X_EG_COLOR_5_6_5 ?
+                             EG_CB_COMP_SWAP_STD_REV : EG_CB_COMP_SWAP_ALT) |
+                            EG_CB_SOURCE_FORMAT_NORM);
+
+    /* The table, then the shader caches, which hold constants too. */
+    v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_PS_0,
+                            (ps11->constants_bytes +
+                             V9X_EG_CONSTANTS_ALIGN - 1ul) /
+                            V9X_EG_CONSTANTS_ALIGN);
+    v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_CACHE_PS_0,
+                            v9x_eg_3d_base256(state->gpu_high,
+                                              ps11->constants_gpu));
+    v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_SH_ACTION |
+                                    V9X_EG_SYNC_TC_ACTION,
+                            EG_SYNC_ALL, 0ul, 0ul);
+
+    for (n = 0ul; n < V9X_EG_PS11_STAGES; ++n) {
+        if ((ps11->textures & (1ul << n)) == 0ul) {
+            continue;
+        }
+        texture = &ps11->texture[n];
+        v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE,
+                                              EG_RESOURCE_DWORDS + 1ul));
+        v9x_eg_pm4_put(stream, n * EG_RESOURCE_DWORDS);
+        v9x_eg_pm4_put(stream, EG_TEX_DIM_2D |
+                       (((texture->pitch >> 3) - 1ul) <<
+                        EG_TEX_PITCH_SHIFT) |
+                       ((texture->width - 1ul) << EG_TEX_WIDTH_SHIFT));
+        v9x_eg_pm4_put(stream, (texture->height - 1ul) |
+                       (V9X_EG_ARRAY_LINEAR_GENERAL <<
+                        EG_TEX_ARRAY_MODE_SHIFT));
+        v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
+                                                 texture->gpu));
+        v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
+                                                 texture->gpu));
+        v9x_eg_pm4_put(stream, texture->format == V9X_EG_COLOR_5_6_5 ||
+                               texture->opaque != 0ul ?
+                               EG_TEX_SWIZZLE_ZYX1 : EG_TEX_SWIZZLE_ZYXW);
+        v9x_eg_pm4_put(stream, 0ul);
+        v9x_eg_pm4_put(stream, 0ul);
+        v9x_eg_pm4_put(stream, texture->format | EG_TEX_VALID_TEXTURE);
+        v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_SAMPLER,
+                                              EG_SAMPLER_DWORDS + 1ul));
+        v9x_eg_pm4_put(stream, n * EG_SAMPLER_DWORDS);
+        v9x_eg_pm4_put(stream, texture->sampler_word0);
+        v9x_eg_pm4_put(stream, 0ul);
+        v9x_eg_pm4_put(stream, 0ul);
+    }
+    return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                   : V9X_STATUS_OK;
+}
+
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count)
 {
     v9x_eg_pm4_set_config1(stream, V9X_EG_VGT_PRIMITIVE_TYPE,

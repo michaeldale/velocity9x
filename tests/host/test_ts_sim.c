@@ -844,6 +844,11 @@ static void test_refuses_flow(void)
     sim.vertex = (const v9x_u8 *)constants;
     sim.vertex_bytes = 12ul;
     CHECK(refuses(n, "vertex fetch past its bytes"));
+    /* The blit's second fetch, once its first brings only 8 bytes. */
+    n = v9x_eg_shader_blit_vs(code);
+    sim.vertex_bytes = 16ul;
+    code[8] = (code[8] & 0x03fffffful) | (7ul << 26);
+    CHECK(refuses(n, "mini-fetch past its mega-fetch"));
 }
 
 unsigned int v9x_run_ts_sim_tests(void)

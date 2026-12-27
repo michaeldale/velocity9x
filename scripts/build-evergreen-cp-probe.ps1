@@ -97,7 +97,12 @@ $publishers = @(
     @{ Source = 'evergreen_3d_win32.c'; Name = 'v9xeg3d'; Entry = '_V9xEvergreen3dEntry@0'
        Description = 'Velocity9x Evergreen first 3D draw probe'
        Extra = @('src\chipsets\ati\evergreen\eg_shader.c',
-                 'src\chipsets\ati\evergreen\eg_3d.c') }
+                 'src\chipsets\ati\evergreen\eg_3d.c',
+                 # /ps11: the translator, its parser and the judge's
+                 # reference interpreter.
+                 'src\chipsets\ati\terascale\ts_ps11.c',
+                 'src\display32\d3d\d3d_ps11.c',
+                 'src\display32\d3d\d3d_ps11_ref.c') }
     # V9XCM3D, Trinity's first draw: the Cayman module's tables, streams
     # and shaders, over Evergreen's shared encoder and PM4 helpers.
     @{ Source = 'cayman_3d_win32.c'; Name = 'v9xcm3d'; Entry = '_V9xCayman3dEntry@0'

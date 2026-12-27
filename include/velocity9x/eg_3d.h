@@ -392,6 +392,43 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
  * state the hardware cannot take as given, with nothing written. */
 v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
                                  struct v9x_eg_pm4 *stream);
+
+/*
+ * What a translated pixel shader (ts_ps11.h) adds to a batch, sent after
+ * v9x_eg_3d_build_state, whose values for the same registers it replaces:
+ * the wide vertex shader's six exports, each pixel shader input the export
+ * the program names, up to four textures, and constant buffer 0.
+ *
+ * Such a shader has red in x and blue in z, as Direct3D's registers do,
+ * where the fixed-function ones keep memory order. So a texture's x and z
+ * are exchanged as it is sampled and the target's as it is written
+ * (COMP_SWAP: ALT for 8888, STD_REV for 565, r600_translate_colorswap's).
+ */
+#define V9X_EG_PS11_STAGES          4ul
+#define V9X_EG_PS11_INPUTS_MAX      6ul
+#define V9X_EG_CONSTANTS_ALIGN      256ul
+struct v9x_eg_3d_texture {
+    v9x_u32 gpu;            /* one level, linear general, 64-byte rows */
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_u32 pitch;
+    v9x_u32 format;         /* V9X_EG_COLOR_* */
+    v9x_u32 opaque;         /* nonzero: the fourth field is not alpha */
+    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler */
+};
+struct v9x_eg_3d_ps11 {
+    v9x_u32 input_count;
+    v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];   /* the export each input is */
+    v9x_u32 textures;       /* bit N: stage N has a texture */
+    struct v9x_eg_3d_texture texture[V9X_EG_PS11_STAGES];
+    v9x_u32 constants_gpu;  /* 256-byte aligned */
+    v9x_u32 constants_bytes;
+};
+/* state is the one v9x_eg_3d_build_state was given. INVALID_ARGUMENT, with
+ * nothing written, for what the hardware cannot take. */
+v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
+                                const struct v9x_eg_3d_ps11 *ps11,
+                                struct v9x_eg_pm4 *stream);
 /* A triangle list of vertex_count vertices from the bound buffer. */
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 /* The colour and depth caches flushed to memory, and the texture cache
