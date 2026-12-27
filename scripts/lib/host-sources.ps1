@@ -174,6 +174,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gt218\nv50_chan.c',
         # GA102 channel, page directory and copy engine words, no I/O.
         'src\chipsets\nvidia\ga102\ga102_chan.c',
+        # GA102 split of the BIOS's 16 MiB, no I/O.
+        'src\chipsets\nvidia\ga102\ga102_fb.c',
         # GT218 2D pushbuffer words, split from the channel builder.
         'src\chipsets\nvidia\gt218\nv50_2d.c',
         # GT218 register bring-up as an ordered list, no I/O.

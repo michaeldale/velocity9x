@@ -3,7 +3,8 @@
 Date: 2026-12-27
 
 Status: **Phases 1 and 2 done but for one game; the copy engine works
-from a probe (Phase 3), no driver uses it yet.** The card runs the
+from a probe, and the driver's part of Phase 3 is written but has not
+run on the card.** The card runs the
 generic `vbe` package at up to 1920x1080x32, no acceleration
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are read from nouveau and NVIDIA's class headers, not from
@@ -143,9 +144,13 @@ Gate: byte-exact fills and copies at 8 and 32 bpp, overlap included,
 ([record](../decisions/2026-12-27-ga102-copy-engine.md)), ahead of the
 GT 630's: byte-exact, 10,000 submissions at 8 us each, six runs, one of
 them after a Windows restart. A 512x512 copy inside video memory takes
-0.08 ms, against 352 ms by the CPU. Next, the driver's part: where the channel
-lives in video memory, who starts it, GDI and DirectDraw fills and
-copies, and the fall-back to plain `vbe`.
+0.08 ms, against 352 ms by the CPU.
+
+**Driver's part written 2026-12-27**
+([record](../decisions/2026-12-27-ga102-driver-copy-engine.md)): the
+`nvidia` row, DirectDraw fills and copies at 8 and 32 bpp, CPU drawing
+if any start-up step fails. GDI stays on the CPU, in the screen shadow.
+Owed: its first boot on the card.
 
 ### Phase 4: flips and native modes
 

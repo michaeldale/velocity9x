@@ -454,6 +454,17 @@ const V9X_HW16_DEVICE v9x_gf108_device = {
 const V9X_HW16_DEVICE v9x_nv34_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+const V9X_HW16_DEVICE v9x_ga102_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+/* ga102_hw16.c's heap cut; its arithmetic is ga102_fb.c's, tested in
+ * test_ga102_chan.c. */
+unsigned long v9x_ga102_reserve_video_memory(unsigned long usable_bytes,
+                                             unsigned long visible_bytes)
+{
+    (void)visible_bytes;
+    return usable_bytes - 0x00200000ul;
+}
 unsigned long v9x_gt218_measure_video_memory(unsigned long mapped_bytes,
                                              unsigned long reported_bytes)
 {
@@ -1066,19 +1077,23 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
 
 /*
  * nvidia_hw16.c takes the Tesla rows as one run of its device list. Every
- * row but the RIVA 128, the FX 5200 and the GT 630 is one, so a row added
- * outside the run, or a count left behind, fails here. The GT 630's heap
- * is its own, the 64 MiB of BAR1 that were read (gf108_fb.h).
+ * row but the RIVA 128, the FX 5200, the GT 630 and the RTX 3080 is one, so
+ * a row added outside the run, or a count left behind, fails here. The
+ * GT 630's heap is its own, the 64 MiB of BAR1 that were read
+ * (gf108_fb.h); the RTX 3080 keeps the 4F00h figure and is cut for its
+ * channel.
  */
 static void test_every_tesla_row_has_the_gt218_heap(void)
 {
     unsigned int index;
     unsigned int gf108_rows = 0u;
+    unsigned int ga102_rows = 0u;
 
     for (index = 0u; index < v9x_hw16_nvidia.device_count; ++index) {
         const V9X_HW16_DEVICE *device = v9x_hw16_nvidia.devices[index];
         unsigned long expected =
-            device == &v9x_riva128_device || device == &v9x_nv34_device ?
+            device == &v9x_riva128_device || device == &v9x_nv34_device ||
+            device == &v9x_ga102_device ?
                 0ul :
             device == &v9x_gf108_device ? 0x04000000ul : 0x08000000ul;
 
@@ -1092,8 +1107,15 @@ static void test_every_tesla_row_has_the_gt218_heap(void)
                              0x04000000ul);
             ++gf108_rows;
         }
+        if (device == &v9x_ga102_device) {
+            HCHECK("nvidia", v9x_hw16_nvidia.reserve_video_memory(
+                                 0x01000000ul, 0x00300000ul) ==
+                             0x00e00000ul);
+            ++ga102_rows;
+        }
     }
     HCHECK("nvidia", gf108_rows == 1u);
+    HCHECK("nvidia", ga102_rows == 1u);
     v9x_test_active_device = 0;
 }
 

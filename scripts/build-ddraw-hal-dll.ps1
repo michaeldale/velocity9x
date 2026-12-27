@@ -199,6 +199,10 @@ $sources = @(
     "src\chipsets\nvidia\gt218\nv50_rblock.c",
     # The GT218's display start (CR0C/CR0D/CR35/CR34), for flips.
     "src\chipsets\nvidia\gt218\nv50_crtc.c",
+    # The GA102's copy engine: one channel, its structures and method
+    # words from the host-tested builder.
+    "src\display32\engines\eng_ga102.c",
+    "src\chipsets\nvidia\ga102\ga102_chan.c",
     "src\display32\d3d\d3d_nv50_map.c",
     "src\display32\d3d\d3d_nv50.c",
     # The RS690 2D engine: fill and copy through the host-tested builder;

@@ -126,6 +126,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x10DEu, 0x0414u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0F00u, v9x_nvidia_backend }, /* nvidia / gf108 */
     { 0x10DEu, 0x0322u, v9x_nvidia_backend }, /* nvidia / nv34 */
+    { 0x10DEu, 0x2216u, v9x_nvidia_backend }, /* nvidia / ga102 */
     { 0x5333u, 0x8A01u, v9x_s3_virge_backend }, /* s3 / virge-dx */
     { 0x5333u, 0x8A13u, v9x_s3_virge_backend }, /* s3 / virge-dx alias */
     { 0x5333u, 0x8904u, v9x_s3_virge_backend }, /* s3 / virge-dx alias */

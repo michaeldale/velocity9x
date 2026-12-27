@@ -105,8 +105,20 @@ flash, flicker or black screen.
 - The VxD's object code in an emulator: 17 read and 13 write ranges
   accepted, 145 other requests or cards refused, no stray access.
 
+## What is in use past the BIOS's 16 MiB
+
+Boot 5, `V9XGACH /survey`, build `gach3`, read-only, the same desktop:
+four dwords in every 4 KiB of the first 128 MiB
+([ch-survey.ini](../probe/ga102-copy-engine-2026-12-27/ch-survey.ini)).
+MiB 0 to 4 hold the desktop. MiB 5 to 15 read zero. MiB 16 has three
+words that are not zero, the first at 010E0000h, where the BIOS points
+the display's instance memory. MiB 17 to 127 read zero. So video memory
+just past 16 MiB is not free, and the driver stays inside the 16. A
+sample of four dwords can miss something small.
+
 ## Not covered
 
 - Copies to and from system memory by the engine.
-- The driver: nothing in the `vbe` or `nvidia` package uses this yet.
+- The driver, which has its own
+  [record](2026-12-27-ga102-driver-copy-engine.md).
 - Any other GA102 card. The VxD insists on the addresses this one reported.

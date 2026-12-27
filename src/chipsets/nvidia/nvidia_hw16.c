@@ -46,8 +46,12 @@ extern const V9X_HW16_DEVICE v9x_g92_0614_device;
 extern const V9X_HW16_DEVICE v9x_g92_0414_device;
 extern const V9X_HW16_DEVICE v9x_gf108_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
+extern const V9X_HW16_DEVICE v9x_ga102_device;
 /* gf108_hw16.c: BAR0, to read registers through; 0 when refused. */
 extern unsigned long v9x_gf108_control_window(void);
+/* ga102_hw16.c: the heap cut short of the copy engine's channel. */
+extern unsigned long v9x_ga102_reserve_video_memory(
+    unsigned long usable_bytes, unsigned long visible_bytes);
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
     unsigned long mapped_bytes, unsigned long reported_bytes);
@@ -95,7 +99,8 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_g92_0614_device,
     &v9x_g92_0414_device,
     &v9x_gf108_device,
-    &v9x_nv34_device
+    &v9x_nv34_device,
+    &v9x_ga102_device
 };
 #define V9X_NVIDIA_TESLA_FIRST 1u
 #define V9X_NVIDIA_TESLA_COUNT 14u
@@ -273,6 +278,10 @@ static unsigned long v9x_nvidia_reserve_video_memory(
     if (v9x_nvidia_is_tesla()) {
         return v9x_gt218_reserve_video_memory(usable_bytes, visible_bytes);
     }
+    if (v9x_hw16_active_device() == &v9x_ga102_device) {
+        return v9x_ga102_reserve_video_memory(usable_bytes,
+                                              visible_bytes);
+    }
     /* The FX 5200: the heap ends at its push buffer's reserve, the top
      * 64 KiB of its mapping (nv34_hw16.c), named by the row's own hook. */
     if (v9x_hw16_active_device() == &v9x_nv34_device) {
@@ -310,7 +319,10 @@ static void v9x_nvidia_scan_out_555(void)
     unsigned long ring_bytes = 0ul;
     unsigned long general;
 
-    if (device == 0 || device->fill_engine_descriptor == 0) {
+    /* The register below is a RIVA's; the RTX 3080 has none there, and its
+     * 16 bpp modes are converted ones, 5:6:5 always. */
+    if (device == 0 || device->fill_engine_descriptor == 0 ||
+        device == &v9x_ga102_device) {
         return;
     }
     device->fill_engine_descriptor(0ul, &control, &aperture, &type, &caps,

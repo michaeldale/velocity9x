@@ -6,6 +6,8 @@
 #ifndef VELOCITY9X_GT218_RESERVE_H
 #define VELOCITY9X_GT218_RESERVE_H
 
+#include "velocity9x/leaf16.h"
+
 /*
  * The reserve's size: nv50_chan.h's region (E0000h bytes: instance block,
  * page tables, runlist, IB ring, pushbuffer, context image, the three
@@ -52,8 +54,8 @@
  * screen, or it would fall outside the channel's VM. The caller then
  * leaves the heap whole and claims no engine.
  */
-unsigned long v9x_gt218_reserve_start(unsigned long usable_bytes,
-                                      unsigned long visible_bytes);
+unsigned long V9X_LEAF_FAR v9x_gt218_reserve_start(
+    unsigned long usable_bytes, unsigned long visible_bytes);
 
 /*
  * The tiled texture pool for mipmapped textures
@@ -67,8 +69,8 @@ unsigned long v9x_gt218_reserve_start(unsigned long usable_bytes,
  * reserve) the whole mapping.
  */
 #define V9X_GT218_POOL_BYTES 0x02000000ul
-unsigned long v9x_gt218_heap_end(unsigned long usable_bytes,
-                                 unsigned long visible_bytes);
+unsigned long V9X_LEAF_FAR v9x_gt218_heap_end(
+    unsigned long usable_bytes, unsigned long visible_bytes);
 
 /*
  * The card's video memory from PFB 10020Ch, by nouveau's nv50 ram rule:
@@ -79,6 +81,7 @@ unsigned long v9x_gt218_heap_end(unsigned long usable_bytes,
  * for all ones, which a read from a card that is not there returns.
  */
 #define V9X_GT218_PFB_MEM_SIZE 0x0010020cul
-unsigned long v9x_gt218_vram_bytes(unsigned long pfb_mem_size);
+unsigned long V9X_LEAF_FAR v9x_gt218_vram_bytes(
+    unsigned long pfb_mem_size);
 
 #endif

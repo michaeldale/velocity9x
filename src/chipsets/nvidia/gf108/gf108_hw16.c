@@ -19,7 +19,6 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/gf108_fb.h"
-#include "velocity9x/pat.h"
 
 /* runtime.asm, nvidia family only: BAR0 from PCI, and its mapping by the
  * mini-VDD, which hands it over only for a chipset it names, C1h among them
@@ -29,14 +28,11 @@ extern unsigned short __far __pascal V9xPciReadNv3MmioBar(
 extern unsigned short __far __pascal V9xMiniNv3MmioMap(
     unsigned long bar0, unsigned long __far *linear);
 
-/* runtime.asm, the mini-VDD's PAT verbs (V9X_PAT_ROUTE). */
-extern unsigned short __far __pascal V9xMiniPatInfo(
-    unsigned long __far *low, unsigned long __far *high,
-    unsigned short __far *flags);
-extern unsigned short __far __pascal V9xMiniPatCover(
-    unsigned long linear, unsigned long bytes, unsigned long old_high,
-    unsigned long new_high, unsigned long __far *pages,
-    unsigned long __far *back, unsigned short __far *why);
+/* gt218_hw16.c: PAT write-combining over the whole mapping, the family's
+ * one copy, since _TEXT has no room for one a row. */
+extern void v9x_nvidia_pat_write_combine(
+    unsigned long linear, unsigned long bytes, unsigned short mtrr_reason,
+    void (*write)(const char *key, const char *value));
 
 /* BAR1, configuration offset 14h: the video memory window, E8000000h on
  * M-WR8B90. */
@@ -86,62 +82,6 @@ static void v9x_gf108_fill_engine(unsigned long framebuffer_linear_base,
     *ring_bytes = 0ul;
 }
 
-/* PatWrite=<head><eight hex digits>, as the Tesla rows record it. */
-static void v9x_gf108_pat_record(void (*write)(const char *key,
-                                               const char *value),
-                                 const char *head, unsigned long value)
-{
-    static const char digits[] = "0123456789ABCDEF";
-    char text[24];
-    unsigned short at = 0u;
-    unsigned short shift;
-
-    while (*head != '\0') {
-        text[at++] = *head++;
-    }
-    for (shift = 32u; shift != 0u; shift -= 4u) {
-        text[at++] = digits[(unsigned short)((value >> (shift - 4u)) &
-                                             0x0ful)];
-    }
-    text[at] = '\0';
-    write("PatWrite", text);
-}
-
-/*
- * V9X_HW16_DEVICE.write_combine_fallback: PAT entry 4 over the whole
- * mapping, all of it the card's memory. M-WR8B90's BIOS leaves no variable
- * MTRR that fits (MtrrWrite=refused), and the vbe package write-combined
- * the BIOS's 14 MiB window there this way (PatWrite=ok, docs\probe\
- * rtx3080-gt630-vbe-2026-12-27\gt630\V9XBOOT.INI). Not run through BAR1.
- */
-static void v9x_gf108_write_combine(unsigned long linear, unsigned long bytes,
-                                    unsigned short mtrr_reason,
-                                    void (*write)(const char *key,
-                                                  const char *value))
-{
-    struct v9x_pat_plan plan;
-    unsigned long low = 0ul;
-    unsigned long high = 0ul;
-    unsigned long pages = 0ul;
-    unsigned long back = 0ul;
-    unsigned short flags = 0u;
-    unsigned short why = 0u;
-
-    bytes &= ~(V9X_PAT_PAGE_BYTES - 1ul);
-    (void)V9xMiniPatInfo(&low, &high, &flags);
-    if (v9x_pat_plan_wc(mtrr_reason, flags, high, linear, bytes,
-                        &plan) == V9X_FALSE) {
-        v9x_gf108_pat_record(write, "plan=", (unsigned long)plan.reason);
-        return;
-    }
-    if (V9xMiniPatCover(linear, bytes, plan.old_high, plan.new_high,
-                        &pages, &back, &why) == 0u) {
-        v9x_gf108_pat_record(write, "why=", (unsigned long)why);
-        return;
-    }
-    v9x_gf108_pat_record(write, "ok pages=", pages);
-}
-
 /* Not static: resolved by name in the link map by the per-object audit. */
 const V9X_HW16_DEVICE v9x_gf108_device = {
     0x10deu, 0x0f00u,
@@ -158,7 +98,12 @@ const V9X_HW16_DEVICE v9x_gf108_device = {
     V9X_GF108_MAP_BYTES,
     0,                      /* engine_reserve_offset: no channel */
     V9X_HW16_WC_VRAM,
-    v9x_gf108_write_combine,
+    /* PAT entry 4 over the whole mapping, all of it the card's memory.
+     * M-WR8B90's BIOS leaves no variable MTRR that fits (MtrrWrite=
+     * refused), and the vbe package write-combined the BIOS's 14 MiB
+     * window there this way (PatWrite=ok, docs\probe\
+     * rtx3080-gt630-vbe-2026-12-27\gt630\V9XBOOT.INI). */
+    v9x_nvidia_pat_write_combine,
     /* GDI is the CPU's, so it draws in system memory, as under vbe. */
     V9X_HW16_SCREEN_SHADOW,
     0,                      /* engine_pool */

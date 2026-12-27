@@ -1,7 +1,7 @@
 /*
  * 16 bpp modes on a card whose BIOS has none: the pure half
- * (velocity9x\convert16.h). Compiled into the vbe family's 16-bit driver, in
- * LEAFCODE, and into the 32-bit HAL. Nothing here calls outside this file, so
+ * (velocity9x\convert16.h). Compiled into the vbe and nvidia families'
+ * 16-bit drivers, in LEAFCODE, and into the 32-bit HAL. Nothing here calls outside this file, so
  * no 32-bit multiply or divide in the part the 16-bit driver compiles
  * (velocity9x\leaf16.h).
  */

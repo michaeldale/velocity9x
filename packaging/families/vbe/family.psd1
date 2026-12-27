@@ -183,8 +183,8 @@
         # runtime.asm and the cursor thunks. The ati family has it too, for
         # its chips whose GDI has no engine; the others read the screen
         # through an engine or have not been measured.
-        # V9X_CONVERT_16BPP: the converted 16 bpp modes. This family only,
-        # because the others' engines draw into the card's own memory.
+        # V9X_CONVERT_16BPP: the converted 16 bpp modes. This family and
+        # nvidia, whose engine for the RTX 3080 stands aside in them.
         Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_DURABLE_TRAIL',
                     'V9X_SCREEN_SHADOW', 'V9X_CONVERT_16BPP')
         # V9X_PAT_ROUTE: runtime.asm's PAT verbs, for vbe_hw16.c's

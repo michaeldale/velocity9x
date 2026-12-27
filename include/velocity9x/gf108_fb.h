@@ -7,6 +7,8 @@
 #ifndef VELOCITY9X_GF108_FB_H
 #define VELOCITY9X_GF108_FB_H
 
+#include "velocity9x/leaf16.h"
+
 /*
  * How much of BAR1 is mapped: the span read on M-WR8B90, where BAR1 showed
  * the BIOS's framebuffer at the same offsets and no wrap. BAR1 there is at
@@ -25,14 +27,15 @@
 
 /* The DirectDraw heap's end for a mapping of mapped_bytes: never past the
  * span that was read, however much a caller mapped. */
-unsigned long v9x_gf108_heap_bytes(unsigned long mapped_bytes);
+unsigned long V9X_LEAF_FAR v9x_gf108_heap_bytes(
+    unsigned long mapped_bytes);
 
 /*
  * The card's memory in bytes from the two partition registers. A partition
  * that is not there reads 0 or a refusal (BADFxxxxh) and adds nothing; 0
  * when neither reads a size, or the sum does not fit 32 bits.
  */
-unsigned long v9x_gf108_vram_bytes(unsigned long part0_mib,
-                                   unsigned long part1_mib);
+unsigned long V9X_LEAF_FAR v9x_gf108_vram_bytes(
+    unsigned long part0_mib, unsigned long part1_mib);
 
 #endif

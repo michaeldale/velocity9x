@@ -53,6 +53,9 @@
 /* GeForce GT 630, a GF108, on M-WR8B90 (docs\decisions\
  * 2026-12-27-gf108-register-probe.md). */
 #define V9X_PCI_DEVICE_GF108_GEFORCEGT630 ((v9x_u16)0x0f00u)
+/* GeForce RTX 3080, a GA102, on M-Y594FB (docs\decisions\
+ * 2026-12-27-ga102-register-probe.md). */
+#define V9X_PCI_DEVICE_GA102_GEFORCERTX3080 ((v9x_u16)0x2216u)
 
 v9x_status v9x_nvidia_probe(
     struct v9x_backend_state *state,

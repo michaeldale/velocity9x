@@ -139,7 +139,9 @@ static void v9x_ga102_build_instance(v9x_u32 *region, v9x_u32 base,
 }
 
 /* Addresses below 4 GiB use entry 0 of the two top directories. */
-static void v9x_ga102_build_directory(v9x_u32 *region, v9x_u32 base)
+static void v9x_ga102_build_directory(v9x_u32 *region, v9x_u32 base,
+                                      v9x_u32 map_start,
+                                      v9x_u32 map_bytes)
 {
     v9x_u32 page;
     v9x_u32 address;
@@ -149,9 +151,8 @@ static void v9x_ga102_build_directory(v9x_u32 *region, v9x_u32 base)
                   ((base + V9X_GA102_PD2) >> 4) | V9X_GA102_PDE_VRAM);
     v9x_ga102_put(region, V9X_GA102_PD2,
                   ((base + V9X_GA102_PD1) >> 4) | V9X_GA102_PDE_VRAM);
-    for (page = 0ul; page < V9X_GA102_MAP_BYTES / V9X_GA102_PAGE_BYTES;
-         ++page) {
-        address = base + page * V9X_GA102_PAGE_BYTES;
+    for (page = 0ul; page < map_bytes / V9X_GA102_PAGE_BYTES; ++page) {
+        address = map_start + page * V9X_GA102_PAGE_BYTES;
         index = address >> V9X_GA102_PD1_SHIFT;
         v9x_ga102_put(region, V9X_GA102_PD1 + index * V9X_GA102_PDE_BYTES,
                       ((base + V9X_GA102_PD0) >> 4) | V9X_GA102_PDE_VRAM);
@@ -176,7 +177,8 @@ static void v9x_ga102_build_runlist(v9x_u32 *region, v9x_u32 base,
                   (base + V9X_GA102_INST) | channel);
 }
 
-v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 channel,
+v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 map_start,
+                                v9x_u32 map_bytes, v9x_u32 channel,
                                 v9x_u32 vector, v9x_u32 *region,
                                 v9x_u32 region_words)
 {
@@ -184,15 +186,18 @@ v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 channel,
     v9x_u32 last;
 
     if (region == 0 || channel == 0ul || channel >= V9X_GA102_CHANNEL_LIMIT ||
-        (base & (V9X_GA102_PAGE_BYTES - 1ul)) != 0ul) {
+        ((base | map_start | map_bytes) &
+         (V9X_GA102_PAGE_BYTES - 1ul)) != 0ul || map_bytes == 0ul) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    if (base > 0ul - V9X_GA102_MAP_BYTES) {
+    last = map_start + (map_bytes - 1ul);
+    if (last < map_start) {
         return V9X_STATUS_INTEGER_OVERFLOW;
     }
     /* One PD0 covers 512 MiB; the map must not cross into a second. */
-    last = base + (V9X_GA102_MAP_BYTES - 1ul);
-    if ((base >> V9X_GA102_PD1_SHIFT) != (last >> V9X_GA102_PD1_SHIFT)) {
+    if ((map_start >> V9X_GA102_PD1_SHIFT) !=
+        (last >> V9X_GA102_PD1_SHIFT) ||
+        base < map_start || base > last) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     if (region_words < V9X_GA102_STRUCT_WORDS) {
@@ -203,7 +208,7 @@ v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 channel,
         region[index] = 0ul;
     }
     v9x_ga102_build_instance(region, base, channel, vector);
-    v9x_ga102_build_directory(region, base);
+    v9x_ga102_build_directory(region, base, map_start, map_bytes);
     v9x_ga102_build_runlist(region, base, channel);
     return V9X_STATUS_OK;
 }
@@ -337,4 +342,47 @@ v9x_u16 v9x_ga102_blt_overlaps(const struct v9x_ga102_blt *blt)
         return V9X_TRUE;
     }
     return V9X_FALSE;
+}
+
+/* The scratch's pitch, 256-byte steps: the pitches the card has run are
+ * multiples of it. */
+#define V9X_GA102_SCRATCH_ALIGN 256ul
+
+v9x_u16 v9x_ga102_band(const struct v9x_ga102_blt *blt,
+                       v9x_u32 scratch_bytes, v9x_u32 index,
+                       struct v9x_ga102_blt *band,
+                       v9x_u32 *scratch_pitch)
+{
+    v9x_u32 line;
+    v9x_u32 lines;
+    v9x_u32 first;
+
+    if (v9x_ga102_blt_valid(blt) == V9X_FALSE ||
+        blt->source_pitch != blt->dest_pitch) {
+        return V9X_FALSE;
+    }
+    line = blt->width * blt->bytes_per_pixel;
+    if (line > blt->source_pitch) {
+        return V9X_FALSE;
+    }
+    line = (line + V9X_GA102_SCRATCH_ALIGN - 1ul) &
+           ~(V9X_GA102_SCRATCH_ALIGN - 1ul);
+    lines = scratch_bytes / line;
+    if (lines == 0ul || index > (blt->height - 1ul) / lines) {
+        return V9X_FALSE;
+    }
+
+    first = index * lines;
+    if (lines > blt->height - first) {
+        lines = blt->height - first;
+    }
+    if (blt->dest > blt->source) {
+        first = blt->height - first - lines;
+    }
+    *band = *blt;
+    band->source += first * blt->source_pitch;
+    band->dest += first * blt->dest_pitch;
+    band->height = lines;
+    *scratch_pitch = line;
+    return V9X_TRUE;
 }

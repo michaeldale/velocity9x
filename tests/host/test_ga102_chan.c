@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "velocity9x/ga102_chan.h"
+#include "velocity9x/ga102_fb.h"
 
 /*
  * The GA102 channel builder (src\chipsets\nvidia\ga102\ga102_chan.c), word
@@ -15,6 +16,7 @@ static unsigned int failures = 0u;
     ++failures; } } while (0)
 
 #define BASE 0x08000000ul
+#define MAP 0x00400000ul
 #define CHANNEL 1ul
 #define VECTOR 0xc0000007ul
 
@@ -43,7 +45,7 @@ static void test_instance(void)
     v9x_u32 index;
 
     region[V9X_GA102_STRUCT_WORDS] = 0x5a5a5a5aul;
-    CHECK(v9x_ga102_chan_build(BASE, CHANNEL, VECTOR, region,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP, CHANNEL, VECTOR, region,
                                V9X_GA102_STRUCT_WORDS) == V9X_STATUS_OK);
     CHECK(region[V9X_GA102_STRUCT_WORDS] == 0x5a5a5a5aul);
     CHECK(word_at(0x010ul) == 0x0000faceul);
@@ -88,6 +90,37 @@ static void test_directory(void)
     CHECK(used_words(0x4000ul, 0x1000ul) == 2ul);
 }
 
+/* The driver's region, 14 MiB into the 16 MiB it maps (ga102_fb.h). */
+static void test_driver_directory(void)
+{
+    v9x_u32 page;
+
+    CHECK(v9x_ga102_chan_build(V9X_GA102_REGION_START, 0ul,
+                               V9X_GA102_FB_BYTES, CHANNEL, VECTOR, region,
+                               V9X_GA102_STRUCT_WORDS) == V9X_STATUS_OK);
+    CHECK(word_at(0x200ul) == 0x00e01c00ul);
+    CHECK(word_at(0x1000ul) == 0x000e0202ul);
+    CHECK(word_at(0x3000ul) == 0x000e0402ul);
+    for (page = 0ul; page < 8ul; ++page) {
+        CHECK(word_at(0x4000ul + page * 16ul) == ((page << 17) | 1ul));
+    }
+    CHECK(used_words(0x4000ul, 0x1000ul) == 8ul);
+    CHECK(word_at(0x5018ul) == 0x00e00001ul);
+}
+
+/* The heap ends at the region when the screen leaves it whole. */
+static void test_region_start(void)
+{
+    CHECK(v9x_ga102_region_start(0x01000000ul, 0x007e9000ul) ==
+          0x00e00000ul);
+    CHECK(v9x_ga102_region_start(0x01000000ul, 0x00e00000ul) ==
+          0x00e00000ul);
+    CHECK(v9x_ga102_region_start(0x01000000ul, 0x00e00001ul) == 0ul);
+    CHECK(v9x_ga102_region_start(0x00fffffful, 0x00100000ul) == 0ul);
+    CHECK(v9x_ga102_region_start(0x08000000ul, 0x00100000ul) ==
+          0x00e00000ul);
+}
+
 static void test_runlist(void)
 {
     CHECK(word_at(0x5000ul) == 0x80030001ul);
@@ -104,26 +137,42 @@ static void test_runlist(void)
 
 static void test_refusals(void)
 {
-    CHECK(v9x_ga102_chan_build(BASE + 0x1000ul, 1ul, 0ul, region,
+    CHECK(v9x_ga102_chan_build(BASE + 0x1000ul, BASE, MAP, 1ul, 0ul, region,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_chan_build(BASE, 0ul, 0ul, region,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP, 0ul, 0ul, region,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_chan_build(BASE, 2048ul, 0ul, region,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP, 2048ul, 0ul, region,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_chan_build(BASE, 1ul, 0ul, 0,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP, 1ul, 0ul, 0,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_chan_build(BASE, 1ul, 0ul, region,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP, 1ul, 0ul, region,
                                V9X_GA102_STRUCT_WORDS - 1ul) ==
           V9X_STATUS_INSUFFICIENT_MEMORY);
-    /* Two pages either side of a 512 MiB line, and past 4 GiB. */
-    CHECK(v9x_ga102_chan_build(0x1fe00000ul, 1ul, 0ul, region,
+    /* The region outside the map, below and above it; no map; a map that
+     * is not whole pages. */
+    CHECK(v9x_ga102_chan_build(BASE, BASE + 0x200000ul, MAP, 1ul, 0ul,
+                               region, V9X_GA102_STRUCT_WORDS) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_build(BASE, 0ul, BASE, 1ul, 0ul, region,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_chan_build(0xffe00000ul, 1ul, 0ul, region,
+    CHECK(v9x_ga102_chan_build(BASE, BASE, 0ul, 1ul, 0ul, region,
+                               V9X_GA102_STRUCT_WORDS) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_build(BASE, BASE, MAP + 0x1000ul, 1ul, 0ul, region,
+                               V9X_GA102_STRUCT_WORDS) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    /* Two pages either side of a 512 MiB line, and past 4 GiB. */
+    CHECK(v9x_ga102_chan_build(0x1fe00000ul, 0x1fe00000ul, MAP, 1ul, 0ul,
+                               region,
+                               V9X_GA102_STRUCT_WORDS) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_build(0xffe00000ul, 0xffe00000ul, MAP, 1ul, 0ul,
+                               region,
                                V9X_GA102_STRUCT_WORDS) ==
           V9X_STATUS_INTEGER_OVERFLOW);
 }
@@ -240,6 +289,94 @@ static void test_blt_refusals(void)
     CHECK(v9x_ga102_blt_overlaps(&blt) == V9X_TRUE);
 }
 
+/*
+ * Bands against memmove: the engine is a plain copy of memory here, run band
+ * by band through a scratch, for moves by lines, by pixels and by both, in
+ * both directions.
+ */
+#define BAND_PITCH 64ul
+#define BAND_BYTES 4096ul
+static unsigned char band_now[BAND_BYTES];
+static unsigned char band_right[BAND_BYTES];
+static unsigned char band_scratch[1024];
+
+static void band_move(v9x_u32 source, v9x_u32 dest, v9x_u32 scratch_bytes)
+{
+    static unsigned char whole[BAND_BYTES];
+    struct v9x_ga102_blt blt;
+    struct v9x_ga102_blt band;
+    v9x_u32 pitch = 0ul;
+    v9x_u32 lines = 0ul;
+    v9x_u32 index;
+    v9x_u32 at;
+    v9x_u32 y;
+
+    for (at = 0ul; at < BAND_BYTES; ++at) {
+        band_now[at] = (unsigned char)(at * 7ul + (at >> 6));
+        band_right[at] = band_now[at];
+        whole[at] = band_now[at];
+    }
+    blt.source = source;
+    blt.dest = dest;
+    blt.source_pitch = BAND_PITCH;
+    blt.dest_pitch = BAND_PITCH;
+    blt.width = 10ul;
+    blt.height = 23ul;
+    blt.bytes_per_pixel = 4ul;
+    blt.colour = 0ul;
+    for (y = 0ul; y < blt.height; ++y) {
+        memcpy(band_right + dest + y * BAND_PITCH,
+               whole + source + y * BAND_PITCH, 40u);
+    }
+    for (index = 0ul; index < 100ul &&
+         v9x_ga102_band(&blt, scratch_bytes, index, &band, &pitch) !=
+             V9X_FALSE; ++index) {
+        CHECK(pitch == 256ul);
+        CHECK(band.height * pitch <= scratch_bytes);
+        for (y = 0ul; y < band.height; ++y) {
+            memcpy(band_scratch + y * pitch,
+                   band_now + band.source + y * BAND_PITCH, 40u);
+        }
+        for (y = 0ul; y < band.height; ++y) {
+            memcpy(band_now + band.dest + y * BAND_PITCH,
+                   band_scratch + y * pitch, 40u);
+        }
+        lines += band.height;
+    }
+    CHECK(lines == blt.height);
+    CHECK(memcmp(band_now, band_right, sizeof(band_now)) == 0);
+}
+
+static void test_bands(void)
+{
+    static const v9x_u32 moves[8][2] = {
+        { 640ul, 576ul }, { 640ul, 704ul },     /* one line up, down */
+        { 640ul, 636ul }, { 640ul, 644ul },     /* one pixel */
+        { 640ul, 652ul }, { 652ul, 640ul },
+        { 640ul, 1228ul }, { 1228ul, 640ul }
+    };
+    struct v9x_ga102_blt blt;
+    struct v9x_ga102_blt band;
+    v9x_u32 pitch;
+    v9x_u32 index;
+
+    for (index = 0ul; index < 8ul; ++index) {
+        band_move(moves[index][0], moves[index][1], 256ul);
+        band_move(moves[index][0], moves[index][1], 1000ul);
+        band_move(moves[index][0], moves[index][1], 1024ul);
+    }
+
+    set_blt(&blt, 4ul);
+    CHECK(v9x_ga102_band(&blt, 0x10000ul, 0ul, &band, &pitch) == V9X_FALSE);
+    blt.dest_pitch = blt.source_pitch;
+    CHECK(v9x_ga102_band(&blt, 0x10000ul, 0ul, &band, &pitch) == V9X_TRUE);
+    CHECK(band.height == blt.height && band.source == blt.source);
+    CHECK(v9x_ga102_band(&blt, 0x10000ul, 1ul, &band, &pitch) == V9X_FALSE);
+    CHECK(v9x_ga102_band(&blt, 255ul, 0ul, &band, &pitch) == V9X_FALSE);
+    blt.width = 129ul;
+    CHECK(v9x_ga102_band(&blt, 0x10000ul, 0ul, &band, &pitch) == V9X_FALSE);
+}
+
 unsigned int v9x_run_ga102_chan_tests(void)
 {
     failures = 0u;
@@ -251,5 +388,8 @@ unsigned int v9x_run_ga102_chan_tests(void)
     test_copy_words();
     test_fill_words();
     test_blt_refusals();
+    test_bands();
+    test_driver_directory();
+    test_region_start();
     return failures;
 }

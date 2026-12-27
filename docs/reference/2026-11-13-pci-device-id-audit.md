@@ -25,7 +25,9 @@ Haswell GT1 ids stay unclaimed.
 Claimed on this date: `10DE:0F00` (GF108, GeForce GT 630) from a
 read-only probe ([record](../decisions/2026-12-27-gf108-register-probe.md)).
 The name was also sold on other chips under other ids; those stay
-unclaimed.
+unclaimed. Also `10DE:2216` (GA102, GeForce RTX 3080) from probes
+([record](../decisions/2026-12-27-ga102-copy-engine.md)); the other
+GA102 ids, the RTX 3080 12 GB and Ti among them, stay unclaimed.
 
 ## Update, 2026-12-25
 

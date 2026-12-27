@@ -23,7 +23,11 @@
  *            back; then a second channel started from nothing and stopped.
  *
  * /stop:regs, /stop:window, /stop:host, /stop:blits and /stop:speed end
- * the run after that stage, with the channel taken down. /selftest runs everything
+ * the run after that stage, with the channel taken down. /survey runs
+ * alone and writes nothing but the PRAMIN window's position, put back: it
+ * reads four dwords of every 4 KiB of video memory from 0 to 128 MiB and
+ * names each MiB that is not all zero. Memory nobody has used since the
+ * boot reads zero on M-Y594FB, so the rest is somebody's. /selftest runs everything
  * against ga102_channel_model.c instead of a card, and /break:colour,
  * /break:stray, /break:doorbell and /break:writes make the model wrong.
  *
@@ -593,6 +597,81 @@ static void v9x_stage_window(void)
     }
 }
 
+/* The first 128 MiB, up to the VxD's window. */
+#define V9X_SURVEY_MIB       128ul
+#define V9X_SURVEY_STEP      1024ul
+#define V9X_SURVEY_READS     256ul
+
+static void v9x_stage_survey(void)
+{
+    DWORD ops[V9X_SURVEY_READS];
+    DWORD old_window;
+    DWORD first;
+    DWORD mib;
+    DWORD at;
+    DWORD index;
+    DWORD used;
+    DWORD used_at;
+    DWORD used_value;
+    DWORD total = 0ul;
+    char key[16];
+
+    v9x_log("run", "survey");
+    v9x_begin();
+    first = v9x_read(V9X_PRAMIN_WINDOW);
+    if (!v9x_run("survey")) {
+        v9x_end("SURVEY-REFUSED", 14u);
+    }
+    old_window = v9x_value(first);
+    v9x_key("Survey", "PraminWindow", old_window);
+    for (mib = 0ul; mib < V9X_SURVEY_MIB; ++mib) {
+        used = 0ul;
+        used_at = 0ul;
+        used_value = 0ul;
+        for (at = 0ul; at < V9X_PRAMIN_BYTES;
+             at += V9X_SURVEY_READS * V9X_SURVEY_STEP) {
+            v9x_begin();
+            /* Set and put back in one list, so nothing runs between. */
+            v9x_write(V9X_PRAMIN_WINDOW, mib << 4);
+            for (index = 0ul; index < V9X_SURVEY_READS; ++index) {
+                ops[index] = v9x_read(V9X_PRAMIN + at +
+                                      index * V9X_SURVEY_STEP);
+            }
+            v9x_write(V9X_PRAMIN_WINDOW, old_window);
+            if (!v9x_run("survey")) {
+                v9x_end("SURVEY-REFUSED", 14u);
+            }
+            for (index = 0ul; index < V9X_SURVEY_READS; ++index) {
+                if (v9x_value(ops[index]) != 0ul) {
+                    if (used == 0ul) {
+                        used_at = (mib << 20) + at + index * V9X_SURVEY_STEP;
+                        used_value = v9x_value(ops[index]);
+                    }
+                    ++used;
+                }
+            }
+        }
+        if (used != 0ul) {
+            lstrcpyA(key, "Mib");
+            v9x_decimal(key + 3, mib);
+            v9x_number("Survey", key, used);
+            lstrcatA(key, "At");
+            v9x_key("Survey", key, used_at);
+            lstrcpyA(key, "Mib");
+            v9x_decimal(key + 3, mib);
+            lstrcatA(key, "Value");
+            v9x_key("Survey", key, used_value);
+            ++total;
+        }
+    }
+    v9x_number("Survey", "MibUsed", total);
+    v9x_begin();
+    first = v9x_read(V9X_PRAMIN_WINDOW);
+    if (!v9x_run("survey") || v9x_value(first) != old_window) {
+        v9x_end("SURVEY-WINDOW-MOVED", 14u);
+    }
+}
+
 /* The structures, the page table flush, ga100_runl_init without its
  * interrupt enables, the runlist and the channel's start. */
 static void v9x_stage_channel(const char *section)
@@ -606,7 +685,9 @@ static void v9x_stage_channel(const char *section)
     DWORD bad = 0ul;
 
     v9x_log("run", section);
-    if (v9x_ga102_chan_build(V9X_WINDOW_VRAM, V9X_CHANNEL, v9x_vector,
+    /* The engine reaches the window and nothing else. */
+    if (v9x_ga102_chan_build(V9X_WINDOW_VRAM, V9X_WINDOW_VRAM,
+                             V9X_WINDOW_BYTES, V9X_CHANNEL, v9x_vector,
                              v9x_region, V9X_GA102_STRUCT_WORDS) !=
         V9X_STATUS_OK) {
         v9x_end("BUILD-FAILED", 7u);
@@ -1189,6 +1270,10 @@ void __stdcall V9xGa102ChannelEntry(void)
     }
 
     v9x_stage_pre();
+    if (v9x_switch_given("/survey")) {
+        v9x_stage_survey();
+        v9x_end("SURVEY-DONE", 0u);
+    }
     v9x_stage_regs();
     if (v9x_switch_given("/stop:regs")) {
         v9x_end("STOPPED-AFTER-REGS", 0u);

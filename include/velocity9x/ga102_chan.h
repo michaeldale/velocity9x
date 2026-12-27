@@ -3,7 +3,7 @@
  * for the CPU to write into video memory.
  *
  * One channel (class C56Fh) on a copy engine's own runlist, a page
- * directory mapping only the region's own 4 MiB, and the method words for
+ * directory mapping only the span it is given, and the method words for
  * the copy engine (class C7B5h). Pure policy, integer only, no I/O: the
  * caller writes the region through BAR1, which is linear while B80F40h
  * bit 31 is clear, and writes the registers this header names. Phase 3 of
@@ -52,10 +52,9 @@
 #define V9X_GA102_PUSH               0x10000ul
 #define V9X_GA102_PUSH_BYTES         0x10000ul
 
-/* What the page directory maps: video memory at the same address, two
- * 2 MiB pages. Anything else faults instead of reaching the screen. */
+/* The page directory maps video memory at the same address, in 2 MiB
+ * pages; one PD0 reaches 512 MiB. */
 #define V9X_GA102_PAGE_BYTES         0x00200000ul
-#define V9X_GA102_MAP_BYTES          0x00400000ul
 
 /* ---- Registers, relative to a runlist's base (fifo/ga100.c). ---- */
 
@@ -110,11 +109,14 @@ struct v9x_ga102_blt {
 
 /*
  * Fills region, V9X_GA102_STRUCT_WORDS dwords, for a region at video memory
- * address base (2 MiB aligned, MAP_BYTES of it below 4 GiB). channel is the
- * id, 1 to 2047; vector the copy engine's non-stall interrupt vector as read
+ * address base (2 MiB aligned). map_start and map_bytes are what the engine
+ * may reach, whole 2 MiB pages inside one 512 MiB block that hold the
+ * region's first page; an address outside them faults. channel is the id,
+ * 1 to 2047; vector the copy engine's non-stall interrupt vector as read
  * from the chip.
  */
-v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 channel,
+v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 map_start,
+                                v9x_u32 map_bytes, v9x_u32 channel,
                                 v9x_u32 vector, v9x_u32 *region,
                                 v9x_u32 region_words);
 
@@ -138,5 +140,19 @@ v9x_u32 v9x_ga102_push_copy(v9x_u32 *push, const struct v9x_ga102_blt *blt,
                             v9x_u32 semaphore, v9x_u32 payload);
 /* Whether the byte spans of source and destination meet. */
 v9x_u16 v9x_ga102_blt_overlaps(const struct v9x_ga102_blt *blt);
+/*
+ * An overlapping copy goes through scratch memory in bands of whole lines,
+ * each copied out before the next is read. Fills band with number index,
+ * counted from 0 in the order that never writes a line still to be read:
+ * from the top when the destination is below the source in memory, else
+ * from the bottom. False after the last band, and always for a copy bands
+ * cannot do: pitches that differ, lines longer than the pitch, or a line
+ * that does not fit scratch_bytes. *scratch_pitch is the pitch a band has
+ * in the scratch.
+ */
+v9x_u16 v9x_ga102_band(const struct v9x_ga102_blt *blt,
+                       v9x_u32 scratch_bytes, v9x_u32 index,
+                       struct v9x_ga102_blt *band,
+                       v9x_u32 *scratch_pitch);
 
 #endif

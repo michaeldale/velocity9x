@@ -538,6 +538,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rs690;
 extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
+extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown

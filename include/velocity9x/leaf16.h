@@ -36,7 +36,10 @@
  * _TEXT 689 bytes past its budget (2026-12-15), and pat.c the same day for
  * the 945G and 945GM rows, with 5 bytes of the budget left. The vm family
  * moved vbe_parse.c, edid.c and mtrr.c there that day too, when its SVGA3D
- * detection took _TEXT 145 bytes past.
+ * detection took _TEXT 145 bytes past. The nvidia family moved its rows'
+ * memory arithmetic (gt218_reserve.c, gf108_fb.c, ga102_fb.c) when the
+ * RTX 3080's row and the converted 16 bpp modes took _TEXT 872 bytes past
+ * (2026-12-27).
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild

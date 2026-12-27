@@ -73,8 +73,9 @@ v9x_status v9x_nvidia_probe(
      * share this id (Linux riva_hw.c, nv3GetConfig), though only revision
      * 22 has run. The GeForce 210 (the GT218, under nine desktop ids), the
      * GeForce 9500 GT (G96), the GeForce 9800 GT (G92, four ids, not run),
-     * the GeForce FX 5200 (NV34) and the GeForce GT 630 (GF108, flips
-     * only) are the 10DE parts claimed.
+     * the GeForce FX 5200 (NV34), the GeForce GT 630 (GF108, flips
+     * only) and the GeForce RTX 3080 (GA102, fills and copies) are the
+     * 10DE parts claimed.
      */
     if (!((pci->vendor_id == V9X_PCI_VENDOR_NVIDIA_SGS &&
            pci->device_id == V9X_PCI_DEVICE_RIVA128) ||
@@ -91,6 +92,7 @@ v9x_status v9x_nvidia_probe(
             pci->device_id == V9X_PCI_DEVICE_G96_GEFORCE9500GT ||
             V9X_NVIDIA_IS_G92(pci->device_id) ||
             pci->device_id == V9X_PCI_DEVICE_GF108_GEFORCEGT630 ||
+            pci->device_id == V9X_PCI_DEVICE_GA102_GEFORCERTX3080 ||
             pci->device_id == V9X_PCI_DEVICE_NV34_GEFORCEFX5200)))) {
         return V9X_STATUS_UNSUPPORTED;
     }

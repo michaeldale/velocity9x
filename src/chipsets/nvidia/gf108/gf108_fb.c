@@ -10,14 +10,15 @@ static unsigned long v9x_gf108_part_mib(unsigned long value)
     return value > V9X_GF108_PART_MIB_MAX ? 0ul : value;
 }
 
-unsigned long v9x_gf108_heap_bytes(unsigned long mapped_bytes)
+unsigned long V9X_LEAF_FAR v9x_gf108_heap_bytes(
+    unsigned long mapped_bytes)
 {
     return mapped_bytes > V9X_GF108_MAP_BYTES ? V9X_GF108_MAP_BYTES
                                               : mapped_bytes;
 }
 
-unsigned long v9x_gf108_vram_bytes(unsigned long part0_mib,
-                                   unsigned long part1_mib)
+unsigned long V9X_LEAF_FAR v9x_gf108_vram_bytes(
+    unsigned long part0_mib, unsigned long part1_mib)
 {
     unsigned long mib = v9x_gf108_part_mib(part0_mib) +
                         v9x_gf108_part_mib(part1_mib);

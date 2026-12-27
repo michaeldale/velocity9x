@@ -135,8 +135,9 @@ static void v9x_tesla_pat_record(void (*write)(const char *key,
  * (MtrrWrite=refused), and the 9500 GT's profile spent 19% of a 3DMark
  * 2001 SE run on single stores into that reserve
  * (docs\decisions\2026-11-28-g96-3dmark2001se-profile.md).
+ * External for the GF108 and GA102 rows, which use it too.
  */
-static void v9x_tesla_write_combine(unsigned long linear, unsigned long bytes,
+void v9x_nvidia_pat_write_combine(unsigned long linear, unsigned long bytes,
                                     unsigned short mtrr_reason,
                                     void (*write)(const char *key,
                                                   const char *value))
@@ -250,7 +251,7 @@ const V9X_HW16_DEVICE v9x_gt218_device = {
      * (docs\decisions\2026-11-15-gt218-write-combining.md).
      */
     V9X_HW16_WC_VRAM,
-    v9x_tesla_write_combine,
+    v9x_nvidia_pat_write_combine,
     0u,                     /* screen_shadow: GDI has the engine */
     0,                      /* engine_pool */
     /* aperture_from_bar: map BAR1, not the VBE's BAR3 window. */
@@ -283,7 +284,7 @@ const V9X_HW16_DEVICE v9x_gt218_g210_device = {
     V9X_GT218_MAP_BYTES,
     v9x_gt218_reserve_offset,
     V9X_HW16_WC_VRAM,       /* the GeForce 210's, above */
-    v9x_tesla_write_combine,
+    v9x_nvidia_pat_write_combine,
     0u,                     /* screen_shadow: GDI has the engine */
     0,                      /* engine_pool */
     1u                      /* aperture_from_bar */
@@ -308,7 +309,7 @@ const V9X_HW16_DEVICE v9x_gt218_g210_device = {
     V9X_GT218_MAP_BYTES, \
     v9x_gt218_reserve_offset, \
     V9X_HW16_WC_VRAM, \
-    v9x_tesla_write_combine, \
+    v9x_nvidia_pat_write_combine, \
     0u, \
     0, \
     1u
@@ -420,7 +421,7 @@ const V9X_HW16_DEVICE v9x_g96_device = {
     V9X_GT218_MAP_BYTES,
     v9x_gt218_reserve_offset,
     V9X_HW16_WC_VRAM,
-    v9x_tesla_write_combine,
+    v9x_nvidia_pat_write_combine,
     0u,                     /* screen_shadow: GDI has the engine */
     0,                      /* engine_pool */
     1u                      /* aperture_from_bar */
@@ -465,7 +466,7 @@ static void v9x_g92_fill_engine(unsigned long framebuffer_linear_base,
     V9X_GT218_MAP_BYTES, \
     v9x_gt218_reserve_offset, \
     V9X_HW16_WC_VRAM, \
-    v9x_tesla_write_combine, \
+    v9x_nvidia_pat_write_combine, \
     0u, \
     0, \
     1u
