@@ -1918,19 +1918,67 @@ static void v9x_hsw_ps20_texture14(V9X_HSW_PS20_GEN *g,
  * A, then source depth, with no oMask, recalled from the PRM's message
  * layout and Mesa's; the draw must also set the pixel shader's computed
  * depth mode (H4). Not measured. */
+/* Ivy Bridge (v9x_intel_hsw_ps20_set_ivb): a predicated EOT write is
+ * drawn whole there (hsw_ps11.c's v9x_hsw_ps11_write), so a texkill goes
+ * through the write's header as hsw_ps11.c's Ivy Bridge kernels send it:
+ * and(1) g1.14:UW f0.0:UW g1.14:UW {NoMask}, the kept pixels into the
+ * dispatch mask's copy, then g0 and g1 to g110-g111 (the answer
+ * registers, free by now) ahead of the colours, header present. */
+static int v9x_hsw_ps20_ivb;
+
+void v9x_intel_hsw_ps20_set_ivb(int ivb)
+{
+    v9x_hsw_ps20_ivb = ivb != 0;
+}
+
+#define V9X_HSW_PS20_G_HEADER ((v9x_u8)110u)
+
+static void v9x_hsw_ps20_kill_header(V9X_HSW_PS20_GEN *g)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u8 k;
+
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_AND, 1u);
+    inst.exec_size = V9X_HSW_EU_EXEC_1;
+    inst.mask_disable = 1u;
+    inst.dst.type = V9X_HSW_EU_TYPE_UW;
+    inst.dst.subnr = 28u;
+    inst.src0 = v9x_hsw_ps20_scalar(0x30u, 0ul);
+    inst.src0.file = V9X_HSW_EU_FILE_ARF;
+    inst.src0.type = V9X_HSW_EU_TYPE_UW;
+    inst.src1 = v9x_hsw_ps20_scalar(1u, 7ul);
+    inst.src1.type = V9X_HSW_EU_TYPE_UW;
+    v9x_hsw_ps20_emit(g, &inst);
+    for (k = 0u; k < 2u; ++k) {
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV,
+                          (v9x_u8)(V9X_HSW_PS20_G_HEADER + k));
+        inst.mask_disable = 1u;
+        inst.dst.type = V9X_HSW_EU_TYPE_UD;
+        inst.src0 = v9x_hsw_ps20_reg(k);
+        inst.src0.type = V9X_HSW_EU_TYPE_UD;
+        v9x_hsw_ps20_emit(g, &inst);
+    }
+}
+
 static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
 {
     struct v9x_hsw_eu_inst inst;
     v9x_u32 function;
     v9x_u32 desc;
+    int header = kill && v9x_hsw_ps20_ivb;
 
     if (v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
                                      &function) != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(depth ? 5u : 4u, 0u, 0u, function,
+        v9x_intel_hsw_eu_send_desc((v9x_u8)((depth ? 5u : 4u) +
+                                            (header ? 2u : 0u)),
+                                   0u, header ? 1u : 0u, function,
                                    &desc) !=
             V9X_STATUS_OK) {
         g->failed = 1;
         return;
+    }
+    if (header) {
+        v9x_hsw_ps20_kill_header(g);
     }
     v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_SEND, 0u);
     inst.sfid = V9X_HSW_SFID_DP_RC;
@@ -1938,9 +1986,10 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
     inst.desc = desc;
     inst.dst = v9x_hsw_ps20_null();
     inst.dst.type = V9X_HSW_EU_TYPE_UD;
-    inst.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_OUT);
+    inst.src0 = v9x_hsw_ps20_reg(header ? V9X_HSW_PS20_G_HEADER
+                                        : V9X_HSW_PS20_G_OUT);
     inst.src0.type = V9X_HSW_EU_TYPE_UD;
-    if (kill) {
+    if (kill && !header) {
         inst.pred_ctrl = 1u;
         inst.flag_subreg = V9X_HSW_PS20_FLAG_KILL;
     }

@@ -142,6 +142,10 @@ void v9x_intel_hsw_ps20_pulled(const V9X_SM_PROGRAM *program,
                                const float (*app)[4],
                                v9x_u32 out[V9X_HSW_PS20_PULL_DWORDS]);
 
+/* Nonzero on Ivy Bridge: a texkill goes through the render target
+ * write's header, not a predicated write (hsw_ps20.c). */
+void v9x_intel_hsw_ps20_set_ivb(int ivb);
+
 /* The kernel for program into out (capacity in dwords); *used its
  * dwords and info what it reads. V9X_STATUS_UNSUPPORTED (and *used 0)
  * for a shader this does not lower yet. */

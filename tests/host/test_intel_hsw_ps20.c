@@ -460,6 +460,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     sim.grf[1][2] = quad_x[0] | (quad_y[0] << 16);
     sim.grf[1][3] = quad_x[1] | (quad_y[1] << 16);
     sim.grf[0][0] = back_face ? 0x00008000ul : 0ul;
+    sim.grf[1][7] = 0x000000fful;   /* the dispatch's pixel mask, all eight */
     sim.sample = model_sample;
     sim.sample_user = &sim;
     bad_send = 0;
@@ -2134,6 +2135,18 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_2_0 sincos", ps_sincos);
     CHECK_PS("hsw ps_2_0 m4x4, m4x3, m3x4, m3x3, m3x2", ps_matrix);
     CHECK_PS("hsw ps_2_0 oDepth after a texkill", ps_depth);
+
+    /* Ivy Bridge: a texkill through the write's header (hsw_ps20.c's
+     * v9x_hsw_ps20_kill_header), the kept pixels from its g1.14 mask. */
+    v9x_intel_hsw_ps20_set_ivb(1);
+    CHECK_PS("ivb ps_2_0 texkill", ps_texkill);
+    CHECK_PS("ivb ps_2_0 texkill does not test w", ps_texkill_w);
+    fog_on = 1;
+    CHECK_PS("ivb ps_2_0 fog after a texkill", ps_texkill);
+    fog_on = 0;
+    CHECK_PS("ivb ps_2_0 oDepth after a texkill", ps_depth);
+    CHECK_PS("ivb ps_2_0 arithmetic, no texkill", ps_arith);
+    v9x_intel_hsw_ps20_set_ivb(0);
 
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_0 (hsw_ps11.c's)", ps10_mov);
