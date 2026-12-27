@@ -1,5 +1,5 @@
 # Decision records
-- [2026-12-27 HD 5450 on main (1cd93c9b): every release probe passes, the cursor square is gone at 320x240, 0 of 120 draws early after a flip; the restart that installed it stopped before the agent started, once, cause not known](2026-12-27-hd5450-main-check.md)
+- [2026-12-27 HD 5450 on main (1cd93c9b): every release probe passes, the cursor square is gone at 320x240, 0 of 120 draws early after a flip; the restart that installed it stopped before the agent started, once in five boots, cause not known](2026-12-27-hd5450-main-check.md)
 - [2026-12-27 The RTX 3080's graphics processors run under Windows 98: SEC2 loads FECS and GPCCS, both start, FECS answers with its context sizes; first run; nothing drawn, no 3D driver](2026-12-27-ga102-graphics-processors-run.md)
 - [2026-12-27 The RTX 3080's secure loader runs under Windows 98: both files accepted on the first run, a protected region where we asked, SEC2 prepared; a restart undoes it; the graphics engine still not started](2026-12-27-ga102-secure-loader-runs.md)
 - [2026-12-27 The RTX 3080 checks and runs an NVIDIA-signed file under Windows 98: nvdec/scrubber cleared the memory protection on both runs, and a restart brings it back; the first of nouveau's chain only, no graphics engine started; the licence keeps the files out of our packages](2026-12-27-ga102-runs-signed-firmware.md)
