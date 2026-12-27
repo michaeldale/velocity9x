@@ -97,3 +97,9 @@ the shadow fix for FS98's pointer trail
 ([issue](2026-12-09-fs98-flip-cursor-trail.md)): the shadow no longer
 reads a cursor the DIB Engine has lifted back as background while
 exclusive mode is held. One run on Turks; not run on an Evergreen card.
+
+2026-12-27: V9XCURSQ passes on the HD 5450 of 2026-11-26, same machine, on
+main `1cd93c9b`: Case320Flip reads CURSOR, 684 near, where it read 1376
+SQUARE, with the case order unchanged
+([record](../decisions/2026-12-27-hd5450-main-check.md)). Status: fixed on
+every card of ours that showed it; awaiting the reporter.

@@ -1,0 +1,19 @@
+{
+    "Name":  "hd5450",
+    "Family":  "ati",
+    "Baseline":  true,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  165,
+    "Desktop":  true,
+    "AnswerSeconds":  0,
+    "ThreeDMark":  "finished in 5.7 min, last FlipHandled 21150",
+    "Counters":  "draws +1437462, into presented +0, refused batches +0, engine stalls +0, FilterMagSeen 0x6",
+    "CounterFlags":  "",
+    "Adapter":  "1002:68F9",
+    "AdapterMismatch":  false
+}

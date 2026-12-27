@@ -1,0 +1,7 @@
+[+0:00] agent 0.19.0, boot 163, desktop True
+[+0:00] updating agent 0.19.0 -> 0.20.1
+[+0:08] agent now 0.20.1
+[+0:09] display card present: 1002:68F9
+[+0:19] staged 9 files; resetting (reset)
+[+7:20] reset: boot  -> 
+[+11:36] ERROR: Desktop not ready after 240 s and no dialog to say why; look at the machine.
