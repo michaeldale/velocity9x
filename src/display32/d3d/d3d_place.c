@@ -58,6 +58,11 @@ static int v9x_d3d_place_vidmem_resolve(void)
             v9x_d3d_place_vidmem_free != 0) ? 1 : 0;
 }
 
+int v9x_d3d_place_prepare(void)
+{
+    return v9x_d3d_place_vidmem_resolve();
+}
+
 /*
  * The heaps. Heap 0 is stolen memory, [0, fb.vram_bytes) of the aperture.
  * Heap 1, when the engine has a texture pool (engine.pool_bytes, Gen3 on

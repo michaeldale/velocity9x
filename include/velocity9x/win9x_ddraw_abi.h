@@ -1407,6 +1407,9 @@ typedef char v9x_assert_d3dcaps9_size[
 #define V9X_D3DPRASTERCAPS_ZBIAS               0x00004000ul
 #define V9X_D3DPRASTERCAPS_FOGRANGE            0x00010000ul
 #define V9X_D3DPRASTERCAPS_WFOG                0x00100000ul
+/* D3DPRASTERCAPS_WBUFFER (d3dtypes.h, d3d8caps.h): ZENABLE's D3DZB_USEW. */
+#define V9X_D3DPRASTERCAPS_WBUFFER             0x00040000ul
+#define V9X_D3DZB_USEW                         2ul
 /* D3DRENDERSTATE_ZBIAS (d3dtypes.h; D3DRS_ZBIAS in d3d8types.h), an
  * integer 0-16, nearer for more; gone at DirectX 9. */
 #define V9X_D3DRS_ZBIAS                        47ul

@@ -486,8 +486,13 @@ void v9x_watch_note(void)
     V9X_WATCH_LOCAL *local;
     DWORD index;
 
-    if (v9x_watch_hal_path[0] == '\0' ||
-        GetModuleHandleA(V9X_WATCH_HAL_MODULE) != 0) {
+    /* Once seen loaded, KERNEL32 is not asked again: CreateSurface comes
+     * here right after a mode change (v9x_d3d_program_here). */
+    if (v9x_watch_hal_path[0] == '\0' || v9x_d3d_program_hal_loaded(0)) {
+        return;
+    }
+    if (GetModuleHandleA(V9X_WATCH_HAL_MODULE) != 0) {
+        (void)v9x_d3d_program_hal_loaded(1);
         return;
     }
     local = v9x_watch_find(pid);

@@ -838,7 +838,7 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             if (v9x_dp2_held(sink, op, record, need)) {
                 break;
             }
-            if (op == V9X_DP2OP_ZRANGE && sink->dx7 != 0) {
+            if (sink->dx7 != 0) {
                 (void)sink->dx7(sink->user, op, count, data, need);
             }
             break;

@@ -1016,6 +1016,80 @@ void v9x_present_trace(DWORD kind, DWORD context, DWORD offset)
     ++v9x_hal->d3d_diagnostics.present_trace_count;
 }
 
+/*
+ * The pages the last accepted flips of one process put on screen, newest
+ * first, for v9x_present_next_page. Started over for another process and
+ * for every new primary chain.
+ */
+#define V9X_FLIP_HISTORY 8u
+
+static DWORD v9x_flip_history[V9X_FLIP_HISTORY];
+static DWORD v9x_flip_history_count;
+static DWORD v9x_flip_history_pid;
+
+void v9x_present_history_reset(void)
+{
+    v9x_flip_history_count = 0ul;
+}
+
+static void v9x_flip_history_note(DWORD offset)
+{
+    DWORD pid = GetCurrentProcessId();
+    unsigned int index;
+
+    if (pid != v9x_flip_history_pid) {
+        v9x_flip_history_pid = pid;
+        v9x_flip_history_count = 0ul;
+    }
+    for (index = V9X_FLIP_HISTORY - 1u; index > 0u; --index) {
+        v9x_flip_history[index] = v9x_flip_history[index - 1u];
+    }
+    v9x_flip_history[0] = offset;
+    if (v9x_flip_history_count < V9X_FLIP_HISTORY) {
+        ++v9x_flip_history_count;
+    }
+}
+
+/*
+ * The page the next flip of this process's chain will put on screen, from
+ * the order the last flips went round it: a chain of n pages shows them in
+ * a fixed cycle, so the next is the one shown n - 1 flips ago. Found only
+ * once two whole cycles of distinct pages repeat; 0 before that, or when
+ * the flips follow no cycle of 2 to 4 pages.
+ */
+int v9x_present_next_page(DWORD *offset)
+{
+    unsigned int period;
+
+    if (offset == 0 || v9x_flip_history_pid != GetCurrentProcessId()) {
+        return 0;
+    }
+    for (period = 2u; period <= 4u; ++period) {
+        unsigned int i;
+        unsigned int j;
+        int cycle = 1;
+
+        if (v9x_flip_history_count < (DWORD)(2u * period)) {
+            break;
+        }
+        for (i = 0u; i < period && cycle; ++i) {
+            if (v9x_flip_history[i] != v9x_flip_history[i + period]) {
+                cycle = 0;
+            }
+            for (j = i + 1u; j < period && cycle; ++j) {
+                if (v9x_flip_history[i] == v9x_flip_history[j]) {
+                    cycle = 0;
+                }
+            }
+        }
+        if (cycle) {
+            *offset = v9x_flip_history[period - 1u];
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Add a cycle delta to a low/high dword pair in the diagnostics. */
 static void v9x_time_add(DWORD *pair, DWORD delta)
 {
@@ -1746,6 +1820,9 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
         v9x_draw_note_flip(&v9x_present_draw_note);
         v9x_present_trace(V9X_PRESENT_TRACE_FLIP_ACCEPTED, 0xfffffffful,
                           offset);
+        if (!logo) {
+            v9x_flip_history_note(offset);
+        }
         /* Counted at acceptance, not per attempt: a flip refused for its
          * window is retried, and would be counted once per retry. */
         if (novsync != application_novsync) {

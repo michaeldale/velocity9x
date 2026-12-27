@@ -120,7 +120,7 @@ static v9x_u32 v9x_hsw_mocs_tex;
 static v9x_u32 v9x_hsw_mocs_vb;
 static v9x_u32 v9x_hsw_mocs_state;
 static v9x_u32 v9x_hsw_mocs_rt;
-/* V9X_HSW_PS_THREADS_204, measuring: GT2's 204 PS threads, not 64. */
+/* V9X_HSW_PS_THREADS_204: GT2's 204 PS threads, not 64 (v9x_hsw_ps_simd8). */
 static int v9x_hsw_ps_threads_204;
 /* V9X_HSW_URB_*, measuring: the VS URB entries, 0 for the shipped 64. */
 static v9x_u16 v9x_hsw_urb_entries;
@@ -1876,6 +1876,65 @@ static v9x_status v9x_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric,
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_WM, payload, 2ul);
 }
 
+/*
+ * Kill Pixel for a draw: for a kernel's discard and the blend state's alpha
+ * test, and on Haswell for every draw with a depth buffer, so its depth
+ * test and write are made after the shader (2026-12-21). Made before it,
+ * the early test let surfaces drawn at nearly one depth win and lose
+ * pixels from frame to frame: a paused UT2003's held weapon flickered
+ * along its parts' edges, 20 pixels a frame at 102 PS threads, 110 at
+ * 204, 7 at 64 - a race that more threads in flight make more of. With
+ * every draw late, eight paused frames agreed on every weapon pixel;
+ * synchronous batches, unshared batches, a depth stall before every
+ * appended draw, and the HiZ raw stall optimisation off each left it.
+ * Final Reality's robot specks (v9x_hsw_depth_state_append) were the same
+ * kind. 3DMark 2001 SE 28990 and 28802 against 29184 (about -1 %). The
+ * PSD's single port dispatch (hsw_wa.c), which cured the HUD's and the
+ * foliage's specks, does not stand in for it: with it and the early test
+ * the weapon flickered again, 9 pixels a frame at 204 threads. Ivy Bridge
+ * is not measured and keeps the early test.
+ */
+static v9x_u32 v9x_hsw_wm_kill(const struct v9x_hsw_draw *draw, int kills)
+{
+    return kills || draw->alpha_test ||
+                   (draw->depth_buffer != 0ul && !v9x_hsw_3d_is_ivb())
+               ? V9X_HSW_WM_KILL_PIXEL : 0ul;
+}
+
+/*
+ * The depth-stencil state pointer of a draw appended to an open batch.
+ * When it changes the depth test or write the draw before made, the depth
+ * stall, depth cache flush and depth stall the workload sends before its
+ * depth buffer state come first: without them the two draws' depth tests
+ * disagreed. Final Reality's robots draw each triangle opaque with depth
+ * writes, then again adding a highlight with writes off and LESSEQUAL;
+ * the first was appended, and the second failed against it in specks and
+ * wedges that changed every frame (the M4800, 2026-12-20). Compared by
+ * what the state says (depth_key), not where it is: each change of any
+ * state writes a new block, and a stall for every such draw cost 3DMark
+ * 2000 3.5 %. The workload notes what it sent (v9x_hsw_depth_state_last;
+ * all ones when unknown).
+ */
+static v9x_u32 v9x_hsw_depth_state_last = 0xfffffffful;
+
+static void v9x_hsw_depth_state_append(struct v9x_hsw_batch *batch,
+                                       const struct v9x_hsw_draw *draw)
+{
+    v9x_u32 state = draw->depth_buffer != 0ul ? draw->depth_test
+                                              : V9X_HSW_INIT_DEPTH_STENCIL;
+    v9x_u32 key = draw->depth_buffer != 0ul ? draw->depth_key : 0ul;
+
+    if (key != v9x_hsw_depth_state_last && draw->depth_buffer != 0ul) {
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_STALL, 0ul, 0ul);
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_CACHE_FLUSH, 0ul,
+                                   0ul);
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_STALL, 0ul, 0ul);
+    }
+    v9x_hsw_depth_state_last = key;
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
+                                state | V9X_HSW_POINTER_MBO);
+}
+
 v9x_status v9x_intel_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric)
 {
     return v9x_hsw_wm(batch, barycentric, 0ul);
@@ -1912,6 +1971,13 @@ static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
                            V9X_HSW_PS_MAX_THREADS_FIELD) << 24) |
                      V9X_HSW_PS_SIMD8;
     } else {
+        /* V9X_HSW_PS_THREADS_204: GT2's 204 (Mesa's max_wm_threads). At
+         * 204, with the PSD dispatching on both ports, a paused UT2003
+         * frame changed in 2x2 subspans from one frame to the next - its
+         * HUD's layers, its foliage; 102 only made that rarer. The PSD's
+         * single port dispatch (hsw_wa.c) drew it clean at 204, where
+         * 102 and 204 then score alike in 3DMark 2001 SE (28553, 28502;
+         * 2026-12-21). */
         payload[3] = ((v9x_hsw_ps_threads_204 ? 203ul :
                                                 V9X_HSW_PS_MAX_THREADS_FIELD)
                       << 23) |
@@ -2178,6 +2244,7 @@ static void v9x_hsw_vs_segments(struct v9x_hsw_batch *batch,
                                     seg->sampler);
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
                                     seg->blend | V9X_HSW_POINTER_MBO);
+        v9x_hsw_depth_state_last = 0xfffffffful;  /* unknown: stall */
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                     (draw->depth_buffer != 0ul ?
                                          seg->depth_test :
@@ -2332,6 +2399,7 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
         v9x_intel_hsw_vertex_elements(batch, elements, (v9x_u8)count);
         v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST,
                                   V9X_HSW_DEPTH_CLEAR_VERTICES, 0ul);
+        v9x_hsw_depth_state_last = 0xfffffffful;  /* unknown: stall */
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                     draw->depth_test | V9X_HSW_POINTER_MBO);
         return v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST,
@@ -2735,8 +2803,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * alpha test alike (struct v9x_hsw_draw, alpha_test). */
         if (ps != 0) {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       (ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL
-                                                    : 0ul) |
+                       v9x_hsw_wm_kill(draw, ps->kill) |
                        (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
             /* The sampler count field is in groups of four. */
             v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
@@ -2745,7 +2812,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                              V9X_HSW_PS_PUSH_CONSTANTS);
         } else {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+                       v9x_hsw_wm_kill(draw, 0));
             v9x_intel_hsw_ps_simd8(batch, draw->kernel,
                                    shade ? V9X_HSW_SHADE_BINDING_ENTRIES : 1u,
                                    shade ? 1u : 0u, 1u,
@@ -2846,6 +2913,10 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     /* Bit 0 of these three is printed "MB0" in Vol 2b; Mesa writes 1. */
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
                                 blend | V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_last = draw != 0 && draw->depth_buffer != 0ul ?
+                                   (draw->depth_clear != 0ul ?
+                                        0xfffffffful : draw->depth_key) :
+                                   0ul;
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                 (draw != 0 && draw->depth_buffer != 0ul ?
                                      (draw->depth_clear != 0ul ?
@@ -2952,7 +3023,7 @@ v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
         batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
         draw->cull, draw->depth_offset_constant, draw->depth_offset_scale);
     v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-               draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+               v9x_hsw_wm_kill(draw, 0));
     v9x_intel_hsw_ps_simd8(batch, draw->kernel,
                            shade ? V9X_HSW_SHADE_BINDING_ENTRIES : 1u,
                            shade ? 1u : 0u, 1u, V9X_HSW_DRAW_SETUP_GRF);
@@ -2960,11 +3031,7 @@ v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
                                 (draw->blend != 0ul ? draw->blend
                                                     : V9X_HSW_INIT_BLEND) |
                                     V9X_HSW_POINTER_MBO);
-    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
-                                (draw->depth_buffer != 0ul ?
-                                     draw->depth_test :
-                                     V9X_HSW_INIT_DEPTH_STENCIL) |
-                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
                                 (draw->cc != 0ul ? draw->cc
                                                  : V9X_HSW_INIT_CC) |
@@ -3050,18 +3117,14 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
         draw->cull, vs->provoking, draw->depth_offset_constant,
         draw->depth_offset_scale);
     v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-               draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+               v9x_hsw_wm_kill(draw, 0));
     v9x_intel_hsw_ps_simd8(batch, draw->kernel, V9X_HSW_SHADE_BINDING_ENTRIES,
                            1u, 1u, V9X_HSW_DRAW_SETUP_GRF);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
                                 (draw->blend != 0ul ? draw->blend
                                                     : V9X_HSW_INIT_BLEND) |
                                     V9X_HSW_POINTER_MBO);
-    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
-                                (draw->depth_buffer != 0ul ?
-                                     draw->depth_test :
-                                     V9X_HSW_INIT_DEPTH_STENCIL) |
-                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
                                 (draw->cc != 0ul ? draw->cc
                                                  : V9X_HSW_INIT_CC) |
@@ -3124,7 +3187,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
         draw->cull, vs->provoking, draw->depth_offset_constant,
         draw->depth_offset_scale);
     v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-               (ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul) |
+               v9x_hsw_wm_kill(draw, ps->kill) |
                (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
     v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
                      (v9x_u8)((ps->stages + 3u) / 4u), 1u,
@@ -3133,11 +3196,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
                                 (draw->blend != 0ul ? draw->blend
                                                     : V9X_HSW_INIT_BLEND) |
                                     V9X_HSW_POINTER_MBO);
-    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
-                                (draw->depth_buffer != 0ul ?
-                                     draw->depth_test :
-                                     V9X_HSW_INIT_DEPTH_STENCIL) |
-                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
                                 (draw->cc != 0ul ? draw->cc
                                                  : V9X_HSW_INIT_CC) |

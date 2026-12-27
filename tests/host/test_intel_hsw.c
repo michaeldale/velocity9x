@@ -599,10 +599,15 @@ static void test_workarounds(void)
     CHECK(find_wa(list, count, 0xe100ul) != 0);
     CHECK(find_wa(list, count, 0xf4f4ul) == 0);
 
-    /* Haswell, the HD 4600: the common six and its own. */
+    /* Haswell, the HD 4600: the common six and its own, the PSD's single
+     * port dispatch among them in both half slices (2026-12-21). */
     count = v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_HASWELL, 0u, list,
                                       V9X_INTEL_HSW_WA_MAX);
-    CHECK(count == 12ul);
+    CHECK(count == 14ul);
+    wa = find_wa(list, count, 0xe100ul);
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x00080008ul);
+    wa = find_wa(list, count, 0xf100ul);
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x00080008ul);
     wa = find_wa(list, count, 0x20a0ul);   /* VS ref count FFME cleared */
     CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0x0000ffffu) == 0x00007ffful);
     CHECK(find_wa(list, count, 0x7010ul) == 0);

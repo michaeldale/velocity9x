@@ -3259,6 +3259,12 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->depth_buffer = state->depth ? state->depth_address : 0ul;
     d->depth_clear = 0ul;
     d->depth_test = state->depth ? V9X_D3D_HSW_DS_OFF : 0ul;
+    d->depth_key = state->depth
+                       ? 1ul | ((v9x_u32)state->depth_function << 1) |
+                             ((v9x_u32)state->depth_write << 4) |
+                             ((v9x_u32)state->stencil.enable << 5) |
+                             ((v9x_u32)state->stencil_ref << 8)
+                       : 0ul;
     d->tl_vertices = 1u;
     d->flat = 0u;   /* the core copies the first vertex's colours */
     d->depth_format = state->depth ? state->depth_format : (v9x_u8)0u;
@@ -7740,6 +7746,7 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     d.depth_buffer = v9x_d3d_hsw_vram(offset);
     d.depth_clear = 0ul;
     d.depth_test = V9X_D3D_HSW_DS_OFF;
+    d.depth_key = 0ul;
     d.tl_vertices = 1u;
     d.vertex_count = V9X_D3D_HSW_FILL_VERTICES;
     d.flat = 0u;
@@ -7887,6 +7894,7 @@ int v9x_d3d_hsw_color_fill(const V9X_DD_SURFACE_LCL *surface, DWORD format,
     d.depth_buffer = 0ul;
     d.depth_clear = 0ul;
     d.depth_test = V9X_D3D_HSW_DS_OFF;
+    d.depth_key = 0ul;
     d.tl_vertices = 1u;
     d.vertex_count = V9X_D3D_HSW_FILL_VERTICES;
     d.flat = 0u;
@@ -8656,10 +8664,12 @@ static void v9x_d3d_hsw_describe_caps(V9X_DD_SHARED *shared)
      * mirror-once addressing each axis its own, range fog (the T&L key's
      * FOG_RANGE) and fog by w, and the blend factors the DX9 list adds
      * (v9x_d3d_hsw_blend). 3DMark2000 read "Anisotropic Filtering: No",
-     * "Range Fog: No". No W-buffer: the depth buffer holds z.
+     * "Range Fog: No". The W-buffer since 2026-12-20: a pre-transformed
+     * vertex's depth made from its rhw (v9x_d3d_w_depth in d3d_core.c).
      */
     if (v9x_d3d_hsw_on_haswell()) {
-        tri->dwRasterCaps |= V9X_D3DPRASTERCAPS_ANISOTROPY |
+        tri->dwRasterCaps |= V9X_D3DPRASTERCAPS_WBUFFER |
+                             V9X_D3DPRASTERCAPS_ANISOTROPY |
                              V9X_D3DPRASTERCAPS_MIPMAPLODBIAS |
                              V9X_D3DPRASTERCAPS_ZBIAS |
                              V9X_D3DPRASTERCAPS_FOGRANGE |

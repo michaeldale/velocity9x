@@ -2141,9 +2141,25 @@ static void test_phase_f2b_depth_only(void)
      * (25), as a kernel's discard does: without it the depth test and
      * write may run before the test, and a discarded pixel still writes
      * depth (Minecraft's tall grass on the HD 2500, 2026-12-04). */
+    /* Haswell makes the depth test after the shader for every draw with a
+     * depth buffer (v9x_hsw_wm_kill): the colour draw has one. Without
+     * one, and without an alpha test, the bit stays clear. */
     colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
     CHECK(colour_at < colour_batch.used &&
-          (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
+          (colour[colour_at + 1ul] & 0x02000000ul) != 0ul);
+    {
+        v9x_u32 saved_depth = draw.depth_buffer;
+
+        draw.depth_buffer = 0ul;
+        v9x_intel_hsw_batch_init(&colour_batch, colour, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&colour_batch, 0x01824000ul,
+                                          0x2000ul, &draw, 0x01821028ul,
+                                          9ul) == V9X_STATUS_OK);
+        colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
+        CHECK(colour_at < colour_batch.used &&
+              (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
+        draw.depth_buffer = saved_depth;
+    }
     draw.alpha_test = 1u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;

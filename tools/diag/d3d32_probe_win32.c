@@ -293,6 +293,8 @@ typedef struct d32_object { void **vtbl; } D32_OBJECT;
 #define D3DPBLENDCAPS_SRCCOLOR 0x00000004ul
 #define D3DPCMPCAPS_GREATER 0x00000010ul
 #define D3DPRASTERCAPS_FOGVERTEX 0x00000080ul
+#define D3DPRASTERCAPS_WBUFFER 0x00040000ul
+#define D3DZB_USEW 2ul
 #define D3DPTEXTURECAPS_TRANSPARENCY 0x00000008ul
 #define D3DPTFILTERCAPS_MIPNEAREST 0x00000004ul
 #define D3DPTBLENDCAPS_DECALALPHA 0x00000004ul
@@ -1776,6 +1778,32 @@ static void d32_t20_draw(D32_OBJECT *ddraw, D32_OBJECT *device,
     }
     d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, 0ul);
     d32_state(device, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_DECAL);
+
+    /* The W-buffer (2026-12-20), where the device publishes one: at
+     * (320, 300), green at w 2 with sz 0.9, then red at w 4 with sz 0.1,
+     * LESS. Ordered by w, green stays; by z, red would cover it. The
+     * depth test is off for T20 (ZENABLE 0 before it), and so it is left. */
+    if ((d32_tri_raster_caps & D3DPRASTERCAPS_WBUFFER) != 0ul) {
+        d32_state(device, D3DRENDERSTATE_ZENABLE, D3DZB_USEW);
+        for (index = 0ul; index < 2ul; ++index) {
+            DWORD colour = index == 0ul ? 0xff00ff00ul : 0xffff0000ul;
+            DWORD k;
+
+            d32_vertex(&v[0], 320.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[1], 352.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[2], 320.0f, 332.0f, 0.5f, colour);
+            d32_vertex(&v[3], 352.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[4], 352.0f, 332.0f, 0.5f, colour);
+            d32_vertex(&v[5], 320.0f, 332.0f, 0.5f, colour);
+            for (k = 0ul; k < 6ul; ++k) {
+                v[k].sz = index == 0ul ? 0.9f : 0.1f;
+                v[k].rhw = index == 0ul ? 0.5f : 0.25f;
+            }
+            d32_hx(index == 0ul ? "T20WNearHr" : "T20WFarHr",
+                   (DWORD)d32_draw(device, v, 6ul));
+        }
+        d32_state(device, D3DRENDERSTATE_ZENABLE, 0ul);
+    }
 }
 
 /* One judged point: published, and 1 when within 8 of rgb. */
@@ -1814,6 +1842,7 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     ok |= d32_t20_point(desc, "AlphaRed", 324ul, 108ul, 0x00800000ul) << 13;
     ok |= d32_t20_point(desc, "AlphaHoleG", 300ul, 132ul, 0x00404040ul) << 14;
     ok |= d32_t20_point(desc, "AlphaGreen", 324ul, 132ul, 0x00008000ul) << 15;
+    ok |= d32_t20_point(desc, "WBuffer", 336ul, 316ul, 0x0000ff00ul) << 16;
     d32_hx("T20Ok", ok);
 
     /* Only the parts the device advertises count: fog bits 0-1, ADD 2-3,
@@ -1834,6 +1863,9 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     if ((d32_tri_alpha_cmp_caps & D3DPCMPCAPS_GREATER) != 0ul &&
         (d32_tri_dest_blend_caps & D3DPBLENDCAPS_SRCCOLOR) != 0ul) {
         expected |= 0xf000ul;
+    }
+    if ((d32_tri_raster_caps & D3DPRASTERCAPS_WBUFFER) != 0ul) {
+        expected |= 0x10000ul;
     }
     d32_hx("T20Expected", expected);
 

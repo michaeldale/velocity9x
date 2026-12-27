@@ -14,9 +14,13 @@
 typedef HRESULT (WINAPI *V9X_GLIDE_DDRAW_CREATE)(GUID *, LPDIRECTDRAW *,
                                                  IUnknown *);
 
-/* The depth surface's bits: the Voodoo's aux buffer is 16 bits, and 16 is
- * what every engine's Direct3D Z buffer takes. */
-#define V9X_GLIDE_DEPTH_BITS 16ul
+/* The depth surface's bits: a 32-bit cell where the engine takes one
+ * (since 2026-12-20; Haswell's D24), else 16, which every engine's
+ * Direct3D Z buffer takes. The Voodoo's aux buffer is 16 bits, but its
+ * W-buffer is floating point; the wrapper stores 1 - oow
+ * (glide_vertex.c), and in 16 bits distant surfaces share steps. */
+#define V9X_GLIDE_DEPTH_BITS      16ul
+#define V9X_GLIDE_DEPTH_BITS_DEEP 32ul
 #define V9X_GLIDE_DISPLAY_BITS 16ul
 #define V9X_GLIDE_EXTRA_BUFFERS 1ul
 
@@ -27,6 +31,8 @@ static LPDIRECTDRAW v9x_glide_ddraw;
 static LPDIRECTDRAWSURFACE v9x_glide_primary;
 static LPDIRECTDRAWSURFACE v9x_glide_back;
 static LPDIRECTDRAWSURFACE v9x_glide_depth;
+/* The depth surface's bits as made: a lock of it is offered only at 16. */
+static DWORD v9x_glide_depth_bits;
 static HMODULE v9x_glide_hal_module;
 static const V9X_R3D_INTERFACE *v9x_glide_interface;
 static V9X_R3D_ABI_DESCRIBE v9x_glide_description;
@@ -114,23 +120,33 @@ static HWND v9x_glide_find_window(void *window)
 
 static LPDIRECTDRAWSURFACE v9x_glide_make_depth(DWORD width, DWORD height)
 {
+    static const DWORD bits[2] = {
+        V9X_GLIDE_DEPTH_BITS_DEEP, V9X_GLIDE_DEPTH_BITS
+    };
     DDSURFACEDESC desc;
     LPDIRECTDRAWSURFACE surface = 0;
-    HRESULT hr;
+    HRESULT hr = DD_OK;
+    unsigned int k;
 
-    v9x_glide_zero(&desc, sizeof(desc));
-    desc.dwSize = sizeof(desc);
-    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_ZBUFFERBITDEPTH;
-    desc.dwWidth = width;
-    desc.dwHeight = height;
-    desc.dwZBufferBitDepth = V9X_GLIDE_DEPTH_BITS;
-    desc.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
-    hr = IDirectDraw_CreateSurface(v9x_glide_ddraw, &desc, &surface, 0);
-    if (hr != DD_OK) {
-        v9x_glide_log3("device: depth %lux%lu hr=%08lX", width, height, (DWORD)hr);
-        return 0;
+    for (k = 0u; k < 2u; ++k) {
+        v9x_glide_zero(&desc, sizeof(desc));
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT |
+                       DDSD_ZBUFFERBITDEPTH;
+        desc.dwWidth = width;
+        desc.dwHeight = height;
+        desc.dwZBufferBitDepth = bits[k];
+        desc.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+        hr = IDirectDraw_CreateSurface(v9x_glide_ddraw, &desc, &surface, 0);
+        if (hr == DD_OK) {
+            v9x_glide_depth_bits = bits[k];
+            v9x_glide_log3("device: depth %lux%lu bits=%lu", width, height,
+                           bits[k]);
+            return surface;
+        }
     }
-    return surface;
+    v9x_glide_log3("device: depth %lux%lu hr=%08lX", width, height, (DWORD)hr);
+    return 0;
 }
 
 int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
@@ -530,6 +546,11 @@ int v9x_glide_device_lock(v9x_u32 buffer, int read_only, void **pixels,
     HRESULT hr;
 
     if (surface == 0) {
+        return 0;
+    }
+    /* A 32-bit depth cell is not the 16-bit aux buffer a lock promises. */
+    if (buffer == V9X_GLIDE_BUFFER_AUX &&
+        v9x_glide_depth_bits != V9X_GLIDE_DEPTH_BITS) {
         return 0;
     }
     v9x_glide_device_wait_flip();

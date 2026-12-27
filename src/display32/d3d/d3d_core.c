@@ -178,7 +178,9 @@ static DWORD v9x_d3d_grab_depth_pid;
 static int v9x_d3d_logo_enabled[V9X_D3D_CONTEXT_COUNT];
 static int v9x_d3d_logo_any;
 
-static int v9x_d3d_logo_requested(void)
+/* StartupLogo=1, and not a program that must not show it. Asked once a
+ * process, as the record is made (v9x_d3d_program_here). */
+static int v9x_d3d_logo_wanted(void)
 {
     char setting[4];
 
@@ -291,7 +293,14 @@ static V9X_D3D_VS_STATE *v9x_d3d_vs_state(const V9X_D3D_CONTEXT *context)
     return &v9x_d3d_vs_states[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
 }
 
-#define V9X_D3D_VS_TABLE_SLOTS 32u
+/* 128 since 2026-12-20 (32 before), across every context of every
+ * process: a DirectX 8 program that keeps a shader per material would have
+ * had the oldest evicted under it, its draws then made with no program.
+ * An eviction is logged (vs-evicted). */
+#define V9X_D3D_VS_TABLE_SLOTS 128u
+
+static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
+                           DWORD d);
 
 typedef struct v9x_d3d_vs_shader {
     const V9X_D3D_CONTEXT *context;     /* null: free */
@@ -339,6 +348,9 @@ static V9X_D3D_VS_SHADER *v9x_d3d_vs_slot(const V9X_D3D_CONTEXT *context,
             slot = e;
         }
     }
+    v9x_d3d_ps_log("vs-evicted", slot->handle, handle,
+                   (DWORD)(slot->context - v9x_d3d_contexts),
+                   (DWORD)(context - v9x_d3d_contexts));
     return slot;
 }
 
@@ -498,6 +510,141 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
     return &block->handles;
 }
 
+/*
+ * What KERNEL32 says of the calling program, asked once a process: its file
+ * name, its entry in [Velocity9x.Direct3DDdi] of SYSTEM.INI, whether it
+ * shows the start-up logo, whether it has loaded D3D8.DLL or D3D9.DLL, and
+ * whether the HAL is loaded in it.
+ *
+ * GetDriverInfo asked again at every query, and the runtime queries right
+ * after a mode change, in the program's own thread and under DirectDraw's
+ * locks. Max Payne as the first 3D program of a boot froze Windows 98 there
+ * on most starts (the M4800, 2026-12-21): a recorder on the serial port had
+ * its main thread in v9x_d3d_ddi_listed's GetModuleFileNameA for as long as
+ * it was watched, waiting inside KERNEL32, with the disk and other threads
+ * still running. QUARTZ.DLL was being loaded in the program just then: a
+ * load holds KERNEL32's loader lock, and one that then needs the Win16
+ * mutex, which a DirectDraw callback runs under, waits for us as we wait
+ * for it. That second half is inferred, not seen. So whatever needs the
+ * loader is done early (v9x_d3d_program_prepare): Max Payne's launcher
+ * queries seconds before the game changes the mode. A program that has
+ * loaded neither runtime is still asked about, as it may load one later.
+ *
+ * The process's own memory, marked and stamped as the handle tables are and
+ * for the same reason: Windows 9x hands a process ID out again.
+ */
+#define V9X_D3D_PROGRAM_MARK 0x47503756ul   /* "V7PG" */
+#define V9X_D3D_DDI_PROGRAMS "Velocity9x.Direct3DDdi"
+
+typedef struct v9x_d3d_program {
+    DWORD mark;
+    DWORD stamp;
+    UINT listed;        /* the SYSTEM.INI level, 0 when it has none */
+    int runtime8;       /* D3D8.DLL or D3D9.DLL seen loaded */
+    int hal_loaded;     /* v9x_watch_note has seen the HAL loaded */
+    int logo;           /* v9x_d3d_logo_wanted */
+    int prepared;       /* v9x_d3d_program_prepare has run */
+    char name[V9X_DIAG_PROCESS_NAME_BYTES];     /* cut to fit; "" unknown */
+} V9X_D3D_PROGRAM;
+
+static struct {
+    DWORD pid;
+    DWORD stamp;
+    V9X_D3D_PROGRAM *program;
+} v9x_d3d_programs[V9X_D3D_HANDLE_PROCESSES];
+static DWORD v9x_d3d_program_next;
+static DWORD v9x_d3d_program_stamp;
+
+/* This process's record, made on the first call. Null without memory. */
+static V9X_D3D_PROGRAM *v9x_d3d_program_here(void)
+{
+    char path[MAX_PATH];
+    const char *name = path;
+    const char *at;
+    V9X_D3D_PROGRAM *program;
+    DWORD pid = GetCurrentProcessId();
+    DWORD slot;
+
+    for (slot = 0ul; slot < V9X_D3D_HANDLE_PROCESSES; ++slot) {
+        program = v9x_d3d_programs[slot].program;
+        if (v9x_d3d_programs[slot].pid == pid && program != 0 &&
+            !IsBadWritePtr(program, sizeof(*program)) &&
+            program->mark == V9X_D3D_PROGRAM_MARK &&
+            program->stamp == v9x_d3d_programs[slot].stamp) {
+            return program;
+        }
+    }
+    program = (V9X_D3D_PROGRAM *)VirtualAlloc(
+        0, sizeof(*program), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (program == 0) {
+        return 0;
+    }
+    path[0] = '\0';
+    if (GetModuleFileNameA(0, path, sizeof(path)) == 0ul) {
+        path[0] = '\0';
+    }
+    path[sizeof(path) - 1u] = '\0';
+    for (at = path; *at != '\0'; ++at) {
+        if (*at == '\\' || *at == '/' || *at == ':') {
+            name = at + 1;
+        }
+    }
+    v9x_diag_base_name(program->name, path, (v9x_u32)sizeof(program->name));
+    program->listed = *name == '\0'
+        ? 0u : GetPrivateProfileIntA(V9X_D3D_DDI_PROGRAMS, name, 0,
+                                     "SYSTEM.INI");
+    program->runtime8 = 0;
+    program->hal_loaded = 0;
+    program->logo = v9x_d3d_logo_wanted();
+    program->prepared = 0;
+    program->mark = V9X_D3D_PROGRAM_MARK;
+    program->stamp = ++v9x_d3d_program_stamp;
+    for (slot = 0ul; slot < V9X_D3D_HANDLE_PROCESSES; ++slot) {
+        if (v9x_d3d_programs[slot].program == 0 ||
+            v9x_d3d_programs[slot].pid == pid) {
+            break;
+        }
+    }
+    if (slot == V9X_D3D_HANDLE_PROCESSES) {
+        slot = v9x_d3d_program_next++ % V9X_D3D_HANDLE_PROCESSES;
+    }
+    v9x_d3d_programs[slot].pid = pid;
+    v9x_d3d_programs[slot].stamp = program->stamp;
+    v9x_d3d_programs[slot].program = program;
+    return program;
+}
+
+/*
+ * What CreateSurface and ContextCreate would first ask of KERNEL32's loader,
+ * at a DirectX 8 or 9 program's first GetDriverInfo2 instead: the HAL loaded
+ * into the process for its watch, and DirectDraw's two allocator entries,
+ * which are looked up once a boot, by whichever program comes first.
+ */
+static void v9x_d3d_program_prepare(void)
+{
+    V9X_D3D_PROGRAM *program = v9x_d3d_program_here();
+
+    if (program == 0 || program->prepared) {
+        return;
+    }
+    program->prepared = 1;
+    v9x_watch_note();
+    (void)v9x_d3d_place_prepare();
+}
+
+int v9x_d3d_program_hal_loaded(int seen)
+{
+    V9X_D3D_PROGRAM *program = v9x_d3d_program_here();
+
+    if (program == 0) {
+        return 0;
+    }
+    if (seen) {
+        program->hal_loaded = 1;
+    }
+    return program->hal_loaded;
+}
+
 /* The DDI levels v9x_d3d_dp2_for_process answers: zero is DDI 5, and any
  * non-zero level has DrawPrimitives2. DDI 8 is DDI 7 and GetDriverInfo2
  * (docs\plans\haswell-ddi8-pixel-shaders.md). */
@@ -508,21 +655,21 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
 
 /*
  * Whether a DDI 7 process is told about the T&L device (hardware T&L
- * step 6). Not yet: the device draws correctly (V9XD32 T18 on the 4570,
- * boot 99) but is slower than the runtime transforming on the CPU -
- * 3DMark 2000 1558 against 2322, 3DMark 2001 SE 722 against 1120 - so
- * programs keep the HAL device. The code behind it stays built and
- * host-tested; setting this to 1 offers the device again.
+ * step 6). Offered since 2026-12-21 (sdz), on an engine that runs T&L
+ * (tnl_available, Haswell). It was held back while it was slower than the
+ * runtime transforming on the CPU and left objects out: 3DMark 2001 SE
+ * scores 28377 to 28553 with it on the M4800, against 16277 on the
+ * runtime's T&L when it was last compared (2026-12-18), and UT2003 and
+ * Max Payne draw right. DirectX 9 is not told of it
+ * (v9x_d3d_caps9_software_vertices). 0 hides it again.
  * docs/decisions/2026-10-27-haswell-tnl-step6-d3d-device.md.
  *
  * 2026-12-18, the M4800 (docs\decisions\2026-12-17-hd4600m-tiled-render-
  * targets.md): offered to DDI 8 as well, with object-space vertices fetched
- * as they lie (draw_tnl_fvf), 3DMark 2001 SE picks hardware T&L and scores
- * 13098 against 16277 on the runtime's T&L; Dragothic is faster, Lobby and
- * Nature slower, and draws under a cube map or projected coordinates are
- * refused under T&L, so objects go missing. Still not offered.
+ * as they lie (draw_tnl_fvf). What it lacked and what is left:
+ * docs/plans/hd4600-tnl-gaps.md.
  */
-#define V9X_D3D_TNL_DEVICE_OFFERED 0
+#define V9X_D3D_TNL_DEVICE_OFFERED 1
 
 /*
  * Whether DirectX 8 is told the T&L device blends by index
@@ -623,8 +770,14 @@ static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
 static int v9x_d3d_ddi9_for_object(void);
 static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context);
 static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl);
+/* The depth-range scan (v9x_d3d_zcensus_vertices_of), every vertex of
+ * every DX5 list: measurement builds only (2026-12-20; it ran in every
+ * build, on after its log lines ran out). */
+#define V9X_D3D_ZRANGE_CENSUS 0
+#if V9X_D3D_ZRANGE_CENSUS
 static void v9x_d3d_zcensus_vertices_of(const V9X_D3DTLVERTEX *vertices,
                                         DWORD count);
+#endif
 struct v9x_d3d_dp2_user;
 static int v9x_d3d_tnl_cpu_needed(const struct v9x_d3d_dp2_user *user);
 static void v9x_d3d_tnl_cpu_prim(struct v9x_d3d_dp2_user *user,
@@ -2326,6 +2479,52 @@ static int v9x_d3d_dispatch_engine(const V9X_D3D_ENGINE_OPS *ops,
  * that reach here, as for those two.
  */
 static V9X_D3DTLVERTEX v9x_d3d_fog_scratch[V9X_D3D_BATCH_MAX * 3u];
+/* Set while the CPU T&L path hands on the vertices it transformed
+ * (v9x_d3d_cpu_flush): their depth is the projection's, as the vertex
+ * kernels' is, and the W-buffer leaves it so both draws agree. */
+static int v9x_d3d_cpu_emitting;
+
+/*
+ * The W-buffer's depth (ZENABLE D3DZB_USEW, 2026-12-20): 1 - rhw * w_near,
+ * 0 at the near w and rising with w, clamped to 0..1. Affine in rhw, so
+ * planar in screen space as sz is, and the engine interpolates it exactly;
+ * a program's sz is not read. The depth buffer's own precision is a z
+ * buffer's with its near plane at WINFO's near w.
+ */
+static float v9x_d3d_w_depth(const V9X_D3D_CONTEXT *context, float rhw)
+{
+    union {
+        DWORD bits;
+        float value;
+    } w_near;
+    float depth;
+
+    w_near.bits = context->w_near;
+    depth = 1.0f - rhw * w_near.value;
+    if (!(depth > 0.0f)) {
+        return 0.0f;
+    }
+    return depth > 1.0f ? 1.0f : depth;
+}
+
+static void v9x_d3d_w_depths(const V9X_D3D_CONTEXT *context,
+                             V9X_D3DTLVERTEX *vertices, DWORD count)
+{
+    DWORD index;
+
+    for (index = 0ul; index < count; ++index) {
+        vertices[index].sz = v9x_d3d_w_depth(context, vertices[index].rhw);
+    }
+}
+
+/* Whether a pre-transformed draw's vertices are rewritten before the
+ * engine has them - table fog's factors, the W-buffer's depths - so a path
+ * that hands the engine the program's own vertices declines. */
+static int v9x_d3d_rewrites_vertices(const V9X_D3D_CONTEXT *context)
+{
+    return (context->w_buffer != 0ul && !v9x_d3d_cpu_emitting) ||
+           v9x_d3d_fog_table_active(context->fog_enable, &context->fog_table);
+}
 
 static int v9x_d3d_dispatch_draw(const V9X_D3D_ENGINE_OPS *ops,
                                  V9X_D3D_CONTEXT *context,
@@ -2334,18 +2533,21 @@ static int v9x_d3d_dispatch_draw(const V9X_D3D_ENGINE_OPS *ops,
 {
     DWORD chunk;
     DWORD index;
+    int table_fog;
 
     if (triangle_count != 0ul) {
         v9x_d3d_census_untextured(context, vertices);
     }
-    if (!v9x_d3d_fog_table_active(context->fog_enable, &context->fog_table)) {
+    table_fog = v9x_d3d_fog_table_active(context->fog_enable,
+                                         &context->fog_table);
+    if (!table_fog && (context->w_buffer == 0ul || v9x_d3d_cpu_emitting)) {
         return v9x_d3d_dispatch_engine(ops, context, vertices,
                                        triangle_count);
     }
 
     /* Table fog: each vertex's specular alpha becomes the table's factor at
      * its depth, and the engine fogs it as vertex fog (d3d_fog.h). */
-    if (v9x_hal != 0) {
+    if (v9x_hal != 0 && table_fog) {
         ++v9x_hal->d3d_diagnostics.fog_table_batches;
         v9x_hal->d3d_diagnostics.fog_table_last_mode =
             context->fog_table.mode;
@@ -2362,9 +2564,14 @@ static int v9x_d3d_dispatch_draw(const V9X_D3D_ENGINE_OPS *ops,
         for (index = 0ul; index < chunk * 3ul; ++index) {
             v9x_d3d_fog_scratch[index] = vertices[index];
         }
-        v9x_d3d_fog_table_apply(&context->fog_table,
-                                (V9X_R3D_VERTEX *)v9x_d3d_fog_scratch,
-                                chunk * 3ul);
+        if (table_fog) {
+            v9x_d3d_fog_table_apply(&context->fog_table,
+                                    (V9X_R3D_VERTEX *)v9x_d3d_fog_scratch,
+                                    chunk * 3ul);
+        }
+        if (context->w_buffer != 0ul && !v9x_d3d_cpu_emitting) {
+            v9x_d3d_w_depths(context, v9x_d3d_fog_scratch, chunk * 3ul);
+        }
         if (!v9x_d3d_dispatch_engine(ops, context, v9x_d3d_fog_scratch,
                                      chunk)) {
             return 0;
@@ -2767,8 +2974,7 @@ static void v9x_d3d_note_client(DWORD pid)
  */
 static void v9x_d3d_note_process(v9x_u32 kind)
 {
-    char path[MAX_PATH];
-    char name[V9X_DIAG_PROCESS_NAME_BYTES];
+    const V9X_D3D_PROGRAM *program;
 
     /* A Glide or OpenGL program may reach the HAL here before any
      * CreateSurface: start its process watch (ddhal_watch.c). */
@@ -2776,12 +2982,12 @@ static void v9x_d3d_note_process(v9x_u32 kind)
     if (v9x_hal == 0) {
         return;
     }
-    if (GetModuleFileNameA(0, path, sizeof(path)) == 0ul) {
+    program = v9x_d3d_program_here();
+    if (program == 0 || program->name[0] == '\0') {
         return;
     }
-    path[sizeof(path) - 1u] = '\0';
-    v9x_diag_base_name(name, path, (v9x_u32)sizeof(name));
-    v9x_diag_note_process(&v9x_hal->identity, name, kind, GetTickCount());
+    v9x_diag_note_process(&v9x_hal->identity, program->name, kind,
+                          GetTickCount());
 }
 
 static void v9x_d3d_textures_destroy_context(DWORD context)
@@ -3043,6 +3249,8 @@ DWORD v9x_d3d_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         v9x_d3d_ps_log("flip-create", data->dwSCnt, list[0]->ddsCaps,
                        list[0]->lpGbl->fpVidMem,
                        (v9x_hal->fb.width << 16) | v9x_hal->fb.height);
+        /* A new chain: the old one's flip order says nothing of it. */
+        v9x_present_history_reset();
     }
     result = ops->create_surface(data);
     if (data->dwSCnt > 1ul && list != 0 && list[0] != 0 && list[1] != 0 &&
@@ -3531,7 +3739,9 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
     list.pixel_offset = v9x_d3d_centre_offset(ops);
     list.clip_rect = v9x_d3d_viewport_rect(context, &viewport);
     list.flat = context->shade_mode == V9X_D3DSHADE_FLAT ? 1ul : 0ul;
+#if V9X_D3D_ZRANGE_CENSUS
     v9x_d3d_zcensus_vertices_of(vertices, triangle_count * 3ul);
+#endif
     ok = v9x_r3d_draw_list(&list, (const V9X_R3D_VERTEX *)vertices,
                            triangle_count);
     if (v9x_hal != 0) {
@@ -4532,7 +4742,11 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                 }
             }
             context->active = 1ul;
-            v9x_d3d_logo_enabled[index] = v9x_d3d_logo_requested();
+            {
+                const V9X_D3D_PROGRAM *program = v9x_d3d_program_here();
+
+                v9x_d3d_logo_enabled[index] = program != 0 && program->logo;
+            }
             if (v9x_d3d_logo_enabled[index]) {
                 v9x_d3d_logo_any = 1;
             }
@@ -5034,6 +5248,9 @@ static void v9x_d3d_zcensus_state(DWORD type, DWORD argument)
     }
 }
 
+#define V9X_D3D_FLOAT_ONE     0x3f800000ul
+
+#if V9X_D3D_ZRANGE_CENSUS
 /*
  * The depths and reciprocal Ws a program's DX5 triangle lists carry:
  * extremes as float bits (positive floats order as their bits; a
@@ -5042,7 +5259,6 @@ static void v9x_d3d_zcensus_state(DWORD type, DWORD argument)
  * V9X_D3D_ZCENSUS_EVERY lists.
  */
 #define V9X_D3D_ZCENSUS_EVERY 4096ul
-#define V9X_D3D_FLOAT_ONE     0x3f800000ul
 
 static v9x_u32 v9x_d3d_zcensus_lists;
 static v9x_u32 v9x_d3d_zcensus_vertices;
@@ -5085,6 +5301,7 @@ static void v9x_d3d_zcensus_vertices_of(const V9X_D3DTLVERTEX *vertices,
                        v9x_d3d_zcensus_vertices, 0ul, 0ul);
     }
 }
+#endif
 
 static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
                                 DWORD argument)
@@ -5215,9 +5432,11 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
         context->fog_table.density = argument;
         break;
     case V9X_D3DRENDERSTATE_ZENABLE:
-        /* DirectX 5 allows D3DZB_USEW (2) here. This driver publishes
-         * no W-buffer capability, so anything non-zero is plain Z. */
+        /* DirectX 5 allows D3DZB_USEW (2) here: published on Haswell
+         * since 2026-12-20 (D3DPRASTERCAPS_WBUFFER), the depth then made
+         * from rhw (v9x_d3d_w_depth). */
         context->z_enable = argument != 0ul;
+        context->w_buffer = argument == V9X_D3DZB_USEW ? 1ul : 0ul;
         break;
     case V9X_D3DRENDERSTATE_ZWRITEENABLE:
         context->z_write = argument != 0ul;
@@ -5361,6 +5580,8 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->depth_bias = 0ul;
     context->slope_bias = 0ul;
     context->zbias = 0ul;
+    context->w_buffer = 0ul;
+    context->w_near = 0x3f800000ul;     /* 1.0 */
     context->stage_lod_bias = 0ul;
     context->stage1_lod_bias = 0ul;
     /* And slice 5f3's: no per-axis address yet, 1x, stage 1's border
@@ -6806,8 +7027,7 @@ static DWORD v9x_d3d_draw_one_indexed_primitive_body(
          * expansion below is for one that declines it, or has no entry.
          * Table fog rewrites each vertex, so it stays on the expansion. */
         if (v9x_d3d_takes_indexed(ops)) {
-            if (v9x_d3d_fog_table_active(context->fog_enable,
-                                         &context->fog_table)) {
+            if (v9x_d3d_rewrites_vertices(context)) {
                 ++v9x_hal->d3d_diagnostics.indexed_decline[
                     V9X_D3D_INDEXED_DECLINE_FOG];
             } else {
@@ -6982,9 +7202,11 @@ static int v9x_d3d_dp2_available(void)
 /*
  * Whether the calling process gets DDI 6 (docs\plans\ddi6-drawprimitives2.md,
  * Part B). Asked only while the runtime negotiates - GetDriverInfo and the
- * publish - so the file and INI reads below are paid a handful of times per
- * DirectDraw object, never per draw. The answer cannot be cached in a
- * static: this DLL's data is shared by every DirectDraw process
+ * publish. The program's name and its INI entry are read once a process
+ * (v9x_d3d_program_here), never here: these queries come right after a mode
+ * change too, where asking KERNEL32 froze Max Payne. The answer itself
+ * cannot be cached in a static: this DLL's data is shared by every
+ * DirectDraw process
  * (docs\issues\2026-10-06-hal-statics-shared-across-processes.md).
  *
  * In order: [Velocity9x.Direct3DDdi] <program>.EXE=5, =6 or =7 decides for
@@ -7008,31 +7230,31 @@ static int v9x_d3d_dp2_available(void)
  * serves DDI 9 (V9X_D3D_ENGINE_OPS.ddi9), =8 also keeps a DirectX 9
  * program at DDI 8 (v9x_d3d_ddi9_for_object).
  */
-#define V9X_D3D_DDI_PROGRAMS "Velocity9x.Direct3DDdi"
-
 /* This process's entry in [Velocity9x.Direct3DDdi] of SYSTEM.INI, by the
  * file name of its executable; 0 when it has none. */
 static UINT v9x_d3d_ddi_listed(void)
 {
-    char path[MAX_PATH];
-    const char *name = path;
-    const char *at;
+    const V9X_D3D_PROGRAM *program = v9x_d3d_program_here();
 
-    path[0] = '\0';
-    if (GetModuleFileNameA(0, path, sizeof(path)) == 0ul) {
-        path[0] = '\0';
+    return program != 0 ? program->listed : 0u;
+}
+
+/* Whether this process has loaded a Direct3D 8 or 9 runtime. Once seen it
+ * stays so, and KERNEL32 is not asked again. */
+static int v9x_d3d_runtime8_loaded(void)
+{
+    V9X_D3D_PROGRAM *program = v9x_d3d_program_here();
+    int loaded;
+
+    if (program != 0 && program->runtime8) {
+        return 1;
     }
-    path[sizeof(path) - 1u] = '\0';
-    for (at = path; *at != '\0'; ++at) {
-        if (*at == '\\' || *at == '/' || *at == ':') {
-            name = at + 1;
-        }
+    loaded = GetModuleHandleA("D3D8.DLL") != 0 ||
+             GetModuleHandleA("D3D9.DLL") != 0;
+    if (loaded && program != 0) {
+        program->runtime8 = 1;
     }
-    if (*name == '\0') {
-        return 0u;
-    }
-    return GetPrivateProfileIntA(V9X_D3D_DDI_PROGRAMS, name, 0,
-                                 "SYSTEM.INI");
+    return loaded;
 }
 
 static int v9x_d3d_dp2_for_process(void)
@@ -7108,9 +7330,7 @@ static int v9x_d3d_dp2_for_process(void)
     }
     /* A DirectX 8 or 9 program gets DDI 8 where there is one; elsewhere
      * the rules below, unchanged. */
-    if (ddi8 == V9X_D3D_DDI8 &&
-        (GetModuleHandleA("D3D8.DLL") != 0 ||
-         GetModuleHandleA("D3D9.DLL") != 0)) {
+    if (ddi8 == V9X_D3D_DDI8 && v9x_d3d_runtime8_loaded()) {
         return V9X_D3D_DDI8;
     }
     /* Every other program gets DrawPrimitives2, on every engine that
@@ -9645,7 +9865,7 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
     v9x_d3d_dp2_settle(user);
     two = v9x_d3d_dp2_two(user);
     if ((two && ops->limits->indexed_two_units == 0ul) ||
-        v9x_d3d_fog_table_active(context->fog_enable, &context->fog_table)) {
+        v9x_d3d_rewrites_vertices(context)) {
         return 0;
     }
     if (count == 0ul) {
@@ -11421,6 +11641,47 @@ static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_chain_back(V9X_DD_SURFACE_LCL *front)
 }
 
 /*
+ * The surface of surface's flip chain whose memory is now at offset (as
+ * v9x_surface_offset gives it), surface itself included; 0 when none is.
+ */
+static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_chain_page(V9X_DD_SURFACE_LCL *surface,
+                                                  DWORD offset)
+{
+    V9X_DD_SURFACE_LCL *at = surface;
+    unsigned int links;
+
+    for (links = 0u; at != 0 && links < V9X_D3D_FLIP_CHAIN_LINKS; ++links) {
+        const V9X_DD_ATTACH_NODE *node;
+        V9X_DD_SURFACE_LCL *next = 0;
+
+        if (IsBadReadPtr(at, sizeof(*at)) ||
+            (at->ddsCaps & V9X_DDSCAPS_FLIP) == 0ul) {
+            return 0;
+        }
+        if (v9x_surface_offset(at) == offset) {
+            return at;
+        }
+        node = IsBadReadPtr((const void *)at->lpAttachList,
+                            sizeof(V9X_DD_ATTACH_NODE))
+                   ? 0 : (const V9X_DD_ATTACH_NODE *)at->lpAttachList;
+        while (node != 0 && !IsBadReadPtr(node, sizeof(*node))) {
+            if (node->object != 0 && node->object != at &&
+                !IsBadReadPtr(node->object, sizeof(*node->object)) &&
+                (node->object->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
+                next = node->object;
+                break;
+            }
+            node = node->next;
+        }
+        if (next == surface) {
+            return 0;
+        }
+        at = next;
+    }
+    return 0;
+}
+
+/*
  * D3DTSS_TEXTUREMAP at DDI 7 names a surface by handle. The DDI 6 code
  * draws from a texture record (V9X_D3D_TEXTURE), so the handle is turned
  * into one: made the first time this context uses the surface, kept in the
@@ -12008,12 +12269,32 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
      * the runtime one flip out of step with DirectDraw is not found.
      * At DDI 7 a primary target can be meant, and is left as it is.
      */
+    /*
+     * Nor can it draw into any page but the next one the chain shows: a
+     * swap chain's back buffer is the page the next Present puts on screen,
+     * and the handle only names which. Max Payne (triple buffered, the
+     * M4800, 2026-12-21) once named the pages one in the wrong order for a
+     * whole run after making its device a second time: one handle named the
+     * front, one the page two flips away, and the third page was never
+     * drawn, so the loading screen it held came back every third frame. So
+     * at DDI 8 a target in a flipping chain is the page the next flip will
+     * show, as the chain's last flips give it (v9x_present_next_page), when
+     * they give it; until then, a front is its back buffer, as above.
+     */
     if (context->ddi8 != 0ul && holder != 0 &&
-        (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
-        V9X_DD_SURFACE_LCL *back = v9x_d3d_ddi8_chain_back(holder);
+        (holder->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
+        DWORD next;
+        V9X_DD_SURFACE_LCL *page = 0;
 
-        if (back != 0) {
-            holder = back;
+        if (v9x_present_next_page(&next)) {
+            page = v9x_d3d_ddi8_chain_page(holder, next);
+        }
+        if (page == 0 &&
+            (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
+            page = v9x_d3d_ddi8_chain_back(holder);
+        }
+        if (page != 0 && page != holder) {
+            holder = page;
             traced |= V9X_PRESENT_SETRT_REBOUND;
         }
     }
@@ -12218,6 +12499,16 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
         context->zrange_min = words[(count - 1ul) * 2ul];
         context->zrange_max = words[(count - 1ul) * 2ul + 1ul];
         context->zrange_set = 1ul;
+    }
+    /* WINFO's near w, for the W-buffer (v9x_d3d_w_depth); a near w that
+     * is not positive and finite leaves 1.0. */
+    if (op == V9X_DP2OP_WINFO && count != 0ul && bytes >= count * 8ul) {
+        DWORD near_bits = words[(count - 1ul) * 2ul];
+
+        if ((near_bits & 0x80000000ul) == 0ul && near_bits != 0ul &&
+            (near_bits & 0x7f800000ul) != 0x7f800000ul) {
+            context->w_near = near_bits;
+        }
     }
     /* Outside DDI 7 the other records go back to the runtime's parser, as
      * they did when such a context had no dx7 sink; VIEWPORTINFO and ZRANGE
@@ -13072,6 +13363,11 @@ static void v9x_d3d_ps_fog(const V9X_D3D_PS_BATCH *batch, float *vertex)
                            table, vertex[V9X_D3D_PS_WIDE_SZ],
                            vertex[V9X_D3D_PS_WIDE_RHW])) / 255.0f;
     }
+    /* The W-buffer's depth (v9x_d3d_w_depth), after fog read sz. */
+    if (batch->context->w_buffer != 0ul && !v9x_d3d_cpu_emitting) {
+        vertex[V9X_D3D_PS_WIDE_SZ] =
+            v9x_d3d_w_depth(batch->context, vertex[V9X_D3D_PS_WIDE_RHW]);
+    }
 }
 
 /*
@@ -13795,6 +14091,10 @@ static void v9x_d3d_ps9_build_corner(const V9X_D3D_PS9_BATCH *batch,
                 table, v9x_d3d_fog_table_depth(table, out[2], out[3])) /
             255.0f;
     }
+    /* The W-buffer's depth (v9x_d3d_w_depth), after fog read sz. */
+    if (batch->context->w_buffer != 0ul && !v9x_d3d_cpu_emitting) {
+        out[2] = v9x_d3d_w_depth(batch->context, out[3]);
+    }
 }
 
 /*
@@ -14426,8 +14726,10 @@ static v9x_u8 v9x_d3d_cpu_staging[V9X_D3D_CPU_TRIANGLES * 3ul *
 static void v9x_d3d_cpu_flush(V9X_D3D_CPU_RUN *run)
 {
     if (run->triangles != 0ul) {
+        v9x_d3d_cpu_emitting = 1;
         run->target->list(run->target->user, v9x_d3d_cpu_staging,
                           run->triangles);
+        v9x_d3d_cpu_emitting = 0;
         v9x_d3d_cpu_out += run->triangles;
         run->triangles = 0ul;
     }
@@ -15484,6 +15786,14 @@ static int v9x_d3d_vs_repack_draw(V9X_D3D_CONTEXT *context,
             return 0;
         }
     }
+    /* The buffer is the last repacked draw's vertices: what is pending
+     * from it is drawn before they are overwritten, and a copy the open
+     * batch kept of them (v9x_d3d_hsw_vcopy_find, which knows a source
+     * by its address within one DrawPrimitives2 call) is made stale by
+     * a new serial. Without both, UT2003's multi-stream meshes drew one
+     * another's vertices (2026-12-20). */
+    v9x_d3d_dp2_draw_run();
+    ++v9x_d3d_dp2_serial;
     for (v = lo; v <= hi; ++v) {
         v9x_u8 *to = v9x_d3d_repack_buf + (v - lo) * out;
 
@@ -19612,6 +19922,31 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 #define V9X_D3D_INVALIDPARAMS 0x80070057ul
 
 /*
+ * DirectX 9's caps start as DirectX 8's, which on Haswell claim the T&L
+ * device and vertex shaders 1.1. A DirectX 9 runtime then sends vertex
+ * shaders and object-space vertices through its own records
+ * (CREATEVERTEXSHADERFUNC, SETVERTEXSHADERFUNC, declarations), which
+ * v9x_d3d_dp2_dx9 does not draw from: 3DMark03 drew nothing sensible and
+ * stopped partway (the M4800, 2026-12-20). Told of neither, the runtime
+ * transforms on the CPU and sends pre-transformed vertices, as it did when
+ * 3DMark03 last completed (2026-12-11).
+ */
+static void v9x_d3d_caps9_software_vertices(V9X_D3DCAPS8 *caps)
+{
+    caps->DevCaps &= ~(V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT |
+                       V9X_D3DDEVCAPS_HWVERTEXBUFFER |
+                       V9X_D3DDEVCAPS_HWINDEXBUFFER);
+    caps->VertexShaderVersion = V9X_D3DVS_VERSION(0, 0);
+    caps->MaxVertexShaderConst = 0ul;
+    caps->VertexProcessingCaps = 0ul;
+    caps->MaxActiveLights = 0ul;
+    caps->MaxUserClipPlanes = 0ul;
+    caps->MaxVertexBlendMatrices = 0ul;
+    caps->MaxVertexBlendMatrixIndex = 0ul;
+    caps->MaxStreams = 1ul;
+}
+
+/*
  * GetDriverInfo2 (docs\specifications\ddi8-on-win9x.md section 2): a
  * GetDriverInfo for GUID_DDStereoMode whose data has D3DGDI2_MAGIC.
  * Answered only to a DDI 8 driver object; anything else, a stereo-mode
@@ -19643,6 +19978,7 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
     }
     if (process == V9X_D3D_DDI8) {
         v9x_d3d_object_ddi6 = V9X_D3D_DDI8;
+        v9x_d3d_program_prepare();
     }
     level = v9x_d3d_ddi_for_object();
     v9x_d3d_apply_ddi_level(level);
@@ -19687,7 +20023,7 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
             break;
         }
         v9x_d3d_caps8(&caps.dx8);
-        caps.dx8.MaxStreams = 1ul;
+        v9x_d3d_caps9_software_vertices(&caps.dx8);
         caps.dx8.Caps2 = v9x_d3d_caps9_caps2(caps.dx8.Caps2);
         caps.dx8.RasterCaps = v9x_d3d_caps9_raster(caps.dx8.RasterCaps);
         v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,

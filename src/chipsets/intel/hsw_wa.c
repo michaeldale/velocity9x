@@ -24,6 +24,7 @@
 #define V9X_WA_L3SQCREG4                0x0000b034ul
 #define V9X_WA_HSW_SCRATCH1             0x0000b038ul
 #define V9X_WA_HALF_SLICE_CHICKEN1      0x0000e100ul
+#define V9X_WA_HALF_SLICE_CHICKEN1_GT2  0x0000f100ul
 #define V9X_WA_HSW_HALF_SLICE_CHICKEN3  0x0000e184ul
 #define V9X_WA_ROW_CHICKEN2             0x0000e4f4ul
 #define V9X_WA_ROW_CHICKEN2_GT2         0x0000f4f4ul
@@ -128,7 +129,8 @@ static const struct v9x_intel_hsw_wa v9x_wa_ivb_gt2[] = {
 
 /* Haswell: hsw_gt_workarounds_init (less HSW_ROW_CHICKEN3, which i915
  * itself doubts exists), rcs_engine_wa_init's Haswell part,
- * hsw_init_clock_gating's render entries. */
+ * hsw_init_clock_gating's render entries; and Ivy Bridge GT1's
+ * WaDisablePSDDualDispatchEnable, which i915 does not give Haswell. */
 static const struct v9x_intel_hsw_wa v9x_wa_hsw[] = {
     /* L3 caching of data atomics disabled */
     V9X_WA_WRITE(V9X_WA_HSW_SCRATCH1, V9X_WA_L3_DATA_ATOMICS_DISABLE),
@@ -142,7 +144,18 @@ static const struct v9x_intel_hsw_wa v9x_wa_hsw[] = {
     /* WaCatErrorRejectionIssue:hsw */
     V9X_WA_RMW(V9X_WA_SQ_CHICKEN_MBCUNIT, 0ul, V9X_WA_SQINTMOB),
     /* WaSwitchSolVfFArbitrationPriority:hsw */
-    V9X_WA_RMW(V9X_WA_GAM_ECOCHK, 0ul, V9X_WA_ECOCHK_ARB_PRIO_SOL)
+    V9X_WA_RMW(V9X_WA_GAM_ECOCHK, 0ul, V9X_WA_ECOCHK_ARB_PRIO_SOL),
+    /* The PSD's single port dispatch, in both half slices' registers
+     * (2026-12-21). Dispatching on both ports, the M4800's HD 4600 drew
+     * a paused UT2003 differently from frame to frame in 2x2 subspans:
+     * its HUD's translucent layers, its trees' and ferns' alpha-tested
+     * edges - a few pixels a frame at 102 PS threads, many at 204. With
+     * it, 24 paused frames at 204 agreed on the HUD and the weapon;
+     * 3DMark 2001 SE about 1 % lower (28502 against 28802-28990). */
+    V9X_WA_ENABLE(V9X_WA_HALF_SLICE_CHICKEN1,
+                  V9X_WA_PSD_SINGLE_PORT_DISPATCH),
+    V9X_WA_ENABLE(V9X_WA_HALF_SLICE_CHICKEN1_GT2,
+                  V9X_WA_PSD_SINGLE_PORT_DISPATCH)
 };
 
 #define V9X_WA_COUNT(list) ((v9x_u32)(sizeof(list) / sizeof((list)[0])))

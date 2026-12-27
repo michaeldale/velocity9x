@@ -269,6 +269,13 @@ typedef struct v9x_d3d_context {
     /* DirectX 7's and 8's D3DRENDERSTATE_ZBIAS, 0-16 (2026-12-19): drawn
      * as a DEPTHBIAS of -zbias / 65536 when DEPTHBIAS is 0. */
     DWORD zbias;
+    /* ZENABLE's D3DZB_USEW (2026-12-20): a pre-transformed vertex's depth
+     * made from its rhw, 1 - rhw * w_near, where w_near is WINFO's
+     * dvWNear (float bits; 1.0 until one comes). The ordering by w, and
+     * planar in screen space, so the engine's interpolation is exact; sz
+     * is not read, which a W-buffered program need not fill. */
+    DWORD w_buffer;
+    DWORD w_near;
     DWORD stage_lod_bias;
     DWORD stage1_lod_bias;
     /* Slice 5f3: stage 0's ADDRESSU and ADDRESSV apart (0 until stated:
@@ -1548,6 +1555,9 @@ DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 #define V9X_D3D_PLACE_ALLOC  4ul    /* the heap had no room        */
 #define V9X_D3D_PLACE_BOUNDS 5ul    /* the block is outside VRAM   */
 
+/* Look DirectDraw's allocator entries up now, if they have not been: 1 when
+ * they are known. */
+int v9x_d3d_place_prepare(void);
 DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
                           DWORD pitch, DWORD rows, const v9x_u32 *offsets,
                           DWORD *base_out);

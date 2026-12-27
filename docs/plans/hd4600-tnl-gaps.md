@@ -1,8 +1,8 @@
 # HD 4600 Direct3D: what the T&L device still lacks, and what waits
 
 Date: 2026-12-19. A tracking list, kept up to date as items close. The
-T&L device is `V9X_D3D_TNL_DEVICE_OFFERED` in `d3d_core.c`: 1 in the
-measurement builds, 0 in the commits. The work behind it is recorded in
+T&L device is `V9X_D3D_TNL_DEVICE_OFFERED` in `d3d_core.c`: 1 in every
+build since 2026-12-21, for DirectX 7 and 8. The work behind it is recorded in
 [2026-12-17-hd4600m-tiled-render-targets.md](../decisions/2026-12-17-hd4600m-tiled-render-targets.md).
 
 Each item says what is missing, what a program sees, and how sure we are:
@@ -390,15 +390,32 @@ To do, not scheduled:
   unknown handles. The table is 16,384 a process now; a 60-second race
   logs neither.
 
-- **3DMark03 broken again** (reported 2026-12-20): with the driver of
-  3202f0f4 nothing sensible renders and it crashes partway; on
-  2026-12-11 (the 4570) it completed, 766 3DMarks. Suspect first: the
-  DirectX 9 caps are built from DirectX 8's, which now claim vertex
-  shaders 1.1 (`V9X_D3D_VS11_CLAIMED`), so a DirectX 9 program may take
-  hardware vertex shaders that DDI 9 sends through records (vertex
-  declarations, SETVERTEXSHADERDECL/FUNC) this path does not take.
-  Not yet looked at.
-- Pixel shader 1.4 at DirectX 8 (DDI 8); DirectX 9 has it.
+- ~~3DMark03 broken again~~ (reported 2026-12-20, fixed 2026-12-21):
+  DirectX 9's caps are built from DirectX 8's, which claim the T&L device
+  and vertex shaders 1.1, so the runtime sent vertex shaders that
+  `v9x_d3d_dp2_dx9` only logs. DirectX 9 is told of software vertex
+  processing again (`v9x_d3d_caps9_software_vertices`). M4800: 990
+  3DMarks, a whole run (GT1 34.2, GT2 9.9, GT3 5.5, GT4 3.0 fps, Vertex
+  Shader 2.3, Pixel Shader 2.0 8.0). The low ones wait for hardware
+  vertex shaders at DirectX 9.
+- **3DMark03's Game Test 2 (Battle of Proxycon) shadows** (2026-12-21):
+  large black, polygon-edged areas over the characters and the scene, as
+  if the stencil shadows covered what is lit. Not new (sdz); the 4570's
+  run of 2026-12-11 did not check this test's picture. Left until the
+  frame rate allows a closer look (sdz).
+- Pixel shader 1.4 at DirectX 8 (DDI 8); DirectX 9 has it. Looked at
+  2026-12-20: DDI 9's 2.0 table and draw path take 1.4, but that path
+  takes only pre-transformed vertices (a shader9 draw under a vertex
+  shader or with object-space vertices is dropped), and DirectX 8 programs
+  draw nearly all through hardware vertex processing; the same gap is the
+  first suspect for 3DMark03. To be done with that DirectX 9 work.
+- 24-bit Z for DirectX 5 and 6 programs (2026-12-20): such a program asks
+  DDCAPS and the device's dwDeviceZBufferBitDepth for DDBD_24, and Haswell
+  offers 16 and 32 (the D24X8 cell) only. Haswell's create_depth and
+  texfmt would take 24 as the 32-bit cell (tried: a few lines each), but
+  dd16.c's DDBD_24 for the Haswell engine type puts the intel-gma
+  driver's _TEXT 13 bytes over its 57344-byte budget: a source moves to
+  LEAFCODE first. Final Reality asks for 16 whatever is offered.
 - Indexed vertex blending claimed once the vertex kernels blend from a
   palette (bigger features, 3).
 - Fixed-function tweening (two positions or normals from two streams,
@@ -408,16 +425,38 @@ To do, not scheduled:
 - A vertex shader's second stream joined into the open batch (each such
   draw is a batch of its own now).
 - Dynamic vertex buffers in the aperture (measured ~0.7 %).
-- W-buffer; multisample antialiasing; curved-surface patches (none
-  claimed).
+- ~~W-buffer~~ (2026-12-20: D3DPRASTERCAPS_WBUFFER on Haswell; under
+  ZENABLE D3DZB_USEW a pre-transformed vertex's depth is 1 - rhw * WINFO's
+  near w, planar in screen space, its sz not read; the T&L device's and
+  the CPU T&L path's vertices keep the projection's depth, so the two
+  agree. V9XD32 T20 draws a nearer-w, farther-sz quad first and keeps
+  it); multisample antialiasing; curved-surface patches (none claimed).
 - DirectX 3 and 5 execute buffers: the HAL draws only their triangle
   lists and returns every other instruction to the runtime; how much
   that costs is not measured.
 - DirectX 9: hardware vertex shaders (vs_2_0, vs_3_0), declarations
   with object-space positions on the T&L path, ps_2_0/3_0 with
   object-space vertices.
-- The rendering errors deferred earlier in Final Reality and 3DMark99
-  (not seen on 2026-12-20; cause not found).
+- ~~The rendering errors deferred earlier in Final Reality and
+  3DMark99.~~ Final Reality's robots fixed 2026-12-20: each robot
+  triangle is drawn twice, one a call - opaque with depth writes, then
+  again adding a highlight with writes off and LESSEQUAL - and the second
+  pass failed against the first in specks and wedges that changed every
+  frame. The first was appended to the open batch, which changed the
+  depth-stencil state with none of the depth stall, depth cache flush and
+  depth stall a workload sends; appended draws now send them when that
+  state changes (v9x_hsw_depth_state_append, the three append paths),
+  judged by what it says (struct v9x_hsw_draw's depth_key): judged by its
+  address, which every change of state moves, it cost 3DMark 2000 3.5 %
+  (40286 against 41775); by its key 3DMark 2000 scores 41903. A
+  first fix, the depth test made late for every pre-transformed draw
+  (0b76d06e), is undone. Ruled out on the way: mip levels, the filter,
+  16-bit depth precision. 3DMark99 draws right (confirmed 2026-12-20).
+- Done 2026-12-20, besides: the vertex shader and PS 1.x tables 128 slots
+  each (32; an eviction or refusal logged), the DX5 lists' per-vertex
+  depth census off outside measurement builds, and the Glide wrappers'
+  depth buffer a 32-bit cell where the engine takes one (D24 on Haswell;
+  a lock of it refused).
 
 Later, if wanted (estimates, not measured):
 
@@ -425,8 +464,18 @@ Later, if wanted (estimates, not measured):
    waits for the frame before's copy (a blitter-to-render semaphore), so
    the CPU builds the next frame meanwhile. About 0.5-1.5 %, mostly in
    the 400 fps tests; risk of hangs or torn frames if the sync is wrong.
+   Tried in its simple form 2026-12-20 and dropped: no wait for the copy
+   just made when the chain has three pages or more (the next back buffer
+   copied a flip earlier). 3DMark 2001 SE runs double-buffered, where the
+   wait stays; 3DMark2000 (triple) did not move (41388 and 41427 with it
+   and the T&L key's fast path below, 41837 and 41903 without either).
 2. **Fewer, larger batches.** The slot wait itself gains nothing (the
    GPU is the limit there); less per-batch GPU work might give 0.5-1 %.
 3. **The T&L key.** `v9x_d3d_tnl_key` rebuilds the key and constants on
    every state change, a world matrix per object among them: 1.1 % of
    3DMark 2001 SE's game tests, the largest single driver item left.
+   Tried 2026-12-20 and dropped: a world-matrix change remade only the
+   three matrices (a view change cannot: the lights go to eye space in
+   the key). 3DMark 2001 SE 29177 (29286 without; its tests draw through
+   vertex shaders, which this key does not serve), 3DMark2000 41506
+   (41837 and 41903): no gain to measure, perhaps 1 % less.

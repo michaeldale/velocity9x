@@ -832,6 +832,11 @@ struct v9x_hsw_draw {
     v9x_u32 stencil_buffer;
     v9x_u32 stencil_pitch;
     v9x_u8 stencil_write;
+    /* Appended 2026-12-20: what depth_test's DEPTH_STENCIL_STATE says
+     * (the caller's own key: test, function, write, stencil), so a draw
+     * appended to an open batch stalls for a change of it and not for the
+     * same state written at another address (v9x_hsw_depth_state_append). */
+    v9x_u32 depth_key;
 };
 
 /*
@@ -1236,7 +1241,8 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
 #define V9X_HSW_MOCS_VB_LLC    ((v9x_u32)0x10000ul)
 #define V9X_HSW_MOCS_STATE_LLC ((v9x_u32)0x20000ul)
 /* Measuring, Haswell only: 3DSTATE_PS's thread limit at GT2's 204 (Mesa's
- * max_wm_threads) instead of 64. */
+ * max_wm_threads) instead of 64; clean only with the PSD's single port
+ * dispatch (hsw_wa.c, hsw_3d.c's v9x_hsw_ps_simd8). */
 #define V9X_HSW_PS_THREADS_204 ((v9x_u32)0x40000ul)
 /* Measuring: 256 or 512 VS URB entries instead of GT2's minimum of 64. */
 #define V9X_HSW_URB_256        ((v9x_u32)0x80000ul)

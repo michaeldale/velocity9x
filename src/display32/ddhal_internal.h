@@ -442,6 +442,9 @@ void v9x_hsw_trace_hang(void);
 void v9x_watch_attach(HINSTANCE instance);
 void v9x_watch_detach(int terminating);
 void v9x_watch_note(void);
+/* d3d_core.c: whether the HAL has been seen loaded in the calling process;
+ * seen records that it is. */
+int v9x_d3d_program_hal_loaded(int seen);
 void v9x_watch_install_filter(void);
 void v9x_watch_publish(void);
 
@@ -1169,6 +1172,11 @@ int v9x_flip_pending(void);
 #define V9X_PRESENT_SETRT_MOVED         0x40000000ul
 #define V9X_PRESENT_SETRT_REBOUND       0x20000000ul
 void v9x_present_trace(DWORD kind, DWORD context, DWORD offset);
+/* ddhal_core.c: the page (v9x_surface_offset) the calling process's next
+ * flip will show, from its last flips' cycle; 0 when not known. The
+ * history is started over for each new primary chain. */
+int v9x_present_next_page(DWORD *offset);
+void v9x_present_history_reset(void);
 /* The offset of the most recently accepted flip - the buffer the panel was
  * last told to show. A draw aimed at it is a draw into the presented
  * buffer. */
