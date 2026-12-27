@@ -515,6 +515,8 @@ static void test_alu_words(void)
     alu.clamp = 1ul;
     check_alu(&alu, 0x82804001ul, 0xe0829803ul);
 
+    /* These words are also what LLVM 17's R600 bit ranges give, and the
+     * opcodes AMD's manual's (the decision record above). */
     alu_begin(&alu, V9X_EG_ALU_CNDGT, 8ul, 1ul, 0ul);
     alu_src(&alu, 0ul, 5ul, 3ul, 1ul, 0ul);
     alu_src(&alu, 1ul, 6ul, 0ul, 0ul, 0ul);

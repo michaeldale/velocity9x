@@ -683,6 +683,39 @@ static void test_refuses_groups(void)
     }
     CHECK(refuses(finish(1ul), "four-slot instruction not in all four"));
 
+    /* One output unit does all four slots, so one scale. */
+    build();
+    load(1ul, 0ul);
+    for (n = 0ul; n < 4ul; ++n) {
+        op(V9X_EG_ALU_CUBE, 2ul, n);
+        src(0ul, 1ul, n < 2ul ? 2ul : n - 2ul);
+        src(1ul, 1ul, n == 0ul ? 1ul : n == 1ul ? 0ul : 2ul);
+        alu.omod = n == 2ul ? V9X_EG_ALU_OMOD_DIV2 : V9X_EG_ALU_OMOD_NONE;
+        emit(n == 3ul);
+    }
+    CHECK(refuses(finish(2ul), "four-slot modifiers differ"));
+
+    /* Two kills in one group, and one kill, which is allowed. */
+    for (n = 2ul; n > 0ul; --n) {
+        v9x_u32 k;
+
+        build();
+        load(1ul, 0ul);
+        for (k = 0ul; k < n; ++k) {
+            op(V9X_EG_ALU_KILLGT, 0ul, k);
+            src(0ul, V9X_EG_ALU_SRC_0, 0ul);
+            src(1ul, 1ul, k);
+            alu.write = 0ul;
+            emit(k + 1ul == n);
+        }
+        if (n == 2ul) {
+            CHECK(refuses(finish(1ul), "two kills in one group"));
+        } else {
+            CHECK(runs(finish(1ul)));
+            CHECK(sim.killed == 0ul);
+        }
+    }
+
     /* A literal in the clause's last slot with no room after it. */
     build();
     load(1ul, 0ul);

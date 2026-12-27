@@ -1,9 +1,8 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
 Date: 2026-12-23. Status: **step 1 built 2026-12-27, host only**
-([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)); its check
-against AMD's manual and LLVM's bytes is still to do. Nothing has run on a
-card.
+([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)), its words
+equal to Mesa's, LLVM's and AMD's manual's. Nothing has run on a card.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them

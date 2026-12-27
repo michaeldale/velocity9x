@@ -10,7 +10,8 @@
  * another in its clause, a register read before it is written or past the
  * number the draw allocates, a program with no last export. The rules are
  * Mesa's r600_asm.c (check_vector, check_scalar, reserve_cfile,
- * assign_alu_units, r600_bytecode_add_tex), field layouts its eg_sq.h.
+ * assign_alu_units, r600_bytecode_add_tex), field layouts its eg_sq.h; both
+ * agree with AMD's Evergreen instruction set manual (sections 4.7.9 and 10).
  * What the model does not know, it refuses too.
  *
  * What it cannot show is the hardware disagreeing with Mesa; step 3's

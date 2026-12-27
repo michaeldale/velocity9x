@@ -25,10 +25,34 @@ the Evergreen opcode column of its `r600_isa.c`, by a program that includes
 no Velocity9x header. The test was run against stubs first and failed 27
 checks.
 
-That is one outside source, the same project the encoder's layouts were read
-from. The plan also names AMD's instruction set manual and LLVM's R600 test
-bytes. Neither is on this machine and neither was fetched, so **that part of
-step 1 is open**.
+Mesa is also where the encoder's layouts were read from, so later the same
+day the words were held to two more sources, fetched with Michael's approval
+to `build/external/evergreen/isa-refs/` (not in the repository):
+
+- AMD's *Evergreen Family Instruction Set Architecture* manual, from
+  `xorg.freedesktop.org/docs/AMD/old/`, 3,338,875 bytes, SHA-256
+  `bbc42fa6...980d4a`.
+- LLVM 17.0.6's R600 definitions and tests, from the project's repository.
+
+A script built each of the 12 pinned words from the bit ranges in LLVM's
+`.td` files: **all 12 are equal**. The 14 opcodes the shaders use are the same
+in LLVM and in the manual. The manual's bit ranges are LLVM's in the eight
+word formats used. Its read-port procedure (4.7.9) is the one the model
+follows, and its literal, clause-length and alignment limits are the same.
+
+LLVM's R600 tests turned out to pin almost no bytes: `r600-encoding.ll`
+checks two bytes of one instruction. Its instruction definitions were the
+useful part.
+
+The manual added two things Mesa's assembler does not check:
+
+- **Kills** (4.8.1.1). Two in one group are undefined; the model now refuses
+  that. A kill should also be the last instruction in its clause, because
+  what follows still sees the pixel as live. The shipped colour-key shader
+  has one kill per group but does not end its clause with it. V9XDDP passes
+  it on the card, and a dead pixel's later arithmetic is not seen, so it was
+  left alone. The translator will put its kills last.
+- **`CUBE`** (page 9-75). See below.
 
 ## The model against the card
 
@@ -83,9 +107,11 @@ not known; step 3 will show.
 
 ## What only a card can settle
 
-- `CUBE`'s results (x is T, y is S, z twice the major axis, w the face) are
-  recalled from AMD's guide, not read from a source here. The face choice is
-  the one the GCN model takes from Mesa. Step 6 measures it.
+- `CUBE`'s signs. The manual gives the order of the results (x is T, y is S,
+  z twice the major axis, w the face) but not each face's axes; those are
+  the ones the GCN model takes from Mesa. LLVM's `llvm.r600.cube.ll` gives
+  the address that follows: `y / |z| + 1.5`, `x / |z| + 1.5`, face, all
+  flagged normalised. Step 6 measures it.
 - Whether the hardware agrees with Mesa on any new instruction.
 - The model is VLIW5 Evergreen only. Trinity (VLIW4) and R6xx words come with
   steps 9 and 10.

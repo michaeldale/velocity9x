@@ -388,6 +388,7 @@ static int ts_assign_units(struct v9x_ts_sim *sim, struct ts_slot *slots,
                            v9x_u32 count, struct ts_slot *unit[5])
 {
     v9x_u32 four = 0ul;
+    v9x_u32 kills = 0ul;
     v9x_u32 last = 0ul;
     v9x_u32 where;
     v9x_u32 sources;
@@ -422,6 +423,27 @@ static int ts_assign_units(struct v9x_ts_sim *sim, struct ts_slot *slots,
                 return ts_fail(sim, slots[0].at,
                                "four-slot instruction not in all four");
             }
+            /* DOT4 and CUBE have one result unit (manual, 4.8.2.1). */
+            if ((unit[n]->op == TS_DOT4 || unit[n]->op == TS_CUBE) &&
+                (unit[n]->omod != unit[0]->omod ||
+                 unit[n]->clamp != unit[0]->clamp)) {
+                return ts_fail(sim, unit[n]->at, "four-slot modifiers differ");
+            }
+        }
+    }
+    /* AMD's manual, 4.8.1.1: two kills in a group are undefined, and only
+     * a pixel shader may kill. It also wants a kill to end its clause, as
+     * what follows still sees the pixel as live; the shipped colour key
+     * does not, and is right on the cards, so that is not refused. */
+    for (n = 0ul; n < count; ++n) {
+        if (slots[n].op >= TS_KILLE && slots[n].op <= TS_KILLNE) {
+            if (sim->stage != V9X_TS_SIM_PIXEL) {
+                return ts_fail(sim, slots[n].at, "kill outside a pixel shader");
+            }
+            if (kills != 0ul) {
+                return ts_fail(sim, slots[n].at, "two kills in one group");
+            }
+            ++kills;
         }
     }
     /* Two writes to one channel leave it undefined. */
@@ -517,9 +539,10 @@ static float ts_output(const struct ts_slot *slot, float value)
 
 /*
  * CUBE on (z, z, x, y) and (y, x, z, z): x the T coordinate, y the S, z
- * twice the major axis, w the face. The order of the results is recalled
- * from AMD's instruction set guide, not read from a source here; the face
- * choice is the one gcn_sim.c takes from Mesa. Step 6 measures it.
+ * twice the major axis, w the face, which no output modifier touches
+ * (AMD's Evergreen instruction set manual, page 9-75). The manual does not
+ * give each face's axes and signs: those are the ones gcn_sim.c takes
+ * from Mesa. Step 6 measures them.
  */
 static int ts_cube(struct v9x_ts_sim *sim, struct ts_slot *const unit[5],
                    float result[4])
@@ -662,11 +685,6 @@ static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
     } else if (slots[0].op == TS_DOT4) {
         for (n = 0ul; n < 4ul; ++n) {
             sum += ts_mul(unit[n]->value[0], unit[n]->value[1]);
-            /* One result for all four, so one set of modifiers. */
-            if (unit[n]->omod != unit[0]->omod ||
-                unit[n]->clamp != unit[0]->clamp) {
-                return ts_fail(sim, unit[n]->at, "DOT4 modifiers differ");
-            }
         }
         for (n = 0ul; n < 4ul; ++n) {
             result[n] = sum;
@@ -687,7 +705,8 @@ static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
     for (n = 0ul; n < 5ul; ++n) {
         if (unit[n] != NULL && unit[n]->write != 0ul &&
             !ts_write(sim, unit[n]->dst, unit[n]->dst_chan, unit[n]->at,
-                      ts_output(unit[n], result[n]))) {
+                      unit[n]->op == TS_CUBE && n == 3ul ? result[n]
+                          : ts_output(unit[n], result[n]))) {
             return 0;
         }
     }
