@@ -4330,8 +4330,8 @@ BeginProc V9xMini_Hsw_Hdmi_Audio
     test    dword ptr [edi+070008h], 80000000h
     jz      short V9xMini_Hsw_Audio_Done
     mov     eax, [edi+060400h]
-    and     eax, 0ff070000h
-    cmp     eax, 090030000h
+    and     eax, 0f7000000h             ; enable, DDI, mode; not the syncs
+    cmp     eax, 090000000h
     jne     short V9xMini_Hsw_Audio_Done
 
     ; AUD_PIN_ELD_CP_VLD, bit 2: output presence on transcoder A.
