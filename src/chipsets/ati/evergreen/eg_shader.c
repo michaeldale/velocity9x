@@ -3,6 +3,7 @@
  * include\velocity9x\eg_shader.h for the contract and its sources.
  */
 #include "velocity9x/eg_shader.h"
+#include "velocity9x/ts_ps11.h"
 
 /* Field positions, Mesa r600 eg_sq.h. */
 #define EG_CF_COUNT_SHIFT           10
@@ -787,4 +788,138 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
         out[cf++] = 0ul;
     }
     return at;
+}
+
+/* ---- Translated pixel shaders (ts_ps11.h) ---------------------------- */
+
+/* V9X_TS_OP_* and V9X_TS_SRC_* in order. A GPR's source is its number and
+ * a constant's its place in the locked line, added to these. */
+static const v9x_u32 v9x_eg_ts_op[V9X_TS_OP_COUNT] = {
+    V9X_EG_ALU_ADD, V9X_EG_ALU_MUL, V9X_EG_ALU_MAX, V9X_EG_ALU_MIN,
+    V9X_EG_ALU_MOV, V9X_EG_ALU_DOT4, V9X_EG_ALU_CUBE, V9X_EG_ALU_RECIP_IEEE,
+    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT
+};
+static const v9x_u32 v9x_eg_ts_src[6] = {
+    0ul, V9X_EG_ALU_SRC_KCACHE0, V9X_EG_ALU_SRC_0, V9X_EG_ALU_SRC_1,
+    V9X_EG_ALU_SRC_HALF, V9X_EG_ALU_SRC_LITERAL
+};
+
+/* An input's interpolation: a ZW group and an XY group. */
+#define EG_TS_INTERP_SLOTS 8ul
+
+/* One slot, and after its group's last the literal's pair of dwords. A
+ * group has one literal value, in x. */
+static v9x_u32 v9x_eg_ts_slot(const struct v9x_ts_slot *slot,
+                              v9x_u32 *literals, v9x_u32 *out)
+{
+    struct v9x_eg_alu alu;
+    v9x_u32 at;
+    v9x_u32 s;
+
+    alu.inst = v9x_eg_ts_op[slot->op];
+    alu.dst_gpr = slot->dst;
+    alu.dst_chan = slot->chan;
+    alu.write = slot->write;
+    alu.omod = slot->scale;     /* V9X_TS_SCALE_* are OMOD's values */
+    alu.clamp = slot->clamp;
+    alu.bank_swizzle = 0ul;
+    alu.last = slot->last;
+    for (s = 0ul; s < 3ul; ++s) {
+        alu.src[s].sel = v9x_eg_ts_src[slot->src[s].kind] + slot->src[s].reg;
+        alu.src[s].chan = slot->src[s].chan;
+        alu.src[s].neg = slot->src[s].neg;
+        alu.src[s].abs = slot->src[s].abs;
+        if (slot->src[s].kind == V9X_TS_SRC_LITERAL) {
+            *literals = 1ul;
+        }
+    }
+    at = v9x_eg_alu_encode(&alu, out);
+    if (slot->last != 0u && *literals != 0ul) {
+        out[at++] = slot->literal;
+        out[at++] = 0ul;
+        *literals = 0ul;
+    }
+    return at;
+}
+
+v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
+                                 v9x_u32 *out, v9x_u32 capacity,
+                                 v9x_u32 *words)
+{
+    const struct v9x_ts_clause *clause;
+    const struct v9x_ts_fetch *fetch;
+    v9x_u32 cf = 0ul;
+    v9x_u32 at;
+    v9x_u32 first;
+    v9x_u32 literals = 0ul;
+    v9x_u32 size;
+    v9x_u32 c;
+    v9x_u32 i;
+
+    if (program == 0 || out == 0 || words == 0 ||
+        program->input_count == 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Control flow (the inputs, each clause, the export), then the clauses
+     * in order, texture ones on a 16-byte boundary. */
+    first = ((program->clause_count + 2ul) * 2ul + 3ul) & ~3ul;
+    size = first + program->input_count * EG_TS_INTERP_SLOTS * 2ul;
+    for (c = 0ul; c < program->clause_count; ++c) {
+        clause = &program->clause[c];
+        if (clause->type == V9X_TS_CLAUSE_TEXTURE) {
+            size = ((size + 3ul) & ~3ul) + clause->count * 4ul;
+        } else {
+            size += clause->length * 2ul;
+        }
+    }
+    if (size > capacity) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+
+    /* R0.xy holds the barycentrics, so the input that lands on R0 goes
+     * last. */
+    at = first;
+    for (i = program->input_count; i != 0ul; --i) {
+        at += v9x_eg_interp_all(i - 1ul, i - 1ul, out + at);
+    }
+    cf += v9x_eg_cf_alu(first / 2ul, program->input_count *
+                        EG_TS_INTERP_SLOTS, out + cf);
+
+    for (c = 0ul; c < program->clause_count; ++c) {
+        clause = &program->clause[c];
+        if (clause->type == V9X_TS_CLAUSE_TEXTURE) {
+            at = v9x_eg_pad(out, at);
+            cf += v9x_eg_cf_clause(V9X_EG_CF_TC, at / 2ul, clause->count,
+                                   out + cf);
+            for (i = 0ul; i < clause->count; ++i) {
+                fetch = &program->fetch[clause->first + i];
+                /* V9X_TS_SEL_ZERO is V9X_EG_SEL_0. */
+                at += v9x_eg_tex_sample_unit(
+                    fetch->unit, fetch->src,
+                    (v9x_u32)fetch->sel[0] | ((v9x_u32)fetch->sel[1] << 3) |
+                        ((v9x_u32)fetch->sel[2] << 6) |
+                        ((v9x_u32)fetch->sel[3] << 9),
+                    fetch->normalised, fetch->dst, out + at);
+            }
+            continue;
+        }
+        if (clause->constants != 0u) {
+            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul, 0ul,
+                                          1ul, out + cf);
+        } else {
+            cf += v9x_eg_cf_alu(at / 2ul, clause->length, out + cf);
+        }
+        for (i = 0ul; i < clause->count; ++i) {
+            at += v9x_eg_ts_slot(&program->slot[clause->first + i],
+                                 &literals, out + at);
+        }
+    }
+    cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, 0ul, program->colour, 1ul,
+                           1ul, 1ul, out + cf);
+    while (cf < first) {
+        out[cf++] = 0ul;
+    }
+    *words = at;
+    return V9X_STATUS_OK;
 }

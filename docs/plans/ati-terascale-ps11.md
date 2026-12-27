@@ -1,8 +1,11 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **step 1 built 2026-12-27, host only**
-([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)), its words
-equal to Mesa's, LLVM's and AMD's manual's. Nothing has run on a card.
+Date: 2026-12-23. Status: **steps 1 and 2 built, host only**. Step 1, the
+encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
+has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
+([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
+matches the interpreter on the shared corpus and 4,000 random programs.
+Nothing has run on a card. Step 3 is next and needs one.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -96,8 +99,7 @@ emitted words: clauses, groups, literals, write masks, scale, clamp and
 kill. It also **rejects** what the hardware does not allow: port conflicts,
 a missing end-of-group bit, a clause that is too long or misaligned. Pin the
 new words to a source other than ourselves: Mesa's field definitions and
-`r600_asm.c` are here; the AMD instruction set manual and LLVM's R600 test
-bytes are not, and have to be fetched.
+`r600_asm.c`, AMD's instruction set manual and LLVM's R600 definitions.
 *Gate:* `build-host.ps1`; the shaders already shipped run in the model and
 give the colours they give on the cards.
 
@@ -191,8 +193,8 @@ the same shader core has passed and Michael agrees.
   budget on 2026-12-22. The claim should fold into the constant that already
   stamps Direct3D; check the size in step 5 before writing more there.
 - **Register and thread limits.** The configuration tables were taken for
-  shaders using three or four registers. Shader 1.1 needs roughly ten. Step 3
-  must include a program that uses the most registers.
+  shaders using three or four registers. Shader 1.1 needs up to 21 as step 2
+  translates it. Step 3 must include a program that uses the most registers.
 - **CPU cost.** The core transforms nothing here, but a wide vertex is 112
   bytes. That is the same cost the other back ends had at this stage.
 - **HD 5000 to HD 7000 regressions.** These rows work today. Steps 4 and 5

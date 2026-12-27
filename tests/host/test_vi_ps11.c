@@ -98,6 +98,15 @@ unsigned int v9x_sm_compare_ps11(const char *name, const v9x_u32 *tokens,
                                  float (*attribute)(v9x_u32 p, v9x_u32 a,
                                                     v9x_u32 c),
                                  v9x_ps11_sample_fn sample);
+/* tests\host\test_ts_ps11.c: the same shader through the TeraScale
+ * translator, in its own shader core model. */
+unsigned int v9x_ts_compare_ps11(const char *name, const v9x_u32 *tokens,
+                                 v9x_u32 dwords, const V9X_PS11_ENV *env,
+                                 v9x_u32 pixels,
+                                 float (*attribute)(v9x_u32 p, v9x_u32 a,
+                                                    v9x_u32 c),
+                                 v9x_ps11_sample_fn sample, v9x_u32 fog,
+                                 const float fog_rgb[3]);
 static v9x_u32 program_words[PROGRAM_DWORDS];
 static v9x_u32 rewritten[PROGRAM_DWORDS];
 static v9x_u32 table[V9X_VI_PS11_TABLE_DWORDS];
@@ -477,6 +486,10 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
      * (tests\host\test_d3d_shader9_ps11.c, plan step 2c). */
     failures += v9x_sm_compare_ps11(name, words, used, env, PIXELS,
                                     attribute, interpreter_texel);
+    /* And the TeraScale translator, whose alpha test is fixed function. */
+    failures += v9x_ts_compare_ps11(name, words, used, env, PIXELS,
+                                    attribute, interpreter_texel, fog_on,
+                                    fog_rgb);
 }
 
 static void cases(void)
@@ -792,6 +805,9 @@ static void refusals(void)
     env.luminance[3][0] = 0.5f;
     env.luminance[3][1] = 0.25f;
     check_program("every block loaded", &program, &env, 0ul);
+    failures += v9x_ts_compare_ps11("every block loaded", words, used, &env,
+                                    PIXELS, attribute, interpreter_texel,
+                                    0ul, 0);
 }
 
 /* The table's layout (vi_ps11.h). */

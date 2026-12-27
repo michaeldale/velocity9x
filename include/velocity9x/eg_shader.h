@@ -82,6 +82,7 @@ v9x_u32 v9x_eg_alu_op2(v9x_u32 alu_inst, v9x_u32 src0_gpr,
  * flags V9X_EG_ALU_*. */
 #define V9X_EG_ALU_ADD          0x00ul
 #define V9X_EG_ALU_MAX          0x03ul
+#define V9X_EG_ALU_MIN          0x04ul
 #define V9X_EG_ALU_KILLGT       0x2dul  /* kill where src0 > src1 */
 #define V9X_EG_ALU_SRC_LITERAL  0xfdul
 #define V9X_EG_ALU_NEG_SRC1     0x1ul
@@ -167,6 +168,18 @@ v9x_u32 v9x_eg_cf_alu_constants(v9x_u32 addr, v9x_u32 count, v9x_u32 buffer,
 v9x_u32 v9x_eg_tex_sample_unit(v9x_u32 unit, v9x_u32 src_gpr,
                                v9x_u32 src_swizzle, v9x_u32 normalised,
                                v9x_u32 dst_gpr, v9x_u32 *out);
+
+/*
+ * A translated pixel shader (velocity9x/ts_ps11.h) as Evergreen words, its
+ * inputs interpolated first: parameter n is the draw's nth interpolant,
+ * R0.xy its barycentrics, and constant buffer 0 holds the table.
+ * V9X_STATUS_INSUFFICIENT_MEMORY, and nothing written, when it needs more
+ * than capacity dwords.
+ */
+struct v9x_ts_program;
+v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
+                                 v9x_u32 *out, v9x_u32 capacity,
+                                 v9x_u32 *words);
 
 /* The shaders. Each writes up to V9X_EG_SHADER_DWORDS_MAX dwords and
  * returns the count. */
