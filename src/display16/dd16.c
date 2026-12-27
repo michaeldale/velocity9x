@@ -859,15 +859,16 @@ static void v9x_dd_refresh_framebuffer(void)
 #endif
 #ifdef V9X_CONVERT_16BPP
     /*
-     * A converted 16 bpp mode: DirectDraw's video memory is the system
-     * memory frame buffer, and the card's own is only what the HAL converts
-     * the page being shown to (velocity9x\convert16.h). No physical address:
+     * A converted 16 bpp mode, or a copied one: DirectDraw's video memory
+     * is the system memory frame buffer, and the card's own is only what the
+     * HAL shows the page on (velocity9x\convert16.h). No physical address:
      * the block's pages are not contiguous, and no engine reads them.
      */
     shared->convert_screen = 0ul;
     if (v9x_shadow16_convert_linear() != 0ul) {
         shared->convert_screen = shared->fb.linear_base;
         shared->convert_pitch = (DWORD)v9x_active_pitch;
+        shared->convert_bits = (DWORD)v9x_shadow16_convert_bits();
         shared->fb.linear_base = v9x_shadow16_convert_linear();
         shared->fb.physical_base = 0ul;
         shared->fb.vram_bytes = v9x_shadow16_convert_bytes();

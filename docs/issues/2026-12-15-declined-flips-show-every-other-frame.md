@@ -1,7 +1,9 @@
 # A flip the driver declines shows every other frame only
 
 Date: 2026-12-15. Found on the VMware 26 guest (boot 35, dirty build on
-`583debeb`). Fixed there for the SVGA3D engine; open elsewhere.
+`583debeb`). Fixed there for the SVGA3D engine, and 2026-12-27 for the
+`vbe` family and the RTX 3080 outside the desktop's own mode; open
+elsewhere.
 
 ## What happens
 
@@ -32,13 +34,24 @@ is drawn on the host and arrives whole at the flip. A program that draws its
 full-screen frames with the CPU still draws every other one in view, which
 may flicker.
 
+## Fixed: `vbe` and the RTX 3080, outside the desktop's own mode
+
+2026-12-27: in every mode but the one Windows started in, DirectDraw's
+video memory is a block of system memory and the driver copies the page
+to the screen at each flip. On the VMware guest both pages of a flip
+chain were shown exactly at 8, 16 and 32 bpp, captured by the host; on
+the RTX 3080 101 of 101 flips were handled
+([record](../decisions/2026-12-27-copied-modes-for-cards-without-flips.md)).
+
 ## Open
 
+- **`vbe` and the RTX 3080 in the desktop's own mode,** or where a quarter
+  of the RAM does not hold two pages: flips are declined as before.
 - **VMware with 3D turned off, or with the software rasterizer chosen:** no
   engine, so flips are still declined. Every full-screen flipping program
   there is affected.
-- **Every other family without a display-start control,** tier-0 `vbe`
-  included, takes the same path. Measured on `vbe` 2026-12-27, VMware
+- **Every other family without a display-start control** takes the same
+  path. Measured on `vbe` 2026-12-27 before its fix, VMware
   guest: after 101 flips the second page was never shown
   ([record](../decisions/2026-12-27-vbe-converted-16bpp-modes.md)). That
   package's converted 16 bpp modes do not have the fault. Seen in a game
@@ -56,4 +69,4 @@ may flicker.
 - V9XDDP's own `FlipPixelOk=0` had this in the Phase 3 reports. It also
   reads 0 where flips work (QEMU std), so it did not stand out.
 - A copy for those cases needs somewhere other than the visible page for
-  the program to draw in.
+  the program to draw in: the copied modes above are one way.

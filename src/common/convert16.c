@@ -119,10 +119,28 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_screen_row(
     return count;
 }
 
-v9x_u32 V9X_LEAF_FAR v9x_convert_block_bytes(v9x_u32 visible_bytes,
-                                             v9x_u16 attempt)
+v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes)
 {
-    v9x_u32 bytes = V9X_CONVERT_BLOCK_BYTES;
+    v9x_u32 bytes = (ram_bytes >> 2) & 0xfffff000ul;
+
+    if (ram_bytes == 0ul) {
+        return V9X_CONVERT_BLOCK_UNKNOWN_RAM;
+    }
+    return bytes < V9X_CONVERT_BLOCK_BYTES ? bytes : V9X_CONVERT_BLOCK_BYTES;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_convert_room_to_flip(v9x_u32 visible_bytes,
+                                              v9x_u32 block_bytes)
+{
+    /* Halved rather than doubled, so that no size can wrap. */
+    return visible_bytes != 0ul && visible_bytes <= (block_bytes >> 1)
+               ? V9X_TRUE : V9X_FALSE;
+}
+
+v9x_u32 V9X_LEAF_FAR v9x_convert_block_bytes(v9x_u32 visible_bytes,
+                                             v9x_u32 limit, v9x_u16 attempt)
+{
+    v9x_u32 bytes = limit;
 
     if (visible_bytes == 0ul) {
         return 0ul;
@@ -172,13 +190,14 @@ v9x_u16 v9x_convert_rect_span(const struct v9x_convert_page *page,
         top = 0l;
     }
     if (surface_offset < page->front || page->pitch == 0ul ||
+        page->bytes == 0ul ||
         right <= left || bottom <= top) {
         return V9X_FALSE;
     }
 
     /* Where the surface starts on the page, then where the rectangle does. */
     inside = surface_offset - page->front;
-    column = (inside % page->pitch) / 2ul + (v9x_u32)left;
+    column = (inside % page->pitch) / page->bytes + (v9x_u32)left;
     row = inside / page->pitch + (v9x_u32)top;
     if (column >= page->width || row >= page->height) {
         return V9X_FALSE;
@@ -192,9 +211,29 @@ v9x_u16 v9x_convert_rect_span(const struct v9x_convert_page *page,
     if (span->rows > page->height - row) {
         span->rows = page->height - row;
     }
-    span->source = page->front + row * page->pitch + column * 2ul;
-    span->screen = row * page->screen_pitch + column * 4ul;
+    span->source = page->front + row * page->pitch + column * page->bytes;
+    span->screen = row * page->screen_pitch + column * page->screen_bytes;
     return V9X_TRUE;
+}
+
+/* One row of the same depth on both sides, in order and in dwords: the
+ * screen is write-combined, and a byte at a time would fill it slower. */
+static void v9x_convert_row_same(const v9x_u8 *source, v9x_u8 *screen,
+                                 v9x_u32 bytes)
+{
+    const v9x_u32 *from = (const v9x_u32 *)source;
+    v9x_u32 *to = (v9x_u32 *)screen;
+
+    while (bytes >= 4ul) {
+        *to++ = *from++;
+        bytes -= 4ul;
+    }
+    source = (const v9x_u8 *)from;
+    screen = (v9x_u8 *)to;
+    while (bytes != 0ul) {
+        *screen++ = *source++;
+        --bytes;
+    }
 }
 
 void v9x_convert_copy(const v9x_u8 *source, v9x_u8 *screen,
@@ -210,6 +249,10 @@ void v9x_convert_copy(const v9x_u8 *source, v9x_u8 *screen,
         v9x_u32 *to = (v9x_u32 *)screen;
         v9x_u32 left = span->width;
 
+        if (page->bytes == page->screen_bytes) {
+            v9x_convert_row_same(source, screen, left * page->bytes);
+            left = 0ul;
+        }
         /* Written in order and never read: the screen is write-combined. */
         while (left != 0ul) {
             *to++ = v9x_convert_565(*from++);

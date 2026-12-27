@@ -1771,15 +1771,60 @@ V9xShadowFetchDone:
 V9XSHADOWFETCH ENDP
 
 IFDEF V9X_CONVERT_16BPP
-; void FAR PASCAL V9xShadowConvert(DWORD source, DWORD screen, WORD pixels,
-;                                  WORD rows, DWORD source_pitch,
+; In LEAFCODE with shadow16.c, their one caller, because the nvidia image's
+; _TEXT is at its budget. FAR entries that make no near call.
+LEAFCODE SEGMENT WORD PUBLIC 'LEAFCODE'
+    ASSUME CS:LEAFCODE
+
+; DWORD FAR PASCAL V9xPhysicalRam(void): the machine's RAM in bytes, 0 when
+; DPMI does not say. Function 0500h fills 48 bytes; the dword at 18h is the
+; physical pages (DPMI 0.9, "Get Free Memory Information"), -1 for unknown.
+; A block of RAM that would not fit the answer reads as 0 too.
+PUBLIC V9XPHYSICALRAM
+V9XPHYSICALRAM PROC FAR
+    push    bp
+    mov     bp, sp
+    sub     sp, 48
+    push    es
+    push    di
+    push    ss
+    pop     es
+    lea     di, [bp-48]
+    mov     dword ptr [bp-24], 0
+    mov     ax, 0500h
+    int     31h
+    xor     ax, ax
+    xor     dx, dx
+    mov     cx, word ptr [bp-22]    ; pages, high word: at 4 GiB it is 10h
+    cmp     cx, 10h
+    jae     short V9xPhysicalRamDone
+    mov     dx, cx
+    mov     cx, word ptr [bp-24]
+    ; pages << 12: DX:AX = CX:0000 with the high word above it, over 16.
+    shl     dx, 12
+    mov     ax, cx
+    shr     ax, 4
+    or      dx, ax
+    mov     ax, cx
+    shl     ax, 12
+V9xPhysicalRamDone:
+    pop     di
+    pop     es
+    mov     sp, bp
+    pop     bp
+    retf
+V9XPHYSICALRAM ENDP
+
+; void FAR PASCAL V9xShadowConvert(WORD convert, DWORD source, DWORD screen,
+;                                  WORD count, WORD rows, DWORD source_pitch,
 ;                                  DWORD screen_pitch)
 ;
-; A converted 16 bpp mode's copy out (velocity9x\convert16.h): `rows` rows of
-; `pixels` 5:6:5 pixels from the block at `source` to the 32 bpp screen at
-; `screen`. Pascal pushes left to right: screen_pitch at [bp+6], source_pitch
-; [bp+10], rows [bp+14], pixels [bp+16], screen [bp+18], source [bp+22]. The
-; offsets and the row count are stepped in place.
+; A converted or a copied mode's copy out (velocity9x\convert16.h), from the
+; block at `source` to the screen at `screen`. With `convert`, `rows` rows of
+; `count` 5:6:5 pixels to a 32 bpp screen; without, of `count` bytes as they
+; are. Pascal pushes left to right: screen_pitch at [bp+6], source_pitch
+; [bp+10], rows [bp+14], count [bp+16], screen [bp+18], source [bp+22],
+; convert [bp+26]. The offsets and the row count are stepped in place.
 ;
 ; The arithmetic is v9x_convert_565's (src\common\convert16.c), which the host
 ; tests hold. Runs from the mouse interrupt, so the same registers are saved
@@ -1813,6 +1858,7 @@ V9XSHADOWCONVERT PROC FAR
     je      V9xShadowConvertDone
     mov     es, dx
     mov     ds, bx
+    cld
 
 V9xShadowConvertRow:
     cmp     word ptr [bp+14], 0
@@ -1820,6 +1866,17 @@ V9xShadowConvertRow:
     mov     esi, dword ptr [bp+22]
     mov     edi, dword ptr [bp+18]
     movzx   ecx, word ptr [bp+16]
+    cmp     word ptr [bp+26], 0
+    jne     short V9xShadowConvertPixel
+    mov     edx, ecx
+    shr     ecx, 2
+    db      67h
+    rep     movsd
+    mov     ecx, edx
+    and     ecx, 3
+    db      67h
+    rep     movsb
+    jmp     short V9xShadowConvertNext
 V9xShadowConvertPixel:
     movzx   eax, word ptr ds:[esi]
     mov     edx, eax
@@ -1846,6 +1903,7 @@ V9xShadowConvertPixel:
     dec     ecx
     jnz     short V9xShadowConvertPixel
 
+V9xShadowConvertNext:
     mov     eax, dword ptr [bp+10]
     add     dword ptr [bp+22], eax
     mov     eax, dword ptr [bp+6]
@@ -1863,8 +1921,11 @@ V9xShadowConvertDone:
     pop     es
     pop     ds
     pop     bp
-    retf    20
+    retf    22
 V9XSHADOWCONVERT ENDP
+LEAFCODE ENDS
+
+.code
 ENDIF
 
 ; void FAR PASCAL V9xShadowZero(void): clear the whole block, so the shadow

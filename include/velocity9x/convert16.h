@@ -48,14 +48,33 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_screen_row(
     v9x_u16 index);
 
 /*
- * The system memory to ask for, first attempt 0: the visible page plus room
- * for DirectDraw's back buffers, Z buffers and textures. Each refusal halves
- * it, the last attempt is the visible page alone, and 0 says there is
- * nothing left to try.
+ * The most system memory to ask for on a machine with this much RAM: a
+ * quarter of it, because the block is locked, and never more than 16 MiB.
+ * 0 bytes of RAM means it could not be read.
  */
 #define V9X_CONVERT_BLOCK_BYTES 0x01000000ul
+#define V9X_CONVERT_BLOCK_UNKNOWN_RAM 0x00400000ul
+v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes);
+
+/*
+ * The system memory to ask for, first attempt 0: `limit`, for the visible
+ * page and DirectDraw's back buffers, Z buffers and textures. Each refusal
+ * halves it, the last attempt is the visible page alone, and 0 says there is
+ * nothing left to try.
+ */
 v9x_u32 V9X_LEAF_FAR v9x_convert_block_bytes(v9x_u32 visible_bytes,
-                                             v9x_u16 attempt);
+                                             v9x_u32 limit, v9x_u16 attempt);
+
+/*
+ * A copied mode: the same block and the same copies out, at the depth the
+ * card shows, for a card whose display start the driver cannot move. A flip
+ * it declines shows every other frame while it is being drawn
+ * (docs\issues\2026-12-15-declined-flips-show-every-other-frame.md).
+ * Without room for one back buffer the mode is better left in the card's
+ * memory, so this says whether a block is worth having.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_convert_room_to_flip(v9x_u32 visible_bytes,
+                                              v9x_u32 block_bytes);
 
 /*
  * Whether what GDI drew into its own page, at offset 0, is on the screen.
@@ -75,23 +94,26 @@ v9x_u32 v9x_convert_565(v9x_u16 pixel);
 
 /*
  * The screen rectangle that a rectangle of a surface covers, as byte offsets
- * into the 5:6:5 page being shown and into the screen, clipped to both.
+ * into the page being shown and into the screen, clipped to both.
  * V9X_FALSE when nothing of it is on that page.
  */
 struct v9x_convert_span {
-    v9x_u32 source;     /* offset in the 5:6:5 frame buffer */
-    v9x_u32 screen;     /* offset in the screen             */
-    v9x_u32 width;      /* pixels                           */
+    v9x_u32 source;     /* offset in the frame buffer       */
+    v9x_u32 screen;     /* offset in the screen           */
+    v9x_u32 width;      /* pixels                         */
     v9x_u32 rows;
 };
 
 /* The page being shown and the screen behind it. */
 struct v9x_convert_page {
     v9x_u32 front;          /* offset of the page being shown */
-    v9x_u32 pitch;          /* the 5:6:5 frame buffer's       */
+    v9x_u32 pitch;          /* the frame buffer's             */
     v9x_u32 screen_pitch;
     v9x_u32 width;
     v9x_u32 height;
+    v9x_u32 bytes;          /* a pixel in the frame buffer    */
+    v9x_u32 screen_bytes;   /* and on the screen: 4 when it is 5:6:5
+                             * and converted, else the same   */
 };
 
 v9x_u16 v9x_convert_rect_span(const struct v9x_convert_page *page,
@@ -99,7 +121,8 @@ v9x_u16 v9x_convert_rect_span(const struct v9x_convert_page *page,
                               long right, long bottom,
                               struct v9x_convert_span *span);
 
-/* Convert a span. source and screen are the two frame buffers' bases. */
+/* Show a span: converted when the two pixel sizes differ, else copied.
+ * source and screen are the two frame buffers' bases. */
 void v9x_convert_copy(const v9x_u8 *source, v9x_u8 *screen,
                       const struct v9x_convert_page *page,
                       const struct v9x_convert_span *span);

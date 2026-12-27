@@ -2362,6 +2362,18 @@ static WORD v9x_shadow_bits_selector(void)
         v9x_shadow_state = "off-marker";
         return v9x_screen_selector;
     }
+#ifdef V9X_CONVERT_16BPP
+    if (device->screen_shadow == V9X_HW16_SCREEN_SHADOW_COPY) {
+        selector = v9x_shadow16_enable_copy(
+            v9x_selected_mode->width, v9x_selected_mode->height,
+            v9x_selected_mode->bits_per_pixel,
+            (DWORD)v9x_selected_mode->pitch);
+        if (selector != 0u) {
+            v9x_shadow_state = "copy";
+            return selector;
+        }
+    }
+#endif
     selector = v9x_shadow16_enable(v9x_selected_mode->width,
                                    v9x_selected_mode->height,
                                    v9x_selected_mode->bits_per_pixel,

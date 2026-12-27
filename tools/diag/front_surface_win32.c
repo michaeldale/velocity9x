@@ -19,7 +19,9 @@
  * The grid is drawn once before any flip and once after an odd number of
  * flips, when the other page is the one shown (a white bar under the ramps
  * marks it). The flips between are timed. Usage: V9XFRNT [seconds [width
- * height]]: how long each is held, 5 by default, and the 16 bpp mode. A white
+ * height [depth]]]: how long each is held, 5 by default, and the mode, 16 bpp
+ * unless 8 or 32 is asked for: the copied modes. At 8 bpp the colours are the
+ * top bits of the 5:6:5 ones, through a 3:3:2 palette. A white
  * line one pixel wide runs down the last column, so a wrong row length shows
  * as a slant or a missing edge. Writes C:\V9XDIAG\V9XFRNT.INI.
  */
@@ -47,6 +49,7 @@ typedef HRESULT (WINAPI *V9X_FRNT_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
 static LONG v9x_frnt_width = V9X_FRNT_WIDTH;
 static LONG v9x_frnt_height = V9X_FRNT_HEIGHT;
+static DWORD v9x_frnt_bpp = 16ul;
 static LPDIRECTDRAWSURFACE v9x_frnt_front;
 static LPDIRECTDRAWSURFACE v9x_frnt_video;
 static LPDIRECTDRAWSURFACE v9x_frnt_system;
@@ -91,6 +94,61 @@ static LRESULT CALLBACK v9x_frnt_window_proc(HWND window, UINT message,
     return DefWindowProcA(window, message, wparam, lparam);
 }
 
+/* The 5:6:5 colour a cell is named by, in the mode's own depth. */
+static DWORD v9x_frnt_pixel(DWORD colour)
+{
+    DWORD red = (colour >> 11) & 31ul;
+    DWORD green = (colour >> 5) & 63ul;
+    DWORD blue = colour & 31ul;
+
+    if (v9x_frnt_bpp == 8ul) {
+        return ((red >> 2) << 5) | ((green >> 3) << 2) | (blue >> 3);
+    }
+    if (v9x_frnt_bpp == 32ul) {
+        return (((red << 3) | (red >> 2)) << 16) |
+               (((green << 2) | (green >> 4)) << 8) |
+               ((blue << 3) | (blue >> 2));
+    }
+    return colour;
+}
+
+static void v9x_frnt_put(BYTE *row, LONG x, DWORD colour)
+{
+    DWORD pixel = v9x_frnt_pixel(colour);
+
+    if (v9x_frnt_bpp == 8ul) {
+        ((volatile BYTE *)row)[x] = (BYTE)pixel;
+    } else if (v9x_frnt_bpp == 32ul) {
+        ((volatile DWORD *)row)[x] = pixel;
+    } else {
+        ((volatile WORD *)row)[x] = (WORD)pixel;
+    }
+}
+
+/* At 8 bpp: a palette of every 3:3:2 colour, on the surface shown. */
+static HRESULT v9x_frnt_palette(LPDIRECTDRAW dd)
+{
+    PALETTEENTRY entries[256];
+    LPDIRECTDRAWPALETTE palette = 0;
+    HRESULT result;
+    DWORD index;
+
+    for (index = 0ul; index < 256ul; ++index) {
+        entries[index].peRed = (BYTE)(((index >> 5) * 255ul) / 7ul);
+        entries[index].peGreen = (BYTE)((((index >> 2) & 7ul) * 255ul) / 7ul);
+        entries[index].peBlue = (BYTE)((index & 3ul) * 85ul);
+        entries[index].peFlags = 0u;
+    }
+    result = IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256,
+                                       entries, &palette, 0);
+    if (result != DD_OK) {
+        return result;
+    }
+    result = IDirectDrawSurface_SetPalette(v9x_frnt_front, palette);
+    IDirectDrawPalette_Release(palette);
+    return result;
+}
+
 static void v9x_frnt_cell(int index, RECT *rect)
 {
     rect->left = V9X_FRNT_LEFT + index * V9X_FRNT_STEP;
@@ -120,11 +178,12 @@ static HRESULT v9x_frnt_lock_fill(LPDIRECTDRAWSURFACE surface,
     }
     row = (BYTE *)desc.lpSurface;
     if (whole) {
-        row += area.top * desc.lPitch + area.left * 2;
+        row += area.top * desc.lPitch +
+               area.left * (LONG)(v9x_frnt_bpp >> 3);
     }
     for (y = area.top; y < area.bottom; ++y) {
         for (x = 0; x < area.right - area.left; ++x) {
-            ((volatile WORD *)row)[x] = colour;
+            v9x_frnt_put(row, x, colour);
         }
         row += desc.lPitch;
     }
@@ -146,18 +205,18 @@ static HRESULT v9x_frnt_ramps(int second_page)
         return result;
     }
     for (y = 0; y < 64; ++y) {
-        volatile WORD *row = (volatile WORD *)((BYTE *)desc.lpSurface +
-            (V9X_FRNT_RAMPS + y) * desc.lPitch);
+        BYTE *row = (BYTE *)desc.lpSurface +
+            (V9X_FRNT_RAMPS + y) * desc.lPitch;
 
         for (x = 0; x < 512; ++x) {
             if (y < 16) {
-                row[x] = (WORD)((x >> 4) << 11);
+                v9x_frnt_put(row, x, (DWORD)((x >> 4) << 11));
             } else if (y < 32) {
-                row[x] = (WORD)((x >> 3) << 5);
+                v9x_frnt_put(row, x, (DWORD)((x >> 3) << 5));
             } else if (y < 48) {
-                row[x] = (WORD)(x >> 4);
+                v9x_frnt_put(row, x, (DWORD)(x >> 4));
             } else {
-                row[x] = second_page ? 0xffffu : 0x0008u;
+                v9x_frnt_put(row, x, second_page ? 0xfffful : 0x0008ul);
             }
         }
     }
@@ -198,7 +257,7 @@ static void v9x_frnt_grid(int grid)
     v9x_frnt_cell(2, &cell);
     v9x_frnt_zero(&fx, sizeof(fx));
     fx.dwSize = sizeof(fx);
-    fx.dwFillColor = 0x001ful;
+    fx.dwFillColor = v9x_frnt_pixel(0x001ful);
     v9x_frnt_hr(grid, "Fill",
                 IDirectDrawSurface_Blt(v9x_frnt_front, &cell, 0, 0,
                                        DDBLT_COLORFILL | DDBLT_WAIT, &fx));
@@ -298,6 +357,7 @@ static DWORD v9x_frnt_arguments(void)
     DWORD seconds;
     DWORD width;
     DWORD height;
+    DWORD depth;
     int quoted = 0;
 
     while (*at != '\0' && (quoted || *at != ' ')) {
@@ -309,6 +369,10 @@ static DWORD v9x_frnt_arguments(void)
     seconds = v9x_frnt_number(&at);
     width = v9x_frnt_number(&at);
     height = v9x_frnt_number(&at);
+    depth = v9x_frnt_number(&at);
+    if (depth == 8ul || depth == 32ul) {
+        v9x_frnt_bpp = depth;
+    }
     if (width >= V9X_FRNT_WIDTH && width <= 4096ul &&
         height >= V9X_FRNT_HEIGHT && height <= 4096ul) {
         v9x_frnt_width = (LONG)width;
@@ -337,7 +401,8 @@ static const char *v9x_frnt_run(HWND window, DWORD hold)
         return "FAIL-SETUP";
     }
     if (IDirectDraw_SetDisplayMode(dd, (DWORD)v9x_frnt_width,
-                                   (DWORD)v9x_frnt_height, 16) != DD_OK) {
+                                   (DWORD)v9x_frnt_height,
+                                   v9x_frnt_bpp) != DD_OK) {
         IDirectDraw_Release(dd);
         return "FAIL-MODE";
     }
@@ -350,6 +415,9 @@ static const char *v9x_frnt_run(HWND window, DWORD hold)
     if (IDirectDraw_CreateSurface(dd, &desc, &v9x_frnt_front, 0) != DD_OK) {
         IDirectDraw_Release(dd);
         return "FAIL-CHAIN";
+    }
+    if (v9x_frnt_bpp == 8ul) {
+        v9x_frnt_hr(0, "Palette", v9x_frnt_palette(dd));
     }
     v9x_frnt_video = v9x_frnt_source(dd, DDSCAPS_VIDEOMEMORY);
     v9x_frnt_system = v9x_frnt_source(dd, DDSCAPS_SYSTEMMEMORY);
@@ -404,6 +472,7 @@ void __stdcall V9xFrontSurfaceProbeEntry(void)
     v9x_frnt_text("Result", "RUNNING");
     v9x_frnt_uint("Width", (DWORD)v9x_frnt_width);
     v9x_frnt_uint("Height", (DWORD)v9x_frnt_height);
+    v9x_frnt_uint("Bpp", v9x_frnt_bpp);
     v9x_frnt_zero(&window_class, sizeof(window_class));
     window_class.lpfnWndProc = v9x_frnt_window_proc;
     window_class.hInstance = GetModuleHandleA(0);

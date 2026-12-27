@@ -5115,6 +5115,10 @@ typedef struct v9x_dd_shared {
      */
     DWORD convert_screen;
     DWORD convert_pitch;
+    /* The screen's bits a pixel then: 32 for a converted 16 bpp mode, and
+     * fb's own for a copied one, whose fb is in system memory only so
+     * that a flip can be shown. Appended 2026-12-27 as above. */
+    DWORD convert_bits;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

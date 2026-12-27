@@ -180,19 +180,46 @@ static void test_a_converted_row_names_its_screen_row(void)
 static void test_the_block_shrinks_to_the_visible_page(void)
 {
     v9x_u32 visible = 1024ul * 768ul * 2ul;
+    v9x_u32 limit = 0x01000000ul;
 
-    CVCHECK(v9x_convert_block_bytes(visible, 0u) == 0x01000000ul);
-    CVCHECK(v9x_convert_block_bytes(visible, 1u) == 0x00800000ul);
-    CVCHECK(v9x_convert_block_bytes(visible, 2u) == 0x00400000ul);
-    CVCHECK(v9x_convert_block_bytes(visible, 3u) == 0x00200000ul);
-    CVCHECK(v9x_convert_block_bytes(visible, 4u) == visible);
-    CVCHECK(v9x_convert_block_bytes(visible, 5u) == 0ul);
-    CVCHECK(v9x_convert_block_bytes(visible, 40u) == 0ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 0u) == 0x01000000ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 1u) == 0x00800000ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 2u) == 0x00400000ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 3u) == 0x00200000ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 4u) == visible);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 5u) == 0ul);
+    CVCHECK(v9x_convert_block_bytes(visible, limit, 40u) == 0ul);
 
     /* A page larger than the first request is still asked for once. */
-    CVCHECK(v9x_convert_block_bytes(0x02000000ul, 0u) == 0x02000000ul);
-    CVCHECK(v9x_convert_block_bytes(0x02000000ul, 1u) == 0ul);
-    CVCHECK(v9x_convert_block_bytes(0ul, 0u) == 0ul);
+    CVCHECK(v9x_convert_block_bytes(0x02000000ul, limit, 0u) == 0x02000000ul);
+    CVCHECK(v9x_convert_block_bytes(0x02000000ul, limit, 1u) == 0ul);
+    CVCHECK(v9x_convert_block_bytes(0ul, limit, 0u) == 0ul);
+}
+
+static void test_the_block_is_a_quarter_of_ram(void)
+{
+    /* 16 MiB from 64 MiB of RAM up, whole pages below it. */
+    CVCHECK(v9x_convert_block_limit(0x80000000ul) == 0x01000000ul);
+    CVCHECK(v9x_convert_block_limit(0x04000000ul) == 0x01000000ul);
+    CVCHECK(v9x_convert_block_limit(0x03ff7000ul) == 0x00ffd000ul);
+    CVCHECK(v9x_convert_block_limit(0x02000000ul) == 0x00800000ul);
+    CVCHECK(v9x_convert_block_limit(0x01000000ul) == 0x00400000ul);
+    /* A size nobody could read is taken for a small machine's. */
+    CVCHECK(v9x_convert_block_limit(0ul) == 0x00400000ul);
+    CVCHECK(v9x_convert_block_bytes(640ul * 480ul, 0x00400000ul, 1u) ==
+            0x00200000ul);
+}
+
+static void test_a_copied_mode_needs_a_back_buffer(void)
+{
+    v9x_u32 visible = 1024ul * 768ul * 4ul;
+
+    CVCHECK(v9x_convert_room_to_flip(visible, 0x01000000ul) == V9X_TRUE);
+    CVCHECK(v9x_convert_room_to_flip(visible, visible * 2ul) == V9X_TRUE);
+    CVCHECK(v9x_convert_room_to_flip(visible, visible * 2ul - 1ul) ==
+            V9X_FALSE);
+    CVCHECK(v9x_convert_room_to_flip(visible, 0ul) == V9X_FALSE);
+    CVCHECK(v9x_convert_room_to_flip(0ul, 0ul) == V9X_FALSE);
 }
 
 static void test_gdi_shows_only_on_the_page_on_screen(void)
@@ -229,6 +256,8 @@ static void test_a_rect_maps_through_both_pitches(void)
     page.screen_pitch = 4096ul;
     page.width = 800ul;
     page.height = 600ul;
+    page.bytes = 2ul;
+    page.screen_bytes = 4ul;
 
     CVCHECK(v9x_convert_rect_span(&page, 0x200000ul, 10l, 20l, 30l, 25l,
                                   &span) == V9X_TRUE);
@@ -281,6 +310,8 @@ static void test_a_copy_stays_inside_its_rect(void)
     page.screen_pitch = 40ul;
     page.width = 8ul;
     page.height = 6ul;
+    page.bytes = 2ul;
+    page.screen_bytes = 4ul;
 
     CVCHECK(v9x_convert_rect_span(&page, 0ul, 2l, 1l, 5l, 4l, &span) ==
             V9X_TRUE);
@@ -292,6 +323,57 @@ static void test_a_copy_stays_inside_its_rect(void)
                         v9x_convert_565(source[y * 8u + x]));
             } else {
                 CVCHECK(screen[y * 10u + x] == 0xdeadbeeful);
+            }
+        }
+    }
+}
+
+/* The same depth on both sides: bytes, unconverted, at every alignment. */
+static void test_a_same_depth_copy_moves_the_bytes(void)
+{
+    static const v9x_u32 depths[3] = { 1ul, 2ul, 4ul };
+    static v9x_u32 source[8u * 6u];
+    static v9x_u32 screen[10u * 6u];
+    const v9x_u8 *from = (const v9x_u8 *)source;
+    const v9x_u8 *to = (const v9x_u8 *)screen;
+    struct v9x_convert_page page;
+    struct v9x_convert_span span;
+    unsigned int depth;
+    unsigned int left;
+    unsigned int right;
+    unsigned int x;
+    unsigned int y;
+
+    for (depth = 0u; depth < 3u; ++depth) {
+        page.front = 32ul;
+        page.pitch = 32ul;
+        page.screen_pitch = 40ul;
+        page.width = 8ul;
+        page.height = 4ul;
+        page.bytes = depths[depth];
+        page.screen_bytes = depths[depth];
+        for (left = 0u; left < 8u; ++left) {
+            for (right = left + 1u; right <= 8u; ++right) {
+                for (x = 0u; x < sizeof(source); ++x) {
+                    ((v9x_u8 *)source)[x] = (v9x_u8)(x * 7u + 1u);
+                }
+                memset(screen, 0xee, sizeof(screen));
+                CVCHECK(v9x_convert_rect_span(&page, 32ul, (long)left, 1l,
+                                              (long)right, 3l, &span) ==
+                        V9X_TRUE);
+                v9x_convert_copy(from, (v9x_u8 *)screen, &page, &span);
+                for (y = 0u; y < 6u; ++y) {
+                    for (x = 0u; x < 40u; ++x) {
+                        v9x_u8 want = 0xeeu;
+
+                        if (y >= 1u && y < 3u &&
+                            x >= left * page.bytes &&
+                            x < right * page.bytes) {
+                            want = from[32u + y * 32u + x];
+                        }
+                        CVCHECK(to[y * 40u + x] == want);
+                    }
+                }
             }
         }
     }
@@ -313,5 +395,8 @@ unsigned int v9x_run_convert16_tests(void)
     test_565_spreads_to_full_range();
     test_a_rect_maps_through_both_pitches();
     test_a_copy_stays_inside_its_rect();
+    test_the_block_is_a_quarter_of_ram();
+    test_a_copied_mode_needs_a_back_buffer();
+    test_a_same_depth_copy_moves_the_bytes();
     return convert_failures;
 }

@@ -107,7 +107,7 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
      * 16 MiB this way (PatWrite=ok pages=00001000, docs\probe\
      * conv16-rtx3080-2026-12-27\V9XBOOT.INI). */
     v9x_nvidia_pat_write_combine,
-    V9X_HW16_SCREEN_SHADOW,
+    V9X_HW16_SCREEN_SHADOW_COPY,
     0,                      /* engine_pool */
     0u                      /* aperture_from_bar: the VBE's is BAR1 */
 };

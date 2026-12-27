@@ -36,10 +36,22 @@ WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
                                               DWORD pitch,
                                               DWORD screen_pitch);
 
+/*
+ * The same for a copied mode (velocity9x\convert16.h): one depth and one
+ * pitch on both sides. 0 when the mode is the one Windows started in, whose
+ * desktop stays in the card's memory with any engine it has, or when there
+ * is no memory for a back buffer; the caller then enables the ordinary
+ * shadow.
+ */
+WORD V9X_LEAF_FAR v9x_shadow16_enable_copy(WORD width, WORD height,
+                                           WORD bits_per_pixel, DWORD pitch);
+
 /* That frame buffer's linear address, 0 in every other mode, and its size
  * with the room for DirectDraw. */
 DWORD V9X_LEAF_FAR v9x_shadow16_convert_linear(void);
 DWORD V9X_LEAF_FAR v9x_shadow16_convert_bytes(void);
+/* And the screen's bits a pixel behind it. */
+WORD V9X_LEAF_FAR v9x_shadow16_convert_bits(void);
 #endif
 
 /* Free the shadow. GDI draws to the frame buffer again after the next Enable

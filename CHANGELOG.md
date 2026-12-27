@@ -37,10 +37,17 @@ build identifier so exact guest-tested binaries remain traceable.
   inside video memory takes 0.07 ms where the CPU takes 352 ms. 16 bpp
   modes are the converted ones below, drawn by the CPU. No page flips and
   no hardware Direct3D: that would need firmware NVIDIA does not let us
-  ship. Without flips, full-screen games outside the 16 bpp modes can
-  flicker and run slowly: Road Rash's race does, its menus and videos are
-  right
+  ship. Road Rash's menus and videos are right; its race flickered and ran
+  slowly before the change below and has not been run since
   ([record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md)).
+- **`vbe` package and the RTX 3080: full-screen programs that flip show
+  every frame.** These cards have no page flips here, and every other
+  frame was seen while it was being drawn. In a mode other than the one
+  Windows started in, programs now draw in system memory and the driver
+  copies each finished frame to the screen; reading a frame back is far
+  faster too. A game run in the desktop's own mode is not helped, and
+  flips are not timed to the refresh
+  ([record](docs/decisions/2026-12-27-copied-modes-for-cards-without-flips.md)).
 - **`vbe` package: 16 bpp modes on a card whose BIOS has none**, such as the
   GeForce RTX 3080. Games that ask for 640x480 in 16-bit colour had no mode
   to use. The driver draws them in system memory and converts the picture to

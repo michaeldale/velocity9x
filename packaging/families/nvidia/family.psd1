@@ -521,7 +521,8 @@
         # LEAFCODE here (vbe16.h).
         # V9X_CONVERT_16BPP: the converted 16 bpp modes, for the RTX 3080.
         # The boot-time scan offers them only where the BIOS has no 16 bpp
-        # mode of its own, so no other row changes.
+        # mode of its own, so no other row changes. It also builds the
+        # copied modes, for a row whose screen_shadow asks for them.
         Defines = @('V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
                     'V9X_SCREEN_SHADOW', 'V9X_VBE16_LEAF',
                     'V9X_CONVERT_16BPP')

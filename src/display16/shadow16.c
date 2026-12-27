@@ -40,8 +40,9 @@ extern void FAR PASCAL V9xShadowFetch(DWORD offset, WORD row_bytes,
                                       WORD rows, DWORD pitch);
 extern void FAR PASCAL V9xShadowZero(void);
 #ifdef V9X_CONVERT_16BPP
-extern void FAR PASCAL V9xShadowConvert(DWORD source, DWORD screen,
-                                        WORD pixels, WORD rows,
+extern DWORD FAR PASCAL V9xPhysicalRam(void);
+extern void FAR PASCAL V9xShadowConvert(WORD convert, DWORD source,
+                                        DWORD screen, WORD count, WORD rows,
                                         DWORD source_pitch,
                                         DWORD screen_pitch);
 #endif
@@ -93,9 +94,20 @@ static struct v9x_shadow_dirty v9x_shadow_pending;
  * A converted 16 bpp mode (velocity9x\convert16.h): the block is then the
  * frame buffer GDI and DirectDraw both use, not a copy of one, and a copy
  * out converts it to the 32 bpp screen. So nothing is ever stale in it and
- * nothing is read back. The screen's pitch, 0 in every other mode.
+ * nothing is read back. A copied mode is the same without the conversion.
+ * The screen's pitch, 0 in every other mode.
  */
 static DWORD v9x_convert_screen_pitch;
+
+/* V9X_TRUE while the pixels are 5:6:5 and the screen's are 8:8:8; a copied
+ * mode has the block and the screen at one depth. */
+static WORD v9x_convert_565_to_888;
+
+/* The mode of the first shadow since Windows started: the desktop's, which
+ * is never a copied one. */
+static WORD v9x_first_width;
+static WORD v9x_first_height;
+static WORD v9x_first_bpp;
 
 /*
  * The size of the block once a converted mode has taken one, 0 before.
@@ -344,19 +356,27 @@ static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
 }
 
 #ifdef V9X_CONVERT_16BPP
-/* Convert a rectangle of the page at `page` to the screen. The products are
- * 16 x 16 bits (leaf16.h). Interrupt time. */
+/* Convert or copy a rectangle of the page at `page` to the screen. The
+ * products are 16 x 16 bits (leaf16.h). Interrupt time. */
 static void v9x_convert_out(const struct v9x_shadow_rect *rect, DWORD page)
 {
+    WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
+    WORD screen_bytes = v9x_convert_565_to_888 != V9X_FALSE ? 4u : bytes;
+    WORD count = (WORD)(rect->right - rect->left);
+
     if (rect->right <= rect->left || rect->bottom <= rect->top) {
         return;
     }
-    V9xShadowConvert(page + V9X_LEAF_MUL16(rect->top, v9x_shadow_pitch) +
-                         V9X_LEAF_MUL16(rect->left, 2u),
+    /* Pixels to convert, or bytes to copy. */
+    if (v9x_convert_565_to_888 == V9X_FALSE) {
+        count = (WORD)V9X_LEAF_MUL16(count, bytes);
+    }
+    V9xShadowConvert(v9x_convert_565_to_888,
+                     page + V9X_LEAF_MUL16(rect->top, v9x_shadow_pitch) +
+                         V9X_LEAF_MUL16(rect->left, bytes),
                      V9X_LEAF_MUL16(rect->top, v9x_convert_screen_pitch) +
-                         V9X_LEAF_MUL16(rect->left, 4u),
-                     (WORD)(rect->right - rect->left),
-                     (WORD)(rect->bottom - rect->top),
+                         V9X_LEAF_MUL16(rect->left, screen_bytes),
+                     count, (WORD)(rect->bottom - rect->top),
                      v9x_shadow_pitch, v9x_convert_screen_pitch);
 }
 
@@ -506,31 +526,75 @@ WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
 }
 
 #ifdef V9X_CONVERT_16BPP
-WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
-                                              DWORD pitch,
-                                              DWORD screen_pitch)
+/* Hold a block for `visible` bytes of page, the kept one when it is large
+ * enough: a program may still hold pointers into it. With flips != 0 only a
+ * block with room for a back buffer will do. 0 when there is none. */
+static WORD v9x_convert_take(DWORD visible, WORD flips)
 {
     WORD selector = 0u;
     WORD attempt;
-    DWORD visible = V9X_LEAF_MUL16(pitch, height);
     DWORD bytes = v9x_convert_kept;
+    DWORD limit;
 
     v9x_shadow_on = V9X_FALSE;
     if (bytes != 0ul && bytes >= visible) {
+        if (flips != 0u &&
+            v9x_convert_room_to_flip(visible, bytes) == V9X_FALSE) {
+            return 0u;
+        }
         selector = V9xShadowAlloc(bytes);
     }
+    limit = v9x_convert_block_limit(V9xPhysicalRam());
     for (attempt = 0u; selector == 0u; ++attempt) {
-        bytes = v9x_convert_block_bytes(visible, attempt);
-        if (bytes == 0ul) {
+        bytes = v9x_convert_block_bytes(visible, limit, attempt);
+        if (bytes == 0ul ||
+            (flips != 0u &&
+             v9x_convert_room_to_flip(visible, bytes) == V9X_FALSE)) {
             v9x_convert_kept = 0ul;
             return 0u;
         }
         selector = V9xShadowAlloc(bytes);
     }
     v9x_convert_kept = bytes;
-    v9x_convert_screen_pitch = screen_pitch;
-    v9x_shadow_start(width, height, 16u, pitch);
     return selector;
+}
+
+WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
+                                              DWORD pitch,
+                                              DWORD screen_pitch)
+{
+    WORD selector = v9x_convert_take(V9X_LEAF_MUL16(pitch, height), 0u);
+
+    if (selector != 0u) {
+        v9x_convert_screen_pitch = screen_pitch;
+        v9x_convert_565_to_888 = V9X_TRUE;
+        v9x_shadow_start(width, height, 16u, pitch);
+    }
+    return selector;
+}
+
+WORD V9X_LEAF_FAR v9x_shadow16_enable_copy(WORD width, WORD height,
+                                           WORD bits_per_pixel, DWORD pitch)
+{
+    WORD selector;
+
+    if (v9x_first_bpp == 0u ||
+        (v9x_first_width == width && v9x_first_height == height &&
+         v9x_first_bpp == bits_per_pixel)) {
+        return 0u;
+    }
+    selector = v9x_convert_take(V9X_LEAF_MUL16(pitch, height), 1u);
+    if (selector != 0u) {
+        v9x_convert_screen_pitch = pitch;
+        v9x_convert_565_to_888 = V9X_FALSE;
+        v9x_shadow_start(width, height, bits_per_pixel, pitch);
+    }
+    return selector;
+}
+
+WORD V9X_LEAF_FAR v9x_shadow16_convert_bits(void)
+{
+    return v9x_convert_565_to_888 != V9X_FALSE ? 32u : v9x_shadow_bpp;
 }
 
 DWORD V9X_LEAF_FAR v9x_shadow16_convert_linear(void)
@@ -556,6 +620,13 @@ static void v9x_shadow_start(WORD width, WORD height, WORD bits_per_pixel,
     v9x_shadow_height = height;
     v9x_shadow_bpp = bits_per_pixel;
     v9x_shadow_pitch = pitch;
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_first_bpp == 0u) {
+        v9x_first_width = width;
+        v9x_first_height = height;
+        v9x_first_bpp = bits_per_pixel;
+    }
+#endif
     v9x_shadow_dirty_clear(&v9x_shadow_pending);
     v9x_shadow_pending.depth = 0u;
     v9x_shadow_trail_clear(&v9x_cursor_trail);

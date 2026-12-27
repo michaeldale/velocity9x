@@ -859,6 +859,10 @@ static BYTE *v9x_shadow_for(DWORD aperture_offset)
  * Unlock. GDI's own drawing is converted by the 16-bit driver (shadow16.c).
  * A program that keeps writing through a pointer from a Lock it never
  * unlocks is not seen until something else is converted over it.
+ *
+ * A copied mode is the same with one depth on both sides, on a card with no
+ * flips: shown here, a flipped frame is on the screen whole, where one
+ * DirectDraw flips by itself is seen every other time.
  */
 static int v9x_convert_active(void)
 {
@@ -881,6 +885,8 @@ static void v9x_convert_show(DWORD surface_offset, const LONG *rect)
     page.screen_pitch = v9x_hal->convert_pitch;
     page.width = v9x_hal->fb.width;
     page.height = v9x_hal->fb.height;
+    page.bytes = v9x_hal->fb.bits_per_pixel >> 3;
+    page.screen_bytes = v9x_hal->convert_bits >> 3;
     if (page.front + v9x_hal->fb.visible_bytes > v9x_hal->fb.vram_bytes ||
         v9x_convert_rect_span(&page, surface_offset, rect[0], rect[1],
                               rect[2], rect[3], &span) == V9X_FALSE) {

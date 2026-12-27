@@ -282,6 +282,11 @@ typedef struct v9x_hw16_device {
  * other depths, which would draw past the shadow (the RIVA 128, whose engine
  * sets bit 15 at 16 bpp and so draws GDI there on the CPU, eng_nv3.c). */
 #define V9X_HW16_SCREEN_SHADOW_16BPP 2u
+/* Into the shadow, on a chip whose display start the driver cannot move:
+ * in a mode other than the one Windows started in, DirectDraw draws in
+ * system memory too and each flip is copied to the screen (a copied mode,
+ * velocity9x\convert16.h). In a family built with V9X_CONVERT_16BPP. */
+#define V9X_HW16_SCREEN_SHADOW_COPY 3u
 
 /* VBE 4F02h mode-set flags. The S3 BIOS wants the S3/VBE no-clear bit; the
  * generic linear-framebuffer bit is what a tier-0 card needs. */
