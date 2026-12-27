@@ -7683,6 +7683,22 @@ static void v9x_d3d_ddi7_formats(int ddi7)
     v9x_hal->d3d_global.dwNumTextureFormats = count;
 }
 
+/*
+ * Whether the T&L device is offered: at DDI 7 or above, and only on an
+ * engine whose vertex stage runs it (tnl_available). Sandy Bridge and Ivy
+ * Bridge are raised to DDI 7 for CreateSurfaceEx alone
+ * (v9x_d3d_dp2_for_process); offered there, the HD 4000's T&L device drew
+ * every triangle black (V9XD32 T18 and T25, 2026-12-27).
+ */
+static int v9x_d3d_tnl_offered(int ddi)
+{
+    const V9X_D3D_ENGINE_OPS *engine = v9x_d3d_publish_engine();
+
+    return V9X_D3D_TNL_DEVICE_OFFERED && ddi >= V9X_D3D_DDI7 &&
+           engine != 0 && engine->tnl_available != 0 &&
+           engine->tnl_available();
+}
+
 static void v9x_d3d_apply_ddi_level(int ddi6)
 {
     V9X_D3DPRIMCAPS *lines;
@@ -7701,10 +7717,13 @@ static void v9x_d3d_apply_ddi_level(int ddi6)
     if (ddi6 >= V9X_D3D_DDI7) {
         v9x_hal->d3d_global.hwCaps.dwDevCaps |=
             V9X_D3DDEVCAPS_DRAWPRIMITIVES2EX;
-#if V9X_D3D_TNL_DEVICE_OFFERED
-        v9x_hal->d3d_global.hwCaps.dwDevCaps |=
-            V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
-#endif
+        if (v9x_d3d_tnl_offered(ddi6)) {
+            v9x_hal->d3d_global.hwCaps.dwDevCaps |=
+                V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
+        } else {
+            v9x_hal->d3d_global.hwCaps.dwDevCaps &=
+                ~V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
+        }
     } else {
         v9x_hal->d3d_global.hwCaps.dwDevCaps &=
             ~(V9X_D3DDEVCAPS_DRAWPRIMITIVES2EX |
@@ -20609,7 +20628,7 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
      * draw has no CPU path to blend on); texture generation since
      * 2026-12-18. */
 #if V9X_D3D_TNL_DEVICE_OFFERED
-    if (v9x_d3d_dp2_for_process() >= V9X_D3D_DDI7) {
+    if (v9x_d3d_tnl_offered(v9x_d3d_dp2_for_process())) {
         caps->dwMaxActiveLights = V9X_D3D_TNL_MAX_ACTIVE_LIGHTS;
         /* Blending and user clip planes on the CPU (v9x_d3d_tnl_cpu_prim,
          * v9x_d3d_cpu_draw). */
