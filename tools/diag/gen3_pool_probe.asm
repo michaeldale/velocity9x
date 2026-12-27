@@ -82,8 +82,8 @@ VxD_LOCKED_DATA_SEG
 ; memory-textures.md, Phase 0). Their PTEs carry cache bits 3:1 and 11.
 G3Devices label word
     dw 2582h, 2592h, 2772h, 27a2h, 27aeh, 0a011h, 29c2h, 2a02h
-    dw 0412h, 041eh, 0162h, 0166h
-G3_DEVICE_COUNT         equ 12
+    dw 0412h, 041eh, 0162h, 0166h, 0416h
+G3_DEVICE_COUNT         equ 13
 
 G3Result label dword
     dd G3_MAGIC                 ; 00 magic

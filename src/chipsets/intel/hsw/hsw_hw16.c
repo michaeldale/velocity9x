@@ -56,6 +56,9 @@ extern unsigned short __far __pascal V9xMiniPatCover(
  * layout.md), so nothing may touch the mapping above the reserve.
  */
 #define V9X_HSW_MAP_BYTES 0x04000000ul
+/* The mobile HD 4600's: its 64 MiB of stolen memory and the 32 MiB
+ * texture pool after it, and no further (intel_pool16.c). */
+#define V9X_HSW_MAP_BYTES_MOBILE 0x06000000ul
 
 /* The reserve does not depend on the mode, so the layout is planned against
  * one page of desktop; the heap hook checks the real mode against it. */
@@ -613,7 +616,12 @@ extern unsigned long v9x_intel_pool_bytes;
 
 static unsigned long v9x_hsw_engine_pool(unsigned long *bytes)
 {
-    *bytes = V9X_INTEL_HSW_POOL_HEAP_BYTES(v9x_intel_pool_bytes);
+    /* The M4800's pool lies past the 64 MiB the arena is found in
+     * (v9x_intel_hsw_arena_slot): all of it is the heap's. */
+    *bytes = v9x_intel_pool_offset + v9x_intel_pool_bytes >
+                     V9X_INTEL_HSW_POOL_MAPPED_BYTES
+                 ? v9x_intel_pool_bytes
+                 : V9X_INTEL_HSW_POOL_HEAP_BYTES(v9x_intel_pool_bytes);
     return v9x_intel_pool_offset;
 }
 
@@ -687,10 +695,12 @@ const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device = {
     v9x_hsw_fill_engine,
     2u,
     1u,
-    V9X_HSW_MAP_BYTES,
+    V9X_HSW_MAP_BYTES_MOBILE,
     v9x_hsw_reserve_offset,
     1u,
-    v9x_hsw_write_combine
+    v9x_hsw_write_combine,
+    0u,
+    v9x_hsw_engine_pool
 };
 
 /*

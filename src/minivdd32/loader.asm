@@ -809,6 +809,17 @@ V9X_I9XX_POOL_DEVICE_PNV equ 0a0118086h  ; and Pineview, GTT in BAR3
 ; GTT's own stolen block, up to 2 MiB below BDSM, is refused as a page.
 V9X_I9XX_POOL_DEVICE_HSW equ 04128086h
 V9X_I9XX_POOL_SUBSYS_HSW equ 05a41028h
+; And the mobile HD 4600 of the Dell Precision M4800 (1028:05CC), 64 MiB
+; stolen, its pool at GMADR 64 MiB (2026-12-22). From a running Windows
+; there _PageAllocate would not give more than about 2,048 fixed pages in
+; one call (V9XG3PL), so the pool is taken in pieces: the frames are what
+; the GTT needs, and the CPU writes the pool through the aperture, never
+; its own mapping.
+V9X_I9XX_POOL_DEVICE_HSW_M equ 04168086h
+V9X_I9XX_POOL_SUBSYS_HSW_M equ 05cc1028h
+V9X_I9XX_POOL_CHUNK    equ 1024
+V9X_I9XX_POOL_CHUNK_MIN equ 64
+V9X_I9XX_POOL_CHUNKS   equ V9X_I9XX_POOL_PAGE_MAX / V9X_I9XX_POOL_CHUNK_MIN
 V9X_I9XX_POOL_CFG_SUBSYS equ 8000102ch   ; 00:02.0, register 2Ch
 V9X_I9XX_POOL_GSM_MAX  equ 00200000h
 V9X_I9XX_POOL_FRAME    equ 0fffff000h
@@ -818,8 +829,13 @@ V9X_I9XX_POOL_CFG_IGD  equ 80001000h     ; 00:02.0, register 0
 V9xI9xxPoolPages   dd V9X_I9XX_POOL_PAGE_MAX dup (0)
 V9xI9xxPoolDemand  dd 32 dup (0)         ; DemandInfoStruc and its reserve
 V9xI9xxPoolState   dd 0                  ; 0 none, 1 allocated, 2 mapped
-V9xI9xxPoolHandle  dd 0
-V9xI9xxPoolLinear  dd 0
+V9xI9xxPoolHandles dd V9X_I9XX_POOL_CHUNKS dup (0) ; each piece's
+V9xI9xxPoolChunks  dd 0                  ; pieces allocated
+V9xI9xxPoolChunkPages dd 0               ; the piece size being asked
+V9xI9xxPoolTake    dd 0                  ; this piece's pages
+V9xI9xxPoolGot     dd 0                  ; pages taken when a piece failed
+V9xI9xxPoolFlags   dd 0                  ; _PageAllocate's, fixed then locked
+V9xI9xxPoolLocked  dd 0                  ; pages taken locked, not fixed
 V9xI9xxPoolFirst   dd 0
 V9xI9xxPoolCount   dd 0
 V9xI9xxPoolSaved   dd 0
@@ -5216,9 +5232,19 @@ V9xMini_Api_I9xxPoolAlloc:
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
     mov     ebx, [ebp.Client_EBX]
     mov     ecx, [ebp.Client_ECX]
+    mov     V9xI9xxPoolGot, 0
     call    V9xMini_I9xx_Pool_Alloc
     mov     [ebp.Client_EDX], edx
     mov     [ebp.Client_AX], ax
+    ; On a refused allocation: the pages taken before it, and the piece
+    ; size last asked for.
+    mov     eax, V9xI9xxPoolGot
+    mov     [ebp.Client_ESI], eax
+    mov     eax, V9xI9xxPoolChunkPages
+    mov     [ebp.Client_EBX], eax
+    ; And the pages taken locked rather than fixed.
+    mov     eax, V9xI9xxPoolLocked
+    mov     [ebp.Client_ECX], eax
     ret
 ELSE
     mov     [ebp.Client_AX], 0
@@ -6383,12 +6409,22 @@ BeginProc V9xMini_I9xx_Pool_Alloc
     ; valid is Haswell's uncached form below 4 GiB (Phase 0 record).
     call    V9xMini_I9xx_Pool_Igd_Id
     cmp     eax, V9X_I9XX_POOL_DEVICE_HSW
-    jne     short V9xMini_I9xx_Pool_Alloc_Not_Hsw
+    je      short V9xMini_I9xx_Pool_Alloc_Hsw_Desktop
+    cmp     eax, V9X_I9XX_POOL_DEVICE_HSW_M
+    jne     V9xMini_I9xx_Pool_Alloc_Not_Hsw
+    mov     eax, V9X_I9XX_POOL_CFG_SUBSYS
+    call    V9xMini_I9xx_Pool_Igd_Config
+    mov     edx, 3
+    cmp     eax, V9X_I9XX_POOL_SUBSYS_HSW_M
+    jne     V9xMini_I9xx_Pool_Alloc_Refused
+    jmp     short V9xMini_I9xx_Pool_Alloc_Hsw_Gtt
+V9xMini_I9xx_Pool_Alloc_Hsw_Desktop:
     mov     eax, V9X_I9XX_POOL_CFG_SUBSYS
     call    V9xMini_I9xx_Pool_Igd_Config
     mov     edx, 3
     cmp     eax, V9X_I9XX_POOL_SUBSYS_HSW
     jne     V9xMini_I9xx_Pool_Alloc_Refused
+V9xMini_I9xx_Pool_Alloc_Hsw_Gtt:
     mov     edx, 2
     mov     eax, V9xHswGttLinear
     test    eax, eax
@@ -6488,25 +6524,74 @@ V9xMini_I9xx_Pool_Alloc_Uniform:
     jnz     short V9xMini_I9xx_Pool_Alloc_Uniform
 V9xMini_I9xx_Pool_Alloc_Uniform_Done:
 
+    ; In pieces from the system arena, each piece's page table copied
+    ; after the last's: EDI the pages taken so far (the VMM's C services
+    ; keep EDI). A piece starts at V9X_I9XX_POOL_CHUNK pages and halves
+    ; down to V9X_I9XX_POOL_CHUNK_MIN when _PageAllocate refuses it: the
+    ; M4800's system arena gave all 8,192 pages in 1,024-page pieces on
+    ; one boot and refused one on the next. Nothing uses the pieces' linear
+    ; addresses. Not the shared arena: a pool reserved there whole left
+    ; DOS boxes "not enough memory" (2026-12-26).
+    mov     V9xI9xxPoolChunks, 0
+    mov     V9xI9xxPoolChunkPages, V9X_I9XX_POOL_CHUNK
+    mov     V9xI9xxPoolFlags, PAGEFIXED+PAGEZEROINIT
+    mov     V9xI9xxPoolLocked, 0
+    xor     edi, edi
+V9xMini_I9xx_Pool_Alloc_Piece:
     mov     ecx, V9xI9xxPoolCount
-    VMMcall _PageAllocate,<ecx,PG_SYS,0,0,0,0,0,PAGEFIXED+PAGEZEROINIT>
+    sub     ecx, edi
+    jz      V9xMini_I9xx_Pool_Alloc_Done
+    cmp     ecx, V9xI9xxPoolChunkPages
+    jbe     short V9xMini_I9xx_Pool_Alloc_Size
+    mov     ecx, V9xI9xxPoolChunkPages
+V9xMini_I9xx_Pool_Alloc_Size:
+    mov     V9xI9xxPoolTake, ecx
+    cmp     V9xI9xxPoolChunks, V9X_I9XX_POOL_CHUNKS
+    jae     V9xMini_I9xx_Pool_Alloc_No_Pages
+    VMMcall _PageAllocate,<ecx,PG_SYS,0,0,0,0,0,V9xI9xxPoolFlags>
     test    eax, eax
-    jz      short V9xMini_I9xx_Pool_Alloc_No_Pages
-    mov     V9xI9xxPoolHandle, eax
-    mov     V9xI9xxPoolLinear, edx
-    mov     eax, edx
-    shr     eax, PAGESHIFT
-    VMMcall _CopyPageTable,<eax,V9xI9xxPoolCount,<OFFSET32 V9xI9xxPoolPages>,0>
+    jnz     short V9xMini_I9xx_Pool_Alloc_Got
+    ; Refused: a smaller piece, down to the least; then the rest locked
+    ; rather than fixed. The M4800 gave about 30 MiB of fixed pages and no
+    ; more on some boots (7,680 of 8,192 pages, then not 64); locked pages
+    ; stay where they are on Windows 98 as fixed ones do, and come from
+    ; the larger lockable budget.
+    mov     ecx, V9xI9xxPoolChunkPages
+    shr     ecx, 1
+    cmp     ecx, V9X_I9XX_POOL_CHUNK_MIN
+    jae     short V9xMini_I9xx_Pool_Alloc_Smaller
+    test    V9xI9xxPoolFlags, PAGELOCKED
+    jnz     V9xMini_I9xx_Pool_Alloc_No_Pages
+    mov     V9xI9xxPoolFlags, PAGELOCKED+PAGEZEROINIT
+    mov     ecx, V9X_I9XX_POOL_CHUNK
+V9xMini_I9xx_Pool_Alloc_Smaller:
+    mov     V9xI9xxPoolChunkPages, ecx
+    jmp     V9xMini_I9xx_Pool_Alloc_Piece
+V9xMini_I9xx_Pool_Alloc_Got:
+    test    V9xI9xxPoolFlags, PAGELOCKED
+    jz      short V9xMini_I9xx_Pool_Alloc_Got_Fixed
+    mov     ecx, V9xI9xxPoolTake
+    add     V9xI9xxPoolLocked, ecx
+V9xMini_I9xx_Pool_Alloc_Got_Fixed:
+    mov     ecx, V9xI9xxPoolChunks
+    mov     V9xI9xxPoolHandles[ecx*4], eax
+    inc     V9xI9xxPoolChunks
+    shr     edx, PAGESHIFT
+    lea     eax, V9xI9xxPoolPages[edi*4]
+    VMMcall _CopyPageTable,<edx,V9xI9xxPoolTake,eax,0>
     test    eax, eax
-    jnz     short V9xMini_I9xx_Pool_Alloc_Done
-    VMMcall _PageFree,<V9xI9xxPoolHandle,0>
-    mov     V9xI9xxPoolHandle, 0
-    mov     V9xI9xxPoolLinear, 0
+    jz      V9xMini_I9xx_Pool_Alloc_No_Table
+    add     edi, V9xI9xxPoolTake
+    jmp     V9xMini_I9xx_Pool_Alloc_Piece
+    ; _PageAllocate returns the linear address in EDX, so the reason is set
+    ; after it, not before; every piece taken goes back.
+V9xMini_I9xx_Pool_Alloc_No_Table:
+    call    V9xMini_I9xx_Pool_Release
     mov     edx, 7
     jmp     short V9xMini_I9xx_Pool_Alloc_Failed
-    ; _PageAllocate returns the linear address in EDX, so the reason is set
-    ; after it, not before.
 V9xMini_I9xx_Pool_Alloc_No_Pages:
+    mov     V9xI9xxPoolGot, edi
+    call    V9xMini_I9xx_Pool_Release
     mov     edx, 6
     jmp     short V9xMini_I9xx_Pool_Alloc_Failed
 
@@ -6527,17 +6612,26 @@ V9xMini_I9xx_Pool_Alloc_Out:
     ret
 EndProc V9xMini_I9xx_Pool_Alloc
 
-; Free the pages and forget them. State back to 0.
+; Free every piece and forget them. State back to 0. Keeps every register
+; (the _PageFree calls change EAX, ECX and EDX).
 BeginProc V9xMini_I9xx_Pool_Release
     push    eax
-    mov     eax, V9xI9xxPoolHandle
-    test    eax, eax
+    push    ecx
+    push    edx
+V9xMini_I9xx_Pool_Release_Piece:
+    mov     ecx, V9xI9xxPoolChunks
+    test    ecx, ecx
     jz      short V9xMini_I9xx_Pool_Release_Done
+    dec     ecx
+    mov     V9xI9xxPoolChunks, ecx
+    mov     eax, V9xI9xxPoolHandles[ecx*4]
+    mov     V9xI9xxPoolHandles[ecx*4], 0
     VMMcall _PageFree,<eax,0>
-    mov     V9xI9xxPoolHandle, 0
-    mov     V9xI9xxPoolLinear, 0
+    jmp     short V9xMini_I9xx_Pool_Release_Piece
 V9xMini_I9xx_Pool_Release_Done:
     mov     V9xI9xxPoolState, 0
+    pop     edx
+    pop     ecx
     pop     eax
     ret
 EndProc V9xMini_I9xx_Pool_Release

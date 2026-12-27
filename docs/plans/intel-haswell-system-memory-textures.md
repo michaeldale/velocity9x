@@ -127,6 +127,54 @@ GMADR 0            31 MiB           32 MiB             32 + N MiB     64 MiB
    against 7-58 / 1-34), Dragothic, UT2004 and Quake 3 for regressions;
    a mode change; vsync off with the copy target.
 
+## The mobile HD 4600 (2026-12-22)
+
+The same pool on the Dell Precision M4800 (`8086:0416`, subsystem
+`1028:05CC`), asked for by the owner for 3DMark03's Battle of Proxycon,
+whose texture manager re-uploaded a seventh of the time on a 62 MiB heap
+that vertex buffers now share.
+
+- **Phase 0 (V9XG3PL taught 0416):** 64 MiB stolen (GGC `0211h`, BDSM
+  `7BA00000`), 1.97 GiB RAM; the plan is 32 MiB at GMADR 64 MiB, entries
+  `4000h`-`5FFFh`, junk with the valid bit as on the 4570; the BIOS's own
+  entries `frame | 1`. `_PageAllocate` from a running Windows gave 2,048
+  fixed pages in one call and refused 3,072 and up.
+- **The mini-VDD** takes the pool from the system arena in pieces of 1,024
+  fixed pages, halving a refused piece down to 64, then locked pages for
+  the rest; each piece's page table is copied after the last (on the 4570
+  too). Nothing uses the pool's own linear addresses.
+  - Reserved whole in the shared arena (`_PageReserve PR_SHARED`) instead,
+    every DOS box failed with "not enough memory" (2026-12-26).
+  - Some boots ran out at 7,680 pages (30 MiB), fixed or locked alike: the
+    system arena's linear room, not memory, while VCACHE was uncapped. The
+    pool was cut to 24 MiB for that, then back to **32 MiB**
+    (`V9X_POOL_BYTES_HSW_M`) once `MaxFileCache` was set (below): eleven
+    hard resets in a row mapped it whole, no locked pages, a DOS box
+    opening after each.
+- **The mapping reaches the pool's end, 96 MiB, no further** (`hsw_hw16.c`,
+  `intel_pool16.c`). With 128 MiB mapped, the entries past the pool (junk,
+  valid bit set) were inside the driver's window and every game rebooted
+  the machine a second after its mode set (freeze recorder: the game's own
+  code last, then the BIOS); with 96 MiB they do not. The 4570 had the same
+  rule by accident: its 64 MiB mapping ends where its pool does.
+- Measured: V9XD9, V9XD32 and the release probes pass; Max Payne's cold
+  start keeps the pool across its mode set (`Result=kept`).
+- **Stress (2026-12-26, 24 MiB):** V9XMSW's ten resolution and six depth
+  switches, a DOS box to full screen and back three times, and Max Payne
+  Alt+Tabbed out and back three times each leave the pool mapped (`kept`)
+  and V9XD32 passing (evidence `HD4600M-Perf-20261217\stress\stress2`).
+- **DOS boxes need a cap on VCACHE (2026-12-26).** Twenty minutes after
+  boot - Max Payne, the probes, UT2003 - every DOS box failed with "There
+  is not enough memory available to run this program", though one had
+  opened on the fresh boot. The M4800 has 2 GiB and an empty `[vcache]`:
+  the file cache grows into the system arena, the pool's 24 MiB already
+  sits there, and a new virtual machine no longer fits. With
+  `MaxFileCache=262144` under `[vcache]` in SYSTEM.INI, DOS boxes open
+  after the same session and after a whole regression with 3DMark 2001 SE
+  (28249) and 3DMark03 (3757). Machines with this much memory need the
+  cap anyway (Microsoft's advice past 512 MiB); with the pool they need it
+  sooner. The installer does not set it yet.
+
 ## Not in scope
 
 - Render targets, Z, rings or the copy target in system memory.

@@ -56,6 +56,16 @@
 /* And the HD 4600, gated to the i5-4570 by the mini-VDD's subsystem check
  * (docs\plans\intel-haswell-system-memory-textures.md, decision 3). */
 #define V9X_POOL_DEVICE_HSW   0x0412u
+/* And the mobile HD 4600, gated to the Dell Precision M4800 the same way
+ * (2026-12-22): 64 MiB stolen, so its pool follows at GMADR 64 MiB, 32
+ * MiB of it. The system arena's room for the pages ran out at 30 MiB on
+ * some boots (2026-12-26) while VCACHE was uncapped; with MaxFileCache
+ * set in SYSTEM.INI, 32 MiB mapped on eleven boots in a row. The
+ * driver's mapping of GMADR ends where the pool does (hsw_hw16.c): past
+ * it the GTT holds junk, and a mapping over that rebooted the machine. */
+#define V9X_POOL_DEVICE_HSW_M 0x0416u
+#define V9X_POOL_MAPPED_HSW_M 0x06000000ul
+#define V9X_POOL_BYTES_HSW_M  0x02000000ul
 #define V9X_POOL_BDSM_MASK    0xfff00000ul
 
 /* The 945's GMADR is 256 MiB (MSAC; 2026-09-12-intel-phase2-gtt-
@@ -214,7 +224,8 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
         device_id != V9X_POOL_DEVICE_GMA900G &&
         device_id != V9X_POOL_DEVICE_G33 &&
         device_id != V9X_POOL_DEVICE_PNV &&
-        device_id != V9X_POOL_DEVICE_HSW) {
+        device_id != V9X_POOL_DEVICE_HSW &&
+        device_id != V9X_POOL_DEVICE_HSW_M) {
         v9x_pool_result("not-gated-device", 0ul);
         return;
     }
@@ -231,12 +242,16 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
     v9x_pool_hex("PhysPages", phys_pages);
     v9x_pool_hex("StateBefore", v9x_i9xx_pool_regs[1]);
 
-    if (device_id == V9X_POOL_DEVICE_HSW) {
+    if (device_id == V9X_POOL_DEVICE_HSW ||
+        device_id == V9X_POOL_DEVICE_HSW_M) {
         if (!v9x_pool_hsw_layout(phys_pages >= 0x00100000ul
                                      ? 0xfffff000ul : phys_pages * 4096ul,
                                  &layout)) {
             v9x_pool_result("refused-layout", 0ul);
             return;
+        }
+        if (device_id == V9X_POOL_DEVICE_HSW_M) {
+            layout.mapped_bytes = V9X_POOL_MAPPED_HSW_M;
         }
     } else {
         layout.bsm = v9x_i9xx_bsm;
@@ -250,6 +265,11 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
         layout.excluded_count = 0u;
     }
     reason = v9x_i9xx_pool_size(&layout, &plan);
+    if (reason == V9X_I9XX_POOL_OK && device_id == V9X_POOL_DEVICE_HSW_M &&
+        plan.bytes > V9X_POOL_BYTES_HSW_M) {
+        plan.bytes = V9X_POOL_BYTES_HSW_M;
+        plan.entry_count = V9X_POOL_BYTES_HSW_M / 4096ul;
+    }
     v9x_pool_hex("MappedBytes", layout.mapped_bytes);
     v9x_pool_hex("PlanOffset", plan.aperture_offset);
     v9x_pool_hex("PlanBytes", plan.bytes);
@@ -280,11 +300,17 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
                                plan.entry_count, 0ul) == 0u) {
         if (v9x_i9xx_pool_regs[2] != V9X_POOL_ALLOC_NO_PAGES ||
             v9x_i9xx_pool_halve(&plan) == V9X_FALSE) {
+            /* The pages taken before the refusal and the piece then
+             * asked for (loader.asm's pieces). */
+            v9x_pool_hex("AllocTaken", v9x_i9xx_pool_regs[3]);
+            v9x_pool_hex("AllocPiece", v9x_i9xx_pool_regs[0]);
             v9x_pool_result("refused-alloc", v9x_i9xx_pool_regs[2]);
             return;
         }
         v9x_pool_hex("PlanBytes", plan.bytes);
     }
+    /* Pages taken locked where the fixed ones ran out (mini-VDD). */
+    v9x_pool_hex("LockedPages", v9x_i9xx_pool_regs[1]);
     reason = v9x_pool_check_pages(&layout, plan.entry_count, &refused_at);
     if (reason != V9X_I9XX_POOL_OK) {
         v9x_pool_hex("RefusedPage", refused_at);
