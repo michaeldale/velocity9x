@@ -2840,13 +2840,35 @@ static v9x_u32 raster_corpus_random(v9x_u32 *state)
  * 256 independently cleared triangles, including subpixel middle crossings,
  * flat edges, clipping, descending attributes and wide wrapped coordinates.
  * Hash all colour/depth cells, including row padding and outer guards. */
-static void test_edge_stepping_corpus(void)
+static void raster_check_rows_kept(unsigned int stride, unsigned int phase)
+{
+    unsigned int row;
+    unsigned int x;
+
+    for (row = 0u; row < RASTER_HEIGHT; ++row) {
+        if (row % stride <= phase) {
+            continue;
+        }
+        for (x = 0u; x < RASTER_WIDTH; ++x) {
+            if (raster_pixel(x, row) != RASTER_BACKGROUND ||
+                raster_depth_at(x, row) != 32768u) {
+                RCHECK(!"a row of a later phase was written");
+                return;
+            }
+        }
+    }
+}
+
+/* Every stride draws the corpus in its phases, one after the other, and
+ * must leave the same bytes as the whole triangle drawn once. */
+static void raster_corpus_at_stride(unsigned int stride)
 {
     static const v9x_u32 expected[8] = {
         198227654ul, 707242822ul, 2141481193ul, 3499734057ul,
         398047134ul, 1277391294ul, 306584495ul, 1414672431ul
     };
     unsigned int group;
+    unsigned int phase;
     for (group = 0u; group < 8u; ++group) {
         v9x_u32 seed = 0x12345678ul;
         v9x_u32 hash = 2166136261ul;
@@ -2891,8 +2913,13 @@ static void test_edge_stepping_corpus(void)
             if (draw % 4u == 1u) {
                 triangle[2].y = triangle[1].y;
             }
-            RCHECK(v9x_d3d_raster_triangle(&target, (group & 4u) ? &depth : 0,
-                group >= 2u ? &texture : 0, group >= 6u ? &alpha : 0, 0, 0, triangle) != 0);
+            for (phase = 0u; phase < stride; ++phase) {
+                RCHECK(v9x_d3d_raster_triangle_rows(&target,
+                    (group & 4u) ? &depth : 0, group >= 2u ? &texture : 0, 0,
+                    group >= 6u ? &alpha : 0, 0, 0, triangle, stride,
+                    phase) != 0);
+                raster_check_rows_kept(stride, phase);
+            }
             for (i = 0u; i < RASTER_CELLS; ++i) {
                 hash = (hash ^ (v9x_u32)raster_cells[i]) * 16777619ul;
                 hash = (hash ^ (v9x_u32)raster_depth_cells[i]) * 16777619ul;
@@ -2902,6 +2929,14 @@ static void test_edge_stepping_corpus(void)
         }
         RCHECK(hash == expected[group]);
     }
+}
+
+static void test_edge_stepping_corpus(void)
+{
+    raster_corpus_at_stride(1u);
+    raster_corpus_at_stride(2u);
+    raster_corpus_at_stride(3u);
+    raster_corpus_at_stride(4u);
 }
 
 /*

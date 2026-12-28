@@ -54,6 +54,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_dp2_ring.h"
 #include "d3d_handles.h"
 #include "d3d_sblock.h"
+#include "d3d_soft_rows.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_ffvs.h"
@@ -4829,6 +4830,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->pid = data->dwPID;
             v9x_d3d_note_client(data->dwPID);
             v9x_d3d_note_process(V9X_DIAG_PROCESS_D3D);
+            v9x_soft_rows_context_open();
             if (v9x_hal->d3d_diagnostics.uptime_first_d3d == 0ul) {
                 v9x_hal->d3d_diagnostics.uptime_first_d3d = GetTickCount();
             }
@@ -5085,6 +5087,9 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         v9x_d3d_vs_state(context)->store9 = 0;
     }
     context->tnl = 0;
+    if (context->pid == GetCurrentProcessId()) {
+        v9x_soft_rows_context_close();
+    }
     context->active = 0ul;
     context->pid = 0ul;
     context->ddi7 = 0ul;
@@ -5167,6 +5172,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
     if (data == 0) {
         return V9X_DDHAL_DRIVER_HANDLED;
     }
+    v9x_soft_rows_process_gone(data->dwPID);
     for (index = 0ul; index < V9X_D3D_CONTEXT_COUNT; ++index) {
         if (v9x_d3d_contexts[index].active != 0ul &&
             v9x_d3d_contexts[index].pid == data->dwPID) {

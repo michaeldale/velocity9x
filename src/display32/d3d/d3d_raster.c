@@ -2147,6 +2147,21 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
                              const V9X_D3D_RASTER_FOG *fog,
                              const V9X_D3D_RASTER_VERTEX *vertices)
 {
+    return v9x_d3d_raster_triangle_rows(target, depth, texture, texture1,
+                                        alpha, alpha_test, fog, vertices,
+                                        1ul, 0ul);
+}
+
+int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
+                                 const V9X_D3D_RASTER_DEPTH *depth,
+                                 const V9X_D3D_RASTER_TEXTURE *texture,
+                                 const V9X_D3D_RASTER_TEXTURE *texture1,
+                                 const V9X_D3D_RASTER_ALPHA *alpha,
+                                 const V9X_D3D_RASTER_ALPHA_TEST *alpha_test,
+                                 const V9X_D3D_RASTER_FOG *fog,
+                                 const V9X_D3D_RASTER_VERTEX *vertices,
+                                 v9x_u32 stride, v9x_u32 phase)
+{
     const V9X_D3D_RASTER_VERTEX *top;
     const V9X_D3D_RASTER_VERTEX *middle;
     const V9X_D3D_RASTER_VERTEX *bottom;
@@ -2155,6 +2170,7 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
     v9x_s32 last_row;
     v9x_s32 row;
     v9x_u32 index;
+    v9x_u32 turn;
 
     V9X_D3D_RASTER_EDGE along;
     V9X_D3D_RASTER_EDGE across;
@@ -2179,7 +2195,8 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
     V9X_D3D_RASTER_GRADIENTS gradients1;
     const V9X_D3D_RASTER_GRADIENTS *slopes1 = 0;
 
-    if (!v9x_d3d_raster_target_valid(target) || vertices == 0) {
+    if (!v9x_d3d_raster_target_valid(target) || vertices == 0 ||
+        phase >= stride) {
         return 0;
     }
     /* Like the blend: null is off, and a non-null test that fails its own
@@ -2341,8 +2358,12 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
             return 1;
         }
     }
+    turn = (v9x_u32)first_row % stride;
     for (row = first_row; row < last_row; ++row) {
-        if (along.value.x <= across.value.x) {
+        /* Another phase's row: only the edges move past it. */
+        if (turn != phase) {
+            ;
+        } else if (along.value.x <= across.value.x) {
             v9x_d3d_raster_span(target, depth, bound, bound1, alpha,
                                 alpha_test, fog, perspective, slopes, slopes1,
                                 row, &along.value, &across.value);
@@ -2350,6 +2371,9 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
             v9x_d3d_raster_span(target, depth, bound, bound1, alpha,
                                 alpha_test, fog, perspective, slopes, slopes1,
                                 row, &across.value, &along.value);
+        }
+        if (++turn == stride) {
+            turn = 0ul;
         }
         if (row + 1l < last_row) {
             v9x_d3d_raster_edge_next(&along);

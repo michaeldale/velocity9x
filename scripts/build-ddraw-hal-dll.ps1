@@ -508,6 +508,10 @@ $sources = @(
     # above and before the engine that calls it.
     "src\display32\d3d\d3d_raster.c",
     "src\display32\d3d\d3d_soft.c"
+    # Some of its rows on VelocityCore workers: a trial, empty without
+    # V9X_VELOCITYCORE_ROOT (below).
+    "src\display32\d3d\d3d_soft_rows.c"
+    "src\display32\velcore_check.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"
     # The Gen3 stream builders and the allowlist, shared verbatim with
@@ -547,6 +551,20 @@ $sources = @(
     "src\chipsets\intel\i9xx_flip.c"
     "src\chipsets\intel\i9xx_blt.c"
 )
+# The VelocityCore trial: V9X_VELOCITYCORE_ROOT names that repository, whose
+# include\velocitycore\velcore.h and build\package\velcore.lib (KERNEL32 only)
+# this links. Unset, the HAL is built without any of it.
+$velocityCoreFlags = @()
+$velocityCoreLibrary = $null
+if ($env:V9X_VELOCITYCORE_ROOT) {
+    $velocityCoreLibrary = Join-Path $env:V9X_VELOCITYCORE_ROOT "build\package\velcore.lib"
+    if (-not (Test-Path -LiteralPath $velocityCoreLibrary)) {
+        throw "V9X_VELOCITYCORE_ROOT has no $velocityCoreLibrary."
+    }
+    $velocityCoreFlags = @("-dV9X_VELOCITYCORE",
+        "-i=$(Join-Path $env:V9X_VELOCITYCORE_ROOT 'include')")
+    Write-Output "VelocityCore trial: linking $velocityCoreLibrary"
+}
 $dll = Join-Path $outputDir "v9xhal.dll"
 $mapFile = Join-Path $outputDir "v9xhal.map"
 $linkFile = Join-Path $outputDir "v9xhal.lnk"
@@ -590,7 +608,7 @@ foreach ($relative in $sources) {
         $optimise = @('-ox')
     }
     & $compiler "-bt=nt" "-bd" "-zq" "-wx" "-we" "-zl" "-s" @optimise `
-        "-i=$includeDir" "-i=$privateIncludeDir" `
+        "-i=$includeDir" "-i=$privateIncludeDir" @velocityCoreFlags `
         "-dV9X_BUILD_ID=`"$BuildId`"" "-fo=$object" $source
     if ($LASTEXITCODE -ne 0) {
         throw "Open Watcom failed to compile $relative."
@@ -662,6 +680,10 @@ $linkLines = @(
 ) + @($objects | ForEach-Object { "file '$_'" }) + @(
     "library '$kernel32'"
 )
+if ($velocityCoreLibrary) {
+    $linkLines += @("library '$velocityCoreLibrary'",
+        "export V9xVelocityCoreCheck='_V9xVelocityCoreCheck@16'")
+}
 Set-Content -LiteralPath $linkFile -Encoding Ascii -Value $linkLines
 & $linker "@$linkFile"
 if ($LASTEXITCODE -ne 0) {

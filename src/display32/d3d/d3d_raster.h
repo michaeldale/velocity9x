@@ -630,4 +630,21 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
                              const V9X_D3D_RASTER_FOG *fog,
                              const V9X_D3D_RASTER_VERTEX *vertices);
 
+/*
+ * The same, drawing only the target rows where row % stride == phase, so
+ * that processors can share a batch: each takes one phase, owns every
+ * colour and depth cell of its rows, and keeps the batch's order on them.
+ * The phases together write exactly what stride 1, phase 0 writes. Phase
+ * must be below stride. The answer does not depend on the phase.
+ */
+int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
+                                 const V9X_D3D_RASTER_DEPTH *depth,
+                                 const V9X_D3D_RASTER_TEXTURE *texture,
+                                 const V9X_D3D_RASTER_TEXTURE *texture1,
+                                 const V9X_D3D_RASTER_ALPHA *alpha,
+                                 const V9X_D3D_RASTER_ALPHA_TEST *alpha_test,
+                                 const V9X_D3D_RASTER_FOG *fog,
+                                 const V9X_D3D_RASTER_VERTEX *vertices,
+                                 v9x_u32 stride, v9x_u32 phase);
+
 #endif

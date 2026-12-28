@@ -27,6 +27,7 @@
 #include "d3d_internal.h"
 #include "d3d_state.h"
 #include "d3d_raster.h"
+#include "d3d_soft_rows.h"
 #include "velocity9x/r3d_abi.h"
 
 /*
@@ -1217,6 +1218,8 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     int explicit_draw;
     int wrapping;
     int wrapping1 = 0;
+    V9X_SOFT_ROWS_STATE sharing;
+    V9X_SOFT_ROWS *rows;
     DWORD index;
 
     if (draw == 0 || vertices == 0 || v9x_hal == 0) {
@@ -1380,8 +1383,18 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         fog_arg = &fog;
     }
 
+    sharing.target = &target;
+    sharing.depth = depth_arg;
+    sharing.texture = texture_arg;
+    sharing.texture1 = texture1_arg;
+    sharing.alpha = alpha_arg;
+    sharing.alpha_test = alpha_test_arg;
+    sharing.fog = fog_arg;
+    rows = v9x_soft_rows_begin(&sharing, vertices, triangle_count);
     for (index = 0ul; index < triangle_count; ++index) {
-        V9X_D3D_RASTER_VERTEX triangle[3];
+        V9X_D3D_RASTER_VERTEX own[3];
+        V9X_D3D_RASTER_VERTEX *triangle =
+            rows != 0 ? v9x_soft_rows_next(rows) : own;
         DWORD corner;
 
         for (corner = 0ul; corner < 3ul; ++corner) {
@@ -1414,11 +1427,22 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
             v9x_d3d_soft_normalise_axis(&triangle[0].v1, &triangle[1].v1,
                                         &triangle[2].v1);
         }
-        if (!v9x_d3d_raster_triangle2(&target, depth_arg, texture_arg,
-                                      texture1_arg, alpha_arg,
-                                      alpha_test_arg, fog_arg, triangle)) {
+        if (rows != 0) {
+            /* Both refuse the same triangles, so a refusal here leaves
+             * nothing of the batch to draw on either side. */
+            if (!v9x_soft_rows_draw(rows)) {
+                v9x_soft_rows_end(rows);
+                return 0;
+            }
+        } else if (!v9x_d3d_raster_triangle2(&target, depth_arg, texture_arg,
+                                             texture1_arg, alpha_arg,
+                                             alpha_test_arg, fog_arg,
+                                             triangle)) {
             return 0;
         }
+    }
+    if (rows != 0) {
+        v9x_soft_rows_end(rows);
     }
     return 1;
 }
