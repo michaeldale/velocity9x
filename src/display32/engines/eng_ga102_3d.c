@@ -314,6 +314,13 @@ static void v9x_ga102_3d_fail(const char *reason)
     } regs[] = {
         { "GraphicsIntr", 0x400100ul },
         { "GraphicsTrap", 0x400108ul },
+        /* A class error (bit 20 above): its code, then the subchannel and
+         * method (bits 18-16 and 13-2) and the data refused, as nouveau's
+         * gf100_gr_intr reads them. */
+        { "GraphicsCode", 0x400110ul },
+        { "GraphicsMethod", 0x400704ul },
+        { "GraphicsData", 0x400708ul },
+        { "GraphicsDataHigh", 0x40070cul },
         { "HostAIntr0", 0x040108ul },
         { "HostAIntr1", 0x040148ul },
         { "HostBIntr0", 0x040908ul },

@@ -25,14 +25,6 @@ static v9x_u32 v9x_ga102_d3d_up(v9x_u32 value, v9x_u32 step)
     return (value + step - 1ul) & ~(step - 1ul);
 }
 
-void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
-                         v9x_u32 *pitch, v9x_u32 *total)
-{
-    *pitch = v9x_ga102_d3d_up(width * bytes, V9X_GA102_D3D_TILE_BYTES);
-    *total = *pitch * v9x_ga102_d3d_up(height, V9X_GA102_D3D_TILE_LINES <<
-                                       V9X_GA102_D3D_BLOCK_MAX);
-}
-
 /* The smallest block, as a power of two of tiles, that holds lines, or
  * limit. */
 static v9x_u32 v9x_ga102_d3d_block(v9x_u32 lines, v9x_u32 limit)
@@ -43,6 +35,15 @@ static v9x_u32 v9x_ga102_d3d_block(v9x_u32 lines, v9x_u32 limit)
         ++block;
     }
     return block;
+}
+
+void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
+                         v9x_u32 *pitch, v9x_u32 *block, v9x_u32 *total)
+{
+    *pitch = v9x_ga102_d3d_up(width * bytes, V9X_GA102_D3D_TILE_BYTES);
+    *block = v9x_ga102_d3d_block(height, V9X_GA102_D3D_BLOCK_MAX);
+    *total = *pitch * v9x_ga102_d3d_up(height, V9X_GA102_D3D_TILE_LINES <<
+                                       *block);
 }
 
 int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
@@ -639,12 +640,14 @@ static void v9x_ga102_d3d_run(struct v9x_ga102_push *push, v9x_u32 header,
     }
 }
 
-/* A tiled surface the 3D class draws in: whole tiles across, blocks 16
- * tiles tall and on a block's boundary, as every one measured was. */
+/* A tiled surface the 3D class draws in: whole tiles across, blocks 16 (or,
+ * for a short one, fewer: v9x_ga102_d3d_tiled) tiles tall and on the largest
+ * block's boundary, as every one measured was. */
 static int v9x_ga102_d3d_drawable(const struct v9x_ga102_d3d_surface *surface,
                                   v9x_u32 bytes)
 {
-    return surface->tiled != 0ul && surface->block == 4ul &&
+    return surface->tiled != 0ul &&
+           surface->block <= V9X_GA102_D3D_BLOCK_MAX &&
            surface->width != 0ul && surface->height != 0ul &&
            surface->width <= V9X_GA102_D3D_SIDE_MAX &&
            surface->height <= V9X_GA102_D3D_SIDE_MAX &&
@@ -972,6 +975,12 @@ v9x_u32 v9x_ga102_stream_note(struct v9x_ga102_stream *stream)
 #define V9X_GA102_D3D_2D_SRC_PITCH         0x0244ul
 #define V9X_GA102_D3D_2D_SAMPLE_MODE       0x088cul
 #define V9X_GA102_D3D_2D_COPY              0x08b0ul
+/* A linear surface it writes needs rows and a base on 128 bytes, as nvk's
+ * nvk_cmd_draw.c asserts of a linear render target; one it reads does not. */
+#define V9X_GA102_D3D_2D_DST_ALIGN         128ul
+/* The sample point is the start itself, not half a step past it. */
+#define V9X_GA102_D3D_2D_ORIGIN_CORNER     1ul
+#define V9X_GA102_D3D_2D_HALF              0x80000000ul
 
 static int v9x_ga102_d3d_copyable(const struct v9x_ga102_d3d_surface *surface,
                                   v9x_u32 bytes, v9x_u32 width,
@@ -1010,6 +1019,11 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
     v9x_u32 format = bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
                                     V9X_GA102_D3D_FORMAT_A8R8G8B8;
     v9x_u32 run[12];
+    v9x_u32 ways = 1ul;
+    v9x_u32 way;
+    v9x_u32 rows;
+    v9x_u32 address;
+    v9x_u32 aside;
 
     if ((bytes != 2ul && bytes != 4ul) ||
         !v9x_ga102_d3d_copyable(source, bytes, width, height) ||
@@ -1036,36 +1050,62 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
     run[4] = source->address;
     v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SRC_PITCH, run, 5ul);
 
-    /* The same with a layer, in one run. */
-    run[0] = format;
-    run[1] = dest->tiled != 0ul ? 0ul : 1ul;
-    run[2] = dest->tiled != 0ul ?
-             dest->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
-    run[3] = 1ul;
-    run[4] = 0ul;
-    run[5] = dest->pitch;
-    run[6] = dest->width;
-    run[7] = dest->height;
-    run[8] = 0ul;
-    run[9] = dest->address;
-    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_DST, run, 10ul);
+    /*
+     * A linear destination whose rows are not on 128 bytes, 800 pixels of
+     * 16 bits among them, is written every ways-th row at a time: a surface
+     * of as many times the pitch, starting on the 128 bytes below its first
+     * row, which is then drawn that many pixels to the right.
+     */
+    if (dest->tiled == 0ul) {
+        while (((dest->pitch * ways) & (V9X_GA102_D3D_2D_DST_ALIGN - 1ul)) !=
+               0ul) {
+            ways <<= 1;
+        }
+        if (ways == 1ul &&
+            (dest->address & (V9X_GA102_D3D_2D_DST_ALIGN - 1ul)) != 0ul) {
+            ways = 2ul;
+        }
+    }
+    for (way = 0ul; way < ways && way < height; ++way) {
+        address = dest->address + way * dest->pitch;
+        aside = ways > 1ul ?
+                address & (V9X_GA102_D3D_2D_DST_ALIGN - 1ul) : 0ul;
+        rows = (height - way + ways - 1ul) / ways;
 
-    run[0] = 0ul;
-    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SAMPLE_MODE, run, 1ul);
-    /* The destination, one source pixel a step (fraction, whole), the
-     * source; the last word draws. */
-    run[1] = 0ul;
-    run[2] = width;
-    run[3] = height;
-    run[4] = 0ul;
-    run[5] = 1ul;
-    run[6] = 0ul;
-    run[7] = 1ul;
-    run[8] = 0ul;
-    run[9] = 0ul;
-    run[10] = 0ul;
-    run[11] = 0ul;
-    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_COPY, run, 12ul);
+        /* The same as the source's with a layer, in one run. */
+        run[0] = format;
+        run[1] = dest->tiled != 0ul ? 0ul : 1ul;
+        run[2] = dest->tiled != 0ul ?
+                 dest->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
+        run[3] = 1ul;
+        run[4] = 0ul;
+        run[5] = dest->pitch * ways;
+        run[6] = ways > 1ul ? aside / bytes + width : dest->width;
+        run[7] = ways > 1ul ? rows : dest->height;
+        run[8] = 0ul;
+        run[9] = address - aside;
+        v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_DST, run, 10ul);
+
+        run[0] = ways > 1ul ? V9X_GA102_D3D_2D_ORIGIN_CORNER : 0ul;
+        v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SAMPLE_MODE, run, 1ul);
+        /* The destination, the source's step across and down (fraction,
+         * whole) and its start; the last word draws. In several goes the
+         * start is a texel's middle, so a step of several rows stays in
+         * the middle of each. */
+        run[0] = aside / bytes;
+        run[1] = 0ul;
+        run[2] = width;
+        run[3] = rows;
+        run[4] = 0ul;
+        run[5] = 1ul;
+        run[6] = 0ul;
+        run[7] = ways;
+        run[8] = ways > 1ul ? V9X_GA102_D3D_2D_HALF : 0ul;
+        run[9] = 0ul;
+        run[10] = run[8];
+        run[11] = way;
+        v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_COPY, run, 12ul);
+    }
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
 }

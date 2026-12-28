@@ -416,12 +416,17 @@ static void test_layout(void)
     v9x_u32 offsets[V9X_GA102_D3D_LEVELS_MAX];
     v9x_u32 blocks[V9X_GA102_D3D_LEVELS_MAX];
     v9x_u32 pitch;
+    v9x_u32 block;
     v9x_u32 total;
 
-    v9x_ga102_d3d_tiled(640ul, 480ul, 2ul, &pitch, &total);
-    CHECK(pitch == 1280ul && total == 1280ul * 512ul);
-    v9x_ga102_d3d_tiled(100ul, 129ul, 4ul, &pitch, &total);
-    CHECK(pitch == 448ul && total == 448ul * 256ul);
+    v9x_ga102_d3d_tiled(640ul, 480ul, 2ul, &pitch, &block, &total);
+    CHECK(pitch == 1280ul && block == 4ul && total == 1280ul * 512ul);
+    v9x_ga102_d3d_tiled(100ul, 129ul, 4ul, &pitch, &block, &total);
+    CHECK(pitch == 448ul && block == 4ul && total == 448ul * 256ul);
+    /* A short one in a block that fits it, as the card reads it whatever it
+     * is told (V9XD32's T4 on M-Y594FB, 64 by 64, 2026-12-28). */
+    v9x_ga102_d3d_tiled(64ul, 64ul, 4ul, &pitch, &block, &total);
+    CHECK(pitch == 256ul && block == 3ul && total == 256ul * 64ul);
 
     /* 256 by 256, 32-bit: blocks of 128 lines, then smaller as the level
      * is: 128, 64, 32, 16, 8, 8, 8, 8. */
@@ -682,6 +687,18 @@ static void test_draw(void)
     state.zeta.height = 400ul;
     CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
           V9X_STATUS_INVALID_ARGUMENT);
+    /* A short target, in the smaller block v9x_ga102_d3d_tiled gives it. */
+    base_state(&state);
+    state.target.width = 64ul;
+    state.target.height = 64ul;
+    state.target.pitch = 256ul;
+    state.target.block = 3ul;
+    state.scissor.x1 = 64ul;
+    state.scissor.y1 = 64ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0814ul) == 0x30ul);
     base_state(&state);
     state.target.tiled = 0ul;
     CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
@@ -707,6 +724,7 @@ static void test_clear_copy(void)
     struct v9x_ga102_d3d_state state;
     struct v9x_ga102_d3d_surface linear;
     struct v9x_ga102_rect rect;
+    v9x_u32 times;
 
     base_state(&state);
     state.target.pitch = 2560ul;
@@ -754,6 +772,36 @@ static void test_clear_copy(void)
     linear.address += 16ul;
     CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 640ul,
                                   480ul) == V9X_STATUS_INVALID_ARGUMENT);
+
+    /* Tiled to linear rows of 1600 bytes, 800x600's at 16 bits, which the
+     * class refuses to write (3DMark 99 on M-Y594FB, 2026-12-28): every
+     * second row in one go, then the others, whose first starts 64 bytes
+     * past a multiple of 128. */
+    linear.address = 0x040ea600ul;
+    linear.pitch = 1600ul;
+    linear.width = 800ul;
+    linear.height = 599ul;
+    state.target.width = 800ul;
+    state.target.height = 599ul;
+    state.target.pitch = 1600ul;
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_copy(&push, &state.target, &linear, 2ul, 800ul,
+                                  599ul) == V9X_STATUS_OK);
+    CHECK(value_of(&push, 3ul, 0x0214ul, &times) == 3200ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x0218ul, &times) == 832ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x021cul, &times) == 299ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x0224ul, &times) == 0x040eac00ul &&
+          times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x08b0ul, &times) == 32ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x08bcul, &times) == 299ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x08ccul, &times) == 2ul && times == 2ul);
+    CHECK(value_of(&push, 3ul, 0x08dcul, &times) == 1ul && times == 2ul);
+    /* Read, such a surface is taken as it is. */
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 800ul,
+                                  599ul) == V9X_STATUS_OK);
+    CHECK(once(&push, 3ul, 0x0244ul) == 1600ul);
+    CHECK(once(&push, 3ul, 0x08dcul) == 0ul);
 }
 
 /* A card that is always behind: no piece may be handed out while a

@@ -476,7 +476,7 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
                               const struct v9x_ga102_d3d_surface *dest,
                               DWORD bytes, DWORD width, DWORD height)
 {
-    v9x_u32 words[96];
+    v9x_u32 words[192];
     struct v9x_ga102_push push;
 
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
@@ -782,9 +782,8 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(const V9X_R3D_DRAW *draw)
     slot->tiled.address = V9X_GA102_VM_COLOUR +
         (DWORD)(slot - v9x_d3d_ga102_slots) * V9X_GA102_VM_SLOT_BYTES;
     slot->tiled.tiled = 1ul;
-    slot->tiled.block = V9X_GA102_D3D_BLOCK_MAX;
     v9x_ga102_d3d_tiled(slot->tiled.width, slot->tiled.height, bytes,
-                        &slot->tiled.pitch, &total);
+                        &slot->tiled.pitch, &slot->tiled.block, &total);
     if (total > V9X_GA102_VM_SLOT_BYTES ||
         !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes,
                             slot->linear.width, slot->linear.height)) {
@@ -1187,7 +1186,7 @@ static int v9x_d3d_ga102_draw(const V9X_R3D_DRAW *draw,
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                              DWORD value)
 {
-    v9x_u32 words[96];
+    v9x_u32 words[192];
     struct v9x_ga102_push push;
     struct v9x_ga102_rect area;
     const V9X_D3D_GA102_DEPTH *depth;
@@ -1238,9 +1237,8 @@ static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
         depth->tiled.width = width;
         depth->tiled.height = height;
         depth->tiled.tiled = 1ul;
-        depth->tiled.block = V9X_GA102_D3D_BLOCK_MAX;
         v9x_ga102_d3d_tiled(width, height, 4ul, &depth->tiled.pitch,
-                            &total);
+                            &depth->tiled.block, &total);
         return total <= V9X_GA102_VM_SLOT_BYTES ? depth : 0;
     }
     return 0;

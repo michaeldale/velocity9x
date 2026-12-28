@@ -30,10 +30,12 @@ struct v9x_ga102_d3d_surface {
     v9x_u32 block;
 };
 
-/* The memory a tiled surface takes: its pitch in bytes and its whole size,
- * in blocks 2^4 tiles tall. */
+/* The memory a tiled surface takes: its pitch in bytes, its block (as in
+ * the struct above) and its whole size. The block is the smallest that holds
+ * the lines, 2^4 tiles at most: one of the units shrinks it to that for a
+ * short surface whatever it is told, and the others must agree. */
 void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
-                         v9x_u32 *pitch, v9x_u32 *total);
+                         v9x_u32 *pitch, v9x_u32 *block, v9x_u32 *total);
 
 /*
  * A tiled mipmap chain, as nil's image layout has it. width and height are
