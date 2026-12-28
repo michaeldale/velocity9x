@@ -39,8 +39,14 @@ struct v9x_d3d_vs9;
 /* Live texture handles across every context. 256 was too few: 3DMark 99's
  * Game 2 holds more, TextureCreate then failed, the runtime bound handle 0,
  * and each lightmap pass multiplied the frame by black (Rage XL PCI,
- * 2026-10-04). 4096 entries are 64 KiB. */
-#define V9X_D3D_TEXTURE_COUNT 4096u
+ * 2026-10-04). 4096 was too few as well: from DDI 7 up a CreateSurfaceEx
+ * handle keeps its record after its texture is released, until the handle
+ * is used again or the context goes, so a game that streams textures
+ * comes to hold one for every handle it ever drew from. GTA San Andreas
+ * numbers past 5,449, and each texture after the 4,096th record was drawn
+ * black (V9XD9 /textures:4 on the t630, 2026-12-28). As many as the
+ * handles, then, which d3d_core.c checks: 16384 entries are 256 KiB. */
+#define V9X_D3D_TEXTURE_COUNT 16384u
 
 /*
  * The largest triangle count the core will accept in one RenderPrimitive

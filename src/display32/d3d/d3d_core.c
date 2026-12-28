@@ -11895,8 +11895,13 @@ static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_chain_page(V9X_DD_SURFACE_LCL *surface,
  * draws from a texture record (V9X_D3D_TEXTURE), so the handle is turned
  * into one: made the first time this context uses the surface, kept in the
  * handle's entry after that. Released with the context, or with the
- * surface (v9x_d3d_textures_forget_surface).
+ * surface (v9x_d3d_textures_forget_surface). A held entry's copy is not the
+ * surface DestroySurface names, so its record stays until the handle is
+ * used again: the table must have a record for every handle.
  */
+typedef char v9x_d3d_a_record_for_every_handle[
+    V9X_D3D_TEXTURE_COUNT >= V9X_D3D_SURFACE_HANDLES ? 1 : -1];
+
 static DWORD v9x_d3d_ddi7_texture(V9X_D3D_CONTEXT *context, DWORD handle)
 {
     V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, handle);
@@ -18636,6 +18641,16 @@ static int v9x_d3d_vs9_halves(V9X_D3D_CONTEXT *context,
     return left;
 }
 
+/* 1 when the engine translates DirectX 9's vertex functions itself: the GCN
+ * chips' draw_shader9_vs, which v9x_d3d_vs9_draw feeds from the functions
+ * and declarations d3d_vp.c keeps. */
+static int v9x_d3d_vs9_engine_translates(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops != 0 && ops->draw_shader9_vs != 0;
+}
+
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                               const DWORD *words)
 {
@@ -18662,8 +18677,12 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     const V9X_VS11_PROGRAM *vs_program;
     int vs_dropped;
 
-    /* DirectX 9's function and declaration, paired at the draw. */
-    if (context->ddi9 != 0ul) {
+    /* DirectX 9's function and declaration, paired at the draw. Not on an
+     * engine that translates them itself: this parser's refusal is no
+     * reason to drop a draw there, and it dropped every one (GTA San
+     * Andreas on M-VEYK4N lost all its people, 2026-12-28). With none
+     * paired, the state names no shader and the test below passes. */
+    if (context->ddi9 != 0ul && !v9x_d3d_vs9_engine_translates()) {
         const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
 
         if (vs->dirty9 != 0ul ||
