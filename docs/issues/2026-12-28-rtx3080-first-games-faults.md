@@ -2,7 +2,8 @@
 
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
 (boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
-the game's sound loading, not ours. 6 open: Half-Life is slow in our driver.** By the owner of M-Y594FB in the remote-help
+the game's sound loading, not ours. 6 fixed by measurement
+(boot 51), the owner's look owed. 7 open, not looked at.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -165,10 +166,19 @@ No frame rate was read there. Of all samples in that stretch:
 | 13 % | `convert16`, turning the finished 16-bit frame into the 32-bit screen's |
 | 10 % | copying command words in `v9x_ga102_3d_submit` |
 
-The vertex copy goes into a local array, so 22 % for 96 bytes a triangle
-points at a slow source, such as vertices in uncached memory. Not measured.
-Nor is what each wait is for, or whether boot 46, before that copy was added,
-was faster.
+This record first suspected a slow source for the vertices. That was wrong:
+the 3D memory they go to was uncached, and the CPU waited for and converted
+each frame. Both changed; on boot 51 the same save runs at the game's own
+limit of 72 where it ran at 53 to 62
+([cause and fix](../decisions/2026-12-28-ga102-half-life-frame-time.md)).
+
+## 7, reported on boot 49: Hitman: Codename 47
+
+The owner, before the change above. In a window it does not start: "Direct3D:
+Unable to initialize Direct3D". Full screen it runs "at very low framerate and
+with heavy artifacting" ([their video](https://youtu.be/f29SX0ux9o0), not
+watched here). Neither has been looked into. The low rate may share item 6's
+causes; the owner has been asked to try it on boot 51.
 
 ## Boot 49: the merged tree on the card
 

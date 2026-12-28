@@ -102,8 +102,9 @@ build identifier so exact guest-tested binaries remain traceable.
   does not let us ship them; without them Windows' own software Direct3D is
   used. 3DMark 99 runs to its score. By the owner's account FIFA 2000,
   Mortal Kombat 4 and Disney's Tarzan play. Half-Life's whitish glitches have
-  not been seen since its depth buffer became 16-bit; longer play is owed,
-  and it runs slowly in busy scenes
+  not been seen since its depth buffer became 16-bit; longer play is owed.
+  Its busy scenes run at the game's own limit of 72 frames a second. Hitman:
+  Codename 47 was slow and garbled on an earlier build
   ([record](docs/decisions/2026-12-28-ga102-direct3d-7.md),
   [faults](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 - **`nvidia` package, and `vbe` on an NVIDIA card: a DOS window shows all its

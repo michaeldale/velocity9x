@@ -219,13 +219,14 @@ v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
                                       v9x_u32 bytes,
                                       const struct v9x_ga102_rect *rect,
                                       v9x_u32 z);
-/* Copies the top left width by height, pixels of bytes 2 or 4, once
- * everything before is drawn. Either side may be tiled. */
+/* Copies the top left width by height, once everything before is drawn.
+ * Pixels of bytes 2 or 4 become ones of dest_bytes, the same or wider: 2 to
+ * 4 is 5:6:5 to 8:8:8:8. Either side may be tiled. */
 v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
                                    const struct v9x_ga102_d3d_surface *source,
                                    const struct v9x_ga102_d3d_surface *dest,
-                                   v9x_u32 bytes, v9x_u32 width,
-                                   v9x_u32 height);
+                                   v9x_u32 bytes, v9x_u32 dest_bytes,
+                                   v9x_u32 width, v9x_u32 height);
 /* Holds the 3D class until everything before is done. */
 void v9x_ga102_d3d_push_wait(struct v9x_ga102_push *push);
 

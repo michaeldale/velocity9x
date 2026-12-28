@@ -1015,14 +1015,18 @@ static void v9x_ga102_d3d_run_2d(struct v9x_ga102_push *push, v9x_u32 method,
                       count);
 }
 
+static v9x_u32 v9x_ga102_d3d_copy_format(v9x_u32 bytes)
+{
+    return bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
+                          V9X_GA102_D3D_FORMAT_A8R8G8B8;
+}
+
 v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
                                    const struct v9x_ga102_d3d_surface *source,
                                    const struct v9x_ga102_d3d_surface *dest,
-                                   v9x_u32 bytes, v9x_u32 width,
-                                   v9x_u32 height)
+                                   v9x_u32 bytes, v9x_u32 dest_bytes,
+                                   v9x_u32 width, v9x_u32 height)
 {
-    v9x_u32 format = bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
-                                    V9X_GA102_D3D_FORMAT_A8R8G8B8;
     v9x_u32 run[12];
     v9x_u32 ways = 1ul;
     v9x_u32 way;
@@ -1031,8 +1035,9 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
     v9x_u32 aside;
 
     if ((bytes != 2ul && bytes != 4ul) ||
+        (dest_bytes != bytes && dest_bytes != 4ul) ||
         !v9x_ga102_d3d_copyable(source, bytes, width, height) ||
-        !v9x_ga102_d3d_copyable(dest, bytes, width, height)) {
+        !v9x_ga102_d3d_copyable(dest, dest_bytes, width, height)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* The source is read as a texture: what is drawn has to be in memory,
@@ -1042,7 +1047,7 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
     v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_INVALIDATE, run, 1ul);
 
     /* Format, layout (1 linear), block, depth; pitch, size, address. */
-    run[0] = format;
+    run[0] = v9x_ga102_d3d_copy_format(bytes);
     run[1] = source->tiled != 0ul ? 0ul : 1ul;
     run[2] = source->tiled != 0ul ?
              source->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
@@ -1078,14 +1083,14 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
         rows = (height - way + ways - 1ul) / ways;
 
         /* The same as the source's with a layer, in one run. */
-        run[0] = format;
+        run[0] = v9x_ga102_d3d_copy_format(dest_bytes);
         run[1] = dest->tiled != 0ul ? 0ul : 1ul;
         run[2] = dest->tiled != 0ul ?
                  dest->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
         run[3] = 1ul;
         run[4] = 0ul;
         run[5] = dest->pitch * ways;
-        run[6] = ways > 1ul ? aside / bytes + width : dest->width;
+        run[6] = ways > 1ul ? aside / dest_bytes + width : dest->width;
         run[7] = ways > 1ul ? rows : dest->height;
         run[8] = 0ul;
         run[9] = address - aside;
@@ -1097,7 +1102,7 @@ v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
          * whole) and its start; the last word draws. In several goes the
          * start is a texel's middle, so a step of several rows stays in
          * the middle of each. */
-        run[0] = aside / bytes;
+        run[0] = aside / dest_bytes;
         run[1] = 0ul;
         run[2] = width;
         run[3] = rows;

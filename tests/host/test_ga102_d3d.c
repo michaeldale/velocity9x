@@ -784,7 +784,8 @@ static void test_clear_copy(void)
     linear.height = 480ul;
     state.target.pitch = 1280ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 640ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 2ul,
+                                  640ul,
                                   480ul) == V9X_STATUS_OK);
     CHECK(once(&push, 3ul, 0x0230ul) == 0xe8ul);
     CHECK(once(&push, 3ul, 0x0234ul) == 1ul);
@@ -796,12 +797,15 @@ static void test_clear_copy(void)
     CHECK(once(&push, 3ul, 0x0224ul) == 0x10000000ul);
     CHECK(once(&push, 3ul, 0x08b8ul) == 640ul);
     CHECK(once(&push, 3ul, 0x08dcul) == 0ul);
-    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 3ul, 640ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 3ul, 3ul,
+                                  640ul,
                                   480ul) == V9X_STATUS_INVALID_ARGUMENT);
-    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 641ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 2ul,
+                                  641ul,
                                   480ul) == V9X_STATUS_INVALID_ARGUMENT);
     linear.address += 16ul;
-    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 640ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 2ul,
+                                  640ul,
                                   480ul) == V9X_STATUS_INVALID_ARGUMENT);
 
     /* Tiled to linear rows of 1600 bytes, 800x600's at 16 bits, which the
@@ -816,7 +820,8 @@ static void test_clear_copy(void)
     state.target.height = 599ul;
     state.target.pitch = 1600ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_copy(&push, &state.target, &linear, 2ul, 800ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &state.target, &linear, 2ul, 2ul,
+                                  800ul,
                                   599ul) == V9X_STATUS_OK);
     CHECK(value_of(&push, 3ul, 0x0214ul, &times) == 3200ul && times == 2ul);
     CHECK(value_of(&push, 3ul, 0x0218ul, &times) == 832ul && times == 2ul);
@@ -829,10 +834,37 @@ static void test_clear_copy(void)
     CHECK(value_of(&push, 3ul, 0x08dcul, &times) == 1ul && times == 2ul);
     /* Read, such a surface is taken as it is. */
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 800ul,
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 2ul, 2ul,
+                                  800ul,
                                   599ul) == V9X_STATUS_OK);
     CHECK(once(&push, 3ul, 0x0244ul) == 1600ul);
     CHECK(once(&push, 3ul, 0x08dcul) == 0ul);
+
+    /* A 16-bit picture to a 32-bit screen: a format a side, the rows of the
+     * screen its own. Narrowing is refused. */
+    linear.address = 0x05000000ul;
+    linear.pitch = 4096ul;
+    linear.width = 1024ul;
+    linear.height = 768ul;
+    state.target.width = 1024ul;
+    state.target.height = 768ul;
+    state.target.pitch = 2048ul;
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_copy(&push, &state.target, &linear, 2ul, 4ul,
+                                  1024ul, 768ul) == V9X_STATUS_OK);
+    CHECK(once(&push, 3ul, 0x0230ul) == 0xe8ul);
+    CHECK(once(&push, 3ul, 0x0244ul) == 2048ul);
+    CHECK(once(&push, 3ul, 0x0200ul) == 0xcful);
+    CHECK(once(&push, 3ul, 0x0214ul) == 4096ul);
+    CHECK(once(&push, 3ul, 0x0224ul) == 0x05000000ul);
+    CHECK(once(&push, 3ul, 0x08b8ul) == 1024ul);
+    CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, 4ul, 2ul,
+                                  1024ul, 768ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    linear.pitch = 2048ul;
+    CHECK(v9x_ga102_d3d_push_copy(&push, &state.target, &linear, 2ul, 4ul,
+                                  1024ul, 768ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
 }
 
 /* A card that is always behind: no piece may be handed out while a

@@ -291,6 +291,8 @@ static DWORD v9x_ga102_3d_attached;
 static DWORD v9x_ga102_3d_generation;
 static DWORD v9x_ga102_3d_put;
 static DWORD v9x_ga102_3d_done;
+/* The last of the drawing of the frame shown last (v9x_ga102_3d_pace). */
+static DWORD v9x_ga102_3d_shown;
 static struct v9x_ga102_stream v9x_ga102_3d_stream;
 /* What the window shows: 0 nothing yet, else video memory or a block of
  * system memory, by its address and the serial of its page list. */
@@ -525,6 +527,12 @@ static int v9x_ga102_3d_attach(void)
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA16,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES,
                        V9X_GA102_KIND_Z16);
+    for (index = 0ul; index < V9X_GA102_VM_SCREEN_BYTES;
+         index += V9X_GA102_3D_LARGE) {
+        v9x_ga102_page_large(index, 0ul, words);
+        v9x_ga102_3d_page(V9X_GA102_VM_SCREEN + index, words);
+    }
+    v9x_ga102_3d_shown = number;
     v9x_ga102_3d_window = 0ul;
     v9x_ga102_3d_attached = 1ul;
     return 1;
@@ -625,6 +633,16 @@ int v9x_ga102_3d_idle(void)
 {
     return v9x_ga102_3d_attached == 0ul ||
            v9x_ga102_3d_wait(v9x_ga102_3d_stream.submitted);
+}
+
+int v9x_ga102_3d_pace(void)
+{
+    if (v9x_ga102_3d_attached == 0ul ||
+        !v9x_ga102_3d_wait(v9x_ga102_3d_shown)) {
+        return 0;
+    }
+    v9x_ga102_3d_shown = v9x_ga102_3d_stream.submitted;
+    return 1;
 }
 
 volatile DWORD *v9x_ga102_3d_code(DWORD *address)

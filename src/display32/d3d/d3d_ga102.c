@@ -475,14 +475,15 @@ static DWORD v9x_d3d_ga102_pixel_program(
 /* One copy, behind everything before it and done before anything after. */
 static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
                               const struct v9x_ga102_d3d_surface *dest,
-                              DWORD bytes, DWORD width, DWORD height)
+                              DWORD bytes, DWORD dest_bytes, DWORD width,
+                              DWORD height)
 {
     v9x_u32 words[192];
     struct v9x_ga102_push push;
 
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
-    return v9x_ga102_d3d_push_copy(&push, source, dest, bytes, width,
-                                   height) == V9X_STATUS_OK &&
+    return v9x_ga102_d3d_push_copy(&push, source, dest, bytes, dest_bytes,
+                                   width, height) == V9X_STATUS_OK &&
            v9x_d3d_ga102_send(&push, 1);
 }
 
@@ -605,7 +606,7 @@ static int v9x_d3d_ga102_mip_copy(V9X_D3D_GA102_MIP *mip)
                        1ul) & ~(V9X_D3D_GA102_TILE_PITCH - 1ul);
         tiled.tiled = 1ul;
         tiled.block = mip->blocks[level];
-        if (!v9x_d3d_ga102_copy(&linear, &tiled, bytes, linear.width,
+        if (!v9x_d3d_ga102_copy(&linear, &tiled, bytes, bytes, linear.width,
                                 linear.height)) {
             return 0;
         }
@@ -698,7 +699,8 @@ static int v9x_d3d_ga102_flush(V9X_D3D_GA102_SLOT *slot)
     /* Drawn into a texture's level: its tiled copy is stale. */
     v9x_d3d_ga102_mip_written(slot->owner);
     return v9x_d3d_ga102_copy(&slot->tiled, &slot->linear, slot->bytes,
-                              slot->linear.width, slot->linear.height);
+                              slot->bytes, slot->linear.width,
+                              slot->linear.height);
 }
 
 /* ddhal_internal.h. The engine being gone, or the mode, what was drawn is
@@ -722,6 +724,62 @@ int v9x_d3d_ga102_resolve(void)
     }
     /* Textures too: the CPU may be about to write one a draw still reads. */
     return v9x_ga102_3d_idle() && ok;
+}
+
+/*
+ * The CPU converted a flipped page after waiting for its drawing: 3 ms of
+ * waiting and 2 to 3 of converting in each of Half-Life's 1024x768 frames
+ * (docs\decisions\2026-12-28-ga102-half-life-frame-time.md). The engine
+ * has the picture and the screen both in its own memory.
+ */
+int v9x_d3d_ga102_can_show(DWORD offset)
+{
+    const V9X_D3D_GA102_SLOT *slot;
+
+    if (v9x_hal == 0 || v9x_hal->convert_screen == 0ul ||
+        !v9x_d3d_ga102_ready() || offset == V9X_D3D_GA102_NONE ||
+        v9x_hal->convert_pitch * v9x_hal->fb.height >
+            V9X_GA102_VM_SCREEN_BYTES) {
+        return 0;
+    }
+    slot = v9x_d3d_ga102_slot_of(offset);
+    return slot != 0 && slot->dirty != 0ul &&
+           slot->linear.width == v9x_hal->fb.width &&
+           slot->linear.height == v9x_hal->fb.height &&
+           slot->linear.pitch == v9x_hal->fb.pitch &&
+           slot->bytes == v9x_hal->fb.bits_per_pixel >> 3 &&
+           v9x_hal->convert_bits == 32ul;
+}
+
+int v9x_d3d_ga102_show(DWORD offset, DWORD front)
+{
+    struct v9x_ga102_d3d_surface screen;
+    struct v9x_ga102_d3d_surface page;
+    V9X_D3D_GA102_SLOT *slot;
+
+    /* begin may find a new mode or a new load, whose slots are empty. */
+    if (!v9x_d3d_ga102_can_show(offset) || !v9x_d3d_ga102_begin() ||
+        !v9x_d3d_ga102_can_show(offset) || !v9x_ga102_3d_pace()) {
+        return 0;
+    }
+    slot = v9x_d3d_ga102_slot_of(offset);
+    /* The page too, since GDI and a screenshot read it. Everything of ours
+     * that hands it to the CPU waits for the engine first. */
+    page = slot->linear;
+    page.address = V9X_GA102_VM_WINDOW + front;
+    if (front == offset ? !v9x_d3d_ga102_flush(slot) :
+        !v9x_d3d_ga102_copy(&slot->tiled, &page, slot->bytes, slot->bytes,
+                            page.width, page.height)) {
+        return 0;
+    }
+    screen.address = V9X_GA102_VM_SCREEN;
+    screen.pitch = v9x_hal->convert_pitch;
+    screen.width = v9x_hal->fb.width;
+    screen.height = v9x_hal->fb.height;
+    screen.tiled = 0ul;
+    screen.block = 0ul;
+    return v9x_d3d_ga102_copy(&slot->tiled, &screen, slot->bytes, 4ul,
+                              screen.width, screen.height);
 }
 
 void v9x_d3d_ga102_target_written(DWORD offset)
@@ -786,7 +844,7 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(const V9X_R3D_DRAW *draw)
     v9x_ga102_d3d_tiled(slot->tiled.width, slot->tiled.height, bytes,
                         &slot->tiled.pitch, &slot->tiled.block, &total);
     if (total > V9X_GA102_VM_SLOT_BYTES ||
-        !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes,
+        !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes, bytes,
                             slot->linear.width, slot->linear.height)) {
         return 0;
     }

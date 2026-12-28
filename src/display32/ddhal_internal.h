@@ -603,6 +603,9 @@ int v9x_ga102_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address);
 int v9x_ga102_3d_submit(volatile DWORD *memory, DWORD address,
                         struct v9x_ga102_push *push, int settle);
 int v9x_ga102_3d_idle(void);
+/* Once a frame, behind its drawing: waits until the frame before is drawn,
+ * so the CPU is never more than one ahead. */
+int v9x_ga102_3d_pace(void);
 /* The memory shader programs are kept in, V9X_GA102_3D_CODE_BYTES. */
 volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled
@@ -610,6 +613,9 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
  * (docs\plans\nvidia-ga102-3d.md, Step 5). */
 #define V9X_GA102_VM_WINDOW        0x04000000ul
 #define V9X_GA102_VM_WINDOW_BYTES  0x01000000ul
+/* The card's own first 16 MiB, where a converted mode's screen is. */
+#define V9X_GA102_VM_SCREEN        0x05000000ul
+#define V9X_GA102_VM_SCREEN_BYTES  0x01000000ul
 #define V9X_GA102_VM_POOL          0x09000000ul
 #define V9X_GA102_VM_POOL_BYTES    0x04000000ul
 /* A slot of 16-bit Z, mapped with that format's own page kind: 2048x1536
@@ -630,6 +636,13 @@ int v9x_d3d_ga102_resolve(void);
 /* The surface at offset is about to change by other hands: what was drawn
  * for it goes back, and it is loaded again before the next draw. */
 void v9x_d3d_ga102_target_written(DWORD offset);
+/* A converted or copied mode's page at `offset`, shown by the graphics
+ * engine behind the frame's drawing, for ddhal_core.c. can: it drew that
+ * page and could. show: that page into the one at `front` (itself, for a
+ * flip) and the screen are on their way, unwaited; 0 when they are not, and
+ * the caller drains and converts. */
+int v9x_d3d_ga102_can_show(DWORD offset);
+int v9x_d3d_ga102_show(DWORD offset, DWORD front);
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                              DWORD value);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;

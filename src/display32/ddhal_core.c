@@ -1767,6 +1767,22 @@ static int v9x_logo_prepare(V9X_DDHAL_FLIPDATA *data, DWORD *offset)
     return 1;
 }
 
+/*
+ * Whether the RTX 3080's engine can show the page at offset itself, behind
+ * its drawing. Not when the CPU has something to do to the pixels first: a
+ * cursor to draw or to take out, a page to write to a file, or GDI's page
+ * being the one shown.
+ */
+static int v9x_engine_shows(DWORD offset)
+{
+    return v9x_convert_active() && !v9x_can_set_display_start() &&
+           v9x_present_exclusive && !v9x_present_gdi_flipped &&
+           v9x_flip_cursor_kept.saved == 0ul &&
+           v9x_hal->flip_cursor.shown == 0u &&
+           v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul &&
+           v9x_d3d_ga102_can_show(offset);
+}
+
 static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
 {
     DWORD offset = v9x_surface_offset(data->lpSurfTarg);
@@ -1782,7 +1798,9 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
      * (docs\plans\d3d-core-throughput.md). Every other engine drains as
      * before. */
     int queued = v9x_scanout_flip_queued();
+    int engine_shows = v9x_engine_shows(offset);
 
+    queued = queued || engine_shows;
     if (offset == 0xfffffffful) {
         data->ddRVal = V9X_DD_OK;
         return V9X_DDHAL_DRIVER_NOTHANDLED;
@@ -1850,7 +1868,12 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
                 v9x_present_gdi_flipped = 0;
                 v9x_present_publish_hold();
                 v9x_draw_note_flip(&v9x_present_draw_note);
-                v9x_convert_show_page();
+                if (!engine_shows || !v9x_d3d_ga102_show(offset, offset)) {
+                    if (engine_shows) {
+                        (void)v9x_wait_idle(1);
+                    }
+                    v9x_convert_show_page();
+                }
                 ++v9x_hal->d3d_diagnostics.flip_handled;
                 return V9X_DDHAL_DRIVER_HANDLED;
             }
@@ -3208,6 +3231,28 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
     return 0;
 }
 
+/* *engine_used of a copy the engine also put on a converted mode's screen. */
+#define V9X_BLT_ENGINE_SHOWN 2
+
+/* A frame shown by copying a whole page to the one on the screen, as
+ * Half-Life does instead of flipping. */
+static int v9x_blt_engine_shows(const V9X_DDHAL_BLTDATA *data,
+                                DWORD source_offset,
+                                DWORD destination_offset)
+{
+    const LONG *from = data->rSrc;
+
+    /* The two rectangles are one size by now, and inside their pages. */
+    return destination_offset == v9x_present_front &&
+           source_offset != destination_offset &&
+           from[0] == 0l && from[1] == 0l &&
+           data->rDest[0] == 0l && data->rDest[1] == 0l &&
+           from[2] == (LONG)v9x_hal->fb.width &&
+           from[3] == (LONG)v9x_hal->fb.height &&
+           v9x_engine_shows(source_offset) &&
+           v9x_d3d_ga102_show(source_offset, destination_offset);
+}
+
 static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
 {
     const DWORD allowed = V9X_DDBLT_ROP | V9X_DDBLT_WAIT |
@@ -3261,6 +3306,13 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     }
     wait = (data->dwFlags &
             (V9X_DDBLT_ASYNC | V9X_DDBLT_DONOTWAIT)) == 0ul;
+    if (!keyed &&
+        v9x_blt_engine_shows(data, source_offset, destination_offset)) {
+        *engine_used = V9X_BLT_ENGINE_SHOWN;
+        v9x_shadow_mark_if_held(destination_offset, data->rDest,
+                                bytes_per_pixel);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     ops = keyed ? 0 : v9x_engine32();
     if (ops != 0 && ops->validate_status()) {
         int outcome;
@@ -3734,6 +3786,7 @@ DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
     }
     result = v9x_blt_body(data, &engine_used);
     if (v9x_convert_active() && data != 0 && data->lpDDDestSurface != 0 &&
+        engine_used != V9X_BLT_ENGINE_SHOWN &&
         result == V9X_DDHAL_DRIVER_HANDLED && data->ddRVal == V9X_DD_OK) {
         v9x_convert_show(v9x_surface_offset(data->lpDDDestSurface),
                          data->rDest);

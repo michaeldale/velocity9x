@@ -5,6 +5,8 @@
  * LEAFCODE: _TEXT has no room left (family.psd1).
  */
 #include "velocity9x/ga102_fb.h"
+#include "velocity9x/mtrr.h"
+#include "velocity9x/pat.h"
 
 /* runtime.asm: the framebuffer's physical base, here BAR1's; the
  * mini-VDD's view of the 3D memory at 128 MiB and its buffer of RAM
@@ -21,8 +23,58 @@ extern void __far __pascal V9xMiniGa102Pages(unsigned long linear,
 extern unsigned long V9X_LEAF_FAR v9x_shadow16_convert_linear(void);
 extern unsigned long V9X_LEAF_FAR v9x_shadow16_convert_bytes(void);
 
+/* runtime.asm, the mini-VDD's PAT verbs, as gt218_hw16.c has them. */
+extern unsigned short __far __pascal V9xMiniPatInfo(
+    unsigned long __far *low, unsigned long __far *high,
+    unsigned short __far *flags);
+extern unsigned short __far __pascal V9xMiniPatCover(
+    unsigned long linear, unsigned long bytes, unsigned long old_high,
+    unsigned long new_high, unsigned long __far *pages,
+    unsigned long __far *back, unsigned short __far *why);
+
+/* The mapping at 128 MiB, V9X_GA102_3D_MEMORY_BYTES (ga102_start.h, whose
+ * structures are too large for this side). */
+#define V9X_GA102_WINDOW_BYTES    0x01000000ul
+
+/* The 3D memory already covered: every DirectDraw open asks again. */
+static unsigned long v9x_ga102_window_covered;
+
 #define V9X_GA102_HOST_PAGE_SHIFT 12
 #define V9X_GA102_HOST_PAGE_MASK  0xffful
+
+/*
+ * Write-combines the 3D memory, which the mini-VDD maps apart from the frame
+ * buffer: the frame buffer's own cover (v9x_nvidia_pat_write_combine) does
+ * not reach it, and uncached, every vertex and command word was a write of
+ * its own (docs\decisions\2026-12-28-ga102-half-life-frame-time.md). As
+ * the CP window on ATI's (ati_wc16.c). Only where that cover took, which
+ * PAT entry 4 being WC says; that is also the MTRR reason it had, a BIOS
+ * range over the whole BAR. Refused, the memory stays as it was.
+ */
+static void V9X_LEAF_FAR v9x_ga102_combine_window(unsigned long linear)
+{
+    struct v9x_pat_plan plan;
+    unsigned long low = 0ul;
+    unsigned long high = 0ul;
+    unsigned long pages = 0ul;
+    unsigned long back = 0ul;
+    unsigned short flags = 0u;
+    unsigned short why = 0u;
+
+    if (linear == v9x_ga102_window_covered) {
+        return;
+    }
+    (void)V9xMiniPatInfo(&low, &high, &flags);
+    if ((high & V9X_PAT_ENTRY4_MASK) != V9X_PAT_TYPE_WC ||
+        v9x_pat_plan_wc(V9X_MTRR_ALREADY_COVERED, flags, high, linear,
+                        V9X_GA102_WINDOW_BYTES, &plan) == V9X_FALSE) {
+        return;
+    }
+    if (V9xMiniPatCover(linear, V9X_GA102_WINDOW_BYTES, plan.old_high,
+                        plan.new_high, &pages, &back, &why) != 0u) {
+        v9x_ga102_window_covered = linear;
+    }
+}
 
 /* External for ga102_hw16.c: the buffer's size, 0 without the two. */
 unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(unsigned long __far *video,
@@ -34,6 +86,7 @@ unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(unsigned long __far *video,
     if (*video == 0ul || *buffer == 0ul) {
         return 0ul;
     }
+    v9x_ga102_combine_window(*video);
     linear = v9x_shadow16_convert_linear();
     if (linear != 0ul) {
         V9xMiniGa102Pages(linear, (v9x_shadow16_convert_bytes() +
