@@ -5623,6 +5623,25 @@ V9xMiniGa1023dMapStore:
     retf    12
 V9XMINIGA1023DMAP ENDP
 
+; void FAR PASCAL V9xMiniGa102Pages(DWORD linear, DWORD pages)
+; V9XMINI_FN_GA102_PAGES: lists a locked block's pages for the 3D engine.
+; After V9xMiniGa1023dMap. The answer is the record's, so none comes back.
+PUBLIC V9XMINIGA102PAGES
+V9XMINIGA102PAGES PROC FAR
+    push    bp
+    mov     bp, sp
+    push    ebx
+    push    ecx
+    mov     ebx, dword ptr [bp+10]
+    mov     ecx, dword ptr [bp+6]
+    mov     eax, V9XMINI_FN_GA102_PAGES
+    call    dword ptr V9xMiniApiEntry
+    pop     ecx
+    pop     ebx
+    pop     bp
+    retf    8
+V9XMINIGA102PAGES ENDP
+
 ; WORD FAR PASCAL V9xNv3Selector(DWORD linear)
 ; Describe V9xEngineSel over all 16 MiB of BAR0, the window the mini-VDD
 ; mapped: NV3's registers span PMC at 0 to the USER area at 800000h, past

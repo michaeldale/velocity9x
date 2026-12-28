@@ -311,6 +311,7 @@ static V9X_SETINFO_FN v9x_dd_set_info;
 static V9X_DDHALINFO v9x_dd_info16;
 static V9X_DDHAL_DDCALLBACKS v9x_dd_callbacks16;
 static V9X_DDHAL_DDSURFACECALLBACKS v9x_dd_surface_callbacks16;
+#ifdef V9X_INTEL_GMA_FAMILY
 /* The FourCC codes DirectDraw may make in video memory: Haswell's DXT1, 3
  * and 5 (BC1-3), which its DDI 7 texture list names too
  * (v9x_d3d_ddi7_formats). DirectDraw 7 refuses a FourCC surface the
@@ -320,6 +321,7 @@ static DWORD v9x_dd_fourcc16[3] = {
     0x33545844ul, /* DXT3 */
     0x35545844ul  /* DXT5 */
 };
+#endif
 static V9X_DDHAL_DDPALETTECALLBACKS v9x_dd_palette_callbacks16;
 static V9X_VIDMEM v9x_dd_heap16[2];
 static V9X_DDHALMODEINFO v9x_dd_modes16[V9X_DD_MODE_COUNT];
@@ -925,6 +927,10 @@ static void v9x_dd_refresh_framebuffer(void)
         if (v9x_d3d_mode_advertises(v9x_dd_d3d_state) == V9X_FALSE) {
             engine_caps &= ~V9X_DD_ENGINE_CAP_D3D;
         }
+        /* What the HAL found this machine cannot use (win9x_ddraw_abi.h).
+         * Not in v9x_dd_stamp_engine_caps: DriverInit follows that one and
+         * asks again. */
+        engine_caps &= ~shared->caps_withheld;
         shared->engine.control_linear_base = control_base;
         shared->engine.mapped_aperture_bytes = aperture_bytes;
         shared->engine.engine_type = engine_type;
@@ -1202,12 +1208,15 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
      * and the narrowing below nulls it without Direct3D. */
     v9x_dd_info16.lpDDExeBufCallbacks =
         &v9x_dd_shared->execute_buffer_callbacks;
-    /* Haswell's DXT FourCCs, for DirectDraw 7 (v9x_dd_fourcc16). */
+#ifdef V9X_INTEL_GMA_FAMILY
+    /* Haswell's DXT FourCCs, for DirectDraw 7 (v9x_dd_fourcc16): built only
+     * where a Haswell can be, for the other families' _TEXT budget. */
     if (v9x_dd_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
         (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul) {
         v9x_dd_info16.ddCaps.dwNumFourCCCodes = 3ul;
         v9x_dd_info16.lpdwFourCC = &v9x_dd_fourcc16[0];
     }
+#endif
     v9x_dd_info16.vmiData.pvmList = &v9x_dd_heap16[0];
     v9x_dd_info16.lpModeInfo = &v9x_dd_modes16[0];
     v9x_dd_info16.hInstance =
@@ -1591,6 +1600,13 @@ static LONG v9x_gdi_command(V9X_DCICMD FAR *command, LPVOID output)
 static int v9x_dd_opengl_advertised(void)
 {
     if (v9x_dd_block() == 0) {
+        return 0;
+    }
+    /* The RTX 3080's engine has no render interface yet, which the ICD
+     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md). */
+    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
+        (v9x_dd_shared->engine.engine_caps &
+         V9X_DD_ENGINE_CAP_D3D_SOFTWARE) == 0ul) {
         return 0;
     }
     return (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul

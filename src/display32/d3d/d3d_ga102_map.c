@@ -1,0 +1,496 @@
+/*
+ * The neutral draw description to the GA102's Direct3D state; see
+ * d3d_ga102_map.h. The codes are ga102_d3d.h's.
+ */
+#include "d3d_ga102_map.h"
+#include "velocity9x/r3d_abi.h"
+
+#define V9X_D3D_GA102_DEPTH24_MASK 0x00fffffful
+
+static v9x_u32 v9x_d3d_ga102_bits(double value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.value = (float)value;
+    return converted.bits;
+}
+
+/* n of full, both small, as a float's bits. */
+static v9x_u32 v9x_d3d_ga102_part(v9x_u32 n, v9x_u32 full)
+{
+    return v9x_d3d_ga102_bits((double)(long)n / (double)(long)full);
+}
+
+v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes)
+{
+    if (cell_bytes == 4ul) {
+        return v9x_d3d_ga102_part(value & V9X_D3D_GA102_DEPTH24_MASK,
+                                  V9X_D3D_GA102_DEPTH24_MASK);
+    }
+    return v9x_d3d_ga102_part(value & 0xfffful, 0xfffful);
+}
+
+static int v9x_d3d_ga102_compare(v9x_u32 func)
+{
+    return func >= V9X_R3D_CMP_NEVER && func <= V9X_R3D_CMP_ALWAYS;
+}
+
+/*
+ * Direct3D's blend factors to the class's. Destination alpha is refused:
+ * neither target holds alpha the application put there. SRCALPHASAT is a
+ * source factor only.
+ */
+static int v9x_d3d_ga102_factor(v9x_u32 factor, int source, v9x_u32 *code)
+{
+    switch (factor) {
+    case V9X_R3D_BLEND_ZERO:
+        *code = V9X_GA102_D3D_BLEND_ZERO;
+        return 1;
+    case V9X_R3D_BLEND_ONE:
+        *code = V9X_GA102_D3D_BLEND_ONE;
+        return 1;
+    case V9X_R3D_BLEND_SRCCOLOR:
+        *code = V9X_GA102_D3D_BLEND_SRC_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_INVSRCCOLOR:
+        *code = V9X_GA102_D3D_BLEND_INV_SRC_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_SRCALPHA:
+        *code = V9X_GA102_D3D_BLEND_SRC_ALPHA;
+        return 1;
+    case V9X_R3D_BLEND_INVSRCALPHA:
+        *code = V9X_GA102_D3D_BLEND_INV_SRC_ALPHA;
+        return 1;
+    case V9X_R3D_BLEND_DESTCOLOR:
+        *code = V9X_GA102_D3D_BLEND_DST_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_INVDESTCOLOR:
+        *code = V9X_GA102_D3D_BLEND_INV_DST_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_SRCALPHASAT:
+        *code = V9X_GA102_D3D_BLEND_SRC_ALPHA_SAT;
+        return source;
+    }
+    return 0;
+}
+
+/*
+ * A filter within a level and, for a minifying one, between levels:
+ * D3DFILTER's names put the level first, so MIPNEAREST and MIPLINEAR take
+ * the nearest level and the LINEARMIP pair blend two.
+ */
+static int v9x_d3d_ga102_filter(v9x_u32 filter, int magnify, v9x_u32 *linear,
+                                v9x_u32 *mip)
+{
+    *mip = V9X_GA102_D3D_MIP_NONE;
+    switch (filter) {
+    case V9X_R3D_FILTER_NEAREST:
+        *linear = 0ul;
+        return 1;
+    case V9X_R3D_FILTER_LINEAR:
+        *linear = 1ul;
+        return 1;
+    case V9X_R3D_FILTER_MIPNEAREST:
+        *linear = 0ul;
+        *mip = V9X_GA102_D3D_MIP_NEAREST;
+        return !magnify;
+    case V9X_R3D_FILTER_MIPLINEAR:
+        *linear = 1ul;
+        *mip = V9X_GA102_D3D_MIP_NEAREST;
+        return !magnify;
+    case V9X_R3D_FILTER_LINEARMIPNEAREST:
+        *linear = 0ul;
+        *mip = V9X_GA102_D3D_MIP_LINEAR;
+        return !magnify;
+    case V9X_R3D_FILTER_LINEARMIPLINEAR:
+        *linear = 1ul;
+        *mip = V9X_GA102_D3D_MIP_LINEAR;
+        return !magnify;
+    }
+    return 0;
+}
+
+static int v9x_d3d_ga102_address(v9x_u32 address, v9x_u32 *wrap)
+{
+    switch (address) {
+    case V9X_R3D_ADDRESS_WRAP:
+        *wrap = V9X_GA102_D3D_WRAP;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRROR:
+        *wrap = V9X_GA102_D3D_MIRROR;
+        return 1;
+    case V9X_R3D_ADDRESS_CLAMP:
+        *wrap = V9X_GA102_D3D_CLAMP;
+        return 1;
+    }
+    return 0;
+}
+
+static v9x_u32 v9x_d3d_ga102_bytes_per_texel(v9x_u32 format)
+{
+    return format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
+           format == V9X_GA102_D3D_TEX_X8R8G8B8 ? 4ul : 2ul;
+}
+
+static int v9x_d3d_ga102_format_alpha(v9x_u32 format)
+{
+    return format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
+           format == V9X_GA102_D3D_TEX_A1R5G5B5 ||
+           format == V9X_GA102_D3D_TEX_A4R4G4B4;
+}
+
+/* sampler's texture, resolved as texture, into its two table entries. */
+static v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
+                                         const V9X_D3D_GA102_TEXTURE *texture,
+                                         v9x_u32 *header, v9x_u32 *words)
+{
+    struct v9x_ga102_d3d_texture view;
+    struct v9x_ga102_d3d_sampler state;
+    v9x_u32 none;
+    int dxt;
+    int tiled;
+
+    if (texture == 0 || texture->format == V9X_GA102_D3D_TEX_NONE) {
+        return V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT;
+    }
+    if (texture->width == 0ul || texture->height == 0ul ||
+        texture->width > V9X_D3D_GA102_TEXTURE_SIDE_MAX ||
+        texture->height > V9X_D3D_GA102_TEXTURE_SIDE_MAX) {
+        return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
+    }
+    /* The cylindrical WRAPU/WRAPV states have no sampler function. */
+    if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
+        !v9x_d3d_ga102_address(sampler->address, &state.wrap)) {
+        return V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS;
+    }
+    if (!v9x_d3d_ga102_filter(sampler->mag_filter, 1, &state.mag_linear,
+                              &none) ||
+        !v9x_d3d_ga102_filter(sampler->min_filter, 0, &state.min_linear,
+                              &state.mip)) {
+        return V9X_D3D_GA102_REFUSE_TEXTURE_FILTER;
+    }
+
+    /* The table has levels and DXT for tiled textures only. A chain without
+     * a copy is drawn from level 0; a DXT one without, not at all. */
+    dxt = V9X_GA102_D3D_TEX_IS_DXT(texture->format);
+    tiled = texture->tiled_address != 0ul && texture->tiled_levels != 0ul &&
+            (dxt || state.mip != V9X_GA102_D3D_MIP_NONE);
+    view.format = texture->format;
+    view.width = texture->width;
+    view.height = texture->height;
+    if (tiled) {
+        view.address = texture->tiled_address;
+        view.pitch = 0ul;
+        view.tiled = 1ul;
+        view.block = texture->tiled_block;
+        view.levels = texture->tiled_levels;
+    } else {
+        if (dxt ||
+            (texture->pitch % V9X_D3D_GA102_PITCH_ALIGN) != 0ul ||
+            texture->pitch < texture->width *
+                v9x_d3d_ga102_bytes_per_texel(texture->format) ||
+            (texture->address % V9X_D3D_GA102_SURFACE_ALIGN) != 0ul) {
+            return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
+        }
+        view.address = texture->address;
+        view.pitch = texture->pitch;
+        view.tiled = 0ul;
+        view.block = 0ul;
+        view.levels = 1ul;
+        state.mip = V9X_GA102_D3D_MIP_NONE;
+    }
+    state.levels = view.levels;
+    if (!v9x_ga102_d3d_header(header, &view)) {
+        return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
+    }
+    v9x_ga102_d3d_sampler_words(words, &state);
+    return V9X_D3D_GA102_REFUSE_NONE;
+}
+
+/*
+ * The source colour key as the texel the sampler returns for it, and half a
+ * step of green, the finest channel, either way. The key's own alpha is not
+ * compared, as DirectDraw compares colours.
+ */
+static int v9x_d3d_ga102_key(const V9X_D3D_GA102_TEXTURE *texture,
+                             v9x_u32 *key)
+{
+    v9x_u32 red_shift;
+    v9x_u32 green_shift;
+    v9x_u32 full = 31ul;
+    v9x_u32 green = 31ul;
+
+    switch (texture->format) {
+    case V9X_GA102_D3D_TEX_R5G6B5:
+        red_shift = 11ul;
+        green_shift = 5ul;
+        green = 63ul;
+        break;
+    case V9X_GA102_D3D_TEX_A1R5G5B5:
+        red_shift = 10ul;
+        green_shift = 5ul;
+        break;
+    case V9X_GA102_D3D_TEX_A4R4G4B4:
+        red_shift = 8ul;
+        green_shift = 4ul;
+        full = 15ul;
+        green = 15ul;
+        break;
+    case V9X_GA102_D3D_TEX_A8R8G8B8:
+    case V9X_GA102_D3D_TEX_X8R8G8B8:
+        red_shift = 16ul;
+        green_shift = 8ul;
+        full = 255ul;
+        green = 255ul;
+        break;
+    default:
+        return 0;
+    }
+    key[0] = v9x_d3d_ga102_part((texture->key >> red_shift) & full, full);
+    key[1] = v9x_d3d_ga102_part((texture->key >> green_shift) & green, green);
+    key[2] = v9x_d3d_ga102_part(texture->key & full, full);
+    key[3] = v9x_d3d_ga102_part(1ul, 2ul * green);
+    return 1;
+}
+
+/* A two-unit draw's combine (r3d_abi.h's ops, and r3d.h's ADD); 0 for one
+ * the programs do not draw. */
+static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
+                                     v9x_u32 *color, v9x_u32 *alpha)
+{
+    switch (color_op) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        *color = V9X_GA102_D3D_COLOR_REPLACE;
+        break;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+        *color = V9X_GA102_D3D_COLOR_MODULATE;
+        break;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        *color = V9X_GA102_D3D_COLOR_DECAL;
+        break;
+    case V9X_R3D_COLOROP_ADD:
+        *color = V9X_GA102_D3D_COLOR_ADD;
+        break;
+    default:
+        return 0;
+    }
+    switch (alpha_op) {
+    case V9X_R3D_ABI_ALPHAOP_FRAGMENT:
+        *alpha = V9X_GA102_D3D_ALPHA_FRAGMENT;
+        return 1;
+    case V9X_R3D_ABI_ALPHAOP_REPLACE:
+        *alpha = V9X_GA102_D3D_ALPHA_REPLACE;
+        return 1;
+    case V9X_R3D_ABI_ALPHAOP_MODULATE:
+        *alpha = V9X_GA102_D3D_ALPHA_MODULATE;
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Direct3D 5's one-unit blends: DECAL and COPY take the texel; MODULATE and
+ * MODULATEALPHA multiply all four channels, which for a texture without
+ * alpha keeps the vertex's, since the sampler then reads 1. MODULATE on a
+ * texture with alpha takes the texel's alone unless the core says the
+ * stage's alpha is the vertex's (d3d_nv50_map.c has the case that showed
+ * it); only the alpha test or a blend reads it.
+ */
+static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
+                                  struct v9x_ga102_d3d_combine *combine)
+{
+    switch (draw->texture.op) {
+    case V9X_R3D_TEXOP_DECAL:
+    case V9X_R3D_TEXOP_COPY:
+        combine->color[0] = V9X_GA102_D3D_COLOR_REPLACE;
+        combine->alpha[0] = V9X_GA102_D3D_ALPHA_REPLACE;
+        return 1;
+    case V9X_R3D_TEXOP_MODULATE:
+    case V9X_R3D_TEXOP_MODULATEALPHA:
+        combine->color[0] = V9X_GA102_D3D_COLOR_MODULATE;
+        combine->alpha[0] = V9X_GA102_D3D_ALPHA_MODULATE;
+        if (draw->texture.op == V9X_R3D_TEXOP_MODULATE &&
+            draw->texture.alpha_diffuse == 0ul &&
+            v9x_d3d_ga102_format_alpha(format) &&
+            (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul)) {
+            combine->alpha[0] = V9X_GA102_D3D_ALPHA_REPLACE;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* The units: their tables, and how they combine. */
+static v9x_u32 v9x_d3d_ga102_map_units(const V9X_R3D_DRAW *draw,
+                                       const V9X_D3D_GA102_TEXTURE *texture,
+                                       struct v9x_ga102_d3d_state *state,
+                                       v9x_u32 *headers, v9x_u32 *samplers)
+{
+    const V9X_R3D_TEXTURE *unit;
+    v9x_u32 reason;
+    v9x_u32 index;
+
+    if (draw->texcoords1 != 0) {
+        state->combine.units = 2ul;
+    } else {
+        state->combine.units = draw->texture.object != 0 ? 1ul : 0ul;
+    }
+    for (index = 0ul; index < state->combine.units; ++index) {
+        unit = index == 0ul ? &draw->texture : &draw->texture1;
+        reason = v9x_d3d_ga102_map_texture(
+            unit, texture != 0 ? &texture[index] : 0,
+            headers + index * V9X_GA102_TABLE_WORDS,
+            samplers + index * V9X_GA102_TABLE_WORDS);
+        if (reason != V9X_D3D_GA102_REFUSE_NONE) {
+            return reason;
+        }
+        if (state->combine.units == 2ul) {
+            if (!v9x_d3d_ga102_combine_ops(unit->color_op, unit->alpha_op,
+                                           &state->combine.color[index],
+                                           &state->combine.alpha[index])) {
+                return V9X_D3D_GA102_REFUSE_TEXTURE_OP;
+            }
+        } else if (!v9x_d3d_ga102_one_unit(draw, texture[0].format,
+                                           &state->combine)) {
+            return V9X_D3D_GA102_REFUSE_TEXTURE_OP;
+        }
+    }
+    if (draw->color_key_enable != 0ul && state->combine.units != 0ul &&
+        (texture[0].has_key != 0ul ||
+         (state->combine.units == 2ul && texture[1].has_key != 0ul))) {
+        if (state->combine.units == 2ul ||
+            !v9x_d3d_ga102_key(&texture[0], state->key)) {
+            return V9X_D3D_GA102_REFUSE_COLOR_KEY;
+        }
+        state->combine.key = 1ul;
+    }
+    return V9X_D3D_GA102_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
+                               const V9X_D3D_GA102_TEXTURE *texture,
+                               const V9X_D3D_GA102_VIEW *view,
+                               struct v9x_ga102_d3d_state *state,
+                               v9x_u32 *headers, v9x_u32 *samplers)
+{
+    unsigned char *bytes = (unsigned char *)state;
+    v9x_u32 index;
+    v9x_u32 reason;
+
+    for (index = 0ul; index < sizeof(*state); ++index) {
+        bytes[index] = 0u;
+    }
+    /* Levels in CPU memory are not sampled, and a second unit comes with
+     * its coordinates or not at all: the fallback draws those. */
+    if (draw->texture.levels != 0 || draw->texture1.levels != 0 ||
+        (draw->texcoords1 == 0 && draw->texture1.object != 0) ||
+        (draw->texcoords1 != 0 &&
+         (draw->texture.object == 0 || draw->texture1.object == 0))) {
+        return V9X_D3D_GA102_REFUSE_EXPLICIT;
+    }
+
+    if (draw->target.format == V9X_R3D_FORMAT_RGB565) {
+        state->target_bytes = 2ul;
+    } else if (draw->target.format == V9X_R3D_FORMAT_XRGB8888) {
+        state->target_bytes = 4ul;
+    } else {
+        return V9X_D3D_GA102_REFUSE_TARGET;
+    }
+    if (draw->target.width == 0ul || draw->target.height == 0ul) {
+        return V9X_D3D_GA102_REFUSE_TARGET;
+    }
+    state->scissor.x1 = draw->target.width;
+    state->scissor.y1 = draw->target.height;
+    /* The top byte of a 32-bit pixel is not the application's to have
+     * drawn: no alpha writes. */
+    state->color_mask = V9X_GA102_D3D_MASK_RGB;
+
+    /* An explicit draw's scissor must be a non-empty rectangle inside the
+     * target; its write mask names the channels written. */
+    if (draw->explicit_state != 0ul) {
+        if (draw->scissor_left >= draw->scissor_right ||
+            draw->scissor_top >= draw->scissor_bottom ||
+            draw->scissor_right > draw->target.width ||
+            draw->scissor_bottom > draw->target.height) {
+            return V9X_D3D_GA102_REFUSE_EXPLICIT;
+        }
+        state->scissor.x0 = draw->scissor_left;
+        state->scissor.y0 = draw->scissor_top;
+        state->scissor.x1 = draw->scissor_right;
+        state->scissor.y1 = draw->scissor_bottom;
+        state->color_mask = 0ul;
+        if ((draw->write_mask & V9X_R3D_ABI_WRITE_RED) != 0ul) {
+            state->color_mask |= V9X_GA102_D3D_MASK_RED;
+        }
+        if ((draw->write_mask & V9X_R3D_ABI_WRITE_GREEN) != 0ul) {
+            state->color_mask |= V9X_GA102_D3D_MASK_GREEN;
+        }
+        if ((draw->write_mask & V9X_R3D_ABI_WRITE_BLUE) != 0ul) {
+            state->color_mask |= V9X_GA102_D3D_MASK_BLUE;
+        }
+    }
+    if (view != 0) {
+        if (view->colour.width < draw->target.width ||
+            view->colour.height < draw->target.height) {
+            return V9X_D3D_GA102_REFUSE_TARGET;
+        }
+        state->target = view->colour;
+    }
+
+    /* With Z off the draw needs no buffer, Direct3D's ZENABLE FALSE. */
+    if (draw->depth_enable != 0ul && draw->depth.object != 0) {
+        if (!v9x_d3d_ga102_compare(draw->depth_func)) {
+            return V9X_D3D_GA102_REFUSE_DEPTH_FUNC;
+        }
+        if (view != 0) {
+            if (view->with_zeta == 0ul ||
+                view->zeta.width < draw->target.width ||
+                view->zeta.height < draw->target.height) {
+                return V9X_D3D_GA102_REFUSE_DEPTH_SURFACE;
+            }
+            state->zeta = view->zeta;
+        }
+        state->has_zeta = 1ul;
+        state->depth_func = draw->depth_func;
+        state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+    }
+    if (draw->stencil.enable != 0ul) {
+        return V9X_D3D_GA102_REFUSE_STENCIL;
+    }
+
+    if (draw->blend_enable != 0ul) {
+        if (!v9x_d3d_ga102_factor(draw->src_blend, 1, &state->blend_src) ||
+            !v9x_d3d_ga102_factor(draw->dst_blend, 0, &state->blend_dst)) {
+            return V9X_D3D_GA102_REFUSE_BLEND;
+        }
+        state->blend = 1ul;
+    }
+    if (draw->alpha_test_enable != 0ul) {
+        if (!v9x_d3d_ga102_compare(draw->alpha_func)) {
+            return V9X_D3D_GA102_REFUSE_ALPHA_FUNC;
+        }
+        state->alpha_test = 1ul;
+        state->alpha_func = draw->alpha_func;
+        state->alpha_ref = v9x_d3d_ga102_part(draw->alpha_ref & 0xfful,
+                                              255ul);
+    }
+
+    reason = v9x_d3d_ga102_map_units(draw, texture, state, headers, samplers);
+    if (reason != V9X_D3D_GA102_REFUSE_NONE) {
+        return reason;
+    }
+
+    /* The core leaves the fog factor in the specular alpha for vertex and
+     * table fog alike (d3d_fog.h). */
+    state->combine.specular = draw->specular_enable != 0ul ? 1ul : 0ul;
+    state->combine.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    state->fog[0] = v9x_d3d_ga102_part((draw->fog_color >> 16) & 0xfful,
+                                       255ul);
+    state->fog[1] = v9x_d3d_ga102_part((draw->fog_color >> 8) & 0xfful,
+                                       255ul);
+    state->fog[2] = v9x_d3d_ga102_part(draw->fog_color & 0xfful, 255ul);
+    return V9X_D3D_GA102_REFUSE_NONE;
+}

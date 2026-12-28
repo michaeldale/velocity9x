@@ -88,6 +88,8 @@ static DWORD v9x_ga102_started;
 static DWORD v9x_ga102_up;
 static DWORD v9x_ga102_put;
 static DWORD v9x_ga102_serial;
+/* Something was put on the channel since the last wait for all of it. */
+static DWORD v9x_ga102_queued;
 static v9x_u32 v9x_ga102_structs[V9X_GA102_STRUCT_WORDS];
 
 static int v9x_ga102_ready(void)
@@ -196,6 +198,7 @@ static void v9x_ga102_submit(const v9x_u32 *words, DWORD count)
     v9x_wc_drain();
     v9x_ga102_put = (v9x_ga102_put + 1ul) % V9X_GA102_GPFIFO_ENTRIES;
     ++v9x_ga102_serial;
+    v9x_ga102_queued = 1ul;
     *put = v9x_ga102_put;
     v9x_wc_drain();
     (void)*put;
@@ -510,11 +513,9 @@ static int v9x_ga102_validated(void)
          (v9x_hal->engine.flags & V9X_DD_ENGINE_STATUS_VALIDATED) != 0ul);
 }
 
-static int v9x_ga102_wait_idle(int wait)
+/* The copy channel alone; validate() first. */
+static int v9x_ga102_drain(int wait)
 {
-    if (!v9x_ga102_validate()) {
-        return 0;
-    }
     if (!v9x_ga102_draws()) {
         return 1;
     }
@@ -524,6 +525,7 @@ static int v9x_ga102_wait_idle(int wait)
         return 0;
     }
     if (v9x_ga102_pending() == 0ul) {
+        v9x_ga102_queued = 0ul;
         return 1;
     }
     if (!wait) {
@@ -533,7 +535,29 @@ static int v9x_ga102_wait_idle(int wait)
         v9x_ga102_give_up(V9X_GA102_FAULT_IDLE);
         return 0;
     }
+    v9x_ga102_queued = 0ul;
     return 1;
+}
+
+int v9x_ga102_copies_done(void)
+{
+    return v9x_ga102_queued == 0ul ||
+           (v9x_ga102_validate() && v9x_ga102_drain(1));
+}
+
+/*
+ * Both channels, and every mode: Direct3D draws to copies of its own, which
+ * go back to the surfaces first. That is waited for even when the caller
+ * would rather not, since there is no asking the engine to go on with it
+ * later.
+ */
+static int v9x_ga102_wait_idle(int wait)
+{
+    if (!v9x_ga102_validate()) {
+        return 0;
+    }
+    (void)v9x_d3d_ga102_resolve();
+    return v9x_ga102_drain(wait);
 }
 
 /* CANBLT is the non-blocking idle poll, as on the Trio. */
@@ -602,7 +626,19 @@ static int v9x_ga102_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     DWORD count;
     int room;
 
-    if (data == 0 || !v9x_ga102_validate() || !v9x_ga102_draws() ||
+    if (data == 0 || !v9x_ga102_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    /* A Z buffer is the graphics engine's, tiled, in memory DirectDraw does
+     * not know of: its fills are draws, in every mode. */
+    if (data->lpDDDestSurface != 0 &&
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        return v9x_d3d_ga102_depth_fill(data->lpDDDestSurface, data->rDest,
+                                        data->bltFX.dwFillColor);
+    }
+    v9x_d3d_ga102_target_written(offset);
+    (void)v9x_d3d_ga102_resolve();
+    if (!v9x_ga102_draws() ||
         !v9x_ga102_place(data->lpDDDestSurface, offset, data->rDest,
                          bytes_per_pixel, &blt.dest, &blt.dest_pitch)) {
         return V9X_BLT_DECLINED;
@@ -661,7 +697,11 @@ static int v9x_ga102_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     DWORD index;
     int room;
 
-    if (data == 0 || !v9x_ga102_validate() || !v9x_ga102_draws() ||
+    if (data == 0 || !v9x_ga102_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    (void)v9x_d3d_ga102_resolve();
+    if (!v9x_ga102_draws() ||
         !v9x_ga102_place(data->lpDDSrcSurface, source_offset, data->rSrc,
                          bytes_per_pixel, &blt.source, &blt.source_pitch) ||
         !v9x_ga102_place(data->lpDDDestSurface, destination_offset,
@@ -717,6 +757,12 @@ static void v9x_ga102_direct3d_used(void)
     v9x_ga102_3d_use();
 }
 
+/* No Direct3D without NVIDIA's files, or after the engine failed. */
+static DWORD v9x_ga102_caps_withheld(void)
+{
+    return v9x_ga102_3d_possible() ? 0ul : V9X_DD_ENGINE_CAP_D3D;
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_ready,
     v9x_ga102_validate,
@@ -727,5 +773,6 @@ const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_copy,
     0ul,                    /* surface_align */
     0,                      /* fill_masked */
-    v9x_ga102_direct3d_used
+    v9x_ga102_direct3d_used,
+    v9x_ga102_caps_withheld
 };

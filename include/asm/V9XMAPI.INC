@@ -726,14 +726,30 @@ V9XMINI_FN_NV3_MMIO_MAP     EQU 002Ah
 ; In: EBX = BAR1's physical base, the framebuffer's. Out: AX=1, EBX = linear
 ; address of BAR1 + 128 MiB, 16 MiB of it; ECX = linear address of one
 ; block of RAM, V9X_GA102_BUFFER_BYTES of velocity9x\ga102_start.h, fixed,
-; contiguous and zeroed when made, whose last page starts with that header's
+; contiguous and zeroed when made, whose page at 60 KiB starts with that header's
 ; magic and the block's physical address. AX=0 leaves both zero.
 ;
 ; Nothing of the card is touched. Both are made once and kept until Windows
-; ends, so the last page is where the 32-bit HAL keeps what must outlast it.
+; ends, so that page is where the 32-bit HAL keeps what must outlast it.
 ; Only the nvidia family image implements it, and only once the window above
 ; has named chipset 172h.
 V9XMINI_FN_GA102_3D_MAP     EQU 0036h
+
+; NVIDIA GeForce RTX 3080 (GA102): where a block of locked system memory
+; lies, so the graphics engine can be shown it. In a copied or converted
+; mode DirectDraw's surfaces are in such a block, whose pages are not
+; contiguous (velocity9x\convert16.h).
+;
+; In: EBX = the block's page-aligned linear address, ECX = its pages, at
+; most 1000h. Out: AX=1, and in the buffer of the function above: the pages'
+; page table entries, a dword each, from +10000h (the VMM's own copy,
+; _CopyPageTable), and in the record at 60 KiB the linear address and the
+; count (velocity9x\ga102_start.h, V9X_GA102_RECORD_AT_PAGES_*). A serial
+; there moves at every call. AX=0 leaves the count zero.
+;
+; The caller has locked the block; whether each page is present is the
+; reader's to check. Only the nvidia family image implements it.
+V9XMINI_FN_GA102_PAGES      EQU 0037h
 
 ; ATI Radeon X1200 IGP (RS690): map the 64 KiB register BAR (BAR2) for the
 ; 2D engine (Phase 3 of docs\plans\ati-rs690-x1200.md).

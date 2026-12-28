@@ -1187,6 +1187,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_r6;
     case V9X_D3D_SELECT_NV50:
         return &v9x_d3d_engine_nv50;
+    case V9X_D3D_SELECT_GA102:
+        return &v9x_d3d_engine_ga102;
     case V9X_D3D_SELECT_RV280:
         return &v9x_d3d_engine_rv280;
     case V9X_D3D_SELECT_NV34:
@@ -22008,8 +22010,10 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
+    /* The RTX 3080's engine serves Direct3D alone so far (Step 6 of
+     * docs\plans\nvidia-ga102-3d.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
-        ops->draw == 0) {
+        ops->draw == 0 || ops == &v9x_d3d_engine_ga102) {
         return 0;
     }
     return ops;
@@ -23778,6 +23782,11 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     } else if (ops == &v9x_d3d_engine_svga) {
         out->engine = V9X_R3D_ABI_ENGINE_SVGA3D;
         name = "Velocity9x VMware SVGA3D";
+    } else if (ops == &v9x_d3d_engine_ga102) {
+        /* Not reached while v9x_r3d_engine refuses it: named for the day it
+         * is not. No hw_texture branch below. */
+        out->engine = V9X_R3D_ABI_ENGINE_GA102;
+        name = "Velocity9x GeForce RTX 3080";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers

@@ -48,7 +48,7 @@
 
 /* ---- The buffer of system memory the processors read files from. ---- */
 
-/* V9X_GA102_BUFFER_BYTES of it (ga102_fb.h). Its last page is the driver's:
+/* V9X_GA102_BUFFER_BYTES of it (ga102_fb.h). The page here is the driver's:
  * what lasts until the next restart. */
 #define V9X_GA102_RECORD             0x0000f000ul
 #define V9X_GA102_RECORD_MAGIC       0x44334147ul  /* "GA3D", mini-VDD */
@@ -56,6 +56,14 @@
 #define V9X_GA102_RECORD_AT_PHYSICAL 1u            /* mini-VDD */
 #define V9X_GA102_RECORD_AT_STATE    2u
 #define V9X_GA102_RECORD_AT_CHECKS   3u
+/* The page list of a block of system memory (V9XMINI_FN_GA102_PAGES in
+ * V9XMAPI.INC), all the mini-VDD's: which block, how many pages, 0 for no
+ * list, and a number that moves with every call. The entries themselves, as
+ * the page table has them, are past the record's page. */
+#define V9X_GA102_RECORD_AT_PAGES_LINEAR 4u
+#define V9X_GA102_RECORD_AT_PAGES_COUNT  5u
+#define V9X_GA102_RECORD_AT_PAGES_SERIAL 6u
+#define V9X_GA102_PAGES              0x00010000ul
 
 #define V9X_GA102_3D_UNTRIED         0ul
 #define V9X_GA102_3D_STARTING        1ul  /* also: a start that never ended */

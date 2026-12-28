@@ -509,6 +509,7 @@ unsigned int v9x_run_ga102_chan_tests(void);
  * headers, state and draw words, and the owner-supplied file check. */
 unsigned int v9x_run_ga102_shader_tests(void);
 unsigned int v9x_run_ga102_3d_tests(void);
+unsigned int v9x_run_ga102_d3d_tests(void);
 unsigned int v9x_run_ga102_files_tests(void);
 unsigned int v9x_run_ga102_gr_tests(void);
 unsigned int v9x_run_ga102_start_tests(void);
@@ -540,6 +541,8 @@ unsigned int v9x_run_nv50_d3d_tests(void);
 /* tests\host\test_d3d_nv50_map.c: the neutral draw to the GT218's Tesla
  * state. */
 unsigned int v9x_run_d3d_nv50_map_tests(void);
+/* tests\host\test_d3d_ga102_map.c: the neutral draw to the GA102's state. */
+unsigned int v9x_run_d3d_ga102_map_tests(void);
 
 /* tests\host\test_tdfx_hwc.c: Glide's EXT_HWC requests and the replies the
  * 3dfx driver builds for them. */
@@ -1906,6 +1909,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ga102_chan_tests();
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
+    failures += v9x_run_ga102_d3d_tests();
     failures += v9x_run_ga102_files_tests();
     failures += v9x_run_ga102_gr_tests();
     failures += v9x_run_ga102_start_tests();
@@ -1916,6 +1920,7 @@ int main(int argc, char **argv)
     failures += v9x_run_nv50_ps11_tests();
     failures += v9x_run_nv50_d3d_tests();
     failures += v9x_run_d3d_nv50_map_tests();
+    failures += v9x_run_d3d_ga102_map_tests();
     failures += v9x_run_r128_2d_tests();
     failures += v9x_run_r128_3d_tests();
     failures += v9x_run_rs690_2d_tests();

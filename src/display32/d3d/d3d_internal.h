@@ -1715,6 +1715,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690_x600;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_r6;
 /* d3d/d3d_nv50.c: the GT218's Tesla 3D engine on its 2D channel. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv50;
+/* d3d/d3d_ga102.c: the RTX 3080's Ampere 3D class on its own channel. */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102;
 /* d3d/d3d_rv280.c: the Radeon 9250's R200 3D engine, by register writes. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rv280;
 /* d3d/d3d_nv34.c: the FX 5200's Rankine 3D engine on its 2D channel. */

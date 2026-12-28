@@ -16,11 +16,14 @@
  * touched and the driver stays as it is, in 2D. That may be tried again,
  * so putting the files there needs no restart.
  *
- * Nothing draws with the engine yet; Step 5 brings Direct3D. Later uses
- * draw a rectangle with each class and compare it, which shows whether a
- * mode change or a DOS box in between took the channel away.
+ * Later uses draw a rectangle with each class and compare it, which shows
+ * whether a mode change or a DOS box in between took the channel away.
+ *
+ * The second half is the channel's daily life, for d3d\d3d_ga102.c: which
+ * memory it sees, and the ring that words are given to it through.
  */
 #include "../ddhal_internal.h"
+#include "velocity9x/ga102_d3d.h"
 #include "velocity9x/ga102_start.h"
 #include "velocity9x/diagpaths.h"
 
@@ -164,7 +167,7 @@ static DWORD v9x_ga102_3d_file_bytes(void)
     return bytes;
 }
 
-static void v9x_ga102_3d_begin(struct v9x_ga102_start *start,
+static void v9x_ga102_3d_first(struct v9x_ga102_start *start,
                                volatile DWORD *record)
 {
     const char *bad;
@@ -203,23 +206,439 @@ static void v9x_ga102_3d_again(struct v9x_ga102_start *start,
     }
 }
 
+/* The driver's page of the mini-VDD's buffer, null without that buffer. */
+static volatile DWORD *v9x_ga102_3d_record(void)
+{
+    volatile DWORD *record;
+
+    if (v9x_hal == 0 || v9x_hal->engine.gtt_linear_base == 0ul ||
+        v9x_hal->engine.ring_linear_base == 0ul ||
+        v9x_hal->engine.ring_bytes != V9X_GA102_BUFFER_BYTES) {
+        return 0;
+    }
+    record = (volatile DWORD *)(v9x_hal->engine.ring_linear_base +
+                                V9X_GA102_RECORD);
+    return record[V9X_GA102_RECORD_AT_MAGIC] == V9X_GA102_RECORD_MAGIC ?
+           record : 0;
+}
+
+/* Name and size only: DriverInit asks, and the start reads them whole. */
+static int v9x_ga102_3d_files_there(void)
+{
+    char path[MAX_PATH + 40];
+    const struct v9x_ga102_file *file;
+    HANDLE handle;
+    DWORD folder = GetWindowsDirectoryA(path, MAX_PATH);
+    DWORD index;
+    int good;
+
+    if (folder == 0ul || folder >= MAX_PATH) {
+        return 0;
+    }
+    folder = v9x_ga102_3d_append(path, folder, sizeof(path),
+                                 V9X_GA102_3D_FOLDER);
+    for (index = 0ul; index < V9X_GA102_FILE_COUNT; ++index) {
+        file = v9x_ga102_file(index);
+        (void)v9x_ga102_3d_append(path, folder, sizeof(path), file->name);
+        handle = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+        if (handle == INVALID_HANDLE_VALUE) {
+            return 0;
+        }
+        good = GetFileSize(handle, 0) == file->bytes;
+        CloseHandle(handle);
+        if (!good) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int v9x_ga102_3d_possible(void)
+{
+    volatile DWORD *record = v9x_ga102_3d_record();
+
+    if (record == 0) {
+        return 0;
+    }
+    if (record[V9X_GA102_RECORD_AT_STATE] == V9X_GA102_3D_RUNNING) {
+        return 1;
+    }
+    return record[V9X_GA102_RECORD_AT_STATE] == V9X_GA102_3D_UNTRIED &&
+           v9x_ga102_3d_files_there();
+}
+
+/* ---- The channel once it runs. ---- */
+
+/* The channel's own runlist and its doorbell (ga102_start.c). */
+#define V9X_GA102_3D_DOORBELL    (0xc00000ul + V9X_GA102_RL_DOORBELL)
+#define V9X_GA102_3D_CHANNEL     1ul
+#define V9X_GA102_3D_BAR_FLUSH   0x070000ul
+#define V9X_GA102_3D_BAR_BUSY    0x00000002ul
+/* Reads of about 1 us each, as eng_ga102.c's. */
+#define V9X_GA102_3D_SPINS       3000000ul
+#define V9X_GA102_3D_REG_SPINS   200000ul
+/* In the work area, past what the start uses (ga102_start.h): eight tables
+ * of small pages, and the programs. */
+#define V9X_GA102_3D_CODE        0x00d00000ul
+#define V9X_GA102_3D_TABLES      0x00d80000ul
+#define V9X_GA102_3D_LARGE       0x00200000ul
+/* Past any number an earlier load of this DLL can still have in flight. */
+#define V9X_GA102_3D_NUMBER_STEP 0x00010000ul
+
+/* Shared by every process, as the engine is. attached: the rest holds. */
+static DWORD v9x_ga102_3d_attached;
+static DWORD v9x_ga102_3d_generation;
+static DWORD v9x_ga102_3d_put;
+static DWORD v9x_ga102_3d_done;
+static struct v9x_ga102_stream v9x_ga102_3d_stream;
+/* What the window shows: 0 nothing yet, else video memory or a block of
+ * system memory, by its address and the serial of its page list. */
+#define V9X_GA102_3D_WINDOW_VIDEO 1ul
+static DWORD v9x_ga102_3d_window;
+static DWORD v9x_ga102_3d_window_serial;
+
+static volatile DWORD *v9x_ga102_3d_work(DWORD offset)
+{
+    return (volatile DWORD *)(v9x_hal->engine.gtt_linear_base +
+                              (V9X_GA102_3D_WORK - V9X_GA102_3D_MEMORY) +
+                              offset);
+}
+
+/* The engine is not used again until Windows restarts, by any program. */
+static void v9x_ga102_3d_fail(const char *reason)
+{
+    static const struct {
+        const char *name;
+        DWORD reg;
+    } regs[] = {
+        { "GraphicsIntr", 0x400100ul },
+        { "GraphicsTrap", 0x400108ul },
+        { "HostAIntr0", 0x040108ul },
+        { "HostAIntr1", 0x040148ul },
+        { "HostBIntr0", 0x040908ul },
+        { "HostBIntr1", 0x040948ul },
+        { "Fault80", 0xb83080ul },
+        { "Fault84", 0xb83084ul },
+        { "Fault88", 0xb83088ul },
+        { "Fault8C", 0xb8308cul },
+        { "Fault90", 0xb83090ul },
+        { "Fault94", 0xb83094ul }
+    };
+    volatile DWORD *record = v9x_ga102_3d_record();
+    DWORD index;
+
+    v9x_ga102_3d_attached = 0ul;
+    if (record == 0) {
+        return;
+    }
+    record[V9X_GA102_RECORD_AT_STATE] = V9X_GA102_3D_FAILED;
+    v9x_ga102_3d_log_open(0);
+    v9x_ga102_3d_say("Stopped", reason);
+    v9x_ga102_3d_note("Submitted", v9x_ga102_3d_stream.submitted);
+    v9x_ga102_3d_note("Done", *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE));
+    v9x_ga102_3d_note("GpPut", v9x_ga102_3d_put);
+    v9x_ga102_3d_note("GpGet", *v9x_ga102_3d_work(
+        V9X_GA102_USERD + V9X_GA102_USERD_GP_GET));
+    for (index = 0ul; index < sizeof(regs) / sizeof(regs[0]); ++index) {
+        v9x_ga102_3d_note(regs[index].name,
+                          v9x_ga102_3d_read(regs[index].reg));
+    }
+    v9x_ga102_3d_log_close();
+}
+
+static int v9x_ga102_3d_clear(DWORD offset, DWORD mask)
+{
+    DWORD spins = V9X_GA102_3D_REG_SPINS;
+
+    while ((v9x_ga102_3d_read(offset) & mask) != 0ul) {
+        if (spins-- == 0ul) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int v9x_ga102_3d_wait(DWORD number)
+{
+    DWORD spins = V9X_GA102_3D_SPINS;
+
+    while (!v9x_ga102_stream_done(number, v9x_ga102_3d_done)) {
+        v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
+        if (spins-- == 0ul) {
+            v9x_ga102_3d_fail("the engine did not finish");
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* What was written to a page table is what the engine goes by. */
+static int v9x_ga102_3d_flush(void)
+{
+    v9x_wc_drain();
+    v9x_ga102_3d_write(V9X_GA102_3D_BAR_FLUSH, 1ul);
+    if (!v9x_ga102_3d_clear(V9X_GA102_3D_BAR_FLUSH,
+                            V9X_GA102_3D_BAR_BUSY)) {
+        return 0;
+    }
+    v9x_ga102_3d_write(V9X_GA102_FLUSH_PDB_LOW,
+                       (V9X_GA102_3D_WORK + V9X_GA102_PD3) >> 8);
+    v9x_ga102_3d_write(V9X_GA102_FLUSH_PDB_HIGH, 0ul);
+    v9x_ga102_3d_write(V9X_GA102_FLUSH_TRIGGER,
+                       V9X_GA102_FLUSH_GO | V9X_GA102_FLUSH_PAGE_ALL);
+    return v9x_ga102_3d_clear(V9X_GA102_FLUSH_TRIGGER, V9X_GA102_FLUSH_GO);
+}
+
+static void v9x_ga102_3d_page(DWORD address, const v9x_u32 *words)
+{
+    volatile DWORD *entry = v9x_ga102_3d_work(V9X_GA102_PD0_ENTRY(address));
+    DWORD index;
+
+    for (index = 0ul; index < 4ul; ++index) {
+        entry[index] = words[index];
+    }
+}
+
+/* Video memory at its own address, in the kind tiled surfaces want. */
+static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes)
+{
+    v9x_u32 words[4];
+    DWORD at;
+
+    for (at = 0ul; at < bytes; at += V9X_GA102_3D_LARGE) {
+        v9x_ga102_page_large(address + at, V9X_GA102_KIND_GENERIC, words);
+        v9x_ga102_3d_page(address + at, words);
+    }
+}
+
+/*
+ * DirectDraw's surfaces in the window: the BIOS's 16 MiB of video memory,
+ * or the block a copied or converted mode keeps them in, page by page as
+ * the mini-VDD listed it. The channel is idle.
+ */
+static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
+{
+    volatile DWORD *entries = (volatile DWORD *)(
+        v9x_hal->engine.ring_linear_base + V9X_GA102_PAGES);
+    volatile DWORD *table = v9x_ga102_3d_work(V9X_GA102_3D_TABLES);
+    v9x_u32 words[4];
+    DWORD index;
+
+    if (window != V9X_GA102_3D_WINDOW_VIDEO) {
+        for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
+                                  V9X_GA102_SMALL_PAGE; ++index) {
+            words[0] = 0ul;
+            words[1] = 0ul;
+            if (index < pages) {
+                /* Bit 0 of an x86 page table entry: present. */
+                if ((entries[index] & 1ul) == 0ul) {
+                    return 0;
+                }
+                v9x_ga102_page_host(entries[index], words);
+            }
+            table[index * 2ul] = words[0];
+            table[index * 2ul + 1ul] = words[1];
+        }
+    }
+    for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
+                              V9X_GA102_3D_LARGE; ++index) {
+        if (window == V9X_GA102_3D_WINDOW_VIDEO) {
+            v9x_ga102_page_large(index * V9X_GA102_3D_LARGE, 0ul, words);
+        } else {
+            v9x_ga102_page_table(V9X_GA102_3D_WORK + V9X_GA102_3D_TABLES +
+                                 index * V9X_GA102_SMALL_TABLE_BYTES, words);
+        }
+        v9x_ga102_3d_page(V9X_GA102_VM_WINDOW + index * V9X_GA102_3D_LARGE,
+                          words);
+    }
+    v9x_ga102_3d_window = window;
+    v9x_ga102_3d_window_serial = serial;
+    return 1;
+}
+
+/* One ring entry for words already in place. */
+static void v9x_ga102_3d_ring(DWORD address, DWORD count)
+{
+    volatile DWORD *ring = v9x_ga102_3d_work(V9X_GA102_GPFIFO +
+                                             v9x_ga102_3d_put * 8ul);
+    volatile DWORD *put = v9x_ga102_3d_work(V9X_GA102_USERD +
+                                            V9X_GA102_USERD_GP_PUT);
+    v9x_u32 entry[2];
+
+    v9x_ga102_gp_entry(address, count, entry);
+    ring[0] = entry[0];
+    ring[1] = entry[1];
+    v9x_wc_drain();
+    v9x_ga102_3d_put = (v9x_ga102_3d_put + 1ul) % V9X_GA102_GPFIFO_ENTRIES;
+    *put = v9x_ga102_3d_put;
+    v9x_wc_drain();
+    /* Read back, so the engine cannot see the doorbell first. */
+    (void)*put;
+    v9x_ga102_3d_write(V9X_GA102_3D_DOORBELL, V9X_GA102_3D_CHANNEL);
+}
+
+/*
+ * This load of the DLL takes the channel over. An earlier one may have left
+ * work on it, whose numbers only that one knew, so a release past all of
+ * them goes in behind it and is waited for.
+ */
+static int v9x_ga102_3d_attach(void)
+{
+    v9x_u32 words[V9X_GA102_3D_RELEASE_WORDS];
+    volatile DWORD *place = v9x_ga102_3d_work(V9X_GA102_3D_WORDS);
+    struct v9x_ga102_push push;
+    DWORD number;
+    DWORD index;
+
+    v9x_ga102_3d_put = *v9x_ga102_3d_work(V9X_GA102_USERD +
+                                          V9X_GA102_USERD_GP_PUT) %
+                       V9X_GA102_GPFIFO_ENTRIES;
+    v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
+    number = v9x_ga102_3d_done + V9X_GA102_3D_NUMBER_STEP;
+    v9x_ga102_stream_reset(&v9x_ga102_3d_stream, number);
+    v9x_ga102_push_init(&push, words, V9X_GA102_3D_RELEASE_WORDS);
+    v9x_ga102_push_release(&push, V9X_GA102_3D_WORK + V9X_GA102_SEMAPHORE,
+                           number);
+    for (index = 0ul; index < push.count; ++index) {
+        place[index] = words[index];
+    }
+    v9x_ga102_3d_ring(V9X_GA102_3D_WORK + V9X_GA102_3D_WORDS, push.count);
+    if (!v9x_ga102_3d_wait(number)) {
+        return 0;
+    }
+    v9x_ga102_3d_tiled(V9X_GA102_VM_POOL, V9X_GA102_VM_POOL_BYTES);
+    v9x_ga102_3d_tiled(V9X_GA102_VM_COLOUR,
+                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES);
+    v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA,
+                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES);
+    v9x_ga102_3d_window = 0ul;
+    v9x_ga102_3d_attached = 1ul;
+    return 1;
+}
+
+int v9x_ga102_3d_ready(DWORD *generation)
+{
+    volatile DWORD *record = v9x_ga102_3d_record();
+    DWORD window = V9X_GA102_3D_WINDOW_VIDEO;
+    DWORD serial = 0ul;
+    DWORD pages = 0ul;
+
+    if (record == 0 ||
+        record[V9X_GA102_RECORD_AT_STATE] != V9X_GA102_3D_RUNNING) {
+        return 0;
+    }
+    if (v9x_hal->convert_screen != 0ul) {
+        window = v9x_hal->fb.linear_base;
+        serial = record[V9X_GA102_RECORD_AT_PAGES_SERIAL];
+        pages = record[V9X_GA102_RECORD_AT_PAGES_COUNT];
+        if (record[V9X_GA102_RECORD_AT_PAGES_LINEAR] != window ||
+            pages < (v9x_hal->fb.vram_bytes + V9X_GA102_SMALL_PAGE - 1ul) /
+                    V9X_GA102_SMALL_PAGE) {
+            return 0;
+        }
+    }
+    if (v9x_ga102_3d_attached == 0ul && !v9x_ga102_3d_attach()) {
+        return 0;
+    }
+    if (v9x_ga102_3d_window != window ||
+        v9x_ga102_3d_window_serial != serial) {
+        if (!v9x_ga102_3d_idle()) {
+            return 0;
+        }
+        v9x_ga102_3d_window = 0ul;
+        ++v9x_ga102_3d_generation;
+        if (!v9x_ga102_3d_show(window, serial, pages)) {
+            return 0;
+        }
+        if (!v9x_ga102_3d_flush()) {
+            v9x_ga102_3d_fail("a page table flush never ended");
+            return 0;
+        }
+    }
+    *generation = v9x_ga102_3d_generation;
+    return 1;
+}
+
+int v9x_ga102_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address)
+{
+    v9x_u32 offset;
+    v9x_u32 number;
+    DWORD outcome;
+
+    if (v9x_ga102_3d_attached == 0ul) {
+        return 0;
+    }
+    for (;;) {
+        outcome = v9x_ga102_stream_take(&v9x_ga102_3d_stream, bytes,
+                                        v9x_ga102_3d_done, &offset, &number);
+        if (outcome == V9X_GA102_STREAM_OK) {
+            break;
+        }
+        if (outcome != V9X_GA102_STREAM_WAIT || !v9x_ga102_3d_wait(number)) {
+            return 0;
+        }
+    }
+    *memory = v9x_ga102_3d_work(V9X_GA102_3D_FIRST + offset);
+    *address = V9X_GA102_3D_WORK + V9X_GA102_3D_FIRST + offset;
+    return 1;
+}
+
+int v9x_ga102_3d_submit(volatile DWORD *memory, DWORD address,
+                        struct v9x_ga102_push *push, int settle)
+{
+    DWORD semaphore = V9X_GA102_3D_WORK + V9X_GA102_SEMAPHORE;
+    DWORD number = v9x_ga102_3d_stream.submitted + 1ul;
+    DWORD index;
+
+    if (settle) {
+        v9x_ga102_push_release(push, semaphore, number);
+    } else {
+        v9x_ga102_push_3d_release(push, semaphore, number);
+    }
+    /* Nothing went out, so its number is not used up either. */
+    if (v9x_ga102_3d_attached == 0ul || push->overflow != 0ul) {
+        return 0;
+    }
+    for (index = 0ul; index < push->count; ++index) {
+        memory[index] = push->words[index];
+    }
+    (void)v9x_ga102_stream_note(&v9x_ga102_3d_stream);
+    v9x_ga102_3d_ring(address, push->count);
+    return 1;
+}
+
+int v9x_ga102_3d_idle(void)
+{
+    return v9x_ga102_3d_attached == 0ul ||
+           v9x_ga102_3d_wait(v9x_ga102_3d_stream.submitted);
+}
+
+volatile DWORD *v9x_ga102_3d_code(DWORD *address)
+{
+    *address = V9X_GA102_3D_WORK + V9X_GA102_3D_CODE;
+    return v9x_ga102_3d_work(V9X_GA102_3D_CODE);
+}
+
+/* ---- At each new Direct3D context. ---- */
+
 void v9x_ga102_3d_use(void)
 {
     struct v9x_ga102_card card;
     struct v9x_ga102_start *start;
-    volatile DWORD *record;
+    volatile DWORD *record = v9x_ga102_3d_record();
     DWORD state;
 
-    if (v9x_hal->engine.gtt_linear_base == 0ul ||
-        v9x_hal->engine.ring_linear_base == 0ul ||
-        v9x_hal->engine.ring_bytes != V9X_GA102_BUFFER_BYTES) {
+    if (record == 0) {
         return;
     }
-    record = (volatile DWORD *)(v9x_hal->engine.ring_linear_base +
-                                V9X_GA102_RECORD);
+    /* The check counts with numbers of its own on the same ring. */
+    if (!v9x_ga102_3d_idle()) {
+        return;
+    }
+    v9x_ga102_3d_attached = 0ul;
     state = record[V9X_GA102_RECORD_AT_STATE];
-    if (record[V9X_GA102_RECORD_AT_MAGIC] != V9X_GA102_RECORD_MAGIC ||
-        state == V9X_GA102_3D_FAILED) {
+    if (state == V9X_GA102_3D_FAILED) {
         return;
     }
     if (state == V9X_GA102_3D_STARTING) {
@@ -248,7 +667,7 @@ void v9x_ga102_3d_use(void)
     if (state == V9X_GA102_3D_RUNNING) {
         v9x_ga102_3d_again(start, record);
     } else {
-        v9x_ga102_3d_begin(start, record);
+        v9x_ga102_3d_first(start, record);
     }
     v9x_ga102_3d_log_close();
     (void)VirtualFree(start, 0ul, MEM_RELEASE);

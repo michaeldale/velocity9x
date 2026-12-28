@@ -353,10 +353,12 @@ V9xNv3MmioLinear dd 0
 V9X_GA102_3D_OFFSET     equ 08000000h
 V9X_GA102_3D_BYTES      equ 01000000h
 V9X_GA102_BAR1_ALIGN    equ 0fffffffh    ; 256 MiB on M-Y594FB
-V9X_GA102_BUFFER_PAGES  equ 10h
+V9X_GA102_BUFFER_PAGES  equ 14h
 V9X_GA102_PAGE_MAX      equ 0fffffh      ; page numbers below 4 GiB
 V9X_GA102_RECORD        equ 0f000h
 V9X_GA102_RECORD_MAGIC  equ 44334147h
+V9X_GA102_PAGES         equ 10000h       ; the page list, and its most entries
+V9X_GA102_PAGES_MAX     equ 1000h
 V9xGa102Bar1     dd 0
 V9xGa102Video    dd 0
 V9xGa102Buffer   dd 0
@@ -3874,6 +3876,8 @@ BeginProc MiniVDD_PM_API
     je      V9xMini_Api_Nv3MmioMap
     cmp     ax, V9XMINI_FN_GA102_3D_MAP
     je      V9xMini_Api_Ga1023dMap
+    cmp     ax, V9XMINI_FN_GA102_PAGES
+    je      V9xMini_Api_Ga102Pages
     cmp     ax, V9XMINI_FN_VM_POOL
     je      V9xMini_Api_VmPool
     cmp     ax, V9XMINI_FN_RS690_MMIO_MAP
@@ -5330,6 +5334,45 @@ V9xMini_Api_Ga1023dMap_Have:
 V9xMini_Api_Ga1023dMap_Refused:
     mov     [ebp.Client_EBX], 0
     mov     [ebp.Client_ECX], 0
+ENDIF
+    mov     [ebp.Client_AX], 0
+    ret
+
+; EBX = linear address, ECX = pages. See V9XMINI_FN_GA102_PAGES in
+; V9XMAPI.INC.
+V9xMini_Api_Ga102Pages:
+IFDEF V9X_NV3_MMIO
+    mov     edx, V9xGa102Buffer
+    test    edx, edx
+    jz      short V9xMini_Api_Ga102Pages_Refused
+    ; Nothing is listed until the copy is whole.
+    inc     dword ptr [edx+V9X_GA102_RECORD+24]
+    mov     dword ptr [edx+V9X_GA102_RECORD+20], 0
+    mov     eax, [ebp.Client_EBX]
+    test    eax, eax
+    jz      short V9xMini_Api_Ga102Pages_Refused
+    test    eax, 0fffh
+    jnz     short V9xMini_Api_Ga102Pages_Refused
+    mov     ecx, [ebp.Client_ECX]
+    test    ecx, ecx
+    jz      short V9xMini_Api_Ga102Pages_Refused
+    cmp     ecx, V9X_GA102_PAGES_MAX
+    ja      short V9xMini_Api_Ga102Pages_Refused
+    shr     eax, 12
+    add     edx, V9X_GA102_PAGES
+    push    ebp
+    VMMcall _CopyPageTable,<eax,ecx,edx,0>
+    pop     ebp
+    test    eax, eax
+    jz      short V9xMini_Api_Ga102Pages_Refused
+    mov     edx, V9xGa102Buffer
+    mov     eax, [ebp.Client_EBX]
+    mov     [edx+V9X_GA102_RECORD+16], eax
+    mov     eax, [ebp.Client_ECX]
+    mov     [edx+V9X_GA102_RECORD+20], eax
+    mov     [ebp.Client_AX], 1
+    ret
+V9xMini_Api_Ga102Pages_Refused:
 ENDIF
     mov     [ebp.Client_AX], 0
     ret

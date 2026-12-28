@@ -3785,6 +3785,30 @@ static int v9x_detect_tsc(void)
     return (v9x_cpuid1_edx() & V9X_CPUID1_TSC) != 0ul;
 }
 
+/*
+ * What the chip's engine says it cannot do on this machine goes out of its
+ * capabilities before anything is published from them. The 16-bit side
+ * leaves the same out when it refreshes the record (dd16.c), but not when
+ * it stamps it before DriverInit, so a later session may have it back. One
+ * that arrives here without the capability keeps what was withheld: were it
+ * dropped, that refresh would claim an engine nothing here describes.
+ */
+static void v9x_withhold_caps(V9X_DD_SHARED *shared)
+{
+    const V9X_ENGINE32_OPS *ops = v9x_engine32();
+    DWORD withheld = ops != 0 && ops->caps_withheld != 0 ?
+                     ops->caps_withheld() : 0ul;
+
+    if ((shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D_SOFTWARE) !=
+        0ul) {
+        shared->caps_withheld = 0ul;
+        return;
+    }
+    shared->caps_withheld = withheld | (shared->caps_withheld &
+                                        ~shared->engine.engine_caps);
+    shared->engine.engine_caps &= ~shared->caps_withheld;
+}
+
 DWORD __stdcall DriverInit(DWORD context)
 {
     V9X_DD_SHARED *shared = (V9X_DD_SHARED *)context;
@@ -4091,6 +4115,7 @@ DWORD __stdcall DriverInit(DWORD context)
         shared->execute_buffer_callbacks.dwFlags = 0ul;
     }
 
+    v9x_withhold_caps(shared);
     v9x_d3d_publish(shared);
 
     shared->cb32.Flip = (DWORD)V9xHalFlip;

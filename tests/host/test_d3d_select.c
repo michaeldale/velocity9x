@@ -217,6 +217,16 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV50, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
+        /* The RTX 3080, on the GT218's terms. */
+        { 1, V9X_DD_ENGINE_TYPE_GA102,
+          V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_GA102, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_GA102 },
+        { 0, V9X_DD_ENGINE_TYPE_GA102, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_GA102, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
         /* The GT 630: flips only, so nothing but the CPU's Direct3D is
          * ever selected, whatever a caller stamped. */
         { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_FLIP,
@@ -224,16 +234,6 @@ static void test_every_engine_type(void)
         { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_D3D,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
-          V9X_D3D_SELECT_SOFTWARE },
-        /* The RTX 3080: fills, copies and flips, and only the CPU's
-         * Direct3D. */
-        { 1, V9X_DD_ENGINE_TYPE_GA102,
-          V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY |
-              V9X_DD_ENGINE_CAP_FLIP,
-          V9X_D3D_SELECT_NONE },
-        { 1, V9X_DD_ENGINE_TYPE_GA102, V9X_DD_ENGINE_CAP_D3D,
-          V9X_D3D_SELECT_NONE },
-        { 1, V9X_DD_ENGINE_TYPE_GA102, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
         /* The RS690: the 2D engine alone selects nothing; CAP_D3D selects
          * the register-write 3D engine; software still wins. */

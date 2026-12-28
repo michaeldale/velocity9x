@@ -133,6 +133,23 @@ v9x_status v9x_ga102_chan_alias(v9x_u32 *region, v9x_u32 region_words,
                                 v9x_u32 memory, v9x_u32 bytes,
                                 v9x_u32 address, v9x_u32 kind);
 
+/*
+ * Entries for a directory already in use, for the caller to write at
+ * V9X_GA102_PD0_ENTRY(address) and flush. An entry is either a 2 MiB page
+ * of video memory or a table of 512 pages of 4 KiB, each of which is a page
+ * of the host's memory.
+ */
+#define V9X_GA102_PD0_ENTRY(address) \
+    (V9X_GA102_PD0 + (((v9x_u32)(address) >> 21) & 0xfful) * 16ul)
+#define V9X_GA102_SMALL_PAGE         0x1000ul
+#define V9X_GA102_SMALL_PAGES        512ul
+/* A table of them: 4 KiB, 4 KiB aligned. */
+#define V9X_GA102_SMALL_TABLE_BYTES  0x1000ul
+void v9x_ga102_page_large(v9x_u32 memory, v9x_u32 kind, v9x_u32 entry[4]);
+void v9x_ga102_page_table(v9x_u32 table, v9x_u32 entry[4]);
+/* One 8-byte entry of such a table. */
+void v9x_ga102_page_host(v9x_u32 physical, v9x_u32 entry[2]);
+
 /* One ring entry: words method words at address. */
 void v9x_ga102_gp_entry(v9x_u32 address, v9x_u32 words, v9x_u32 entry[2]);
 

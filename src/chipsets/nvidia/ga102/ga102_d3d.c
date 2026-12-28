@@ -1,0 +1,1071 @@
+/*
+ * GA102 Direct3D 7: shaders, tables and method words; see
+ * include\velocity9x\ga102_d3d.h. Pure policy, no I/O.
+ *
+ * The tiled layout follows Mesa's nil_image.rs and nil_tiling.rs, the
+ * tables nil_descriptor.rs, the state nvk_cmd_draw.c and the 2D class
+ * nvc0_surface.c, all under the licence in ga102_3d.c:
+ *
+ * Copyright 2008 Ben Skeggs
+ * Copyright 2022, 2023, 2024 Collabora, Ltd.
+ */
+#include "velocity9x/ga102_d3d.h"
+#include "velocity9x/ga102_shader.h"
+
+/* ---- Tiled surfaces. ---- */
+
+#define V9X_GA102_D3D_TILE_BYTES     64ul
+#define V9X_GA102_D3D_TILE_LINES     8ul
+/* What a chain starts on in memory (nil's least image alignment). */
+#define V9X_GA102_D3D_CHAIN_ALIGN    4096ul
+#define V9X_GA102_D3D_TEXTURE_MAX    16384ul
+
+static v9x_u32 v9x_ga102_d3d_up(v9x_u32 value, v9x_u32 step)
+{
+    return (value + step - 1ul) & ~(step - 1ul);
+}
+
+void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
+                         v9x_u32 *pitch, v9x_u32 *total)
+{
+    *pitch = v9x_ga102_d3d_up(width * bytes, V9X_GA102_D3D_TILE_BYTES);
+    *total = *pitch * v9x_ga102_d3d_up(height, V9X_GA102_D3D_TILE_LINES <<
+                                       V9X_GA102_D3D_BLOCK_MAX);
+}
+
+/* The smallest block, as a power of two of tiles, that holds lines, or
+ * limit. */
+static v9x_u32 v9x_ga102_d3d_block(v9x_u32 lines, v9x_u32 limit)
+{
+    v9x_u32 block = 0ul;
+
+    while (block < limit && (V9X_GA102_D3D_TILE_LINES << block) < lines) {
+        ++block;
+    }
+    return block;
+}
+
+int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                        v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
+                        v9x_u32 *blocks, v9x_u32 *total)
+{
+    v9x_u32 longest = width > height ? width : height;
+    v9x_u32 level;
+    v9x_u32 across;
+    v9x_u32 down;
+    v9x_u32 at = 0ul;
+    v9x_u32 align;
+
+    if (width == 0ul || height == 0ul ||
+        longest > V9X_GA102_D3D_TEXTURE_MAX || levels == 0ul ||
+        levels > V9X_GA102_D3D_LEVELS_MAX || bytes == 0ul ||
+        (edge != 1ul && edge != 4ul) || (longest >> (levels - 1ul)) == 0ul) {
+        return 0;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        across = (width + edge - 1ul) / edge * bytes;
+        down = (height + edge - 1ul) / edge;
+        /* A smaller level's block shrinks to its height, never past level
+         * 0's: nil's Tiling::clamp, and what the sampler works out. */
+        blocks[level] = v9x_ga102_d3d_block(
+            down, level == 0ul ? V9X_GA102_D3D_BLOCK_MAX : blocks[0]);
+        offsets[level] = at;
+        at += v9x_ga102_d3d_up(across, V9X_GA102_D3D_TILE_BYTES) *
+              v9x_ga102_d3d_up(down, V9X_GA102_D3D_TILE_LINES <<
+                               blocks[level]);
+        width = width > 1ul ? width >> 1 : 1ul;
+        height = height > 1ul ? height >> 1 : 1ul;
+    }
+    align = V9X_GA102_D3D_CHAIN_ALIGN;
+    if (align < (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES) <<
+                blocks[0]) {
+        align = (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES) <<
+                blocks[0];
+    }
+    *total = v9x_ga102_d3d_up(at, align);
+    return 1;
+}
+
+/* ---- The tables. The names are clc797tex.h's. ---- */
+
+/* Component layouts. */
+#define V9X_GA102_D3D_A8B8G8R8       0x08ul
+#define V9X_GA102_D3D_A4B4G4R4       0x12ul
+#define V9X_GA102_D3D_A1B5G5R5       0x14ul
+#define V9X_GA102_D3D_B5G6R5         0x15ul
+#define V9X_GA102_D3D_DXT1           0x24ul
+#define V9X_GA102_D3D_DXT23          0x25ul
+#define V9X_GA102_D3D_DXT45          0x26ul
+/* All four components normalised integers, bits 18:7. */
+#define V9X_GA102_D3D_UNORM          0x00024900ul
+/* Where x, y, z and w come from, bits 30:19: R 2, G 3, B 4, A 5, one 7.
+ * Direct3D's memory order is blue first. */
+#define V9X_GA102_D3D_SOURCE_BGRA    0x54e00000ul
+#define V9X_GA102_D3D_SOURCE_BGR1    0x74e00000ul
+#define V9X_GA102_D3D_SOURCE_RGBA    0x58d00000ul
+
+#define V9X_GA102_D3D_VERSION_PITCH  0x00400000ul
+#define V9X_GA102_D3D_VERSION_BLOCK  0x00600000ul
+/* The three level of detail qualities high, as nil sets them. */
+#define V9X_GA102_D3D_QUALITY        0x00070000ul
+#define V9X_GA102_D3D_PITCH_SHIFT    5u
+#define V9X_GA102_D3D_BLOCK_SHIFT    3u
+#define V9X_GA102_D3D_LEVELS_SHIFT   28u
+/* The border from the sampler; two-dimensional, without mipmaps or with. */
+#define V9X_GA102_D3D_2D_NO_MIPMAP   0xe3800000ul
+#define V9X_GA102_D3D_2D             0xe0800000ul
+#define V9X_GA102_D3D_NORMALIZED     0x80000000ul
+#define V9X_GA102_D3D_SPREAD         0x03000000ul
+#define V9X_GA102_D3D_VIEW_LAST_SHIFT 4u
+#define V9X_GA102_D3D_LINEAR_ALIGN   32ul
+#define V9X_GA102_D3D_BLOCK_ALIGN    512ul
+
+static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
+{
+    switch (format) {
+    case V9X_GA102_D3D_TEX_A8R8G8B8:
+        return V9X_GA102_D3D_A8B8G8R8 | V9X_GA102_D3D_SOURCE_BGRA;
+    case V9X_GA102_D3D_TEX_X8R8G8B8:
+        return V9X_GA102_D3D_A8B8G8R8 | V9X_GA102_D3D_SOURCE_BGR1;
+    case V9X_GA102_D3D_TEX_R5G6B5:
+        return V9X_GA102_D3D_B5G6R5 | V9X_GA102_D3D_SOURCE_BGR1;
+    case V9X_GA102_D3D_TEX_A1R5G5B5:
+        return V9X_GA102_D3D_A1B5G5R5 | V9X_GA102_D3D_SOURCE_BGRA;
+    case V9X_GA102_D3D_TEX_A4R4G4B4:
+        return V9X_GA102_D3D_A4B4G4R4 | V9X_GA102_D3D_SOURCE_BGRA;
+    case V9X_GA102_D3D_TEX_DXT1:
+        return V9X_GA102_D3D_DXT1 | V9X_GA102_D3D_SOURCE_RGBA;
+    case V9X_GA102_D3D_TEX_DXT3:
+        return V9X_GA102_D3D_DXT23 | V9X_GA102_D3D_SOURCE_RGBA;
+    case V9X_GA102_D3D_TEX_DXT5:
+        return V9X_GA102_D3D_DXT45 | V9X_GA102_D3D_SOURCE_RGBA;
+    default:
+        return 0ul;
+    }
+}
+
+int v9x_ga102_d3d_header(v9x_u32 *header,
+                         const struct v9x_ga102_d3d_texture *texture)
+{
+    v9x_u32 components = v9x_ga102_d3d_components(texture->format);
+    v9x_u32 last = texture->levels - 1ul;
+
+    if (components == 0ul || texture->width == 0ul ||
+        texture->height == 0ul ||
+        texture->width > V9X_GA102_D3D_TEXTURE_MAX ||
+        texture->height > V9X_GA102_D3D_TEXTURE_MAX) {
+        return 0;
+    }
+    header[0] = components | V9X_GA102_D3D_UNORM;
+    header[1] = texture->address;
+    header[5] = V9X_GA102_D3D_NORMALIZED | (texture->height - 1ul);
+    header[6] = V9X_GA102_D3D_SPREAD;
+    if (texture->tiled == 0ul) {
+        if (((texture->address | texture->pitch) &
+             (V9X_GA102_D3D_LINEAR_ALIGN - 1ul)) != 0ul ||
+            texture->pitch == 0ul ||
+            V9X_GA102_D3D_TEX_IS_DXT(texture->format)) {
+            return 0;
+        }
+        header[2] = V9X_GA102_D3D_VERSION_PITCH;
+        header[3] = V9X_GA102_D3D_QUALITY |
+                    (texture->pitch >> V9X_GA102_D3D_PITCH_SHIFT);
+        header[4] = V9X_GA102_D3D_2D_NO_MIPMAP | (texture->width - 1ul);
+        header[7] = 0ul;
+        return 1;
+    }
+    if ((texture->address & (V9X_GA102_D3D_BLOCK_ALIGN - 1ul)) != 0ul ||
+        texture->levels == 0ul ||
+        texture->levels > V9X_GA102_D3D_LEVELS_MAX ||
+        texture->block > V9X_GA102_D3D_BLOCK_MAX) {
+        return 0;
+    }
+    header[2] = V9X_GA102_D3D_VERSION_BLOCK;
+    header[3] = V9X_GA102_D3D_QUALITY |
+                (texture->block << V9X_GA102_D3D_BLOCK_SHIFT) |
+                (last << V9X_GA102_D3D_LEVELS_SHIFT);
+    header[4] = V9X_GA102_D3D_2D | (texture->width - 1ul);
+    header[7] = last << V9X_GA102_D3D_VIEW_LAST_SHIFT;
+    return 1;
+}
+
+/* Linear light conversion on, and two font filter bits, as ga102_3d.c. */
+#define V9X_GA102_D3D_SAMPLER_BASE   0x00026000ul
+#define V9X_GA102_D3D_WRAP_V_SHIFT   3u
+#define V9X_GA102_D3D_WRAP_P_SHIFT   6u
+/* Cube edges spanned; filters in 2:0, 5:4 and 7:6, 1 nearest, 2 linear,
+ * between levels 1 none, 2 nearest, 3 linear. */
+#define V9X_GA102_D3D_FILTER_BASE    0x00000200ul
+#define V9X_GA102_D3D_MIN_SHIFT      4u
+#define V9X_GA102_D3D_MIP_SHIFT      6u
+/* The largest level of detail, 4.8 fixed point in bits 23:12. */
+#define V9X_GA102_D3D_MAX_LOD_SHIFT  20u
+
+void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
+                                 const struct v9x_ga102_d3d_sampler *sampler)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_GA102_TABLE_WORDS; ++index) {
+        words[index] = 0ul;
+    }
+    words[0] = V9X_GA102_D3D_SAMPLER_BASE | sampler->wrap |
+               (sampler->wrap << V9X_GA102_D3D_WRAP_V_SHIFT) |
+               (sampler->wrap << V9X_GA102_D3D_WRAP_P_SHIFT);
+    words[1] = V9X_GA102_D3D_FILTER_BASE |
+               (sampler->mag_linear != 0ul ? 2ul : 1ul) |
+               ((sampler->min_linear != 0ul ? 2ul : 1ul) <<
+                V9X_GA102_D3D_MIN_SHIFT) |
+               ((sampler->mip + 1ul) << V9X_GA102_D3D_MIP_SHIFT);
+    if (sampler->mip != V9X_GA102_D3D_MIP_NONE && sampler->levels > 1ul) {
+        words[2] = (sampler->levels - 1ul) << V9X_GA102_D3D_MAX_LOD_SHIFT;
+    }
+}
+
+/* ---- The programs. ---- */
+
+#define V9X_GA102_D3D_ATTR_DIFFUSE   V9X_GA102_ATTR_GENERIC(0ul)
+#define V9X_GA102_D3D_ATTR_SPECULAR  V9X_GA102_ATTR_GENERIC(1ul)
+/* Both pairs: unit 0's in x and y, unit 1's in z and w. */
+#define V9X_GA102_D3D_ATTR_UV        V9X_GA102_ATTR_GENERIC(2ul)
+/* The varying whose reciprocal is w. */
+#define V9X_GA102_D3D_ATTR_W         0x07cul
+/* As ga102_3d.c's programs: two registers over those named, at least
+ * four. */
+#define V9X_GA102_D3D_REGS_KEPT      2ul
+#define V9X_GA102_D3D_REGS_MIN       4ul
+
+/* The pixel program's registers. The colour is where the target reads
+ * it. */
+#define V9X_GA102_D3D_R_COLOR        0ul
+#define V9X_GA102_D3D_R_W            4ul
+#define V9X_GA102_D3D_R_UV           6ul
+#define V9X_GA102_D3D_R_TEXEL        12ul
+#define V9X_GA102_D3D_R_SPECULAR     20ul
+#define V9X_GA102_D3D_R_TEMP         24ul
+
+#define V9X_GA102_D3D_ALPHA          3ul
+
+#define V9X_GA102_D3D_CONST(word)    V9X_GA102_SH_C(0ul, (word) * 4ul)
+
+v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c)
+{
+    v9x_u32 key = c->units | (c->specular << 2) | (c->fog << 3);
+    v9x_u32 unit;
+
+    if (c->units != 0ul) {
+        key |= c->key << 4;
+    }
+    for (unit = 0ul; unit < c->units; ++unit) {
+        key |= (c->color[unit] | (c->alpha[unit] << 2)) << (5ul + unit * 4ul);
+    }
+    return key;
+}
+
+static v9x_status v9x_ga102_d3d_program_end(const struct v9x_ga102_sh *sh,
+                                            struct v9x_ga102_program *program)
+{
+    if (sh->overflow) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    if (sh->invalid) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    program->words = V9X_GA102_SPH_WORDS + sh->count;
+    program->registers = sh->registers + V9X_GA102_D3D_REGS_KEPT;
+    if (program->registers < V9X_GA102_D3D_REGS_MIN) {
+        program->registers = V9X_GA102_D3D_REGS_MIN;
+    }
+    return V9X_STATUS_OK;
+}
+
+v9x_status v9x_ga102_d3d_vertex_program(v9x_u32 *words, v9x_u32 max,
+                                        v9x_u32 two_units,
+                                        struct v9x_ga102_program *program)
+{
+    struct v9x_ga102_sh sh;
+    v9x_u32 pairs = two_units != 0ul ? 4ul : 2ul;
+    v9x_u32 axis;
+
+    if (max < V9X_GA102_SPH_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    v9x_ga102_sph_init(words, V9X_GA102_SPH_VERTEX);
+    /* Attributes: position, diffuse, specular, then a pair each. */
+    v9x_ga102_sph_vertex_in(words, V9X_GA102_ATTR_GENERIC(0ul), 12ul);
+    v9x_ga102_sph_vertex_in(words, V9X_GA102_ATTR_GENERIC(3ul), 2ul);
+    if (two_units != 0ul) {
+        v9x_ga102_sph_vertex_in(words, V9X_GA102_ATTR_GENERIC(4ul), 2ul);
+    }
+    v9x_ga102_sph_vertex_out(words, V9X_GA102_ATTR_POSITION, 4ul);
+    v9x_ga102_sph_vertex_out(words, V9X_GA102_D3D_ATTR_DIFFUSE, 8ul);
+    v9x_ga102_sph_vertex_out(words, V9X_GA102_D3D_ATTR_UV, pairs);
+
+    v9x_ga102_sh_init(&sh, words + V9X_GA102_SPH_WORDS,
+                      max - V9X_GA102_SPH_WORDS);
+    v9x_ga102_sh_ald(&sh, V9X_GA102_SH_R(0), V9X_GA102_ATTR_GENERIC(0ul),
+                     4ul);
+    v9x_ga102_sh_ald(&sh, V9X_GA102_SH_R(4), V9X_GA102_ATTR_GENERIC(1ul),
+                     4ul);
+    v9x_ga102_sh_ald(&sh, V9X_GA102_SH_R(8), V9X_GA102_ATTR_GENERIC(2ul),
+                     4ul);
+    v9x_ga102_sh_ald(&sh, V9X_GA102_SH_R(12), V9X_GA102_ATTR_GENERIC(3ul),
+                     2ul);
+    if (two_units != 0ul) {
+        v9x_ga102_sh_ald(&sh, V9X_GA102_SH_R(14),
+                         V9X_GA102_ATTR_GENERIC(4ul), 2ul);
+    }
+
+    /* The position is after the division by w, so the chip's own division
+     * is undone here: w = 1 / rhw, and each coordinate times it. */
+    v9x_ga102_sh_mufu(&sh, V9X_GA102_SH_R(16), V9X_GA102_SH_MUFU_RCP,
+                      V9X_GA102_SH_R(3));
+    for (axis = 0ul; axis < 2ul; ++axis) {
+        v9x_ga102_sh_fmul(&sh, V9X_GA102_SH_R(axis), V9X_GA102_SH_R(axis),
+                          V9X_GA102_D3D_CONST(V9X_GA102_D3D_VC_SCALE +
+                                              axis));
+        v9x_ga102_sh_fadd(&sh, V9X_GA102_SH_R(axis), V9X_GA102_SH_R(axis),
+                          V9X_GA102_D3D_CONST(V9X_GA102_D3D_VC_OFFSET +
+                                              axis));
+    }
+    for (axis = 0ul; axis < 3ul; ++axis) {
+        v9x_ga102_sh_fmul(&sh, V9X_GA102_SH_R(axis), V9X_GA102_SH_R(axis),
+                          V9X_GA102_SH_R(16));
+    }
+    v9x_ga102_sh_mov(&sh, V9X_GA102_SH_R(3), V9X_GA102_SH_R(16));
+
+    v9x_ga102_sh_ast(&sh, V9X_GA102_ATTR_POSITION, V9X_GA102_SH_R(0), 4ul);
+    v9x_ga102_sh_ast(&sh, V9X_GA102_D3D_ATTR_DIFFUSE, V9X_GA102_SH_R(4),
+                     4ul);
+    v9x_ga102_sh_ast(&sh, V9X_GA102_D3D_ATTR_SPECULAR, V9X_GA102_SH_R(8),
+                     4ul);
+    v9x_ga102_sh_ast(&sh, V9X_GA102_D3D_ATTR_UV, V9X_GA102_SH_R(12), pairs);
+    v9x_ga102_sh_exit(&sh);
+    return v9x_ga102_d3d_program_end(&sh, program);
+}
+
+/* count words of a varying, still over w: v9x_ga102_d3d_unproject ends it. */
+static void v9x_ga102_d3d_vary(struct v9x_ga102_sh *sh, v9x_u32 *header,
+                               v9x_u32 reg, v9x_u32 address, v9x_u32 count)
+{
+    v9x_u32 index;
+
+    v9x_ga102_sph_pixel_in(header, address, count,
+                           V9X_GA102_INTERP_PERSPECTIVE);
+    for (index = 0ul; index < count; ++index) {
+        v9x_ga102_sh_ipa(sh, V9X_GA102_SH_R(reg + index),
+                         address + index * 4ul, V9X_GA102_SH_IPA_PASS);
+    }
+}
+
+static void v9x_ga102_d3d_unproject(struct v9x_ga102_sh *sh, v9x_u32 reg,
+                                    v9x_u32 count)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < count; ++index) {
+        v9x_ga102_sh_fmul_rz(sh, V9X_GA102_SH_R(reg + index),
+                             V9X_GA102_SH_R(reg + index),
+                             V9X_GA102_SH_R(V9X_GA102_D3D_R_W));
+    }
+}
+
+/* Discard where the largest difference between unit 0's texel and the key
+ * is within the tolerance. */
+static void v9x_ga102_d3d_key_kill(struct v9x_ga102_sh *sh)
+{
+    v9x_u32 at = V9X_GA102_D3D_R_TEMP;
+    v9x_u32 index;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        v9x_ga102_sh_fadd(sh, V9X_GA102_SH_R(at + index),
+                          V9X_GA102_SH_R(V9X_GA102_D3D_R_TEXEL + index),
+                          V9X_GA102_SH_NEG(V9X_GA102_D3D_CONST(
+                              V9X_GA102_D3D_PC_KEY + index)));
+    }
+    v9x_ga102_sh_fmax(sh, V9X_GA102_SH_R(at),
+                      V9X_GA102_SH_ABS(V9X_GA102_SH_R(at)),
+                      V9X_GA102_SH_ABS(V9X_GA102_SH_R(at + 1ul)));
+    v9x_ga102_sh_fmax(sh, V9X_GA102_SH_R(at), V9X_GA102_SH_R(at),
+                      V9X_GA102_SH_ABS(V9X_GA102_SH_R(at + 2ul)));
+    v9x_ga102_sh_fsetp(sh, 0ul, V9X_GA102_SH_CC_LE, V9X_GA102_SH_R(at),
+                       V9X_GA102_D3D_CONST(V9X_GA102_D3D_PC_KEY + 3ul));
+    v9x_ga102_sh_predicate(sh, 0ul);
+    v9x_ga102_sh_kill(sh);
+}
+
+/* One unit's combine into the colour. The colour goes first: DECAL reads
+ * the texel's alpha, and nothing reads the old colour after it. */
+static void v9x_ga102_d3d_unit(struct v9x_ga102_sh *sh, v9x_u32 texel,
+                               v9x_u32 color, v9x_u32 alpha)
+{
+    v9x_u32 index;
+    v9x_u32 to;
+    v9x_u32 from;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        to = V9X_GA102_SH_R(V9X_GA102_D3D_R_COLOR + index);
+        from = V9X_GA102_SH_R(texel + index);
+        switch (color) {
+        case V9X_GA102_D3D_COLOR_MODULATE:
+            v9x_ga102_sh_fmul(sh, to, to, from);
+            break;
+        case V9X_GA102_D3D_COLOR_DECAL:
+            v9x_ga102_sh_fadd(sh, from, from, V9X_GA102_SH_NEG(to));
+            v9x_ga102_sh_fmad(sh, to, from,
+                              V9X_GA102_SH_R(texel + V9X_GA102_D3D_ALPHA),
+                              to);
+            break;
+        case V9X_GA102_D3D_COLOR_ADD:
+            v9x_ga102_sh_fadd(sh, V9X_GA102_SH_SAT(to), to, from);
+            break;
+        default:
+            v9x_ga102_sh_mov(sh, to, from);
+            break;
+        }
+    }
+    to = V9X_GA102_SH_R(V9X_GA102_D3D_R_COLOR + V9X_GA102_D3D_ALPHA);
+    from = V9X_GA102_SH_R(texel + V9X_GA102_D3D_ALPHA);
+    if (alpha == V9X_GA102_D3D_ALPHA_REPLACE) {
+        v9x_ga102_sh_mov(sh, to, from);
+    } else if (alpha == V9X_GA102_D3D_ALPHA_MODULATE) {
+        v9x_ga102_sh_fmul(sh, to, to, from);
+    }
+}
+
+v9x_status v9x_ga102_d3d_pixel_program(v9x_u32 *words, v9x_u32 max,
+                                       const struct v9x_ga102_d3d_combine *c,
+                                       struct v9x_ga102_program *program)
+{
+    struct v9x_ga102_sh sh;
+    v9x_u32 specular = 0ul;
+    v9x_u32 unit;
+    v9x_u32 index;
+    v9x_u32 to;
+
+    if (c->units > 2ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (max < V9X_GA102_SPH_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    v9x_ga102_sph_init(words, V9X_GA102_SPH_PIXEL);
+    v9x_ga102_sph_pixel_colour(words);
+    v9x_ga102_sh_init(&sh, words + V9X_GA102_SPH_WORDS,
+                      max - V9X_GA102_SPH_WORDS);
+
+    /* The varyings, all together so that none waits for another. The
+     * specular's alpha is the fog factor. */
+    v9x_ga102_sh_ipa(&sh, V9X_GA102_SH_R(V9X_GA102_D3D_R_W),
+                     V9X_GA102_D3D_ATTR_W, V9X_GA102_SH_IPA_PASS);
+    v9x_ga102_sh_mufu(&sh, V9X_GA102_SH_R(V9X_GA102_D3D_R_W),
+                      V9X_GA102_SH_MUFU_RCP,
+                      V9X_GA102_SH_R(V9X_GA102_D3D_R_W));
+    v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_COLOR,
+                       V9X_GA102_D3D_ATTR_DIFFUSE, 4ul);
+    if (c->units != 0ul) {
+        v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_UV,
+                           V9X_GA102_D3D_ATTR_UV, c->units * 2ul);
+    }
+    if (c->specular != 0ul || c->fog != 0ul) {
+        specular = 4ul;
+        v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_SPECULAR,
+                           V9X_GA102_D3D_ATTR_SPECULAR, specular);
+    }
+    v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_COLOR, 4ul);
+    v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_UV, c->units * 2ul);
+    v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_SPECULAR, specular);
+
+    for (unit = 0ul; unit < c->units; ++unit) {
+        to = V9X_GA102_D3D_R_TEXEL + unit * 4ul;
+        v9x_ga102_sh_tex(&sh, V9X_GA102_SH_R(to), V9X_GA102_SH_R(to + 2ul),
+                         V9X_GA102_SH_R(V9X_GA102_D3D_R_UV + unit * 2ul),
+                         V9X_GA102_SH_RZ, 0ul,
+                         V9X_GA102_D3D_PC_HANDLE + unit,
+                         V9X_GA102_SH_TEX_2D, V9X_GA102_SH_LOD_AUTO, 0xful,
+                         1ul);
+    }
+    if (c->key != 0ul && c->units != 0ul) {
+        v9x_ga102_sph_pixel_kill(words);
+        v9x_ga102_d3d_key_kill(&sh);
+    }
+    for (unit = 0ul; unit < c->units; ++unit) {
+        v9x_ga102_d3d_unit(&sh, V9X_GA102_D3D_R_TEXEL + unit * 4ul,
+                           c->color[unit], c->alpha[unit]);
+    }
+
+    /* Specular is added, at most 1, before fog blends towards its colour:
+     * Direct3D's order. */
+    for (index = 0ul; index < 3ul && c->specular != 0ul; ++index) {
+        to = V9X_GA102_SH_R(V9X_GA102_D3D_R_COLOR + index);
+        v9x_ga102_sh_fadd(&sh, V9X_GA102_SH_SAT(to), to,
+                          V9X_GA102_SH_R(V9X_GA102_D3D_R_SPECULAR + index));
+    }
+    for (index = 0ul; index < 3ul && c->fog != 0ul; ++index) {
+        to = V9X_GA102_SH_R(V9X_GA102_D3D_R_COLOR + index);
+        v9x_ga102_sh_fadd(&sh, to, to, V9X_GA102_SH_NEG(
+                              V9X_GA102_D3D_CONST(V9X_GA102_D3D_PC_FOG +
+                                                  index)));
+        v9x_ga102_sh_fmad(&sh, to, to,
+                          V9X_GA102_SH_R(V9X_GA102_D3D_R_SPECULAR +
+                                         V9X_GA102_D3D_ALPHA),
+                          V9X_GA102_D3D_CONST(V9X_GA102_D3D_PC_FOG + index));
+    }
+    v9x_ga102_sh_exit(&sh);
+    return v9x_ga102_d3d_program_end(&sh, program);
+}
+
+static v9x_u32 v9x_ga102_d3d_bits(float value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } convert;
+
+    convert.value = value;
+    return convert.bits;
+}
+
+void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
+                                    v9x_u32 height, float offset)
+{
+    double across = (double)(long)width;
+    double down = (double)(long)height;
+
+    words[V9X_GA102_D3D_VC_SCALE] = v9x_ga102_d3d_bits((float)(2.0 / across));
+    words[V9X_GA102_D3D_VC_SCALE + 1ul] =
+        v9x_ga102_d3d_bits((float)(2.0 / down));
+    words[V9X_GA102_D3D_VC_OFFSET] =
+        v9x_ga102_d3d_bits((float)(2.0 * offset / across - 1.0));
+    words[V9X_GA102_D3D_VC_OFFSET + 1ul] =
+        v9x_ga102_d3d_bits((float)(2.0 * offset / down - 1.0));
+}
+
+/* ---- Method words. The names are clc797.h's and cl902d.h's. ---- */
+
+#define V9X_GA102_D3D_HEAD(method, count) \
+    (0x20000000ul | ((v9x_u32)(count) << 16) | ((v9x_u32)(method) >> 2))
+/* The 2D class is on subchannel 3 (v9x_ga102_push_2d_setup). */
+#define V9X_GA102_D3D_HEAD_2D(method, count) \
+    (V9X_GA102_D3D_HEAD(method, count) | (3ul << 13))
+
+#define V9X_GA102_D3D_WAIT_FOR_IDLE        0x0110ul
+#define V9X_GA102_D3D_STREAM_SIZE          0x0600ul
+#define V9X_GA102_D3D_COLOR_TARGET         0x0800ul
+#define V9X_GA102_D3D_VIEWPORT_SCALE       0x0a00ul
+#define V9X_GA102_D3D_VIEWPORT_CLIP        0x0c00ul
+#define V9X_GA102_D3D_CLEAR_RECT           0x0d6cul
+#define V9X_GA102_D3D_VERTEX_ARRAY_START   0x0d74ul
+#define V9X_GA102_D3D_Z_CLEAR_VALUE        0x0d90ul
+#define V9X_GA102_D3D_SCISSOR              0x0e00ul
+#define V9X_GA102_D3D_ZETA                 0x0fe0ul
+#define V9X_GA102_D3D_SURFACE_CLIP         0x0ff4ul
+#define V9X_GA102_D3D_CLEAR_CONTROL        0x10f8ul
+#define V9X_GA102_D3D_ATTRIBUTE            0x1160ul
+#define V9X_GA102_D3D_ZETA_SPARSE          0x1208ul
+#define V9X_GA102_D3D_CT_SELECT            0x121cul
+#define V9X_GA102_D3D_ZETA_SIZE            0x1228ul
+#define V9X_GA102_D3D_BLEND_PER_TARGET     0x12e4ul
+#define V9X_GA102_D3D_ALPHA_TEST           0x12ecul
+#define V9X_GA102_D3D_ALPHA_REF            0x1310ul
+#define V9X_GA102_D3D_BLEND_SEPARATE       0x133cul
+#define V9X_GA102_D3D_BLEND_COLOR          0x1340ul
+#define V9X_GA102_D3D_BLEND_ALPHA_DEST     0x1358ul
+#define V9X_GA102_D3D_BLEND_ENABLE         0x1360ul
+#define V9X_GA102_D3D_ZETA_SELECT          0x1538ul
+#define V9X_GA102_D3D_END                  0x1614ul
+#define V9X_GA102_D3D_BEGIN                0x1618ul
+#define V9X_GA102_D3D_ZETA_LAYER           0x179cul
+#define V9X_GA102_D3D_Z_COMPRESSION        0x19ccul
+#define V9X_GA102_D3D_CLEAR_SURFACE        0x19d0ul
+#define V9X_GA102_D3D_CT_WRITE             0x1a00ul
+#define V9X_GA102_D3D_STREAM               0x1c00ul
+#define V9X_GA102_D3D_STREAM_STRIDE        0x10ul
+#define V9X_GA102_D3D_CONSTANT_BUFFER      0x2380ul
+/* Buffer 0 of the vertex stage's binding group. */
+#define V9X_GA102_D3D_BIND_VERTEX          0x2410ul
+
+#define V9X_GA102_D3D_FORMAT_R5G6B5        0x000000e8ul
+#define V9X_GA102_D3D_FORMAT_A8R8G8B8      0x000000cful
+#define V9X_GA102_D3D_ZETA_ZF32            0x0000000aul
+#define V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT   4u
+#define V9X_GA102_D3D_BLEND_ADD            0x00008006ul
+#define V9X_GA102_D3D_FLOAT_ONE            0x3f800000ul
+#define V9X_GA102_D3D_STREAM_ENABLE        0x00001000ul
+#define V9X_GA102_D3D_TRIANGLES            4ul
+#define V9X_GA102_D3D_CLEAR_Z              1ul
+#define V9X_GA102_D3D_CLEAR_USE_RECT       0x00000010ul
+#define V9X_GA102_D3D_UV1_BYTES            8ul
+#define V9X_GA102_D3D_SIDE_MAX             16384ul
+#define V9X_GA102_D3D_VC_BYTES             16ul
+#define V9X_GA102_D3D_PC_BYTES             (V9X_GA102_D3D_PC_WORDS * 4ul)
+
+/* Vertex attributes: stream in 4:0, offset in 20:7, widths in 26:21 (four,
+ * two 32-bit; four 8-bit), type in 29:27 (float 7, normalised 2), red and
+ * blue exchanged by 31, which makes 8:8:8:8 a D3DCOLOR (nvk's
+ * B8G8R8A8_UNORM). */
+#define V9X_GA102_D3D_ATTR_FLOAT4          0x38200000ul
+#define V9X_GA102_D3D_ATTR_FLOAT2          0x38800000ul
+#define V9X_GA102_D3D_ATTR_COLOR           0x91400000ul
+#define V9X_GA102_D3D_ATTR_OFFSET(bytes)   ((v9x_u32)(bytes) << 7)
+/* No stream: the default value. */
+#define V9X_GA102_D3D_ATTR_INACTIVE        0x00000040ul
+
+static void v9x_ga102_d3d_word(struct v9x_ga102_push *push, v9x_u32 word)
+{
+    if (push->count >= push->max) {
+        push->overflow = 1ul;
+        return;
+    }
+    push->words[push->count] = word;
+    ++push->count;
+}
+
+static void v9x_ga102_d3d_set(struct v9x_ga102_push *push, v9x_u32 method,
+                              v9x_u32 value)
+{
+    v9x_ga102_d3d_word(push, V9X_GA102_D3D_HEAD(method, 1ul));
+    v9x_ga102_d3d_word(push, value);
+}
+
+static void v9x_ga102_d3d_run(struct v9x_ga102_push *push, v9x_u32 header,
+                              const v9x_u32 *words, v9x_u32 count)
+{
+    v9x_u32 index;
+
+    v9x_ga102_d3d_word(push, header | (count << 16));
+    for (index = 0ul; index < count; ++index) {
+        v9x_ga102_d3d_word(push, words[index]);
+    }
+}
+
+/* A tiled surface the 3D class draws in: whole tiles across, blocks 16
+ * tiles tall and on a block's boundary, as every one measured was. */
+static int v9x_ga102_d3d_drawable(const struct v9x_ga102_d3d_surface *surface,
+                                  v9x_u32 bytes)
+{
+    return surface->tiled != 0ul && surface->block == 4ul &&
+           surface->width != 0ul && surface->height != 0ul &&
+           surface->width <= V9X_GA102_D3D_SIDE_MAX &&
+           surface->height <= V9X_GA102_D3D_SIDE_MAX &&
+           surface->pitch >= surface->width * bytes &&
+           (surface->pitch & (V9X_GA102_D3D_TILE_BYTES - 1ul)) == 0ul &&
+           (surface->address & 0x1ffful) == 0ul;
+}
+
+/* One layer of it, in words. */
+static v9x_u32 v9x_ga102_d3d_layer(const struct v9x_ga102_d3d_surface *surface)
+{
+    return surface->pitch / 4ul *
+           v9x_ga102_d3d_up(surface->height, V9X_GA102_D3D_TILE_LINES <<
+                            surface->block);
+}
+
+static void v9x_ga102_d3d_push_zeta(struct v9x_ga102_push *push,
+                                    const struct v9x_ga102_d3d_surface *zeta)
+{
+    v9x_u32 run[5];
+
+    run[0] = 0ul;
+    run[1] = zeta->address;
+    run[2] = V9X_GA102_D3D_ZETA_ZF32;
+    run[3] = zeta->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT;
+    run[4] = v9x_ga102_d3d_layer(zeta);
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ZETA, 0ul), run,
+                      5ul);
+    run[0] = zeta->pitch / 4ul;
+    run[1] = zeta->height;
+    run[2] = 1ul;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ZETA_SIZE, 0ul),
+                      run, 3ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_LAYER, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_Z_COMPRESSION, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SPARSE, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 1ul);
+}
+
+static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
+                                      const struct v9x_ga102_d3d_state *state)
+{
+    const struct v9x_ga102_d3d_surface *target = &state->target;
+    v9x_u32 run[9];
+
+    run[0] = target->width << 16;
+    run[1] = target->height << 16;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_SURFACE_CLIP,
+                                               0ul), run, 2ul);
+    /* The width of a tiled target is its pitch in pixels. */
+    run[0] = 0ul;
+    run[1] = target->address;
+    run[2] = target->pitch / state->target_bytes;
+    run[3] = target->height;
+    run[4] = state->target_bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
+                                          V9X_GA102_D3D_FORMAT_A8R8G8B8;
+    run[5] = target->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT;
+    run[6] = 1ul;
+    run[7] = v9x_ga102_d3d_layer(target);
+    run[8] = 0ul;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_COLOR_TARGET,
+                                               0ul), run, 9ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_SELECT, 1ul);
+
+    /* Clip space to pixels: scale by half the size, then add it. */
+    run[0] = v9x_ga102_d3d_bits((float)(long)target->width * 0.5f);
+    run[1] = v9x_ga102_d3d_bits((float)(long)target->height * 0.5f);
+    run[2] = V9X_GA102_D3D_FLOAT_ONE;
+    run[3] = run[0];
+    run[4] = run[1];
+    run[5] = 0ul;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_VIEWPORT_SCALE,
+                                               0ul), run, 6ul);
+    run[0] = target->width << 16;
+    run[1] = target->height << 16;
+    run[2] = 0ul;
+    run[3] = V9X_GA102_D3D_FLOAT_ONE;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_VIEWPORT_CLIP,
+                                               0ul), run, 4ul);
+    run[0] = 1ul;
+    run[1] = (state->scissor.x1 << 16) | state->scissor.x0;
+    run[2] = (state->scissor.y1 << 16) | state->scissor.y0;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_SCISSOR, 0ul),
+                      run, 3ul);
+}
+
+static void v9x_ga102_d3d_push_tests(struct v9x_ga102_push *push,
+                                     const struct v9x_ga102_d3d_state *state)
+{
+    v9x_u32 run[6];
+
+    if (state->has_zeta != 0ul) {
+        v9x_ga102_d3d_push_zeta(push, &state->zeta);
+        (void)v9x_ga102_push_depth_state(push, state->depth_func,
+                                         state->depth_write);
+    } else {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 0ul);
+        (void)v9x_ga102_push_depth_state(push, V9X_GA102_DEPTH_OFF, 0ul);
+    }
+
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_ALPHA_TEST,
+                      state->alpha_test != 0ul ? 1ul : 0ul);
+    if (state->alpha_test != 0ul) {
+        run[0] = state->alpha_ref;
+        run[1] = state->alpha_func;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ALPHA_REF,
+                                                   0ul), run, 2ul);
+    }
+
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BLEND_PER_TARGET, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BLEND_SEPARATE, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BLEND_ENABLE,
+                      state->blend != 0ul ? 1ul : 0ul);
+    if (state->blend != 0ul) {
+        /* Colour, then alpha the same; alpha is not written. */
+        run[0] = V9X_GA102_D3D_BLEND_ADD;
+        run[1] = state->blend_src;
+        run[2] = state->blend_dst;
+        run[3] = V9X_GA102_D3D_BLEND_ADD;
+        run[4] = state->blend_src;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_BLEND_COLOR,
+                                                   0ul), run, 5ul);
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_BLEND_ALPHA_DEST,
+                          state->blend_dst);
+    }
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_WRITE, state->color_mask);
+}
+
+static void v9x_ga102_d3d_push_stream(struct v9x_ga102_push *push,
+                                      v9x_u32 stream, v9x_u32 address,
+                                      v9x_u32 stride, v9x_u32 count)
+{
+    v9x_u32 run[3];
+
+    run[0] = V9X_GA102_D3D_STREAM_ENABLE | stride;
+    run[1] = 0ul;
+    run[2] = address;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(
+                                V9X_GA102_D3D_STREAM +
+                                stream * V9X_GA102_D3D_STREAM_STRIDE, 0ul),
+                      run, 3ul);
+    run[0] = 0ul;
+    run[1] = count * stride;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_SIZE +
+                                               stream * 8ul, 0ul), run, 2ul);
+}
+
+v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_d3d_state *state,
+                                   const struct v9x_ga102_d3d_parts *parts,
+                                   const struct v9x_ga102_program *vertex,
+                                   const struct v9x_ga102_program *pixel)
+{
+    v9x_u32 run[5];
+    v9x_status status;
+
+    if (parts->count == 0ul || parts->count % 3ul != 0ul ||
+        (parts->vertices & 3ul) != 0ul || (parts->coordinates & 3ul) != 0ul ||
+        (parts->vertex_constants & 0xfful) != 0ul ||
+        (state->target_bytes != 2ul && state->target_bytes != 4ul) ||
+        !v9x_ga102_d3d_drawable(&state->target, state->target_bytes) ||
+        (state->has_zeta != 0ul &&
+         (!v9x_ga102_d3d_drawable(&state->zeta, 4ul) ||
+          state->zeta.width < state->scissor.x1 ||
+          state->zeta.height < state->scissor.y1)) ||
+        state->scissor.x0 >= state->scissor.x1 ||
+        state->scissor.y0 >= state->scissor.y1 ||
+        state->scissor.x1 > state->target.width ||
+        state->scissor.y1 > state->target.height) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_d3d_push_target(push, state);
+    v9x_ga102_d3d_push_tests(push, state);
+
+    status = v9x_ga102_push_programs(push, parts->vertex_program, vertex,
+                                     parts->pixel_program, pixel);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+    run[0] = V9X_GA102_D3D_VC_BYTES;
+    run[1] = 0ul;
+    run[2] = parts->vertex_constants;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_CONSTANT_BUFFER,
+                                               0ul), run, 3ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BIND_VERTEX, 1ul);
+    status = v9x_ga102_push_constants(push, parts->pixel_constants,
+                                      V9X_GA102_D3D_PC_BYTES);
+    if (status == V9X_STATUS_OK && state->combine.units != 0ul) {
+        status = v9x_ga102_push_textures(push, parts->headers,
+                                         parts->samplers,
+                                         state->combine.units);
+    }
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+
+    /* r3d.h's vertex: x y z rhw, diffuse, specular, u v. */
+    run[0] = V9X_GA102_D3D_ATTR_FLOAT4;
+    run[1] = V9X_GA102_D3D_ATTR_COLOR | V9X_GA102_D3D_ATTR_OFFSET(16ul);
+    run[2] = V9X_GA102_D3D_ATTR_COLOR | V9X_GA102_D3D_ATTR_OFFSET(20ul);
+    run[3] = V9X_GA102_D3D_ATTR_FLOAT2 | V9X_GA102_D3D_ATTR_OFFSET(24ul);
+    run[4] = state->combine.units == 2ul ?
+             (V9X_GA102_D3D_ATTR_FLOAT2 | 1ul) :
+             (V9X_GA102_D3D_ATTR_FLOAT4 | V9X_GA102_D3D_ATTR_INACTIVE);
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ATTRIBUTE, 0ul),
+                      run, 5ul);
+    v9x_ga102_d3d_push_stream(push, 0ul, parts->vertices,
+                              V9X_GA102_VERTEX_BYTES, parts->count);
+    if (state->combine.units == 2ul) {
+        v9x_ga102_d3d_push_stream(push, 1ul, parts->coordinates,
+                                  V9X_GA102_D3D_UV1_BYTES, parts->count);
+    } else {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_STREAM +
+                                V9X_GA102_D3D_STREAM_STRIDE, 0ul);
+    }
+
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BEGIN, V9X_GA102_D3D_TRIANGLES);
+    run[0] = 0ul;
+    run[1] = parts->count;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(
+                                V9X_GA102_D3D_VERTEX_ARRAY_START, 0ul), run,
+                      2ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_END, 0ul);
+    return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
+                                   V9X_STATUS_OK;
+}
+
+v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
+                                      const struct v9x_ga102_d3d_surface *zeta,
+                                      const struct v9x_ga102_rect *rect,
+                                      v9x_u32 z)
+{
+    v9x_u32 run[2];
+
+    if (!v9x_ga102_d3d_drawable(zeta, 4ul) || rect->x0 >= rect->x1 ||
+        rect->y0 >= rect->y1 || rect->x1 > zeta->width ||
+        rect->y1 > zeta->height) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    run[0] = zeta->width << 16;
+    run[1] = zeta->height << 16;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_SURFACE_CLIP,
+                                               0ul), run, 2ul);
+    /* No colour target: the last one may be smaller than the Z buffer. */
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_SELECT, 0ul);
+    v9x_ga102_d3d_push_zeta(push, zeta);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL,
+                      V9X_GA102_D3D_CLEAR_USE_RECT);
+    run[0] = (rect->x1 << 16) | rect->x0;
+    run[1] = (rect->y1 << 16) | rect->y0;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_CLEAR_RECT,
+                                               0ul), run, 2ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_Z_CLEAR_VALUE, z);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_SURFACE,
+                      V9X_GA102_D3D_CLEAR_Z);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL, 0ul);
+    return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
+                                   V9X_STATUS_OK;
+}
+
+void v9x_ga102_d3d_push_wait(struct v9x_ga102_push *push)
+{
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_WAIT_FOR_IDLE, 0ul);
+}
+
+/* ---- The memory a draw's words, tables and vertices are written to. ---- */
+
+int v9x_ga102_stream_done(v9x_u32 number, v9x_u32 completed)
+{
+    return completed - number < 0x80000000ul;
+}
+
+void v9x_ga102_stream_reset(struct v9x_ga102_stream *stream, v9x_u32 first)
+{
+    v9x_u32 index;
+
+    stream->submitted = first;
+    stream->segment = 0ul;
+    stream->at = 0ul;
+    for (index = 0ul; index < V9X_GA102_STREAM_SEGMENTS; ++index) {
+        stream->fence[index] = first;
+    }
+}
+
+v9x_u32 v9x_ga102_stream_take(struct v9x_ga102_stream *stream, v9x_u32 bytes,
+                              v9x_u32 completed, v9x_u32 *offset,
+                              v9x_u32 *number)
+{
+    v9x_u32 next;
+
+    if (bytes == 0ul || bytes > V9X_GA102_STREAM_SEGMENT) {
+        return V9X_GA102_STREAM_TOO_BIG;
+    }
+    if (stream->submitted - completed >= V9X_GA102_STREAM_QUEUE) {
+        *number = stream->submitted - V9X_GA102_STREAM_QUEUE + 1ul;
+        return V9X_GA102_STREAM_WAIT;
+    }
+    bytes = v9x_ga102_d3d_up(bytes, V9X_GA102_STREAM_ALIGN);
+    if (stream->at + bytes > V9X_GA102_STREAM_SEGMENT) {
+        next = (stream->segment + 1ul) % V9X_GA102_STREAM_SEGMENTS;
+        if (!v9x_ga102_stream_done(stream->fence[next], completed)) {
+            *number = stream->fence[next];
+            return V9X_GA102_STREAM_WAIT;
+        }
+        stream->segment = next;
+        stream->at = 0ul;
+    }
+    *offset = stream->segment * V9X_GA102_STREAM_SEGMENT + stream->at;
+    stream->at += bytes;
+    return V9X_GA102_STREAM_OK;
+}
+
+v9x_u32 v9x_ga102_stream_note(struct v9x_ga102_stream *stream)
+{
+    ++stream->submitted;
+    stream->fence[stream->segment] = stream->submitted;
+    return stream->submitted;
+}
+
+/* ---- The 2D class's copy. ---- */
+
+#define V9X_GA102_D3D_2D_DST               0x0200ul
+#define V9X_GA102_D3D_2D_SRC               0x0230ul
+#define V9X_GA102_D3D_2D_INVALIDATE        0x0240ul
+#define V9X_GA102_D3D_2D_SRC_PITCH         0x0244ul
+#define V9X_GA102_D3D_2D_SAMPLE_MODE       0x088cul
+#define V9X_GA102_D3D_2D_COPY              0x08b0ul
+
+static int v9x_ga102_d3d_copyable(const struct v9x_ga102_d3d_surface *surface,
+                                  v9x_u32 bytes, v9x_u32 width,
+                                  v9x_u32 height)
+{
+    if (width == 0ul || height == 0ul || width > surface->width ||
+        height > surface->height || surface->width > V9X_GA102_D3D_SIDE_MAX ||
+        surface->height > V9X_GA102_D3D_SIDE_MAX ||
+        surface->pitch < surface->width * bytes) {
+        return 0;
+    }
+    if (surface->tiled != 0ul) {
+        return surface->block <= V9X_GA102_D3D_BLOCK_MAX &&
+               (surface->address &
+                (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES - 1ul)) ==
+                   0ul &&
+               (surface->pitch & (V9X_GA102_D3D_TILE_BYTES - 1ul)) == 0ul;
+    }
+    return ((surface->address | surface->pitch) &
+            (V9X_GA102_D3D_LINEAR_ALIGN - 1ul)) == 0ul;
+}
+
+static void v9x_ga102_d3d_run_2d(struct v9x_ga102_push *push, v9x_u32 method,
+                                 const v9x_u32 *words, v9x_u32 count)
+{
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD_2D(method, 0ul), words,
+                      count);
+}
+
+v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_d3d_surface *source,
+                                   const struct v9x_ga102_d3d_surface *dest,
+                                   v9x_u32 bytes, v9x_u32 width,
+                                   v9x_u32 height)
+{
+    v9x_u32 format = bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
+                                    V9X_GA102_D3D_FORMAT_A8R8G8B8;
+    v9x_u32 run[12];
+
+    if ((bytes != 2ul && bytes != 4ul) ||
+        !v9x_ga102_d3d_copyable(source, bytes, width, height) ||
+        !v9x_ga102_d3d_copyable(dest, bytes, width, height)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* The source is read as a texture: what is drawn has to be in memory,
+     * and nothing older in the cache. */
+    run[0] = 0ul;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_WAIT_FOR_IDLE, run, 1ul);
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_INVALIDATE, run, 1ul);
+
+    /* Format, layout (1 linear), block, depth; pitch, size, address. */
+    run[0] = format;
+    run[1] = source->tiled != 0ul ? 0ul : 1ul;
+    run[2] = source->tiled != 0ul ?
+             source->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
+    run[3] = 1ul;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SRC, run, 4ul);
+    run[0] = source->pitch;
+    run[1] = source->width;
+    run[2] = source->height;
+    run[3] = 0ul;
+    run[4] = source->address;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SRC_PITCH, run, 5ul);
+
+    /* The same with a layer, in one run. */
+    run[0] = format;
+    run[1] = dest->tiled != 0ul ? 0ul : 1ul;
+    run[2] = dest->tiled != 0ul ?
+             dest->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT : 0ul;
+    run[3] = 1ul;
+    run[4] = 0ul;
+    run[5] = dest->pitch;
+    run[6] = dest->width;
+    run[7] = dest->height;
+    run[8] = 0ul;
+    run[9] = dest->address;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_DST, run, 10ul);
+
+    run[0] = 0ul;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_SAMPLE_MODE, run, 1ul);
+    /* The destination, one source pixel a step (fraction, whole), the
+     * source; the last word draws. */
+    run[1] = 0ul;
+    run[2] = width;
+    run[3] = height;
+    run[4] = 0ul;
+    run[5] = 1ul;
+    run[6] = 0ul;
+    run[7] = 1ul;
+    run[8] = 0ul;
+    run[9] = 0ul;
+    run[10] = 0ul;
+    run[11] = 0ul;
+    v9x_ga102_d3d_run_2d(push, V9X_GA102_D3D_2D_COPY, run, 12ul);
+    return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
+                                   V9X_STATUS_OK;
+}

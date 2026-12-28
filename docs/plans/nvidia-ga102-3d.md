@@ -231,6 +231,33 @@ State, texture formats, blending, fog, alpha test, Z, in a `d3d_ga102.c`
 beside `d3d_nv50.c`, sharing the common core. The class header has an alpha
 test (12ECh) but no fog, so fog goes in the shader.
 
+Michael started it on 2026-12-28. The design:
+
+- **Drawing goes to tiled copies.** The chip takes no Z buffer beside a
+  linear target, so a linear target is drawn in a tiled shadow and copied
+  back when something else reads it, as on NV50. Eight colour slots and
+  eight Z slots, in video memory above the 16 MiB the CPU sees.
+- **Every Z buffer is 32-bit float**, whatever the application asked for. No
+  stencil in this step.
+- **One 16 MiB window for DirectDraw's surfaces**, at 04000000h in the
+  graphics channel's page table. In the mode Windows started in it is video
+  memory. In the copied modes, whose surfaces are in system memory, it is
+  that memory, page by page; the mini-VDD gives the page numbers.
+- **Textures** without mipmaps are read where they lie. Mipmapped and DXT
+  ones are copied to tiled chains in a 64 MiB pool.
+- **Commands, vertices, constants and tables** go through a 2 MiB area in
+  eight segments, each with a fence, so a draw does not wait for the last.
+- **The chip is offered only when it can draw**: NVIDIA's files are there and
+  no start has failed. Otherwise Windows' software Direct3D stays.
+
+| Address, as the channel sees it | What |
+|---|---|
+| 04000000h, 16 MiB | DirectDraw's surfaces: video or system memory |
+| 08200000h, 14 MiB | the work area of Step 4 |
+| 09000000h, 64 MiB | tiled textures |
+| 10000000h, 8 x 16 MiB | colour slots |
+| 18000000h, 8 x 16 MiB | Z slots |
+
 Gate: `V9XD32`'s rows, 3DMark 99 or 2000, and one game.
 
 ### Step 6: the rest, each on its own decision
