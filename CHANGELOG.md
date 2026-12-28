@@ -61,7 +61,8 @@ build identifier so exact guest-tested binaries remain traceable.
   for address alignment the chip does not need, and would then have drawn in
   the wrong place. Both are fixed: that PC now runs 3DMark 2001 SE on the
   chip, slowly. It showed vertical stripes there; textures now start on the
-  chip's 64-byte rows, the suspected cause, not yet run on an X1200
+  chip's 64-byte rows, and its owner reports the stripes gone and Hard
+  Truck 2 right
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`ati` package, Radeon X1200 (RS690): more graphics memory for games, and
   faster writes to it.** The driver used 16 MB however much the BIOS had set
