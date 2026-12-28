@@ -50,6 +50,8 @@
 #define V9X_GA102_PDE_VRAM           0x00000002ul
 /* A 2 MiB page: address >> 4, valid, target video memory (0), kind 0. */
 #define V9X_GA102_PTE_VALID          0x00000001ul
+/* The kind, bits 63:56 of the entry. */
+#define V9X_GA102_PTE_KIND_SHIFT     24u
 #define V9X_GA102_PD0_SHIFT          21u
 #define V9X_GA102_PD0_MASK           0x000000fful
 #define V9X_GA102_PD1_SHIFT          29u
@@ -210,6 +212,48 @@ v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 map_start,
     v9x_ga102_build_instance(region, base, channel, vector);
     v9x_ga102_build_directory(region, base, map_start, map_bytes);
     v9x_ga102_build_runlist(region, base, channel);
+    return V9X_STATUS_OK;
+}
+
+v9x_status v9x_ga102_chan_alias(v9x_u32 *region, v9x_u32 region_words,
+                                v9x_u32 memory, v9x_u32 bytes,
+                                v9x_u32 address, v9x_u32 kind)
+{
+    v9x_u32 pages = bytes / V9X_GA102_PAGE_BYTES;
+    v9x_u32 page;
+    v9x_u32 from;
+    v9x_u32 to;
+
+    if (region_words < V9X_GA102_STRUCT_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    from = (memory >> V9X_GA102_PD0_SHIFT) & V9X_GA102_PD0_MASK;
+    to = (address >> V9X_GA102_PD0_SHIFT) & V9X_GA102_PD0_MASK;
+    /* One PD0, and room in it for both runs of pages. */
+    if (((memory | bytes | address) & (V9X_GA102_PAGE_BYTES - 1ul)) != 0ul ||
+        pages == 0ul || pages > V9X_GA102_PD0_MASK + 1ul - from ||
+        pages > V9X_GA102_PD0_MASK + 1ul - to || kind > 0xfful ||
+        (memory >> V9X_GA102_PD1_SHIFT) !=
+        (address >> V9X_GA102_PD1_SHIFT)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    for (page = 0ul; page < pages; ++page) {
+        if (region[(V9X_GA102_PD0 + (from + page) *
+                    V9X_GA102_PD0_ENTRY_BYTES) / 4ul] == 0ul ||
+            region[(V9X_GA102_PD0 + (to + page) *
+                    V9X_GA102_PD0_ENTRY_BYTES) / 4ul] != 0ul) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    }
+    for (page = 0ul; page < pages; ++page) {
+        v9x_ga102_put(region, V9X_GA102_PD0 + (to + page) *
+                      V9X_GA102_PD0_ENTRY_BYTES,
+                      ((memory + page * V9X_GA102_PAGE_BYTES) >> 4) |
+                      V9X_GA102_PTE_VALID);
+        v9x_ga102_put(region, V9X_GA102_PD0 + (to + page) *
+                      V9X_GA102_PD0_ENTRY_BYTES + 4ul,
+                      kind << V9X_GA102_PTE_KIND_SHIFT);
+    }
     return V9X_STATUS_OK;
 }
 

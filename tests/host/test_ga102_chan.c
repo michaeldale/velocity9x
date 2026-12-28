@@ -90,6 +90,42 @@ static void test_directory(void)
     CHECK(used_words(0x4000ul, 0x1000ul) == 2ul);
 }
 
+/* The same memory at a second address, with a page kind. */
+static void test_alias(void)
+{
+    static v9x_u32 copy[V9X_GA102_STRUCT_WORDS];
+
+    memcpy(copy, region, sizeof copy);
+    CHECK(v9x_ga102_chan_alias(copy, V9X_GA102_STRUCT_WORDS, BASE,
+                               0x00400000ul, BASE + 0x02000000ul,
+                               V9X_GA102_KIND_GENERIC) == V9X_STATUS_OK);
+    CHECK(copy[(0x4000ul + 80ul * 16ul) / 4ul] == 0x00800001ul);
+    CHECK(copy[(0x4000ul + 80ul * 16ul) / 4ul + 1ul] == 0x06000000ul);
+    CHECK(copy[(0x4000ul + 81ul * 16ul) / 4ul] == 0x00820001ul);
+    CHECK(copy[(0x4000ul + 81ul * 16ul) / 4ul + 1ul] == 0x06000000ul);
+    memset(&copy[(0x4000ul + 80ul * 16ul) / 4ul], 0, 32u);
+    CHECK(memcmp(copy, region, sizeof copy) == 0);
+
+    /* Over what is mapped, into another 512 MiB, in part of a page. */
+    CHECK(v9x_ga102_chan_alias(copy, V9X_GA102_STRUCT_WORDS, BASE,
+                               0x00400000ul, BASE + 0x00200000ul,
+                               V9X_GA102_KIND_GENERIC) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_alias(copy, V9X_GA102_STRUCT_WORDS, BASE,
+                               0x00400000ul, 0x20000000ul,
+                               V9X_GA102_KIND_GENERIC) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_alias(copy, V9X_GA102_STRUCT_WORDS, BASE,
+                               0x00400000ul, BASE + 0x02001000ul,
+                               V9X_GA102_KIND_GENERIC) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_chan_alias(copy, V9X_GA102_STRUCT_WORDS - 1ul, BASE,
+                               0x00400000ul, BASE + 0x02000000ul,
+                               V9X_GA102_KIND_GENERIC) ==
+          V9X_STATUS_INSUFFICIENT_MEMORY);
+    CHECK(memcmp(copy, region, sizeof copy) == 0);
+}
+
 /* The driver's region, 14 MiB into the 16 MiB it maps (ga102_fb.h). */
 static void test_driver_directory(void)
 {
@@ -382,6 +418,7 @@ unsigned int v9x_run_ga102_chan_tests(void)
     failures = 0u;
     test_instance();
     test_directory();
+    test_alias();
     test_runlist();
     test_refusals();
     test_host_words();

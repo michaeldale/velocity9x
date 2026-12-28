@@ -216,6 +216,42 @@ v9x_status v9x_ga102_program_pixel(v9x_u32 *words, v9x_u32 max,
     return v9x_ga102_program_end(&sh, program);
 }
 
+v9x_status v9x_ga102_program_pixel_texture(v9x_u32 *words, v9x_u32 max,
+                                           struct v9x_ga102_program *program)
+{
+    struct v9x_ga102_sh sh;
+    v9x_u32 index;
+
+    if (max < V9X_GA102_SPH_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    v9x_ga102_sph_init(words, V9X_GA102_SPH_PIXEL);
+    v9x_ga102_sph_pixel_in(words, V9X_GA102_ATTR_GENERIC(0ul), 2ul,
+                           V9X_GA102_INTERP_PERSPECTIVE);
+    v9x_ga102_sph_pixel_colour(words);
+
+    v9x_ga102_sh_init(&sh, words + V9X_GA102_SPH_WORDS,
+                      max - V9X_GA102_SPH_WORDS);
+    v9x_ga102_sh_ipa(&sh, V9X_GA102_SH_R(6), V9X_GA102_ATTR_W,
+                     V9X_GA102_SH_IPA_PASS);
+    v9x_ga102_sh_mufu(&sh, V9X_GA102_SH_R(6), V9X_GA102_SH_MUFU_RCP,
+                      V9X_GA102_SH_R(6));
+    for (index = 0ul; index < 2ul; ++index) {
+        v9x_ga102_sh_ipa(&sh, V9X_GA102_SH_R(4ul + index),
+                         V9X_GA102_ATTR_GENERIC(0ul) + index * 4ul,
+                         V9X_GA102_SH_IPA_PASS);
+    }
+    for (index = 4ul; index < 6ul; ++index) {
+        v9x_ga102_sh_fmul_rz(&sh, V9X_GA102_SH_R(index),
+                             V9X_GA102_SH_R(index), V9X_GA102_SH_R(6));
+    }
+    v9x_ga102_sh_tex(&sh, V9X_GA102_SH_R(0), V9X_GA102_SH_R(2),
+                     V9X_GA102_SH_R(4), V9X_GA102_SH_RZ, 0ul, 0ul,
+                     V9X_GA102_SH_TEX_2D, V9X_GA102_SH_LOD_AUTO, 0xful, 1ul);
+    v9x_ga102_sh_exit(&sh);
+    return v9x_ga102_program_end(&sh, program);
+}
+
 /* ---- The graphics channel (gv100_ectx_bind). ---- */
 
 #define V9X_GA102_RAMFC_ENGINES      0x0acul
@@ -468,6 +504,7 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_SET_CLEAR_RECT_HORIZONTAL     0x0d6cul
 #define V9X_GA102_SET_VERTEX_ARRAY_START        0x0d74ul
 #define V9X_GA102_SET_COLOR_CLEAR_VALUE         0x0d80ul
+#define V9X_GA102_SET_Z_CLEAR_VALUE             0x0d90ul
 #define V9X_GA102_SET_REDUCE_COLOR_THRESHOLDS   0x0d9cul
 #define V9X_GA102_INVALIDATE_SHADER_CACHES      0x0da4ul
 #define V9X_GA102_SET_FRONT_POLYGON_MODE        0x0dacul
@@ -480,16 +517,24 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_SET_SINGLE_CT_WRITE_CONTROL   0x0f90ul
 #define V9X_GA102_SET_CT_MRT_ENABLE             0x0facul
 #define V9X_GA102_SET_SURFACE_CLIP_HORIZONTAL   0x0ff4ul
+#define V9X_GA102_SET_ZT_A                      0x0fe0ul
 #define V9X_GA102_SET_CLEAR_SURFACE_CONTROL     0x10f8ul
 #define V9X_GA102_SET_POST_PS_INITIAL_COVERAGE  0x1138ul
 #define V9X_GA102_SET_MESH_CONTROL              0x114cul
 #define V9X_GA102_SET_VERTEX_ATTRIBUTE_A        0x1160ul
+#define V9X_GA102_SET_ZT_SPARSE                 0x1208ul
 #define V9X_GA102_SET_CT_SELECT                 0x121cul
+#define V9X_GA102_SET_ZT_SIZE_A                 0x1228ul
+#define V9X_GA102_SET_SAMPLER_BINDING           0x1234ul
 #define V9X_GA102_SET_DEPTH_TEST                0x12ccul
 #define V9X_GA102_SET_SHADE_MODE                0x12d4ul
 #define V9X_GA102_SET_BLEND_STATE_PER_TARGET    0x12e4ul
 #define V9X_GA102_SET_DEPTH_WRITE               0x12e8ul
 #define V9X_GA102_SET_ALPHA_TEST                0x12ecul
+#define V9X_GA102_SET_DEPTH_FUNC                0x130cul
+#define V9X_GA102_INVALIDATE_SAMPLER_CACHE      0x1330ul
+#define V9X_GA102_INVALIDATE_HEADER_CACHE       0x1334ul
+#define V9X_GA102_INVALIDATE_TEXTURE_CACHE      0x1338ul
 #define V9X_GA102_SET_BLEND_SEPARATE_FOR_ALPHA  0x133cul
 #define V9X_GA102_SET_SINGLE_ROP_CONTROL        0x135cul
 #define V9X_GA102_SET_BLEND                     0x1360ul
@@ -501,6 +546,8 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_SET_ZT_SELECT                 0x1538ul
 #define V9X_GA102_SET_ANTI_ALIAS_ALPHA_CONTROL  0x153cul
 #define V9X_GA102_SET_RENDER_ENABLE_C           0x1558ul
+#define V9X_GA102_SET_TEX_SAMPLER_POOL_A        0x155cul
+#define V9X_GA102_SET_TEX_HEADER_POOL_A         0x1574ul
 #define V9X_GA102_SET_ACTIVE_ZCULL_REGION       0x1590ul
 #define V9X_GA102_SET_RT_LAYER                  0x15ccul
 #define V9X_GA102_SET_ANTI_ALIAS                0x15d0ul
@@ -510,6 +557,7 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_BEGIN                         0x1618ul
 #define V9X_GA102_SET_DA_PRIMITIVE_RESTART      0x1644ul
 #define V9X_GA102_SET_TWO_SIDED_LIGHT           0x1688ul
+#define V9X_GA102_SET_ZT_LAYER                  0x179cul
 #define V9X_GA102_OGL_SET_CULL                  0x1918ul
 #define V9X_GA102_SET_VIEWPORT_PIXEL            0x1924ul
 #define V9X_GA102_SET_VIEWPORT_SCALE_OFFSET     0x192cul
@@ -519,6 +567,7 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_SET_CLIP_ID_TEST              0x197cul
 #define V9X_GA102_SET_DEPTH_BOUNDS_TEST         0x19bcul
 #define V9X_GA102_SET_LOGIC_OP                  0x19c4ul
+#define V9X_GA102_SET_Z_COMPRESSION             0x19ccul
 #define V9X_GA102_CLEAR_SURFACE                 0x19d0ul
 #define V9X_GA102_SET_COLOR_COMPRESSION         0x19e0ul
 #define V9X_GA102_SET_CT_WRITE                  0x1a00ul
@@ -528,6 +577,9 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_SET_PIPELINE_REGISTER_COUNT   0x200cul
 #define V9X_GA102_SET_PIPELINE_ADDRESS_A        0x2014ul
 #define V9X_GA102_PIPELINE_STRIDE               0x40ul
+#define V9X_GA102_SET_CONSTANT_BUFFER_A         0x2380ul
+#define V9X_GA102_BIND_GROUP_CONSTANT_BUFFER    0x2410ul
+#define V9X_GA102_BIND_GROUP_STRIDE             0x20ul
 #define V9X_GA102_SET_COLOR_CLAMP               0x2600ul
 
 #define V9X_GA102_POLYGON_FILL                  0x1b02ul
@@ -541,9 +593,13 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_ATTRIBUTE_DEFAULT             0x0000000eul
 #define V9X_GA102_CT_WRITE_ALL                  0x00001111ul
 #define V9X_GA102_CLEAR_COLOUR                  0x0000003cul
+#define V9X_GA102_CLEAR_Z                       0x00000001ul
 #define V9X_GA102_CLEAR_USE_RECT                0x00000010ul
 #define V9X_GA102_FORMAT_A8R8G8B8               0x000000cful
 #define V9X_GA102_MEMORY_PITCH                  0x00001000ul
+/* Blocks 16 tiles tall, the same field for colour, Z and 2D. */
+#define V9X_GA102_BLOCK_SIXTEEN                 0x00000040ul
+#define V9X_GA102_ZT_FORMAT_ZF32                0x0000000aul
 #define V9X_GA102_CACHES_INSTRUCTION_CONSTANT   0x00001001ul
 #define V9X_GA102_BEGIN_TRIANGLES               4ul
 /* Four 32-bit floats: widths 1 at 26:21, type 7 at 29:27; the offset goes
@@ -554,6 +610,15 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 /* Release after writes, from the whole pipeline, one word. */
 #define V9X_GA102_REPORT_RELEASE                0x1000f010ul
 #define V9X_GA102_SURFACE_ALIGN                 128ul
+#define V9X_GA102_TILE_WIDTH                    64ul
+#define V9X_GA102_TILE_LINES                    8ul
+#define V9X_GA102_TILE_BYTES                    512ul
+#define V9X_GA102_BLOCK_LINES                   128ul
+#define V9X_GA102_BLOCK_BYTES                   0x2000ul
+#define V9X_GA102_CONSTANT_ALIGN                256ul
+#define V9X_GA102_CONSTANT_MAX                  0x10000ul
+#define V9X_GA102_TABLE_ALIGN                   32ul
+#define V9X_GA102_TABLE_MAX                     0x100000ul
 #define V9X_GA102_MAX_EXTENT                    16384ul
 #define V9X_GA102_FLOAT_ONE                     0x3f800000ul
 #define V9X_GA102_PIPELINE_STAGES               6ul
@@ -669,12 +734,47 @@ static v9x_u32 v9x_ga102_half(v9x_u32 n)
 
 static int v9x_ga102_target_valid(const struct v9x_ga102_target *target)
 {
-    return target->width != 0ul && target->height != 0ul &&
-           target->width <= V9X_GA102_MAX_EXTENT &&
-           target->height <= V9X_GA102_MAX_EXTENT &&
-           target->pitch >= target->width * 4ul &&
-           ((target->address | target->pitch) &
+    if (target->width == 0ul || target->height == 0ul ||
+        target->width > V9X_GA102_MAX_EXTENT ||
+        target->height > V9X_GA102_MAX_EXTENT ||
+        target->pitch < target->width * 4ul) {
+        return 0;
+    }
+    if (target->tiled != 0ul) {
+        return (target->address & (V9X_GA102_BLOCK_BYTES - 1ul)) == 0ul &&
+               (target->pitch & (V9X_GA102_TILE_WIDTH - 1ul)) == 0ul;
+    }
+    return ((target->address | target->pitch) &
             (V9X_GA102_SURFACE_ALIGN - 1ul)) == 0ul;
+}
+
+/*
+ * A block is a column of tiles, one 64-byte tile wide, and blocks run
+ * across. In a tile (Mesa's nil_copy.rs, CopyGOBTuring2D) each 16 bytes of
+ * a line lie together; those of a line and column go by the bits, low to
+ * high: line 0 and 1, column 0, line 2, column 1.
+ */
+v9x_u32 v9x_ga102_tiled_offset(v9x_u32 pitch, v9x_u32 x, v9x_u32 y)
+{
+    v9x_u32 column = x * 4ul;
+    v9x_u32 in_block = y % V9X_GA102_BLOCK_LINES;
+    v9x_u32 at;
+
+    at = y / V9X_GA102_BLOCK_LINES * V9X_GA102_BLOCK_LINES * pitch;
+    at += column / V9X_GA102_TILE_WIDTH * V9X_GA102_BLOCK_BYTES;
+    at += in_block / V9X_GA102_TILE_LINES * V9X_GA102_TILE_BYTES;
+    column %= V9X_GA102_TILE_WIDTH;
+    return at + (column & 15ul) + ((y & 3ul) << 4) +
+           ((column & 16ul) << 2) + ((y & 4ul) << 5) +
+           ((column & 32ul) << 3);
+}
+
+/* The words of memory one layer of a tiled surface takes. */
+static v9x_u32 v9x_ga102_layer_words(const struct v9x_ga102_target *target)
+{
+    return (target->height + V9X_GA102_BLOCK_LINES - 1ul) /
+           V9X_GA102_BLOCK_LINES * V9X_GA102_BLOCK_LINES *
+           (target->pitch / 4ul);
 }
 
 /* Not empty, and inside a valid target. */
@@ -703,16 +803,20 @@ v9x_status v9x_ga102_push_target(struct v9x_ga102_push *push,
     v9x_ga102_word(push, target->width << 16);
     v9x_ga102_word(push, target->height << 16);
 
-    /* A linear target's width is its pitch in bytes. */
+    /* A linear target's width is its pitch in bytes; a tiled one's is the
+     * same in pixels (nvk_cmd_draw.c). */
     v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_COLOR_TARGET_A, 9ul));
     v9x_ga102_word(push, 0ul);
     v9x_ga102_word(push, target->address);
-    v9x_ga102_word(push, target->pitch);
+    v9x_ga102_word(push, target->tiled != 0ul ? target->pitch / 4ul :
+                                                target->pitch);
     v9x_ga102_word(push, target->height);
     v9x_ga102_word(push, V9X_GA102_FORMAT_A8R8G8B8);
-    v9x_ga102_word(push, V9X_GA102_MEMORY_PITCH);
+    v9x_ga102_word(push, target->tiled != 0ul ? V9X_GA102_BLOCK_SIXTEEN :
+                                                V9X_GA102_MEMORY_PITCH);
     v9x_ga102_word(push, 1ul);
-    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, target->tiled != 0ul ?
+                         v9x_ga102_layer_words(target) : 0ul);
     v9x_ga102_word(push, 0ul);
 
     /* Clip space to pixels: scale, then offset. */
@@ -820,6 +924,152 @@ v9x_status v9x_ga102_push_clear_rect(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 
+v9x_status v9x_ga102_push_depth_target(struct v9x_ga102_push *push,
+                                       const struct v9x_ga102_target *target,
+                                       v9x_u32 address)
+{
+    if (!v9x_ga102_target_valid(target) || target->tiled == 0ul ||
+        (address & (V9X_GA102_BLOCK_BYTES - 1ul)) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_ZT_A, 5ul));
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, address);
+    v9x_ga102_word(push, V9X_GA102_ZT_FORMAT_ZF32);
+    v9x_ga102_word(push, V9X_GA102_BLOCK_SIXTEEN);
+    v9x_ga102_word(push, v9x_ga102_layer_words(target));
+
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_ZT_SIZE_A, 3ul));
+    v9x_ga102_word(push, target->pitch / 4ul);
+    v9x_ga102_word(push, target->height);
+    v9x_ga102_word(push, 1ul);
+
+    v9x_ga102_set(push, V9X_GA102_SET_ZT_LAYER, 0ul);
+    /* The page kind is the uncompressed one. */
+    v9x_ga102_set(push, V9X_GA102_SET_Z_COMPRESSION, 0ul);
+    v9x_ga102_set(push, V9X_GA102_SET_ZT_SPARSE, 0ul);
+    v9x_ga102_set(push, V9X_GA102_SET_ZT_SELECT, 1ul);
+    return V9X_STATUS_OK;
+}
+
+void v9x_ga102_push_clear_depth(struct v9x_ga102_push *push, v9x_u32 z)
+{
+    v9x_ga102_set(push, V9X_GA102_SET_Z_CLEAR_VALUE, z);
+    v9x_ga102_set(push, V9X_GA102_CLEAR_SURFACE, V9X_GA102_CLEAR_Z);
+}
+
+v9x_status v9x_ga102_push_depth_state(struct v9x_ga102_push *push,
+                                      v9x_u32 func, v9x_u32 write)
+{
+    if (func > V9X_GA102_DEPTH_ALWAYS || write > 1ul ||
+        (func == V9X_GA102_DEPTH_OFF && write != 0ul)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (func != V9X_GA102_DEPTH_OFF) {
+        /* The method takes Direct3D's numbers as they are. */
+        v9x_ga102_set(push, V9X_GA102_SET_DEPTH_FUNC, func);
+    }
+    v9x_ga102_set(push, V9X_GA102_SET_DEPTH_TEST,
+                  func != V9X_GA102_DEPTH_OFF ? 1ul : 0ul);
+    v9x_ga102_set(push, V9X_GA102_SET_DEPTH_WRITE, write);
+    return V9X_STATUS_OK;
+}
+
+/* ---- Textures. The names are clc797tex.h's. ---- */
+
+/* Components 8:8:8:8, each a normalised integer; memory order is blue,
+ * green, red, alpha, so x comes from the third, z from the first. */
+#define V9X_GA102_HEAD_A8R8G8B8                 0x54e24908ul
+#define V9X_GA102_HEAD_VERSION_PITCH            0x00400000ul
+#define V9X_GA102_HEAD_PITCH_SHIFT              5u
+/* The three level of detail qualities high, as Mesa's NIL sets them. */
+#define V9X_GA102_HEAD_QUALITY                  0x00070000ul
+/* Two-dimensional without mipmaps; the border from the sampler. */
+#define V9X_GA102_HEAD_2D_NO_MIPMAP             0xe3800000ul
+#define V9X_GA102_HEAD_NORMALIZED               0x80000000ul
+/* Anisotropic spread functions two and one, NIL's. */
+#define V9X_GA102_HEAD_SPREAD                   0x03000000ul
+
+/* Wrapped, linear light conversion on, and two font filter bits this class
+ * no longer names but both Mesa drivers still set. */
+#define V9X_GA102_SAMPLER_WRAP                  0x00026000ul
+/* Nearest texel both ways, no mipmaps, cube edges spanned. */
+#define V9X_GA102_SAMPLER_NEAREST               0x00000251ul
+
+v9x_status v9x_ga102_texture_header(v9x_u32 *header,
+                                    const struct v9x_ga102_target *texture)
+{
+    if (!v9x_ga102_target_valid(texture) || texture->tiled != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    header[0] = V9X_GA102_HEAD_A8R8G8B8;
+    header[1] = texture->address;
+    header[2] = V9X_GA102_HEAD_VERSION_PITCH;
+    header[3] = V9X_GA102_HEAD_QUALITY |
+                (texture->pitch >> V9X_GA102_HEAD_PITCH_SHIFT);
+    header[4] = V9X_GA102_HEAD_2D_NO_MIPMAP | (texture->width - 1ul);
+    header[5] = V9X_GA102_HEAD_NORMALIZED | (texture->height - 1ul);
+    header[6] = V9X_GA102_HEAD_SPREAD;
+    header[7] = 0ul;
+    return V9X_STATUS_OK;
+}
+
+void v9x_ga102_sampler_point(v9x_u32 *sampler)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_GA102_TABLE_WORDS; ++index) {
+        sampler[index] = 0ul;
+    }
+    sampler[0] = V9X_GA102_SAMPLER_WRAP;
+    sampler[1] = V9X_GA102_SAMPLER_NEAREST;
+}
+
+v9x_status v9x_ga102_push_textures(struct v9x_ga102_push *push,
+                                   v9x_u32 headers, v9x_u32 samplers,
+                                   v9x_u32 count)
+{
+    if (((headers | samplers) & (V9X_GA102_TABLE_ALIGN - 1ul)) != 0ul ||
+        count == 0ul || count > V9X_GA102_TABLE_MAX) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_TEX_HEADER_POOL_A,
+                                        3ul));
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, headers);
+    v9x_ga102_word(push, count - 1ul);
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_TEX_SAMPLER_POOL_A,
+                                        3ul));
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, samplers);
+    v9x_ga102_word(push, count - 1ul);
+    /* The handle carries both numbers. */
+    v9x_ga102_set(push, V9X_GA102_SET_SAMPLER_BINDING, 0ul);
+    v9x_ga102_set(push, V9X_GA102_INVALIDATE_SAMPLER_CACHE, 0ul);
+    v9x_ga102_set(push, V9X_GA102_INVALIDATE_HEADER_CACHE, 0ul);
+    v9x_ga102_set(push, V9X_GA102_INVALIDATE_TEXTURE_CACHE, 0ul);
+    return V9X_STATUS_OK;
+}
+
+v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
+                                    v9x_u32 address, v9x_u32 bytes)
+{
+    if ((address & (V9X_GA102_CONSTANT_ALIGN - 1ul)) != 0ul ||
+        (bytes & 15ul) != 0ul || bytes == 0ul ||
+        bytes > V9X_GA102_CONSTANT_MAX) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_CONSTANT_BUFFER_A,
+                                        3ul));
+    v9x_ga102_word(push, bytes);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, address);
+    /* Valid, as buffer 0. */
+    v9x_ga102_set(push, V9X_GA102_BIND_GROUP_CONSTANT_BUFFER +
+                  V9X_GA102_GROUP_PIXEL * V9X_GA102_BIND_GROUP_STRIDE, 1ul);
+    return V9X_STATUS_OK;
+}
+
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count)
 {
@@ -869,7 +1119,11 @@ void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
 #define V9X_GA102_HEAD_2D(method, count) \
     (V9X_GA102_HEAD(method, count) | (V9X_GA102_SUBC_2D << 13))
 
+#define V9X_GA102_2D_WAIT_FOR_IDLE              0x0110ul
 #define V9X_GA102_2D_SET_DST_FORMAT             0x0200ul
+#define V9X_GA102_2D_SET_SRC_FORMAT             0x0230ul
+#define V9X_GA102_2D_INVALIDATE_TEXTURE_CACHE   0x0240ul
+#define V9X_GA102_2D_SET_SRC_PITCH              0x0244ul
 #define V9X_GA102_2D_SET_NUM_PROCESSING_CLUSTERS 0x0260ul
 #define V9X_GA102_2D_SET_RENDER_ENABLE_C        0x026cul
 #define V9X_GA102_2D_SET_CLIP_ENABLE            0x0290ul
@@ -877,6 +1131,9 @@ void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
 #define V9X_GA102_2D_SET_OPERATION              0x02acul
 #define V9X_GA102_2D_RENDER_SOLID_PRIM_MODE     0x0580ul
 #define V9X_GA102_2D_RENDER_SOLID_PRIM_POINT    0x0600ul
+
+#define V9X_GA102_2D_COPY_SAMPLE_MODE           0x088cul
+#define V9X_GA102_2D_COPY_DST_X0                0x08b0ul
 
 #define V9X_GA102_2D_OPERATION_SRCCOPY          3ul
 #define V9X_GA102_2D_LAYOUT_PITCH               1ul
@@ -903,16 +1160,10 @@ void v9x_ga102_push_2d_setup(struct v9x_ga102_push *push)
     }
 }
 
-v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
-                                  const struct v9x_ga102_target *target,
-                                  const struct v9x_ga102_rect *rect,
-                                  v9x_u32 colour)
+/* Format, layout, block size, depth, layer, pitch, width, height, address. */
+static void v9x_ga102_push_2d_dest(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_target *target)
 {
-    if (!v9x_ga102_rect_valid(target, rect)) {
-        return V9X_STATUS_INVALID_ARGUMENT;
-    }
-    /* Format, layout, block size, depth, layer, pitch, width, height,
-     * address. */
     v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_SET_DST_FORMAT,
                                            10ul));
     v9x_ga102_word(push, V9X_GA102_FORMAT_A8R8G8B8);
@@ -925,6 +1176,17 @@ v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
     v9x_ga102_word(push, target->height);
     v9x_ga102_word(push, 0ul);
     v9x_ga102_word(push, target->address);
+}
+
+v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
+                                  const struct v9x_ga102_target *target,
+                                  const struct v9x_ga102_rect *rect,
+                                  v9x_u32 colour)
+{
+    if (!v9x_ga102_rect_valid(target, rect) || target->tiled != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_push_2d_dest(push, target);
 
     /* The primitive, the colour's format, the colour. */
     v9x_ga102_word(push, V9X_GA102_HEAD_2D(
@@ -940,6 +1202,64 @@ v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
     v9x_ga102_word(push, rect->y0);
     v9x_ga102_word(push, rect->x1);
     v9x_ga102_word(push, rect->y1);
+    return V9X_STATUS_OK;
+}
+
+/* As Mesa's nvc0_2d_texture_do_copy, less what only scaling needs. */
+v9x_status v9x_ga102_push_2d_copy(struct v9x_ga102_push *push,
+                                  const struct v9x_ga102_target *source,
+                                  const struct v9x_ga102_target *dest,
+                                  const struct v9x_ga102_rect *rect)
+{
+    if (!v9x_ga102_rect_valid(source, rect) ||
+        !v9x_ga102_rect_valid(dest, rect) || dest->tiled != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* This class reads the source as a texture: the drawing has to be in
+     * memory, and nothing older in the texture cache. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_WAIT_FOR_IDLE, 1ul));
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(
+                             V9X_GA102_2D_INVALIDATE_TEXTURE_CACHE, 1ul));
+    v9x_ga102_word(push, 0ul);
+
+    /* Format, layout, block size, depth; pitch, width, height, address. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_SET_SRC_FORMAT,
+                                           4ul));
+    v9x_ga102_word(push, V9X_GA102_FORMAT_A8R8G8B8);
+    v9x_ga102_word(push, source->tiled != 0ul ? 0ul :
+                                                V9X_GA102_2D_LAYOUT_PITCH);
+    v9x_ga102_word(push, source->tiled != 0ul ? V9X_GA102_BLOCK_SIXTEEN :
+                                                0ul);
+    v9x_ga102_word(push, 1ul);
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_SET_SRC_PITCH,
+                                           5ul));
+    v9x_ga102_word(push, source->pitch);
+    v9x_ga102_word(push, source->width);
+    v9x_ga102_word(push, source->height);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, source->address);
+    v9x_ga102_push_2d_dest(push, dest);
+
+    /* From pixel centres, unfiltered. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_COPY_SAMPLE_MODE,
+                                           1ul));
+    v9x_ga102_word(push, 0ul);
+    /* The destination, one source pixel a step each way (fraction, whole),
+     * the source; the last word draws. */
+    v9x_ga102_word(push, V9X_GA102_HEAD_2D(V9X_GA102_2D_COPY_DST_X0, 12ul));
+    v9x_ga102_word(push, rect->x0);
+    v9x_ga102_word(push, rect->y0);
+    v9x_ga102_word(push, rect->x1 - rect->x0);
+    v9x_ga102_word(push, rect->y1 - rect->y0);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, 1ul);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, 1ul);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, rect->x0);
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, rect->y0);
     return V9X_STATUS_OK;
 }
 

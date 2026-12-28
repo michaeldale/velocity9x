@@ -2,8 +2,8 @@
  * GA102 (GeForce RTX 3080) 3D: the shader header, the first two programs,
  * the graphics channel and its state buffers, and the method words of a
  * first draw on class C797h. Pure policy, integer only, no I/O. Step 0 of
- * docs\plans\nvidia-ga102-3d.md; the state buffers and the channel's
- * context are step 1's and have run on the card, the method words have not.
+ * docs\plans\nvidia-ga102-3d.md; docs\decisions says which of it has run
+ * on the card.
  *
  * Sources: Mesa's nvc0_program.c and NAK's sph.rs (header), nvk_draw.c and
  * nvc0_screen.c (state), Linux nouveau's nvkm/engine/gr/ctx*.c and
@@ -64,6 +64,10 @@ v9x_status v9x_ga102_program_vertex(v9x_u32 *words, v9x_u32 max,
                                     struct v9x_ga102_program *program);
 v9x_status v9x_ga102_program_pixel(v9x_u32 *words, v9x_u32 max,
                                    struct v9x_ga102_program *program);
+/* The texel at varying 0's first two words, u and v, to the colour. The
+ * texture is the handle at the start of constant buffer 0. */
+v9x_status v9x_ga102_program_pixel_texture(v9x_u32 *words, v9x_u32 max,
+                                           struct v9x_ga102_program *program);
 
 /* ---- The graphics channel. ---- */
 
@@ -136,13 +140,22 @@ struct v9x_ga102_push {
     v9x_u32 overflow;
 };
 
-/* A linear A8R8G8B8 surface: address and pitch multiples of 128 bytes. */
+/*
+ * An A8R8G8B8 surface. Linear: address and pitch multiples of 128 bytes.
+ * Tiled: 64-byte by 8-line tiles in blocks 16 tiles tall, the address a
+ * multiple of a block, 8 KiB, the pitch of 64 bytes, the memory whole
+ * blocks, mapped with V9X_GA102_KIND_GENERIC.
+ */
 struct v9x_ga102_target {
     v9x_u32 address;
     v9x_u32 pitch;
     v9x_u32 width;
     v9x_u32 height;
+    v9x_u32 tiled;
 };
+
+/* Where the CPU finds a tiled surface's 32-bit pixel, from its start. */
+v9x_u32 v9x_ga102_tiled_offset(v9x_u32 pitch, v9x_u32 x, v9x_u32 y);
 
 /* A rectangle of a target, in pixels; x1 and y1 are the first ones past
  * it. */
@@ -178,6 +191,39 @@ v9x_status v9x_ga102_push_clear_rect(struct v9x_ga102_push *push,
                                      const struct v9x_ga102_target *target,
                                      const struct v9x_ga102_rect *rect,
                                      const v9x_u32 rgba[4]);
+/* A 32-bit float Z buffer beside a tiled target, tiled the same way and of
+ * the same pitch and size: a linear one can have none. */
+v9x_status v9x_ga102_push_depth_target(struct v9x_ga102_push *push,
+                                       const struct v9x_ga102_target *target,
+                                       v9x_u32 address);
+/* Clears it; z is a float's bits. */
+void v9x_ga102_push_clear_depth(struct v9x_ga102_push *push, v9x_u32 z);
+/* The compare, by Direct3D's numbers (D3DCMP_*), and whether a pixel that
+ * passes writes its Z. */
+#define V9X_GA102_DEPTH_OFF          0ul
+#define V9X_GA102_DEPTH_LESS         2ul
+#define V9X_GA102_DEPTH_ALWAYS       8ul
+v9x_status v9x_ga102_push_depth_state(struct v9x_ga102_push *push,
+                                      v9x_u32 func, v9x_u32 write);
+
+/* The 8-word tables a texture fetch reads. A linear texture without
+ * mipmaps, sampled at the nearest texel and wrapped; both tables 32-byte
+ * aligned in memory, one entry after the other. */
+#define V9X_GA102_TABLE_WORDS        8ul
+v9x_status v9x_ga102_texture_header(v9x_u32 *header,
+                                    const struct v9x_ga102_target *texture);
+void v9x_ga102_sampler_point(v9x_u32 *sampler);
+#define V9X_GA102_TEXTURE_HANDLE(header, sampler) \
+    (((v9x_u32)(sampler) << 20) | (v9x_u32)(header))
+/* Points the engine at the tables, count entries each, and forgets what it
+ * read from them and from textures before. */
+v9x_status v9x_ga102_push_textures(struct v9x_ga102_push *push,
+                                   v9x_u32 headers, v9x_u32 samplers,
+                                   v9x_u32 count);
+/* The pixel program's constant buffer 0: 256-byte aligned, 16 bytes to
+ * 64 KiB. */
+v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
+                                    v9x_u32 address, v9x_u32 bytes);
 /* Draws count vertices, a multiple of three, as a triangle list. */
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count);
@@ -192,6 +238,12 @@ v9x_status v9x_ga102_push_2d_fill(struct v9x_ga102_push *push,
                                   const struct v9x_ga102_target *target,
                                   const struct v9x_ga102_rect *rect,
                                   v9x_u32 colour);
+/* Copies a rectangle to the same place in another surface, once everything
+ * before is drawn: how a tiled picture reaches a linear screen. */
+v9x_status v9x_ga102_push_2d_copy(struct v9x_ga102_push *push,
+                                  const struct v9x_ga102_target *source,
+                                  const struct v9x_ga102_target *dest,
+                                  const struct v9x_ga102_rect *rect);
 /* The host writes payload at address once the engine is idle. The 2D class
  * has no release of its own. */
 void v9x_ga102_push_release(struct v9x_ga102_push *push, v9x_u32 address,

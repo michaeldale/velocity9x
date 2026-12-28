@@ -120,6 +120,19 @@ v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 map_start,
                                 v9x_u32 vector, v9x_u32 *region,
                                 v9x_u32 region_words);
 
+/*
+ * Maps memory the region already maps a second time, at address, with a page
+ * kind: tiled surfaces need one, and the CPU's own view needs kind 0. All
+ * three are whole 2 MiB pages; address lies in the same 512 MiB and nothing
+ * may be mapped there yet.
+ */
+/* NV_MMU_PTE_KIND_GENERIC_MEMORY (NVIDIA's published tu102 dev_mmu.h):
+ * tiled colour, and 32-bit float Z, uncompressed. */
+#define V9X_GA102_KIND_GENERIC       0x06ul
+v9x_status v9x_ga102_chan_alias(v9x_u32 *region, v9x_u32 region_words,
+                                v9x_u32 memory, v9x_u32 bytes,
+                                v9x_u32 address, v9x_u32 kind);
+
 /* One ring entry: words method words at address. */
 void v9x_ga102_gp_entry(v9x_u32 address, v9x_u32 words, v9x_u32 entry[2]);
 

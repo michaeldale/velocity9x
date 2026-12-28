@@ -35,6 +35,13 @@
  *            10,000 of them, every pixel compared; stopped, and all but
  *            the 10,000 done again. Nothing reaches the screen. Restart
  *            afterwards. Step 2 of the same plan.
+ *   /triangle  /draw's channel, twice, with triangles in place of its
+ *            rectangles: our two shaders, one colour, smooth colours, with
+ *            and without perspective, a texture, a tiled surface with a Z
+ *            buffer, that copied to a linear one, and 10,000 random ones.
+ *            The CPU draws each picture too and compares every pixel; what
+ *            the card drew is saved as .BMP files beside the report.
+ *            Nothing reaches the screen. Restart afterwards. Step 3.
  *   /look    the units present, BAR1's size, the interrupts allowed, and
  *            how much of the memory from 16 to 144 MiB is not zero. No
  *            writes.
@@ -255,6 +262,39 @@ typedef char v9x_gafw_header_matches[
 #define V9X_DRAW_BLOCK_3D    3ul
 #define V9X_DRAW_PITCH       512ul
 #define V9X_DRAW_SIDE        128ul
+/* The surfaces /triangle adds, 64 KiB each in the first state's reserved
+ * part, which nothing uses once the state is saved: what the draws read, a
+ * tiled surface and its Z buffer, between three more that nothing may
+ * write. */
+#define V9X_TRI_BLOCK_DATA   5ul
+#define V9X_TRI_BLOCK_TILED  7ul
+#define V9X_TRI_BLOCK_DEPTH  9ul
+#define V9X_BLOCK_COUNT      11ul
+/* Where the engine sees all of its memory again, as tiled pages. */
+#define V9X_TILED_SHIFT      0x02000000ul
+/* In the data block. */
+#define V9X_TRI_VERTEX_CODE  0x0000ul
+#define V9X_TRI_PIXEL_CODE   0x0800ul
+#define V9X_TRI_TEXTURE_CODE 0x1000ul
+#define V9X_TRI_CODE_WORDS   0x200ul
+#define V9X_TRI_CONSTANTS    0x1800ul
+#define V9X_TRI_CONSTANT_BYTES 256ul
+#define V9X_TRI_HEADERS      0x2000ul
+#define V9X_TRI_SAMPLERS     0x3000ul
+#define V9X_TRI_TABLE_ENTRIES 4ul
+#define V9X_TRI_TEXTURE      0x4000ul
+#define V9X_TRI_TEXTURE_SIDE 32ul
+#define V9X_TRI_VERTICES     0x8000ul
+#define V9X_TRI_VERTEX_MAX   1024ul
+#define V9X_TRI_MANY         100ul
+#define V9X_TRI_PICTURES     100ul
+/* What the CPU knows of a pixel. */
+#define V9X_MARK_DRAWN       1ul
+#define V9X_MARK_EDGE        2ul
+/* Z in 2^-24, and how far out the chip's may be: 2^-18. */
+#define V9X_FLOAT_ONE        0x3f800000ul
+#define V9X_DEPTH_ONE        0x01000000ul
+#define V9X_DEPTH_NEAR       64ul
 #define V9X_DRAW_WAIT        1000000ul
 #define V9X_DRAW_SOAK        10000ul
 #define V9X_DRAW_BATCH       80ul
@@ -263,7 +303,9 @@ typedef char v9x_draw_memory_fits[
     V9X_DRAW_SLOT_BYTES * V9X_GA102_GPFIFO_ENTRIES <=
         V9X_DRAW_LONG - V9X_DRAW_PUSH &&
     V9X_DRAW_BLOCKS + V9X_DRAW_BLOCK_COUNT * V9X_GAFW_BLOCK * 4ul <=
-        V9X_SETUP_STATE_A ? 1 : -1];
+        V9X_SETUP_STATE_A &&
+    (V9X_BLOCK_COUNT - V9X_DRAW_BLOCK_COUNT) * V9X_GAFW_BLOCK * 4ul <=
+        V9X_STATE_RESERVED ? 1 : -1];
 
 /* The graphics engine's runlist, from the card's own device table and the
  * runlist's registers (V9XNVG.INI in docs\probe\m-y594fb-ga102-2026-12-27):
@@ -349,7 +391,14 @@ static v9x_u32 v9x_saved[V9X_STATE_ROOM / 4ul];
 static DWORD v9x_state_bytes;
 static DWORD v9x_idle_timeouts;
 /* What each of /draw's blocks should hold, kept by the CPU. */
-static v9x_u32 v9x_expect[V9X_DRAW_BLOCK_COUNT][V9X_GAFW_BLOCK];
+static v9x_u32 v9x_expect[V9X_BLOCK_COUNT][V9X_GAFW_BLOCK];
+/* /triangle: a picture read back, its marks, the Z the CPU worked out. */
+static int v9x_triangle_run;
+static v9x_u32 v9x_got[V9X_GAFW_BLOCK];
+static BYTE v9x_mark[V9X_GAFW_BLOCK];
+static v9x_u32 v9x_deep[V9X_GAFW_BLOCK];
+static struct v9x_ga102_program v9x_programs[3];
+static DWORD v9x_vertex;
 static DWORD v9x_channel_up;
 static DWORD v9x_put;
 static DWORD v9x_payload;
@@ -2275,7 +2324,12 @@ static void v9x_channel_memory(const char *section, DWORD vector)
                              v9x_region, V9X_GA102_STRUCT_WORDS) !=
             V9X_STATUS_OK ||
         v9x_ga102_channel_graphics(v9x_region, V9X_GA102_STRUCT_WORDS,
-                                   state) != V9X_STATUS_OK) {
+                                   state) != V9X_STATUS_OK ||
+        (v9x_triangle_run &&
+         v9x_ga102_chan_alias(v9x_region, V9X_GA102_STRUCT_WORDS,
+                              V9X_SETUP_BASE, V9X_SETUP_BYTES,
+                              V9X_SETUP_BASE + V9X_TILED_SHIFT,
+                              V9X_GA102_KIND_GENERIC) != V9X_STATUS_OK)) {
         v9x_draw_failed("CHANNEL-NOT-BUILT");
     }
     v9x_number(section, "ListPairs", pairs);
@@ -2467,6 +2521,10 @@ static v9x_u32 v9x_unorm(DWORD n)
 
 static DWORD v9x_block_address(DWORD block)
 {
+    if (block >= V9X_DRAW_BLOCK_COUNT) {
+        return V9X_SETUP_BASE + V9X_SETUP_STATE_A +
+               (block - V9X_DRAW_BLOCK_COUNT) * V9X_GAFW_BLOCK * 4ul;
+    }
     return V9X_SETUP_BASE + V9X_DRAW_BLOCKS + block * V9X_GAFW_BLOCK * 4ul;
 }
 
@@ -2536,6 +2594,7 @@ static void v9x_rect_words(struct v9x_ga102_push *push, int three, int first,
     target.pitch = V9X_DRAW_PITCH;
     target.width = V9X_DRAW_SIDE;
     target.height = V9X_DRAW_SIDE;
+    target.tiled = 0ul;
     ++v9x_payload;
     if (three) {
         rgba[0] = v9x_unorm((colour >> 16) & 0xfful);
@@ -2720,6 +2779,948 @@ static void v9x_draw(void)
     v9x_end("DRAWN", 0u);
 }
 
+/* ---- Triangles against the CPU's own (/triangle). ---- */
+
+/* The shaders' own errors: per TPC a status, then what each part of it says
+ * (gf100_gr_trap_tpc; the two shader processors as gr/gv100.c reads them).
+ * Only what is not zero goes into the INI. */
+static void v9x_report_shaders(const char *section)
+{
+    static const DWORD offsets[] = {
+        0x508ul, 0x224ul, 0x084ul, 0x48cul, 0x430ul, 0x730ul, 0x734ul,
+        0x7b0ul, 0x7b4ul
+    };
+    DWORD parts = sizeof(offsets) / sizeof(offsets[0]);
+    DWORD base;
+    DWORD gpc;
+    DWORD tpc;
+    DWORD index;
+    DWORD used = 0ul;
+
+    for (gpc = 0ul; gpc < v9x_gr.read.gpcs; ++gpc) {
+        v9x_begin();
+        for (tpc = 0ul; tpc < v9x_gr.read.tpcs[gpc]; ++tpc) {
+            base = V9X_GA102_GPC(gpc, 0x4000ul + tpc * 0x800ul);
+            for (index = 0ul; index < parts; ++index) {
+                v9x_read(base + offsets[index]);
+            }
+        }
+        v9x_run(section);
+        for (index = 0ul; index < v9x_gr.read.tpcs[gpc] * parts; ++index) {
+            if (v9x_value(index) == 0ul) {
+                continue;
+            }
+            if (used < V9X_DIFFERENT_LISTED) {
+                v9x_key_of(section, "Shader", used, "At",
+                           V9X_GA102_GPC(gpc, 0x4000ul + index / parts *
+                                         0x800ul) + offsets[index % parts]);
+                v9x_key_of(section, "Shader", used, "Value",
+                           v9x_value(index));
+            }
+            ++used;
+        }
+    }
+    v9x_number(section, "ShaderNotZero", used);
+}
+
+static void v9x_triangle_failed(const char *result)
+{
+    v9x_report_shaders("Shaders");
+    v9x_draw_failed(result);
+}
+
+/*
+ * A corner: the place in eighths of a pixel, z in 1/256, and k, 4, 2 or 1,
+ * for w = 1, 2 or 4. c holds the four colour bytes; for a texture, u and v
+ * in 1/256.
+ */
+struct v9x_corner {
+    long x;
+    long y;
+    DWORD z;
+    DWORD k;
+    DWORD c[4];
+};
+
+/* n / 2^shift as a float's bits. */
+static v9x_u32 v9x_float(long n, DWORD shift)
+{
+    DWORD sign = n < 0 ? 0x80000000ul : 0ul;
+    DWORD value = n < 0 ? (DWORD)-n : (DWORD)n;
+    DWORD exponent = 127ul + 23ul - shift;
+
+    if (value == 0ul) {
+        return 0ul;
+    }
+    while (value < 0x00800000ul) {
+        value <<= 1;
+        --exponent;
+    }
+    return sign | (exponent << 23) | (value & 0x007ffffful);
+}
+
+/* The corners as the vertex program reads them, after those already there.
+ * Every coordinate is exact in a float. Clip space is multiplied by w. */
+static void v9x_corners_put(const struct v9x_corner *corners, DWORD count,
+                            int textured)
+{
+    v9x_u32 *words;
+    long w;
+    DWORD index;
+    DWORD part;
+
+    for (index = 0ul; index < count; ++index) {
+        words = v9x_expect[V9X_TRI_BLOCK_DATA] +
+                (V9X_TRI_VERTICES + v9x_vertex * V9X_GA102_VERTEX_BYTES) /
+                4ul;
+        w = (long)(4ul / corners[index].k);
+        words[0] = v9x_float((corners[index].x - 512l) * w, 9ul);
+        words[1] = v9x_float((corners[index].y - 512l) * w, 9ul);
+        words[2] = v9x_float((long)corners[index].z * w, 8ul);
+        words[3] = v9x_float(w, 0ul);
+        for (part = 0ul; part < 4ul; ++part) {
+            words[4ul + part] = textured ?
+                v9x_float((long)corners[index].c[part], 8ul) :
+                v9x_unorm(corners[index].c[part]);
+        }
+        ++v9x_vertex;
+    }
+}
+
+static long v9x_cross(const struct v9x_corner *a, const struct v9x_corner *b,
+                      long x, long y)
+{
+    return (b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x);
+}
+
+/* Whether a pixel whose centre is on the edge belongs to the triangle, the
+ * corners going round clockwise: Direct3D's top-left rule. */
+static int v9x_edge_owns(const struct v9x_corner *a,
+                         const struct v9x_corner *b)
+{
+    return b->y < a->y || (b->y == a->y && b->x > a->x);
+}
+
+/* sum / area in 2^-24, sum being in 2^-8 of area. */
+static DWORD v9x_depth_of(DWORD sum, DWORD area)
+{
+    DWORD value = sum / area;
+    DWORD rest = sum % area;
+    DWORD index;
+
+    for (index = 0ul; index < 16ul; ++index) {
+        rest <<= 1;
+        value <<= 1;
+        if (rest >= area) {
+            rest -= area;
+            value |= 1ul;
+        }
+    }
+    return value;
+}
+
+#define V9X_TRI_TEXTURED     1ul
+#define V9X_TRI_DEPTH_TEST   2ul
+#define V9X_TRI_DEPTH_WRITE  4ul
+
+/* The colour of one pixel from the three weights, or the texel there. A
+ * texel's edge within 1/256 of it is left uncompared: the chip's own
+ * rounding decides there. */
+static DWORD v9x_shade(const struct v9x_corner *const corner[3],
+                       const DWORD weight[3], DWORD flags, DWORD *mark)
+{
+    DWORD all = weight[0] + weight[1] + weight[2];
+    DWORD colour = 0ul;
+    DWORD place[2];
+    DWORD part;
+    DWORD sum;
+
+    *mark = V9X_MARK_DRAWN;
+    if ((flags & V9X_TRI_TEXTURED) != 0ul) {
+        all *= 256ul / V9X_TRI_TEXTURE_SIDE;
+        for (part = 0ul; part < 2ul; ++part) {
+            sum = weight[0] * corner[0]->c[part] +
+                  weight[1] * corner[1]->c[part] +
+                  weight[2] * corner[2]->c[part];
+            place[part] = sum / all % V9X_TRI_TEXTURE_SIDE;
+            sum %= all;
+            if (sum <= all / 256ul || sum >= all - all / 256ul) {
+                *mark = V9X_MARK_EDGE;
+            }
+        }
+        return v9x_expect[V9X_TRI_BLOCK_DATA][V9X_TRI_TEXTURE / 4ul +
+                   place[1] * V9X_TRI_TEXTURE_SIDE + place[0]];
+    }
+    /* Red, green, blue, alpha to alpha, red, green, blue. */
+    for (part = 0ul; part < 4ul; ++part) {
+        sum = weight[0] * corner[0]->c[part] +
+              weight[1] * corner[1]->c[part] +
+              weight[2] * corner[2]->c[part];
+        colour |= (sum + all / 2ul) / all << ((2ul - part) % 4ul * 8ul);
+    }
+    return colour;
+}
+
+/* Draws one triangle into v9x_expect[block], and into v9x_deep. */
+static void v9x_triangle_expect(DWORD block, const struct v9x_corner *three,
+                                DWORD flags)
+{
+    const struct v9x_corner *corner[3];
+    DWORD weight[3];
+    long area = v9x_cross(three, three + 1, three[2].x, three[2].y);
+    long value;
+    long low_x = 1024l;
+    long low_y = 1024l;
+    long high_x = 0l;
+    long high_y = 0l;
+    long x;
+    long y;
+    DWORD z;
+    DWORD at;
+    DWORD index;
+    DWORD mark;
+    int inside;
+
+    if (area == 0l) {
+        return;
+    }
+    corner[0] = three;
+    corner[1] = area > 0l ? three + 1 : three + 2;
+    corner[2] = area > 0l ? three + 2 : three + 1;
+    area = area > 0l ? area : -area;
+    for (index = 0ul; index < 3ul; ++index) {
+        low_x = three[index].x < low_x ? three[index].x : low_x;
+        low_y = three[index].y < low_y ? three[index].y : low_y;
+        high_x = three[index].x > high_x ? three[index].x : high_x;
+        high_y = three[index].y > high_y ? three[index].y : high_y;
+    }
+    for (y = low_y / 8l; y * 8l < high_y; ++y) {
+        for (x = low_x / 8l; x * 8l < high_x; ++x) {
+            inside = 1;
+            for (index = 0ul; index < 3ul; ++index) {
+                /* The weight of a corner: the edge facing it. */
+                value = v9x_cross(corner[(index + 1ul) % 3ul],
+                                  corner[(index + 2ul) % 3ul],
+                                  x * 8l + 4l, y * 8l + 4l);
+                if (value < 0l ||
+                    (value == 0l &&
+                     !v9x_edge_owns(corner[(index + 1ul) % 3ul],
+                                    corner[(index + 2ul) % 3ul]))) {
+                    inside = 0;
+                    break;
+                }
+                weight[index] = (DWORD)value;
+            }
+            if (!inside) {
+                continue;
+            }
+            at = (DWORD)(y * (long)V9X_DRAW_SIDE + x);
+            if ((flags & V9X_TRI_DEPTH_TEST) != 0ul) {
+                /* z is linear on the screen whatever w does. */
+                z = v9x_depth_of(weight[0] * corner[0]->z +
+                                 weight[1] * corner[1]->z +
+                                 weight[2] * corner[2]->z, (DWORD)area);
+                if (z >= v9x_deep[at]) {
+                    continue;
+                }
+                if ((flags & V9X_TRI_DEPTH_WRITE) != 0ul) {
+                    v9x_deep[at] = z;
+                }
+            }
+            for (index = 0ul; index < 3ul; ++index) {
+                weight[index] *= corner[index]->k;
+            }
+            v9x_expect[block][at] = v9x_shade(corner, weight, flags, &mark);
+            v9x_mark[at] = (BYTE)mark;
+        }
+    }
+}
+
+/* The CPU's address of a block, and the engine's: tiled blocks are reached
+ * through the second mapping. */
+static DWORD v9x_block_engine(DWORD block)
+{
+    return v9x_block_address(block) +
+           (block == V9X_TRI_BLOCK_TILED || block == V9X_TRI_BLOCK_DEPTH ?
+            V9X_TILED_SHIFT : 0ul);
+}
+
+static void v9x_surface(struct v9x_ga102_target *target, DWORD block)
+{
+    target->address = v9x_block_engine(block);
+    target->pitch = V9X_DRAW_PITCH;
+    target->width = V9X_DRAW_SIDE;
+    target->height = V9X_DRAW_SIDE;
+    target->tiled = block == V9X_TRI_BLOCK_TILED ? 1ul : 0ul;
+}
+
+/* Everything a draw reads: programs, tables, texture. Vertices come with
+ * each picture. */
+static void v9x_triangle_data(void)
+{
+    v9x_u32 *data = v9x_expect[V9X_TRI_BLOCK_DATA];
+    struct v9x_ga102_target texture;
+    DWORD base = v9x_block_address(V9X_TRI_BLOCK_DATA);
+    DWORD index;
+
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        data[index] = 0ul;
+    }
+    for (index = 0ul; index < V9X_TRI_TEXTURE_SIDE * V9X_TRI_TEXTURE_SIDE;
+         ++index) {
+        data[V9X_TRI_TEXTURE / 4ul + index] = v9x_random();
+    }
+    /* Entry 0 of both tables stays empty: a handle that is not read shows
+     * as nothing sampled. */
+    texture.address = base + V9X_TRI_TEXTURE;
+    texture.pitch = V9X_TRI_TEXTURE_SIDE * 4ul;
+    texture.width = V9X_TRI_TEXTURE_SIDE;
+    texture.height = V9X_TRI_TEXTURE_SIDE;
+    texture.tiled = 0ul;
+    if (v9x_ga102_program_vertex(data + V9X_TRI_VERTEX_CODE / 4ul,
+                                 V9X_TRI_CODE_WORDS, &v9x_programs[0]) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_program_pixel(data + V9X_TRI_PIXEL_CODE / 4ul,
+                                V9X_TRI_CODE_WORDS, &v9x_programs[1]) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_program_pixel_texture(data + V9X_TRI_TEXTURE_CODE / 4ul,
+                                        V9X_TRI_CODE_WORDS,
+                                        &v9x_programs[2]) !=
+            V9X_STATUS_OK ||
+        v9x_ga102_texture_header(data + V9X_TRI_HEADERS / 4ul +
+                                 V9X_GA102_TABLE_WORDS, &texture) !=
+            V9X_STATUS_OK) {
+        v9x_triangle_failed("DATA-NOT-BUILT");
+    }
+    v9x_ga102_sampler_point(data + V9X_TRI_SAMPLERS / 4ul +
+                            2ul * V9X_GA102_TABLE_WORDS);
+    data[V9X_TRI_CONSTANTS / 4ul] = V9X_GA102_TEXTURE_HANDLE(1ul, 2ul);
+    if (v9x_place("TriangleData", base, data, V9X_GAFW_BLOCK) != 0ul) {
+        v9x_triangle_failed("DATA-WRONG");
+    }
+    v9x_vertex = 0ul;
+}
+
+/* A picture of 128 x 128 32-bit pixels, top line first. */
+static void v9x_picture_save(const char *name)
+{
+    static DWORD header[14];
+    char path[64];
+    HANDLE file;
+    DWORD written;
+    DWORD bytes = V9X_GAFW_BLOCK * 4ul;
+
+    /* BITMAPFILEHEADER without its first two bytes, BITMAPINFOHEADER. */
+    header[0] = 54ul + bytes;
+    header[1] = 0ul;
+    header[2] = 54ul;
+    header[3] = 40ul;
+    header[4] = V9X_DRAW_SIDE;
+    header[5] = (DWORD)-(long)V9X_DRAW_SIDE;
+    header[6] = 1ul | (32ul << 16);
+    header[7] = 0ul;
+    header[8] = bytes;
+    lstrcpyA(path, V9X_DIAG_DIR);
+    lstrcatA(path, "\\");
+    lstrcatA(path, name);
+    lstrcatA(path, ".BMP");
+    file = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    WriteFile(file, "BM", 2ul, &written, 0);
+    WriteFile(file, header, 52ul, &written, 0);
+    WriteFile(file, v9x_got, bytes, &written, 0);
+    CloseHandle(file);
+}
+
+/* A block read back in lines, whichever way it lies in memory. */
+static void v9x_picture_read(const char *section, DWORD block, int tiled)
+{
+    DWORD x;
+    DWORD y;
+
+    v9x_video_read(section, v9x_block_address(block) - V9X_WPR_SHADOW,
+                   V9X_GAFW_BLOCK);
+    for (y = 0ul; y < V9X_DRAW_SIDE; ++y) {
+        for (x = 0ul; x < V9X_DRAW_SIDE; ++x) {
+            v9x_got[y * V9X_DRAW_SIDE + x] = v9x_result.block[tiled ?
+                v9x_ga102_tiled_offset(V9X_DRAW_PITCH, x, y) / 4ul :
+                y * V9X_DRAW_SIDE + x];
+        }
+    }
+}
+
+/* The largest difference of any of the four bytes. */
+static DWORD v9x_channels_apart(DWORD a, DWORD b)
+{
+    DWORD most = 0ul;
+    DWORD shift;
+    DWORD one;
+    DWORD two;
+
+    for (shift = 0ul; shift < 32ul; shift += 8ul) {
+        one = (a >> shift) & 0xfful;
+        two = (b >> shift) & 0xfful;
+        one = one > two ? one - two : two - one;
+        most = one > most ? one : most;
+    }
+    return most;
+}
+
+/* v9x_got against v9x_expect[block]: a pixel no triangle covers and a texel
+ * must be exact, an interpolated colour may be 1 out. Returns how many are
+ * wrong. */
+static DWORD v9x_picture_check(const char *section, DWORD block, DWORD flags)
+{
+    DWORD allowed;
+    DWORD apart;
+    DWORD index;
+    DWORD wrong = 0ul;
+    DWORD near_ones = 0ul;
+    DWORD drawn = 0ul;
+    DWORD edge = 0ul;
+    DWORD most = 0ul;
+
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        if (v9x_mark[index] == V9X_MARK_EDGE) {
+            ++edge;
+            continue;
+        }
+        drawn += v9x_mark[index] == V9X_MARK_DRAWN ? 1ul : 0ul;
+        allowed = v9x_mark[index] == V9X_MARK_DRAWN &&
+                  (flags & V9X_TRI_TEXTURED) == 0ul ? 1ul : 0ul;
+        apart = v9x_channels_apart(v9x_got[index], v9x_expect[block][index]);
+        most = apart > most ? apart : most;
+        if (apart == 0ul) {
+            continue;
+        }
+        if (apart <= allowed) {
+            ++near_ones;
+            continue;
+        }
+        if (wrong < 4ul) {
+            v9x_key_of(section, "Wrong", wrong, "At", index);
+            v9x_key_of(section, "Wrong", wrong, "Got", v9x_got[index]);
+            v9x_key_of(section, "Wrong", wrong, "Want",
+                       v9x_expect[block][index]);
+        }
+        ++wrong;
+    }
+    v9x_number(section, "Drawn", drawn);
+    v9x_number(section, "OneOut", near_ones);
+    v9x_number(section, "NotCompared", edge);
+    v9x_number(section, "MostApart", most);
+    v9x_number(section, "Wrong", wrong);
+    return wrong;
+}
+
+/* The words before a picture's draws: target, programs, texture. */
+static void v9x_picture_begin(struct v9x_ga102_push *push, DWORD block,
+                              DWORD flags)
+{
+    DWORD data = v9x_block_address(V9X_TRI_BLOCK_DATA);
+    int textured = (flags & V9X_TRI_TEXTURED) != 0ul;
+    struct v9x_ga102_target target;
+    DWORD index;
+
+    v9x_surface(&target, block);
+    if (v9x_ga102_push_target(push, &target) != V9X_STATUS_OK ||
+        v9x_ga102_push_programs(push, data + V9X_TRI_VERTEX_CODE,
+                                &v9x_programs[0],
+                                data + (textured ? V9X_TRI_TEXTURE_CODE :
+                                                   V9X_TRI_PIXEL_CODE),
+                                &v9x_programs[textured ? 2 : 1]) !=
+            V9X_STATUS_OK ||
+        (textured &&
+         (v9x_ga102_push_textures(push, data + V9X_TRI_HEADERS,
+                                  data + V9X_TRI_SAMPLERS,
+                                  V9X_TRI_TABLE_ENTRIES) != V9X_STATUS_OK ||
+          v9x_ga102_push_constants(push, data + V9X_TRI_CONSTANTS,
+                                   V9X_TRI_CONSTANT_BYTES) !=
+              V9X_STATUS_OK))) {
+        v9x_triangle_failed("PICTURE-NOT-BUILT");
+    }
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        v9x_mark[index] = 0u;
+    }
+}
+
+/* Triangles into the words, the vertex list and the CPU's picture. */
+static void v9x_picture_draw(struct v9x_ga102_push *push, DWORD block,
+                             const struct v9x_corner *corners, DWORD count,
+                             DWORD flags)
+{
+    DWORD first;
+    DWORD index;
+
+    if (v9x_vertex + count > V9X_TRI_VERTEX_MAX) {
+        v9x_vertex = 0ul;
+    }
+    first = v9x_vertex;
+    v9x_corners_put(corners, count, (flags & V9X_TRI_TEXTURED) != 0ul);
+    if (v9x_ga102_push_triangles(push, v9x_block_address(V9X_TRI_BLOCK_DATA) +
+                                 V9X_TRI_VERTICES +
+                                 first * V9X_GA102_VERTEX_BYTES, count) !=
+        V9X_STATUS_OK) {
+        v9x_triangle_failed("PICTURE-NOT-BUILT");
+    }
+    /* In the op list, so ahead of the doorbell. */
+    index = (V9X_TRI_VERTICES + first * V9X_GA102_VERTEX_BYTES) / 4ul;
+    v9x_video_words(v9x_block_address(V9X_TRI_BLOCK_DATA) + index * 4ul,
+                    v9x_expect[V9X_TRI_BLOCK_DATA] + index,
+                    count * V9X_GA102_VERTEX_BYTES / 4ul);
+    for (index = 0ul; index < count; index += 3ul) {
+        v9x_triangle_expect(block, corners + index, flags);
+    }
+}
+
+/* Sends the words and waits. */
+static void v9x_picture_end(const char *section, struct v9x_ga102_push *push,
+                            int two)
+{
+    DWORD waited;
+
+    ++v9x_payload;
+    if (two) {
+        v9x_ga102_push_release(push, V9X_SETUP_BASE + V9X_GA102_SEMAPHORE,
+                               v9x_payload);
+    } else {
+        v9x_ga102_push_3d_release(push,
+                                  V9X_SETUP_BASE + V9X_GA102_SEMAPHORE,
+                                  v9x_payload);
+    }
+    waited = v9x_kick(push);
+    v9x_run(section);
+    if (v9x_value(waited) == V9X_OP_TIMEOUT) {
+        v9x_text(section, "TimedOut", "yes");
+        v9x_triangle_failed("TRIANGLE-TIMEOUT");
+    }
+}
+
+#define V9X_OPAQUE           255ul
+/* x and y in pixels, w 1. */
+#define V9X_CORNER(x, y, z, r, g, b) \
+    { (x) * 8l, (y) * 8l, (z), 4ul, { (r), (g), (b), V9X_OPAQUE } }
+
+static const struct v9x_corner v9x_flat[3] = {
+    V9X_CORNER(20l, 100l, 128ul, 255ul, 128ul, 0ul),
+    V9X_CORNER(60l, 12l, 128ul, 255ul, 128ul, 0ul),
+    V9X_CORNER(110l, 90l, 128ul, 255ul, 128ul, 0ul)
+};
+static const struct v9x_corner v9x_smooth[3] = {
+    V9X_CORNER(64l, 4l, 128ul, 255ul, 0ul, 0ul),
+    V9X_CORNER(124l, 122l, 128ul, 0ul, 255ul, 0ul),
+    V9X_CORNER(4l, 122l, 128ul, 0ul, 0ul, 255ul)
+};
+/* w 1, 2 and 4: the colours crowd toward the far corner. */
+static const struct v9x_corner v9x_far[3] = {
+    { 32l, 976l, 128ul, 4ul, { 255ul, 0ul, 0ul, 255ul } },
+    { 512l, 32l, 128ul, 1ul, { 0ul, 255ul, 0ul, 0ul } },
+    { 992l, 976l, 128ul, 2ul, { 0ul, 0ul, 255ul, 128ul } }
+};
+/* Two that share a diagonal through pixel centres, wound opposite ways:
+ * the diagonal belongs to one of them. */
+static const struct v9x_corner v9x_shared[6] = {
+    V9X_CORNER(16l, 16l, 128ul, 255ul, 0ul, 0ul),
+    V9X_CORNER(112l, 16l, 128ul, 255ul, 0ul, 0ul),
+    V9X_CORNER(16l, 112l, 128ul, 255ul, 0ul, 0ul),
+    V9X_CORNER(112l, 16l, 128ul, 0ul, 0ul, 255ul),
+    V9X_CORNER(16l, 112l, 128ul, 0ul, 0ul, 255ul),
+    V9X_CORNER(112l, 112l, 128ul, 0ul, 0ul, 255ul)
+};
+/* The whole texture over the surface, four pixels a texel. */
+static const struct v9x_corner v9x_texture[3] = {
+    { 0l, 0l, 128ul, 4ul, { 0ul, 0ul, 0ul, 0ul } },
+    { 1024l, 0l, 128ul, 4ul, { 256ul, 0ul, 0ul, 0ul } },
+    { 0l, 1024l, 128ul, 4ul, { 0ul, 256ul, 0ul, 0ul } }
+};
+/* The same as a floor would show it: the top corners four times as far. */
+static const struct v9x_corner v9x_floor[6] = {
+    { 320l, 160l, 128ul, 1ul, { 0ul, 0ul, 0ul, 0ul } },
+    { 704l, 160l, 128ul, 1ul, { 256ul, 0ul, 0ul, 0ul } },
+    { 0l, 1000l, 128ul, 4ul, { 0ul, 256ul, 0ul, 0ul } },
+    { 704l, 160l, 128ul, 1ul, { 256ul, 0ul, 0ul, 0ul } },
+    { 1024l, 1000l, 128ul, 4ul, { 256ul, 256ul, 0ul, 0ul } },
+    { 0l, 1000l, 128ul, 4ul, { 0ul, 256ul, 0ul, 0ul } }
+};
+/* A slope from near at the left to far at the right. */
+static const struct v9x_corner v9x_slope[6] = {
+    V9X_CORNER(8l, 8l, 64ul, 255ul, 64ul, 0ul),
+    V9X_CORNER(120l, 8l, 192ul, 255ul, 64ul, 0ul),
+    V9X_CORNER(8l, 120l, 64ul, 255ul, 64ul, 0ul),
+    V9X_CORNER(120l, 8l, 192ul, 255ul, 64ul, 0ul),
+    V9X_CORNER(120l, 120l, 192ul, 255ul, 64ul, 0ul),
+    V9X_CORNER(8l, 120l, 64ul, 255ul, 64ul, 0ul)
+};
+/* Through the middle of it. */
+static const struct v9x_corner v9x_wall[3] = {
+    V9X_CORNER(16l, 24l, 128ul, 0ul, 128ul, 255ul),
+    V9X_CORNER(116l, 64l, 128ul, 0ul, 128ul, 255ul),
+    V9X_CORNER(16l, 104l, 128ul, 0ul, 128ul, 255ul)
+};
+/* In front of the slope's near end; drawn without writing its Z. */
+static const struct v9x_corner v9x_ghost[3] = {
+    V9X_CORNER(30l, 40l, 16ul, 255ul, 255ul, 255ul),
+    V9X_CORNER(60l, 64l, 16ul, 255ul, 255ul, 255ul),
+    V9X_CORNER(30l, 88l, 16ul, 255ul, 255ul, 255ul)
+};
+/* Behind the ghost and before the slope: seen where the ghost was. */
+static const struct v9x_corner v9x_after[3] = {
+    V9X_CORNER(40l, 30l, 32ul, 0ul, 200ul, 0ul),
+    V9X_CORNER(52l, 64l, 32ul, 0ul, 200ul, 0ul),
+    V9X_CORNER(40l, 98l, 32ul, 0ul, 200ul, 0ul)
+};
+/* Behind everything, with the compare off. */
+static const struct v9x_corner v9x_over[3] = {
+    V9X_CORNER(96l, 96l, 250ul, 255ul, 0ul, 255ul),
+    V9X_CORNER(124l, 96l, 250ul, 255ul, 0ul, 255ul),
+    V9X_CORNER(110l, 124l, 250ul, 255ul, 0ul, 255ul)
+};
+
+static const struct {
+    const char *name;
+    const char *second;         /* the section on the second channel */
+    const struct v9x_corner *corners;
+    DWORD count;
+    DWORD block;
+    DWORD flags;
+} v9x_pictures[] = {
+    { "Flat", "Flat2", v9x_flat, 3ul, V9X_DRAW_BLOCK_3D, 0ul },
+    { "Smooth", "Smooth2", v9x_smooth, 3ul, V9X_DRAW_BLOCK_3D, 0ul },
+    { "Far", "Far2", v9x_far, 3ul, V9X_DRAW_BLOCK_3D, 0ul },
+    { "Shared", "Shared2", v9x_shared, 6ul, V9X_DRAW_BLOCK_3D, 0ul },
+    { "Texture", "Texture2", v9x_texture, 3ul, V9X_DRAW_BLOCK_3D,
+      V9X_TRI_TEXTURED },
+    { "Floor", "Floor2", v9x_floor, 6ul, V9X_DRAW_BLOCK_3D,
+      V9X_TRI_TEXTURED },
+    { "Tiled", "Tiled2", v9x_smooth, 3ul, V9X_TRI_BLOCK_TILED, 0ul }
+};
+#define V9X_PICTURE_COUNT (sizeof(v9x_pictures) / sizeof(v9x_pictures[0]))
+
+/* Random words under a picture, the tiled block's in the order the chip
+ * sees them. */
+static void v9x_picture_background(const char *section, DWORD block)
+{
+    static v9x_u32 words[V9X_GAFW_BLOCK];
+    DWORD x;
+    DWORD y;
+
+    if (block != V9X_TRI_BLOCK_TILED) {
+        v9x_block_random(section, block);
+        return;
+    }
+    for (y = 0ul; y < V9X_DRAW_SIDE; ++y) {
+        for (x = 0ul; x < V9X_DRAW_SIDE; ++x) {
+            v9x_expect[block][y * V9X_DRAW_SIDE + x] = v9x_random();
+            words[v9x_ga102_tiled_offset(V9X_DRAW_PITCH, x, y) / 4ul] =
+                v9x_expect[block][y * V9X_DRAW_SIDE + x];
+        }
+    }
+    v9x_begin();
+    v9x_video_words(v9x_block_address(block), words, V9X_GAFW_BLOCK);
+    v9x_run(section);
+}
+
+static DWORD v9x_picture_finish(const char *section, const char *file,
+                                DWORD block, DWORD flags)
+{
+    v9x_picture_read(section, block, block == V9X_TRI_BLOCK_TILED);
+    if (file != 0) {
+        v9x_picture_save(file);
+    }
+    return v9x_picture_check(section, block, flags);
+}
+
+/* Slope, wall, ghost, after and over, with a Z buffer. Everything in the
+ * clear, then the Z memory itself, which the CPU knows too. */
+static DWORD v9x_draw_depth(const char *section, const char *file)
+{
+    static const v9x_u32 grey[4] = {
+        0x3e4ccccdul, 0x3e4ccccdul, 0x3e4ccccdul, 0x3f800000ul
+    };                                      /* 0.2: 51 of 255 */
+    static const struct {
+        const struct v9x_corner *corners;
+        DWORD count;
+        DWORD flags;
+    } draws[] = {
+        { v9x_slope, 6ul, V9X_TRI_DEPTH_TEST | V9X_TRI_DEPTH_WRITE },
+        { v9x_wall, 3ul, V9X_TRI_DEPTH_TEST | V9X_TRI_DEPTH_WRITE },
+        { v9x_ghost, 3ul, V9X_TRI_DEPTH_TEST },
+        { v9x_after, 3ul, V9X_TRI_DEPTH_TEST | V9X_TRI_DEPTH_WRITE },
+        { v9x_over, 3ul, 0ul }
+    };
+    v9x_u32 words[V9X_DRAW_LONG_WORDS];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target target;
+    DWORD index;
+    DWORD got;
+    DWORD apart;
+    DWORD most = 0ul;
+    DWORD wrong = 0ul;
+    v9x_status status;
+
+    v9x_picture_background(section, V9X_TRI_BLOCK_TILED);
+    v9x_begin();
+    v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+    v9x_picture_begin(&push, V9X_TRI_BLOCK_TILED, 0ul);
+    v9x_surface(&target, V9X_TRI_BLOCK_TILED);
+    if (v9x_ga102_push_depth_target(&push, &target,
+                                    v9x_block_engine(V9X_TRI_BLOCK_DEPTH)) !=
+        V9X_STATUS_OK) {
+        v9x_triangle_failed("DEPTH-NOT-BUILT");
+    }
+    v9x_ga102_push_clear(&push, grey);
+    v9x_ga102_push_clear_depth(&push, V9X_FLOAT_ONE);
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        v9x_expect[V9X_TRI_BLOCK_TILED][index] = 0xff333333ul;
+        v9x_deep[index] = V9X_DEPTH_ONE;
+    }
+    for (index = 0ul; index < sizeof(draws) / sizeof(draws[0]); ++index) {
+        status = v9x_ga102_push_depth_state(&push,
+            (draws[index].flags & V9X_TRI_DEPTH_TEST) != 0ul ?
+                V9X_GA102_DEPTH_LESS : V9X_GA102_DEPTH_OFF,
+            (draws[index].flags & V9X_TRI_DEPTH_WRITE) != 0ul ? 1ul : 0ul);
+        if (status != V9X_STATUS_OK) {
+            v9x_triangle_failed("DEPTH-NOT-BUILT");
+        }
+        v9x_picture_draw(&push, V9X_TRI_BLOCK_TILED, draws[index].corners,
+                         draws[index].count, draws[index].flags);
+    }
+    v9x_picture_end(section, &push, 0);
+    if (v9x_report_channel(section)) {
+        v9x_triangle_failed("DEPTH-ERROR");
+    }
+    wrong = v9x_picture_finish(section, file, V9X_TRI_BLOCK_TILED, 0ul);
+
+    /* The Z memory, floats taken to 2^-24. */
+    v9x_picture_read(section, V9X_TRI_BLOCK_DEPTH, 1);
+    apart = 0ul;
+    for (index = 0ul; index < V9X_GAFW_BLOCK; ++index) {
+        got = v9x_got[index] >> 23;
+        if (got > 127ul || got < 104ul) {
+            got = 0ul;
+        } else if (got == 127ul) {
+            got = ((v9x_got[index] & 0x007ffffful) | 0x00800000ul) << 1;
+        } else {
+            got = ((v9x_got[index] & 0x007ffffful) | 0x00800000ul) >>
+                  (126ul - got);
+        }
+        got = got > v9x_deep[index] ? got - v9x_deep[index] :
+                                      v9x_deep[index] - got;
+        most = got > most ? got : most;
+        if (got > V9X_DEPTH_NEAR) {
+            if (apart == 0ul) {
+                v9x_number(section, "DepthWrongAt", index);
+                v9x_key(section, "DepthGot", v9x_got[index]);
+                v9x_key(section, "DepthWant", v9x_deep[index]);
+            }
+            ++apart;
+        }
+    }
+    v9x_number(section, "DepthMostApart", most);
+    v9x_number(section, "DepthWrong", apart);
+
+    /* The next picture has no Z buffer. */
+    v9x_begin();
+    v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+    v9x_ga102_push_3d_setup(&push);
+    v9x_picture_end(section, &push, 0);
+    return wrong + apart;
+}
+
+/* The tiled picture onto a linear surface by the 2D class: all of it, then
+ * an odd part of it over random words. */
+static DWORD v9x_draw_copy(const char *section, const char *file)
+{
+    static const struct v9x_ga102_rect rects[2] = {
+        { 0ul, 0ul, 128ul, 128ul }, { 5ul, 9ul, 100ul, 122ul }
+    };
+    v9x_u32 words[V9X_DRAW_SLOT_BYTES / 4ul];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target source;
+    struct v9x_ga102_target dest;
+    DWORD number;
+    DWORD wrong = 0ul;
+    DWORD x;
+    DWORD y;
+
+    v9x_surface(&source, V9X_TRI_BLOCK_TILED);
+    v9x_surface(&dest, V9X_DRAW_BLOCK_2D);
+    v9x_picture_read(section, V9X_TRI_BLOCK_TILED, 1);
+    for (number = 0ul; number < V9X_GAFW_BLOCK; ++number) {
+        /* What the card drew, so only the copy is judged. */
+        v9x_expect[V9X_TRI_BLOCK_TILED][number] = v9x_got[number];
+        v9x_mark[number] = 0u;
+    }
+    for (number = 0ul; number < 2ul; ++number) {
+        v9x_block_random(section, V9X_DRAW_BLOCK_2D);
+        v9x_begin();
+        v9x_ga102_push_init(&push, words, V9X_DRAW_SLOT_BYTES / 4ul);
+        if (number == 0ul) {
+            v9x_ga102_push_2d_setup(&push);
+        }
+        if (v9x_ga102_push_2d_copy(&push, &source, &dest, &rects[number]) !=
+            V9X_STATUS_OK) {
+            v9x_triangle_failed("COPY-NOT-BUILT");
+        }
+        for (y = rects[number].y0; y < rects[number].y1; ++y) {
+            for (x = rects[number].x0; x < rects[number].x1; ++x) {
+                v9x_expect[V9X_DRAW_BLOCK_2D][y * V9X_DRAW_SIDE + x] =
+                    v9x_expect[V9X_TRI_BLOCK_TILED][y * V9X_DRAW_SIDE + x];
+            }
+        }
+        v9x_picture_end(section, &push, 1);
+        if (v9x_report_channel(section)) {
+            v9x_triangle_failed("COPY-ERROR");
+        }
+        wrong += v9x_picture_finish(section, number == 0ul ? file : 0,
+                                    V9X_DRAW_BLOCK_2D, 0ul);
+    }
+    return wrong;
+}
+
+/* A hundred triangles in one draw, corners on quarter pixels, overlapping
+ * in order; then ninety-nine more such pictures. Slivers under 16 square
+ * pixels are left out: their colour ramps are steeper than a byte a pixel
+ * can say anything about. */
+static DWORD v9x_draw_many(void)
+{
+    static struct v9x_corner corners[V9X_TRI_MANY * 3ul];
+    v9x_u32 words[V9X_DRAW_LONG_WORDS];
+    struct v9x_ga102_push push;
+    DWORD number;
+    DWORD index;
+    DWORD part;
+    DWORD wrong = 0ul;
+    DWORD one;
+    long area;
+
+    for (number = 0ul; number < V9X_TRI_PICTURES; ++number) {
+        for (index = 0ul; index < V9X_TRI_MANY * 3ul; ++index) {
+            corners[index].x = (long)(v9x_random() % 513ul) * 2l;
+            corners[index].y = (long)(v9x_random() % 513ul) * 2l;
+            corners[index].z = 128ul;
+            corners[index].k = 4ul;
+            for (part = 0ul; part < 4ul; ++part) {
+                corners[index].c[part] = v9x_random() >> 24;
+            }
+            if (index % 3ul == 2ul) {
+                area = v9x_cross(&corners[index - 2ul], &corners[index - 1ul],
+                                 corners[index].x, corners[index].y);
+                if (area > -2048l && area < 2048l) {
+                    index -= 3ul;       /* wraps, and the loop adds 1 */
+                }
+            }
+        }
+        v9x_picture_background("Many", V9X_DRAW_BLOCK_3D);
+        v9x_begin();
+        v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+        v9x_picture_begin(&push, V9X_DRAW_BLOCK_3D, 0ul);
+        v9x_picture_draw(&push, V9X_DRAW_BLOCK_3D, corners,
+                         V9X_TRI_MANY * 3ul, 0ul);
+        v9x_picture_end("Many", &push, 0);
+        one = v9x_picture_finish(number == 0ul ? "Many" : "ManyLast",
+                                 number == 0ul ? "MANY" : 0,
+                                 V9X_DRAW_BLOCK_3D, 0ul);
+        if (one != 0ul && wrong == 0ul) {
+            v9x_number("Many", "FirstWrongPicture", number);
+            v9x_picture_save("MANYBAD");
+        }
+        wrong += one;
+        v9x_number("Many", "Pictures", number + 1ul);
+    }
+    v9x_number("Many", "AllWrong", wrong);
+    if (v9x_report_channel("Many")) {
+        v9x_triangle_failed("MANY-ERROR");
+    }
+    return wrong;
+}
+
+/* Everything twice, on two channels, as /draw does. A wrong pixel does not
+ * stop the run: each picture is worth having. An error or a wait that runs
+ * out does. */
+static void v9x_triangles(void)
+{
+    static const char *const names[2][6] = {
+        { "Channel", "Host", "Depth", "Copy", "Around", "Stop" },
+        { "Channel2", "Host2", "Depth2", "Copy2", "Around2", "Stop2" }
+    };
+    v9x_u32 words[V9X_DRAW_LONG_WORDS];
+    struct v9x_ga102_push push;
+    const char *section;
+    DWORD pass;
+    DWORD number;
+    DWORD block;
+    DWORD one;
+    DWORD wrong = 0ul;
+
+    if (v9x_report_channel("DrawBefore")) {
+        v9x_draw_failed("ERROR-BEFORE-CHANNEL");
+    }
+    v9x_report_shaders("ShadersBefore");
+    for (pass = 0ul; pass < 2ul; ++pass) {
+        for (block = 0ul; block < V9X_BLOCK_COUNT; ++block) {
+            v9x_block_random("DrawBlocks", block);
+        }
+        v9x_triangle_data();
+        v9x_channel_start(names[pass][0]);
+        v9x_draw_host(names[pass][1]);
+        for (number = 0ul; number < V9X_PICTURE_COUNT; ++number) {
+            section = pass == 0ul ? v9x_pictures[number].name :
+                                    v9x_pictures[number].second;
+            block = v9x_pictures[number].block;
+            if (number == 0ul) {
+                v9x_begin();
+                v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+                v9x_ga102_push_3d_setup(&push);
+                v9x_picture_end(section, &push, 0);
+            }
+            v9x_picture_background(section, block);
+            v9x_begin();
+            v9x_ga102_push_init(&push, words, V9X_DRAW_LONG_WORDS);
+            v9x_picture_begin(&push, block, v9x_pictures[number].flags);
+            v9x_picture_draw(&push, block, v9x_pictures[number].corners,
+                             v9x_pictures[number].count,
+                             v9x_pictures[number].flags);
+            v9x_picture_end(section, &push, 0);
+            if (v9x_report_channel(section)) {
+                v9x_triangle_failed("TRIANGLE-ERROR");
+            }
+            one = v9x_picture_finish(section, pass == 0ul ?
+                                     v9x_pictures[number].name : 0, block,
+                                     v9x_pictures[number].flags);
+            wrong += one;
+        }
+        wrong += v9x_draw_depth(names[pass][2], pass == 0ul ? "DEPTH" : 0);
+        wrong += v9x_draw_copy(names[pass][3], pass == 0ul ? "COPY" : 0);
+        if (pass == 0ul) {
+            wrong += v9x_draw_many();
+        }
+        v9x_draw_around(names[pass][4]);
+        for (block = V9X_DRAW_BLOCK_COUNT; block < V9X_BLOCK_COUNT;
+             ++block) {
+            if (block != V9X_TRI_BLOCK_TILED &&
+                block != V9X_TRI_BLOCK_DEPTH &&
+                v9x_block_compare(names[pass][4], block ==
+                                  V9X_TRI_BLOCK_DATA ? "Data" : "Guard",
+                                  block) != 0ul) {
+                v9x_triangle_failed("DRAWN-OUTSIDE");
+            }
+        }
+        if (!v9x_channel_stop(names[pass][5])) {
+            v9x_triangle_failed("STOP-TIMEOUT");
+        }
+        if (v9x_report_channel(names[pass][5])) {
+            v9x_triangle_failed("STOP-ERROR");
+        }
+    }
+    v9x_report_shaders("ShadersAfter");
+    v9x_number("Report", "PixelsWrong", wrong);
+    v9x_end(wrong != 0ul ? "TRIANGLES-WRONG" : "TRIANGLES-DRAWN", 0u);
+}
+
 /* Both states, one after the other, or for /draw only the first. The first
  * one's result is on the disk before the second starts. */
 static void v9x_setup(int draw)
@@ -2751,6 +3752,9 @@ static void v9x_setup(int draw)
     }
     if (bad) {
         v9x_setup_failed("STATE-WITH-ERRORS");
+    }
+    if (v9x_triangle_run) {
+        v9x_triangles();
     }
     if (draw) {
         v9x_draw();
@@ -3021,7 +4025,8 @@ static void v9x_keep(void)
 
 void __stdcall V9xGa102FirmwareEntry(void)
 {
-    int draw = v9x_switch_given("/draw");
+    int triangle = v9x_switch_given("/triangle");
+    int draw = triangle || v9x_switch_given("/draw");
     int setup = draw || v9x_switch_given("/setup");
     int look = v9x_switch_given("/look");
     int keep = v9x_switch_given("/keep");
@@ -3041,6 +4046,7 @@ void __stdcall V9xGa102FirmwareEntry(void)
     DeleteFileA(V9X_GAFW_LOG);
     v9x_text("Report", "Tool", "V9XGAFW");
     v9x_text("Report", "Build", V9X_BUILD_ID);
+    v9x_triangle_run = triangle;
     if (v9x_switch_given("/parse")) {
         for (index = 0ul; index < 3ul; ++index) {
             v9x_unit = &v9x_units[index];

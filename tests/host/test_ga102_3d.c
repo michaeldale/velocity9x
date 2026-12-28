@@ -312,6 +312,7 @@ static void test_push(void)
     target.pitch = 4096ul;
     target.width = 1024ul;
     target.height = 768ul;
+    target.tiled = 0ul;
     v9x_ga102_push_init(&push, words, 256ul);
     CHECK(v9x_ga102_push_target(&push, &target) == V9X_STATUS_OK);
     CHECK(v9x_ga102_push_programs(&push, 0x08300000ul, &vertex,
@@ -375,6 +376,7 @@ static void test_rects(void)
     target.pitch = 4096ul;
     target.width = 1024ul;
     target.height = 768ul;
+    target.tiled = 0ul;
     rect.x0 = 3ul;
     rect.y0 = 5ul;
     rect.x1 = 1024ul;
@@ -411,6 +413,187 @@ static void test_rects(void)
     target.address += 64ul;
     CHECK(v9x_ga102_push_2d_fill(&push, &target, &rect, 0ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
+}
+
+static void test_textured_program(void)
+{
+    static v9x_u32 words[PROGRAM_MAX];
+    struct v9x_ga102_program program;
+
+    CHECK(v9x_ga102_program_pixel_texture(words, PROGRAM_MAX, &program) ==
+          V9X_STATUS_OK);
+    CHECK(program.words == 32ul + 8ul * 4ul && program.registers == 9ul);
+    CHECK(words[0] == 0x00025482ul);
+    /* Two words of varying 0, perspective. */
+    CHECK(words[6] == 0x0000000aul);
+    CHECK(words[18] == 0x0000000ful);
+    CHECK(header_sum(words) == 4ul);
+    CHECK(ga102_sh_hazard(words + 32, program.words - 32ul) == 0ul);
+    CHECK(v9x_ga102_program_pixel_texture(words, 63ul, &program) ==
+          V9X_STATUS_INSUFFICIENT_MEMORY);
+}
+
+/* The tiled target with its Z buffer: words, then what is refused. */
+static void test_depth(void)
+{
+    static v9x_u32 words[128];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target target;
+
+    target.address = 0x0a270000ul;
+    target.pitch = 448ul;
+    target.width = 100ul;
+    target.height = 130ul;
+    target.tiled = 1ul;
+    v9x_ga102_push_init(&push, words, 128ul);
+    CHECK(v9x_ga102_push_target(&push, &target) == V9X_STATUS_OK);
+    CHECK(v9x_ga102_push_depth_target(&push, &target, 0x0a290000ul) ==
+          V9X_STATUS_OK);
+    v9x_ga102_push_clear_depth(&push, 0x3f800000ul);
+    CHECK(v9x_ga102_push_depth_state(&push, V9X_GA102_DEPTH_LESS, 1ul) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_ga102_push_depth_state(&push, V9X_GA102_DEPTH_OFF, 0ul) ==
+          V9X_STATUS_OK);
+    check_push(&push, 0ul, ga102_3d_depth,
+               sizeof(ga102_3d_depth) / sizeof(ga102_3d_depth[0]));
+
+    push.count = 0ul;
+    CHECK(v9x_ga102_push_depth_state(&push, 9ul, 1ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    /* The chip does not write Z with the compare off. */
+    CHECK(v9x_ga102_push_depth_state(&push, V9X_GA102_DEPTH_OFF, 1ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_push_depth_target(&push, &target, 0x0a291000ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    target.address += 0x1000ul;
+    CHECK(v9x_ga102_push_target(&push, &target) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    target.address -= 0x1000ul;
+    target.pitch = 416ul;
+    CHECK(v9x_ga102_push_target(&push, &target) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    /* There is no Z beside a linear target. */
+    target.pitch = 512ul;
+    target.tiled = 0ul;
+    CHECK(v9x_ga102_push_depth_target(&push, &target, 0x0a290000ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(push.count == 0ul);
+}
+
+static void test_textures(void)
+{
+    static v9x_u32 words[64];
+    v9x_u32 table[8];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target texture;
+
+    v9x_ga102_push_init(&push, words, 64ul);
+    CHECK(v9x_ga102_push_textures(&push, 0x08302000ul, 0x08303000ul, 3ul) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_ga102_push_constants(&push, 0x08301800ul, 256ul) ==
+          V9X_STATUS_OK);
+    check_push(&push, 0ul, ga102_3d_textures,
+               sizeof(ga102_3d_textures) / sizeof(ga102_3d_textures[0]));
+
+    push.count = 0ul;
+    CHECK(v9x_ga102_push_textures(&push, 0x08302010ul, 0x08303000ul, 3ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_push_textures(&push, 0x08302000ul, 0x08303000ul, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_push_constants(&push, 0x08301880ul, 256ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_push_constants(&push, 0x08301800ul, 0x10010ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(push.count == 0ul);
+
+    texture.address = 0x08304000ul;
+    texture.pitch = 384ul;
+    texture.width = 64ul;
+    texture.height = 32ul;
+    texture.tiled = 0ul;
+    CHECK(v9x_ga102_texture_header(table, &texture) == V9X_STATUS_OK);
+    CHECK(memcmp(table, ga102_texture_header, sizeof table) == 0);
+    texture.tiled = 1ul;
+    CHECK(v9x_ga102_texture_header(table, &texture) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    v9x_ga102_sampler_point(table);
+    CHECK(memcmp(table, ga102_sampler, sizeof table) == 0);
+    /* The sampler's number above the header's (nvk_descriptor_types.h). */
+    table[0] = V9X_GA102_TEXTURE_HANDLE(5ul, 3ul);
+    CHECK(table[0] == 0x00300005ul);
+}
+
+/* Mesa's nil_copy.rs, for_each_gob_line of CopyGOBTuring2D: where in the
+ * 512 bytes the first 16 bytes of columns 0 and 16 of each line go. */
+static void test_tiles(void)
+{
+    static const v9x_u32 lines[8][2] = {
+        { 0x00ul, 0x40ul }, { 0x10ul, 0x50ul }, { 0x20ul, 0x60ul },
+        { 0x30ul, 0x70ul }, { 0x80ul, 0xc0ul }, { 0x90ul, 0xd0ul },
+        { 0xa0ul, 0xe0ul }, { 0xb0ul, 0xf0ul }
+    };
+    static v9x_u8 seen[0x4000];
+    v9x_u32 x;
+    v9x_u32 y;
+    v9x_u32 at;
+
+    for (y = 0ul; y < 8ul; ++y) {
+        for (x = 0ul; x < 16ul; ++x) {
+            at = lines[y][(x / 4ul) & 1ul] + (x / 8ul) * 0x100ul +
+                 (x & 3ul) * 4ul;
+            CHECK(v9x_ga102_tiled_offset(128ul, x, y) == at);
+        }
+    }
+    /* The next tile across is a block on; the next one down follows. */
+    CHECK(v9x_ga102_tiled_offset(128ul, 16ul, 0ul) == 0x2000ul);
+    CHECK(v9x_ga102_tiled_offset(128ul, 0ul, 8ul) == 0x200ul);
+    CHECK(v9x_ga102_tiled_offset(128ul, 0ul, 128ul) == 0x4000ul);
+    /* Every place once. */
+    for (y = 0ul; y < 128ul; ++y) {
+        for (x = 0ul; x < 32ul; ++x) {
+            at = v9x_ga102_tiled_offset(128ul, x, y);
+            CHECK(at < sizeof seen && (at & 3ul) == 0ul && seen[at] == 0u);
+            if (at < sizeof seen) {
+                seen[at] = 1u;
+            }
+        }
+    }
+}
+
+static void test_copy(void)
+{
+    static v9x_u32 words[64];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_target source;
+    struct v9x_ga102_target dest;
+    struct v9x_ga102_rect rect;
+
+    source.address = 0x0a270000ul;
+    source.pitch = 448ul;
+    source.width = 100ul;
+    source.height = 130ul;
+    source.tiled = 1ul;
+    dest = source;
+    dest.address = 0x08270000ul;
+    dest.pitch = 512ul;
+    dest.tiled = 0ul;
+    rect.x0 = 3ul;
+    rect.y0 = 5ul;
+    rect.x1 = 93ul;
+    rect.y1 = 125ul;
+    v9x_ga102_push_init(&push, words, 64ul);
+    CHECK(v9x_ga102_push_2d_copy(&push, &source, &dest, &rect) ==
+          V9X_STATUS_OK);
+    check_push(&push, 3ul, ga102_2d_copy,
+               sizeof(ga102_2d_copy) / sizeof(ga102_2d_copy[0]));
+    push.count = 0ul;
+    dest.width = 92ul;
+    CHECK(v9x_ga102_push_2d_copy(&push, &source, &dest, &rect) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    /* The fill is for linear surfaces. */
+    CHECK(v9x_ga102_push_2d_fill(&push, &source, &rect, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(push.count == 0ul);
 }
 
 /* gf100_gr_chan_bind's words, and nothing else changed. */
@@ -458,6 +641,11 @@ unsigned int v9x_run_ga102_3d_tests(void)
     test_buffers();
     test_push();
     test_rects();
+    test_textured_program();
+    test_depth();
+    test_textures();
+    test_tiles();
+    test_copy();
     test_state_bind();
     return failures;
 }
