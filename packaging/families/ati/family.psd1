@@ -565,6 +565,50 @@
             MapSymbols = @('v9x_evergreen_turks_device')
         }
         @{
+            Id = 'palm'
+            Name = 'AMD Radeon HD 6250 (Wrestler)'
+            VendorId = '1002'
+            DeviceId = '9804'
+            # No SubsystemId: the one known machine, GitHub issue 95's
+            # Lenovo G475, reads 17AA:397C, and the bare id binds every one
+            # built on the chip.
+            DeviceDesc = 'Velocity9x AMD Radeon HD 6250 (Wrestler)'
+            Adapter = 'AMD Radeon HD 6250 (Wrestler)'
+            ClockDetector = 'ati-evergreen-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # A row in Cedar's module with Cedar's hook, claims and
+            # configuration; the HAL tells it by its PCI id for its own
+            # microcode and for where a Fusion chip keeps its memory's
+            # address and size. Not yet run on a chip
+            # (docs\decisions\2026-12-28-hd6250-palm-from-a-survey.md).
+            Acceleration = 'directdraw-fill-copy'
+            Direct3D = 'hardware-evergreen-cp'
+            EngineType = 'ATI_EVERGREEN'
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
+            # What issue 95's VBE 4F00h reports.
+            VideoMemoryBytes = 16777216
+
+            # The baseline modes every Evergreen row carries. Issue 95 gives
+            # its BIOS's mode count and largest usable size, 1024x768, not
+            # the list; the rest come from the runtime VBE scan.
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('cedar_hw16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_evergreen_palm_device')
+        }
+        @{
             Id = 'trinity'
             Name = 'AMD Radeon HD 7660D (Trinity)'
             VendorId = '1002'
@@ -1440,6 +1484,7 @@
                            'v9x_evergreen_juniper_device',
                            'v9x_evergreen_redwood_device',
                            'v9x_evergreen_turks_device',
+                           'v9x_evergreen_palm_device',
                            'v9x_evergreen_trinity_device',
                            'v9x_vi_carrizo_device',
                            'v9x_cik_mullins_device',
@@ -1475,7 +1520,7 @@
         Include = $true
         Folder = 'ATI'
         Order = 3
-        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:68FA, 1002:6778, 1002:6779, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:9850, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, 1002:5B62, and the Rage II, Rage Pro and VT3/VT4 aliases'
+        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:68FA, 1002:6778, 1002:6779, 1002:68B8, 1002:68D9, 1002:675D, 1002:9804, 1002:9901, 1002:9874, 1002:9854, 1002:9850, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, 1002:5B62, and the Rage II, Rage Pro and VT3/VT4 aliases'
         # Installed files that ride a third disk, which the floppy INF names
         # as a second source disk: disk 1 went 408 bytes over with the
         # Rage 128's indexed primitives (Michael, 2026-10-24: "third disk is
@@ -1547,6 +1592,10 @@
             }
             @{
                 ChipId = 'turks'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'palm'
                 Emulator = 'none'
             }
             @{

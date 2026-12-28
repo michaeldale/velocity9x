@@ -23700,6 +23700,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
                    (DWORD)V9X_PCI_DEVICE_TURKS_675D) {
             /* Turks carries no identity bit; its PCI id names it. */
             name = "Velocity9x Radeon HD 7570";
+        } else if (v9x_hal->engine.pci_device ==
+                   (DWORD)V9X_PCI_DEVICE_PALM_9804) {
+            name = "Velocity9x Radeon HD 6250";
         } else {
             name = "Velocity9x Radeon HD 5450";
         }

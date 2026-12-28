@@ -283,6 +283,9 @@ const V9X_HW16_DEVICE v9x_evergreen_redwood_device = {
 const V9X_HW16_DEVICE v9x_evergreen_turks_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+const V9X_HW16_DEVICE v9x_evergreen_palm_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
 const V9X_HW16_DEVICE v9x_evergreen_trinity_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };

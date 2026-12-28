@@ -56,6 +56,11 @@
 /* A Radeon HD 7570 (Turks PRO, BTC): another row in cedar_hw16.c, which
  * the HAL tells apart by this id (V9X_DD_ENGINE.pci_device). */
 #define V9X_PCI_DEVICE_TURKS_675D       ((v9x_u16)0x675Du)
+/* The AMD C-50's Radeon HD 6250 (Wrestler, Linux's CHIP_PALM): Cedar's row
+ * and numbers in cedar_hw16.c, which the HAL tells apart by this id for its
+ * microcode and memory registers; surveyed, not run (docs\decisions\
+ * 2026-12-28-hd6250-palm-from-a-survey.md). */
+#define V9X_PCI_DEVICE_PALM_9804        ((v9x_u16)0x9804u)
 /* The A10-5700's Radeon HD 7660D (Trinity, Linux's CHIP_ARUBA): Evergreen's
  * DMA engine and display controller, a row in cedar_hw16.c. */
 #define V9X_PCI_DEVICE_TRINITY_9901     ((v9x_u16)0x9901u)

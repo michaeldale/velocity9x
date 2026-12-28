@@ -362,3 +362,24 @@ v9x_status v9x_eg_fb_start(v9x_u32 fb_location, v9x_u32 *high,
     *low = start_low;
     return V9X_STATUS_OK;
 }
+
+v9x_status v9x_eg_fusion_fb_start(v9x_u32 fb_location, v9x_u32 fus_offset,
+                                  v9x_u32 *high, v9x_u32 *low)
+{
+    v9x_status status = v9x_eg_fb_start(fb_location, high, low);
+
+    if (status == V9X_STATUS_OK) {
+        *low |= fus_offset & V9X_EG_FUS_FB_START_MASK;
+    }
+    return status;
+}
+
+int v9x_eg_memsize_valid(v9x_u32 memsize, int fusion)
+{
+    if (fusion) {
+        return memsize >= V9X_EG_FUS_MEMSIZE_MIN &&
+               memsize <= V9X_EG_FUS_MEMSIZE_MAX;
+    }
+    return memsize >= V9X_EG_MEMSIZE_MIN_MIB &&
+           memsize <= V9X_EG_MEMSIZE_MAX_MIB;
+}

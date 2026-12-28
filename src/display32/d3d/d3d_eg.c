@@ -637,7 +637,8 @@ static void v9x_d3d_eg_count_refusal(const V9X_R3D_DRAW *draw, v9x_u32 reason)
 
 /* Which Evergreen chip, from the identity bits the 16-bit side stamps;
  * Cedar's engine carries neither, nor does Turks's, which is told by its
- * PCI id as eg_cp.c tells it. */
+ * PCI id as eg_cp.c tells it. Palm, the HD 6250, has Cedar's numbers and
+ * answers Cedar. */
 static v9x_u32 v9x_d3d_eg_chip(void)
 {
     if (v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_TURKS_675D) {

@@ -54,6 +54,19 @@
 #define V9X_EG_FB_START_MASK            0x0000fffful
 #define V9X_EG_FB_UNIT_SHIFT            24
 
+/* The Fusion chips' two differences (Linux's CHIP_PALM, CHIP_SUMO and
+ * CHIP_SUMO2 branches). MC_FUS_VM_FB_OFFSET 23:20 are the same bits of
+ * VRAM's start, below MC_VM_FB_LOCATION's units (evergreen_mc_program), and
+ * CONFIG_MEMSIZE counts bytes where the discrete chips' counts MiB
+ * (evergreen_mc_init). The byte range is the one the mini-VDD's EG_MAP
+ * takes (loader.asm, V9X_R6_MEMSIZE_*). */
+#define V9X_EG_MC_FUS_VM_FB_OFFSET      0x2898ul
+#define V9X_EG_FUS_FB_START_MASK        0x00f00000ul
+#define V9X_EG_MEMSIZE_MIN_MIB          256ul
+#define V9X_EG_MEMSIZE_MAX_MIB          4096ul
+#define V9X_EG_FUS_MEMSIZE_MIN          0x10000000ul
+#define V9X_EG_FUS_MEMSIZE_MAX          0x40000000ul
+
 /* The ring window the mini-VDD maps: BAR0 + 240 MiB, 64 KiB, past the
  * 16 MiB the driver maps for the heap (V9XMINI_FN_EG_MAP). The ring takes
  * the first 32 KiB; the fence dword sits behind it. */
@@ -210,5 +223,15 @@ int v9x_eg_scanout_follows(v9x_u32 crtc_control, v9x_u32 grph_enable,
 #define V9X_EG_FB_LOW_MAX               0xef000000ul
 v9x_status v9x_eg_fb_start(v9x_u32 fb_location, v9x_u32 *high,
                            v9x_u32 *low);
+
+/* The same on a Fusion chip, whose start has MC_FUS_VM_FB_OFFSET's bits
+ * too. They add less than 16 MiB, which V9X_EG_FB_LOW_MAX leaves room for. */
+v9x_status v9x_eg_fusion_fb_start(v9x_u32 fb_location, v9x_u32 fus_offset,
+                                  v9x_u32 *high, v9x_u32 *low);
+
+/* Nonzero when CONFIG_MEMSIZE says there is VRAM behind the window at 240
+ * MiB: a MiB count, or bytes when fusion is nonzero. A window that is not
+ * the card's registers reads all ones and fails both. */
+int v9x_eg_memsize_valid(v9x_u32 memsize, int fusion);
 
 #endif

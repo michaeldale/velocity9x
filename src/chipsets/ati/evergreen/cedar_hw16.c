@@ -60,6 +60,17 @@
  * Cedar's hook and claims, and the HAL tells it by its PCI id (pci_device)
  * for its PFP microcode, contexts, GPU configuration and vertex cache.
  *
+ * The AMD C-50's Radeon HD 6250, PCI 1002:9804 (Wrestler, Linux's
+ * CHIP_PALM, the first Fusion chips), is another row. It has not run here:
+ * GitHub issue 95's account of a Lenovo G475's DOS survey (subsystem
+ * 17AA:397C, at 00:01.0, BAR0 at E0000000 and BAR2 F0200000, a 384 MiB
+ * carve-out of system memory) is all that is known of it
+ * (docs\decisions\2026-12-28-hd6250-palm-from-a-survey.md). Linux gives it
+ * Cedar's numbers throughout, so it takes Cedar's hook and claims, and the
+ * HAL tells it by its PCI id for its own microcode, for its memory's start
+ * and size, which Fusion chips keep differently, and to leave its clocks to
+ * the BIOS.
+ *
  * The A10-5700's Radeon HD 7660D, PCI 1002:9901 (Trinity, Linux's
  * CHIP_ARUBA, Cayman's VLIW4 generation), is the fourth row (Michael,
  * 2026-11-03). Its target is M-D7TFW4 since the HD 7470 left it:
@@ -494,6 +505,29 @@ const V9X_HW16_DEVICE v9x_evergreen_turks_device = {
     0x1002u, 0x675Du,
     "AMD Radeon HD 7570 (Turks)",
     "1002", "675D",
+    "ati-evergreen-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-evergreen-cp",
+    0,
+    v9x_cedar_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    V9X_CEDAR_MAP_BYTES,
+    0,                      /* engine_reserve_offset */
+    V9X_HW16_WC_BAR256,     /* as Cedar's */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
+    V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
+};
+
+/* Not static, for the same audit. Cedar's hook, for Turks's reason. The
+ * 128 MiB heap map and the engine window at BAR0 + 240 MiB need the 256 MiB
+ * the mini-VDD checks CONFIG_MEMSIZE for; a smaller carve-out leaves the
+ * row without its engine. */
+const V9X_HW16_DEVICE v9x_evergreen_palm_device = {
+    0x1002u, 0x9804u,
+    "AMD Radeon HD 6250 (Wrestler)",
+    "1002", "9804",
     "ati-evergreen-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",

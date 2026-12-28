@@ -380,7 +380,9 @@ static int v9x_eg_cp_poll_idle(DWORD reads)
 /* Which Evergreen chip: the 16-bit side stamps Caicos's, Juniper's and
  * Redwood's engines; Cedar's carries none of the bits, and neither does
  * Turks's, every cap bit being taken, so Turks is told by its PCI id
- * (ABI 2026112001's pci_device). */
+ * (ABI 2026112001's pci_device). Palm answers Cedar: Linux's CHIP_PALM
+ * numbers are CHIP_CEDAR's value for value, and only its microcode and
+ * memory registers differ (v9x_eg_cp_palm). */
 static v9x_u32 v9x_eg_cp_chip(void)
 {
     if (v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_TURKS_675D) {
@@ -396,6 +398,12 @@ static v9x_u32 v9x_eg_cp_chip(void)
         return V9X_EG_CHIP_REDWOOD;
     }
     return V9X_EG_CHIP_CEDAR;
+}
+
+/* The HD 6250 (Palm), a Fusion chip told by its PCI id as Turks is. */
+static int v9x_eg_cp_palm(void)
+{
+    return v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_PALM_9804;
 }
 
 /* Trinity, whose CP is Cayman's: nonzero for the engine cedar_hw16.c's
@@ -574,6 +582,9 @@ static void v9x_eg_cp_load(DWORD ring_gpu)
         /* TURKS_me.bin is CAICOS_me.bin byte for byte. */
         pfp = v9x_eg_turks_pfp_microcode;
         me = v9x_eg_caicos_me_microcode;
+    } else if (v9x_eg_cp_palm()) {
+        pfp = v9x_eg_palm_pfp_microcode;
+        me = v9x_eg_palm_me_microcode;
     } else {
         pfp = v9x_eg_pfp_microcode;
         me = v9x_eg_me_microcode;
@@ -696,12 +707,15 @@ static int v9x_eg_cp_run(struct v9x_eg_pm4 *stream)
  *
  * Bits 39:32 (0Fh on M-D7TFW4's Caicos) are kept apart: the window and
  * heap below are the low halves, and every stream carries the high byte
- * (eg_3d.h, gpu_high).
+ * (eg_3d.h, gpu_high). Palm's start has four more bits in a register of its
+ * own, as eng_eg.c reads it (v9x_eg_fusion_fb_start).
  */
 static int v9x_eg_cp_locate(void)
 {
     v9x_u32 fb_high;
     v9x_u32 fb_low;
+    v9x_u32 location;
+    v9x_status status;
 
     if (v9x_eg_cp_window_gpu != 0ul) {
         return 1;
@@ -709,8 +723,15 @@ static int v9x_eg_cp_locate(void)
     if (!v9x_eg_cp_mapped()) {
         return 0;
     }
-    if (v9x_eg_fb_start(v9x_eg_cp_read32(V9X_EG_MC_VM_FB_LOCATION), &fb_high,
-                        &fb_low) != V9X_STATUS_OK) {
+    location = v9x_eg_cp_read32(V9X_EG_MC_VM_FB_LOCATION);
+    if (v9x_eg_cp_palm()) {
+        status = v9x_eg_fusion_fb_start(
+            location, v9x_eg_cp_read32(V9X_EG_MC_FUS_VM_FB_OFFSET), &fb_high,
+            &fb_low);
+    } else {
+        status = v9x_eg_fb_start(location, &fb_high, &fb_low);
+    }
+    if (status != V9X_STATUS_OK) {
         return 0;
     }
     v9x_eg_cp_gpu_high = fb_high;

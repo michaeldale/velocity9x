@@ -31,6 +31,13 @@ build identifier so exact guest-tested binaries remain traceable.
   the wrong place. Both are fixed from that PC's report; it has not run on
   an X1200 yet
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
+- **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
+  the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
+  Hardware 2D, page flips and Direct3D, on the HD 5450's code. Built from
+  one owner's report and Linux's driver; nobody has run it. The screen
+  modes are the video BIOS's, up to 1024x768 on that laptop, not its
+  panel's 1366x768. The chip's relatives are not covered
+  ([record](docs/decisions/2026-12-28-hd6250-palm-from-a-survey.md)).
 - **`nvidia` package: GeForce GT 630 (`10DE:0F00`, GF108) recognised.** Page
   flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`
   package has 14 MiB and no flips. The CPU draws everything: no 2D engine

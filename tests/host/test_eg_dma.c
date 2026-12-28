@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "velocity9x/eg_3d.h"
 #include "velocity9x/eg_dma.h"
 #include "velocity9x/eg_cp_microcode.h"
 
@@ -491,6 +492,52 @@ static void test_ring_helpers(void)
 }
 
 /*
+ * The Fusion chips (the HD 6250, Linux's CHIP_PALM) keep two things
+ * differently. evergreen_mc_program puts bits 23:20 of VRAM's start in
+ * MC_FUS_VM_FB_OFFSET 23:20, below MC_VM_FB_LOCATION's 16 MiB units, and
+ * evergreen_mc_init reads CONFIG_MEMSIZE as bytes, not MiB. No Fusion
+ * chip's registers have been read; the values are made up.
+ */
+static void test_fusion_memory(void)
+{
+    v9x_u32 high;
+    v9x_u32 low;
+
+    /* No offset: the discrete chips' answer. */
+    CHECK(v9x_eg_fusion_fb_start(0x0f170f00ul, 0ul, &high, &low) ==
+              V9X_STATUS_OK &&
+          high == 0x0ful && low == 0ul);
+    /* The start's nibble is 23:20; the end's (27:24) and the low bits
+     * Linux preserves are not part of it. */
+    CHECK(v9x_eg_fusion_fb_start(0x009f0087ul, 0x0f8ffffful, &high, &low) ==
+              V9X_STATUS_OK &&
+          high == 0ul && low == 0x87800000ul);
+    /* The highest start: the window's end still does not carry. */
+    CHECK(v9x_eg_fusion_fb_start(0x00ff00eful, 0x00f00000ul, &high, &low) ==
+              V9X_STATUS_OK &&
+          low == 0xeff00000ul &&
+          low + V9X_EG_RING_WINDOW_OFFSET + V9X_EG_WINDOW_BYTES > low);
+    CHECK(v9x_eg_fusion_fb_start(0x00ff00f0ul, 0ul, &high, &low) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_eg_fusion_fb_start(0ul, 0ul, 0, &low) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
+    /* A discrete chip counts MiB: 256 MiB to 4 GiB. */
+    CHECK(v9x_eg_memsize_valid(256ul, 0) == 1);
+    CHECK(v9x_eg_memsize_valid(4096ul, 0) == 1);
+    CHECK(v9x_eg_memsize_valid(255ul, 0) == 0);
+    CHECK(v9x_eg_memsize_valid(0x18000000ul, 0) == 0);
+    CHECK(v9x_eg_memsize_valid(0xfffffffful, 0) == 0);
+    /* A Fusion chip counts bytes: 256 MiB to 1 GiB, 384 MiB among them. */
+    CHECK(v9x_eg_memsize_valid(0x10000000ul, 1) == 1);
+    CHECK(v9x_eg_memsize_valid(0x18000000ul, 1) == 1);
+    CHECK(v9x_eg_memsize_valid(0x40000000ul, 1) == 1);
+    CHECK(v9x_eg_memsize_valid(0x0ffffffful, 1) == 0);
+    CHECK(v9x_eg_memsize_valid(384ul, 1) == 0);
+    CHECK(v9x_eg_memsize_valid(0xfffffffful, 1) == 0);
+}
+
+/*
  * A controller follows D1 - a clone, whose address a flip must move too -
  * only when its CRTC and graphics plane are on and it scans the surface D1
  * scanned before the flip. Issue 21's HD 5770 drives two cloned monitors;
@@ -592,6 +639,10 @@ typedef char v9x_eg_caicos_me_size_matches[
     sizeof(v9x_eg_caicos_me_microcode) == 1376u * sizeof(v9x_u32) ? 1 : -1];
 typedef char v9x_eg_turks_pfp_size_matches[
     sizeof(v9x_eg_turks_pfp_microcode) == 1120u * sizeof(v9x_u32) ? 1 : -1];
+typedef char v9x_eg_palm_pfp_size_matches[
+    sizeof(v9x_eg_palm_pfp_microcode) == 1120u * sizeof(v9x_u32) ? 1 : -1];
+typedef char v9x_eg_palm_me_size_matches[
+    sizeof(v9x_eg_palm_me_microcode) == 1376u * sizeof(v9x_u32) ? 1 : -1];
 typedef char v9x_cm_aruba_pfp_size_matches[
     sizeof(v9x_cm_aruba_pfp_microcode) == 2176u * sizeof(v9x_u32) ? 1 : -1];
 typedef char v9x_cm_aruba_me_size_matches[
@@ -622,6 +673,16 @@ static void test_cp_microcode(void)
     CHECK(v9x_eg_turks_pfp_microcode[0] == 0x7c408000ul);
     CHECK(v9x_eg_turks_pfp_microcode[513] == 0x041c0008ul);
     CHECK(v9x_eg_turks_pfp_microcode[1119] == 0x00000005ul);
+    /* Palm's pair (the HD 6250), not yet run on a chip. Dwords 14 and 108
+     * are where it first differs from CEDAR_pfp.bin and CEDAR_me.bin. */
+    CHECK(v9x_eg_palm_pfp_microcode[0] == 0x7c408000ul);
+    CHECK(v9x_eg_palm_me_microcode[0] == 0x7c408000ul);
+    CHECK(v9x_eg_palm_pfp_microcode[14] == 0x80000365ul &&
+          v9x_eg_pfp_microcode[14] != 0x80000365ul);
+    CHECK(v9x_eg_palm_me_microcode[108] == 0xc00e0001ul &&
+          v9x_eg_me_microcode[108] != 0xc00e0001ul);
+    CHECK(v9x_eg_palm_pfp_microcode[1119] == 0x00000005ul);
+    CHECK(v9x_eg_palm_me_microcode[1375] == 0x000f04bcul);
     /* Trinity's Aruba pair, which V9XEGCP and V9XCM3D ran on M-D7TFW4's
      * HD 7660D (PfpFirst 7C408001, MeFirst C4080031). */
     CHECK(v9x_cm_aruba_pfp_microcode[0] == 0x7c408001ul);
@@ -641,6 +702,7 @@ unsigned int v9x_run_eg_dma_tests(void)
     test_copy_refusals();
     test_copy_past_one_packet();
     test_ring_helpers();
+    test_fusion_memory();
     test_scanout_follows();
     test_probe_headers();
     test_high_addresses();

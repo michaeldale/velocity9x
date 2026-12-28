@@ -19,7 +19,8 @@
  * M-BXMFA8's Cedar, F_00000000 on M-D7TFW4's Caicos
  * (docs\decisions\2026-10-31-caicos-register-probe.md). Its bits 39:32
  * ride in every packet and in DMA_RB_BASE; the low halves here never carry
- * into them (v9x_eg_fb_start).
+ * into them (v9x_eg_fb_start). The HD 6250's start has four more bits in
+ * MC_FUS_VM_FB_OFFSET (v9x_eg_fusion_fb_start), not yet read on one.
  *
  * Once per mode, validation stops the ring, pulses the DMA block's soft
  * reset and starts the ring as Linux r600_dma_resume does, without
@@ -40,6 +41,7 @@
  * engine up for the rest of the mode and declines the operation to the CPU.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/ati_mach64.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/eg_dma.h"
 #include "velocity9x/eg_3d.h"
@@ -57,10 +59,6 @@
 
 /* BAR0 is 256 MiB aligned: a physical address's offset into it. */
 #define V9X_EG_BAR0_OFFSET_MASK 0x0ffffffful
-
-/* CONFIG_MEMSIZE in MiB: the 16-bit side refused anything outside this. */
-#define V9X_EG_MEMSIZE_MIN_MIB 256ul
-#define V9X_EG_MEMSIZE_MAX_MIB 4096ul
 
 /* The validation fence's value. */
 #define V9X_EG_FENCE_VALUE 0x45474453ul /* "EGDS" */
@@ -80,6 +78,8 @@ static DWORD v9x_eg_gpu_high;
 static DWORD v9x_eg_heap_gpu;
 static DWORD v9x_eg_ring_gpu;
 static int v9x_eg_dirty;
+/* The refusal's record is written once: every blit asks again. */
+static int v9x_eg_refusal_recorded;
 
 static int v9x_eg_ready(void)
 {
@@ -231,6 +231,28 @@ static void v9x_eg_reset(void)
     v9x_eg_delay();
 }
 
+static void v9x_eg_write_record(void);
+
+/* The state behind a refused validation, for a chip nobody here has run:
+ * the engine then draws nothing and leaves no other trace. Answers 0, for
+ * the caller to return. */
+static int v9x_eg_refuse(void)
+{
+    if (!v9x_eg_refusal_recorded) {
+        v9x_eg_refusal_recorded = 1;
+        v9x_eg_write_record();
+    }
+    return 0;
+}
+
+/* The HD 6250 (Palm), a Fusion chip: Cedar's engine, with its memory's
+ * start and size kept as eg_dma.h's V9X_EG_FUS_* describe. It carries no
+ * identity bit, so its PCI id tells it, as in eg_cp.c. */
+static int v9x_eg_palm(void)
+{
+    return v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_PALM_9804;
+}
+
 /*
  * Once per mode: the window must be this card's and the window's address
  * must not carry out of its low half; the block is reset, the ring started,
@@ -241,9 +263,10 @@ static int v9x_eg_validate(void)
 {
     volatile DWORD *ring;
     v9x_u32 fence[V9X_EG_DMA_FENCE_DWORDS];
-    DWORD memsize;
+    DWORD location;
     v9x_u32 fb_high;
     v9x_u32 fb_low;
+    v9x_status status;
     DWORD spins;
 
     if (!v9x_eg_ready()) {
@@ -252,13 +275,22 @@ static int v9x_eg_validate(void)
     if ((v9x_hal->engine.flags & V9X_DD_ENGINE_STATUS_VALIDATED) != 0ul) {
         return 1;
     }
-    memsize = v9x_eg_read32(V9X_EG_CONFIG_MEMSIZE);
-    if (memsize < V9X_EG_MEMSIZE_MIN_MIB || memsize > V9X_EG_MEMSIZE_MAX_MIB) {
-        return 0;
+    /* The 16-bit side's mini-VDD refused anything outside either range; this
+     * holds the chip to its own unit. */
+    if (!v9x_eg_memsize_valid(v9x_eg_read32(V9X_EG_CONFIG_MEMSIZE),
+                              v9x_eg_palm())) {
+        return v9x_eg_refuse();
     }
-    if (v9x_eg_fb_start(v9x_eg_read32(V9X_EG_MC_VM_FB_LOCATION), &fb_high,
-                        &fb_low) != V9X_STATUS_OK) {
-        return 0;
+    location = v9x_eg_read32(V9X_EG_MC_VM_FB_LOCATION);
+    if (v9x_eg_palm()) {
+        status = v9x_eg_fusion_fb_start(
+            location, v9x_eg_read32(V9X_EG_MC_FUS_VM_FB_OFFSET), &fb_high,
+            &fb_low);
+    } else {
+        status = v9x_eg_fb_start(location, &fb_high, &fb_low);
+    }
+    if (status != V9X_STATUS_OK) {
+        return v9x_eg_refuse();
     }
     v9x_eg_gpu_high = fb_high;
     v9x_eg_heap_gpu = fb_low +
@@ -272,8 +304,12 @@ static int v9x_eg_validate(void)
         if (!v9x_tn_clocks_apply()) {
             return 0;
         }
-    } else {
-        /* The discrete rows' VDDC and clocks as their VBIOS's PowerPlay
+    } else if (!v9x_eg_palm()) {
+        /* Not Palm: its clocks go through the APU's own power management
+         * (Linux's sumo_dpm.c), not the discrete cards' tables, and stay
+         * as the BIOS set them.
+         *
+         * The discrete rows' VDDC and clocks as their VBIOS's PowerPlay
          * performance state gives them (eg_clock_apply.c), the same way. */
         if (!v9x_eg_clocks_apply(v9x_hal->engine.pci_device)) {
             return 0;
@@ -318,7 +354,7 @@ static int v9x_eg_validate(void)
                            v9x_eg_ring_gpu + V9X_EG_RING_FENCE_OFFSET,
                            V9X_EG_FENCE_VALUE, fence);
     if (!v9x_eg_submit(fence, V9X_EG_DMA_FENCE_DWORDS)) {
-        return 0;
+        return v9x_eg_refuse();
     }
     for (spins = 0ul; spins < V9X_EG_WAIT_SPINS; ++spins) {
         if (ring[V9X_EG_RING_FENCE_OFFSET / 4ul] == V9X_EG_FENCE_VALUE) {
@@ -326,6 +362,8 @@ static int v9x_eg_validate(void)
         }
     }
     if (spins == V9X_EG_WAIT_SPINS || !v9x_eg_poll_idle(V9X_EG_WAIT_SPINS)) {
+        /* Before the reset, which clears what the record reads. */
+        (void)v9x_eg_refuse();
         v9x_eg_reset();
         return 0;
     }
@@ -340,10 +378,15 @@ static int v9x_eg_validate(void)
  * CP's pointers (the two engines share VRAM), and the whole ring.
  * M-BXMFA8 timed out once in 3DMark 2000's Game 1, on the depth fill
  * before a draw (boot 27), and left nothing else to read.
- * DMA_STATUS_REG is evergreend.h's.
+ * DMA_STATUS_REG is evergreend.h's. A refused validation writes it too, so
+ * it also has the memory controller's words and D1's surface: that address
+ * is the desktop's, and HeapGpu should equal it.
  */
 #define V9X_EG_DMA_LOG_PATH      V9X_DIAG_PATH("V9XEGDMA.TXT")
 #define V9X_EG_DMA_STATUS_REG    0xd034ul
+/* eg_scanout.c's D1 primary surface address, low and high. */
+#define V9X_EG_LOG_D1_SURFACE    0x6810ul
+#define V9X_EG_LOG_D1_SURFACE_HI 0x681cul
 
 static void v9x_eg_log_text(HANDLE file, const char *text)
 {
@@ -403,6 +446,17 @@ static void v9x_eg_write_record(void)
     v9x_eg_log_hex(file, "GpuHigh=", v9x_eg_gpu_high);
     v9x_eg_log_hex(file, "HeapGpu=", v9x_eg_heap_gpu);
     v9x_eg_log_hex(file, "RingGpu=", v9x_eg_ring_gpu);
+    v9x_eg_log_hex(file, "CONFIG_MEMSIZE=",
+                   v9x_eg_read32(V9X_EG_CONFIG_MEMSIZE));
+    v9x_eg_log_hex(file, "MC_VM_FB_LOCATION=",
+                   v9x_eg_read32(V9X_EG_MC_VM_FB_LOCATION));
+    if (v9x_eg_palm()) {
+        v9x_eg_log_hex(file, "MC_FUS_VM_FB_OFFSET=",
+                       v9x_eg_read32(V9X_EG_MC_FUS_VM_FB_OFFSET));
+    }
+    v9x_eg_log_hex(file, "D1SurfaceHigh=",
+                   v9x_eg_read32(V9X_EG_LOG_D1_SURFACE_HI));
+    v9x_eg_log_hex(file, "D1Surface=", v9x_eg_read32(V9X_EG_LOG_D1_SURFACE));
     v9x_eg_log_text(file, "[Ring]\r\n");
     for (index = 0ul; index < V9X_EG_RING_DWORDS; ++index) {
         v9x_eg_log_hex(file, "", ring[index]);

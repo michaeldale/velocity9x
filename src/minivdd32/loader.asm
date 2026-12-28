@@ -249,6 +249,8 @@ V9xRs690MmioLinear dd 0
 ; M-BXMFA8 (docs\decisions\2026-10-26-cedar-register-probe.md). The R6xx
 ; HD 2600 XT keeps the register at the same offset in bytes (r600_mc_init):
 ; 10000000h on M-NZHWBR (docs\decisions\2026-11-13-rv630-register-probe.md).
+; The HD 6250 (Palm), an Evergreen, counts bytes too: evergreen_mc_init's
+; "size in bytes on fusion".
 ; EG_MAP takes either; the two ranges cannot meet, as a MiB count stays at
 ; or below 4096 and a byte count at or above 256 MiB. Its register BAR is
 ; 64 KiB; the 128 KiB mapped here past it is never read.
