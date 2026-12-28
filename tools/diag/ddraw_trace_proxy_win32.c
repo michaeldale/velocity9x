@@ -225,6 +225,125 @@ static HRESULT __stdcall t_textures2(void *s, void *c, void *x)
     return t_enum_textures(2u, s, c, x);
 }
 
+/*
+ * One frame's draws through IDirect3DDevice2 (slots 10, 11, 23, 29 and 30),
+ * recorded while F9 is held: the render states as they stand, then every
+ * state set and every vertex, in hex.
+ */
+#define T_STATES 64u
+#define T_FRAMES 3ul
+static void *t_dev2_real[33];
+static DWORD t_state[T_STATES];
+static int t_frame_on;
+static DWORD t_frames;
+
+static HRESULT __stdcall t_begin_scene(void *s)
+{
+    unsigned i;
+
+    if (!t_frame_on && t_frames < T_FRAMES &&
+        (GetAsyncKeyState(VK_F9) & 0x8000) != 0) {
+        t_frame_on = 1;
+        ++t_frames;
+        t_line("frame", 0ul, t_frames, 0ul, 0ul, 0ul);
+        for (i = 0u; i < T_STATES; ++i) {
+            if (t_state[i] != 0ul) {
+                t_line("  standing", 0ul, i, t_state[i], 0ul, 0ul);
+            }
+        }
+    }
+    return ((HRESULT (__stdcall *)(void *))t_dev2_real[10])(s);
+}
+
+static HRESULT __stdcall t_end_scene(void *s)
+{
+    if (t_frame_on) {
+        t_frame_on = 0;
+        t_line("frame end", 0ul, t_frames, 0ul, 0ul, 0ul);
+    }
+    return ((HRESULT (__stdcall *)(void *))t_dev2_real[11])(s);
+}
+
+static HRESULT __stdcall t_set_state(void *s, DWORD state, DWORD value)
+{
+    if (state < T_STATES) {
+        t_state[state] = value;
+    }
+    if (t_frame_on) {
+        t_line("  state", 0ul, state, value, 0ul, 0ul);
+    }
+    return ((HRESULT (__stdcall *)(void *, DWORD, DWORD))t_dev2_real[23])
+            (s, state, value);
+}
+
+/* D3DVERTEX, D3DLVERTEX and D3DTLVERTEX are all eight dwords. */
+static void t_vertices(const char *what, DWORD primitive, DWORD type,
+                       const DWORD *v, DWORD count, const WORD *index,
+                       DWORD indices)
+{
+    char line[128];
+    DWORD i;
+
+    t_line(what, 0ul, primitive, type, count, indices);
+    for (i = 0ul; i < count && i < 64ul; ++i, v += 8) {
+        wsprintfA(line, "    v %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX\r\n",
+                  v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        t_write(line);
+    }
+    for (i = 0ul; i < indices && i < 96ul; ++i) {
+        wsprintfA(line, i % 24ul == 23ul || i + 1ul == indices ? " %u\r\n"
+                                                               : " %u",
+                  (unsigned)index[i]);
+        t_write(line);
+    }
+}
+
+static HRESULT __stdcall t_draw(void *s, DWORD primitive, DWORD type,
+                                const DWORD *v, DWORD count, DWORD flags)
+{
+    if (t_frame_on) {
+        t_vertices("  draw", primitive, type, v, count, 0, 0ul);
+    }
+    return ((HRESULT (__stdcall *)(void *, DWORD, DWORD, const DWORD *, DWORD,
+                                   DWORD))t_dev2_real[29])
+            (s, primitive, type, v, count, flags);
+}
+
+static HRESULT __stdcall t_draw_indexed(void *s, DWORD primitive, DWORD type,
+                                        const DWORD *v, DWORD count,
+                                        const WORD *index, DWORD indices,
+                                        DWORD flags)
+{
+    if (t_frame_on) {
+        t_vertices("  indexed", primitive, type, v, count, index, indices);
+    }
+    return ((HRESULT (__stdcall *)(void *, DWORD, DWORD, const DWORD *, DWORD,
+                                   const WORD *, DWORD, DWORD))
+            t_dev2_real[30])
+            (s, primitive, type, v, count, index, indices, flags);
+}
+
+static void t_patch_draws(void **vtable)
+{
+    static const unsigned slot[5] = { 10u, 11u, 23u, 29u, 30u };
+    void *ours[5];
+    DWORD old;
+    unsigned i;
+
+    ours[0] = (void *)t_begin_scene;
+    ours[1] = (void *)t_end_scene;
+    ours[2] = (void *)t_set_state;
+    ours[3] = (void *)t_draw;
+    ours[4] = (void *)t_draw_indexed;
+    if (!VirtualProtect(vtable, 33u * sizeof(void *), PAGE_READWRITE, &old)) {
+        return;
+    }
+    for (i = 0u; i < 5u; ++i) {
+        t_dev2_real[slot[i]] = vtable[slot[i]];
+        vtable[slot[i]] = ours[i];
+    }
+}
+
 static void t_patch_device(unsigned kind, void **object)
 {
     static const unsigned slot[T_DEV_KINDS] = { 15u, 9u, 8u };
@@ -238,6 +357,9 @@ static void t_patch_device(unsigned kind, void **object)
     vtable[slot[kind]] = kind == 0u ? (void *)t_textures0
                        : kind == 1u ? (void *)t_textures1
                                     : (void *)t_textures2;
+    if (kind == 1u) {
+        t_patch_draws(vtable);
+    }
     t_dev_vtable[kind] = vtable;
 }
 
