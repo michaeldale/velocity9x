@@ -57,6 +57,15 @@ Five launches of five with vsync off got through on the logging build, each
 having needed it: 40 KiB left at the 63rd target, 3 to 6 MiB after. Both
 copies were back once the logo had gone.
 
+The clean build b5b933bef passes the standard probes (boot 638) and, on
+boot 639, started 3 times of 3 with vsync off and ran the whole benchmark:
+27528, against 27517 before the fix.
+
+On boots 635 and 638 Windows' MPREXE had faulted (USER.EXE 0004:1E66 on
+635, not read on 638) and 3DMark's process started without a window, as on
+boot 621 (docs/decisions/2026-12-26-1.12.0-release-checks.md); a restart
+cleared it each time. Those launches are not counted.
+
 ## Not done
 
 - The logo's pages are not given back early. On any card, a program that
