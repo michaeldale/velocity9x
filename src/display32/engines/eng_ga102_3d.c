@@ -407,14 +407,14 @@ static void v9x_ga102_3d_page(DWORD address, const v9x_u32 *words)
     }
 }
 
-/* Video memory at its own address, in the kind tiled surfaces want. */
-static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes)
+/* Video memory at its own address, in the kind its tiled surfaces want. */
+static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes, DWORD kind)
 {
     v9x_u32 words[4];
     DWORD at;
 
     for (at = 0ul; at < bytes; at += V9X_GA102_3D_LARGE) {
-        v9x_ga102_page_large(address + at, V9X_GA102_KIND_GENERIC, words);
+        v9x_ga102_page_large(address + at, kind, words);
         v9x_ga102_3d_page(address + at, words);
     }
 }
@@ -514,11 +514,17 @@ static int v9x_ga102_3d_attach(void)
     if (!v9x_ga102_3d_wait(number)) {
         return 0;
     }
-    v9x_ga102_3d_tiled(V9X_GA102_VM_POOL, V9X_GA102_VM_POOL_BYTES);
+    v9x_ga102_3d_tiled(V9X_GA102_VM_POOL, V9X_GA102_VM_POOL_BYTES,
+                       V9X_GA102_KIND_GENERIC);
     v9x_ga102_3d_tiled(V9X_GA102_VM_COLOUR,
-                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES);
+                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES,
+                       V9X_GA102_KIND_GENERIC);
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA,
-                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES);
+                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES,
+                       V9X_GA102_KIND_GENERIC);
+    v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA16,
+                       V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES,
+                       V9X_GA102_KIND_Z16);
     v9x_ga102_3d_window = 0ul;
     v9x_ga102_3d_attached = 1ul;
     return 1;

@@ -589,6 +589,7 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_FORMAT_R5G6B5        0x000000e8ul
 #define V9X_GA102_D3D_FORMAT_A8R8G8B8      0x000000cful
 #define V9X_GA102_D3D_ZETA_ZF32            0x0000000aul
+#define V9X_GA102_D3D_ZETA_Z16             0x00000013ul
 #define V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT   4u
 #define V9X_GA102_D3D_BLEND_ADD            0x00008006ul
 #define V9X_GA102_D3D_FLOAT_ONE            0x3f800000ul
@@ -665,18 +666,19 @@ static v9x_u32 v9x_ga102_d3d_layer(const struct v9x_ga102_d3d_surface *surface)
 }
 
 static void v9x_ga102_d3d_push_zeta(struct v9x_ga102_push *push,
-                                    const struct v9x_ga102_d3d_surface *zeta)
+                                    const struct v9x_ga102_d3d_surface *zeta,
+                                    v9x_u32 bytes)
 {
     v9x_u32 run[5];
 
     run[0] = 0ul;
     run[1] = zeta->address;
-    run[2] = V9X_GA102_D3D_ZETA_ZF32;
+    run[2] = bytes == 2ul ? V9X_GA102_D3D_ZETA_Z16 : V9X_GA102_D3D_ZETA_ZF32;
     run[3] = zeta->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT;
     run[4] = v9x_ga102_d3d_layer(zeta);
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ZETA, 0ul), run,
                       5ul);
-    run[0] = zeta->pitch / 4ul;
+    run[0] = zeta->pitch / bytes;
     run[1] = zeta->height;
     run[2] = 1ul;
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ZETA_SIZE, 0ul),
@@ -740,7 +742,7 @@ static void v9x_ga102_d3d_push_tests(struct v9x_ga102_push *push,
     v9x_u32 run[6];
 
     if (state->has_zeta != 0ul) {
-        v9x_ga102_d3d_push_zeta(push, &state->zeta);
+        v9x_ga102_d3d_push_zeta(push, &state->zeta, state->zeta_bytes);
         (void)v9x_ga102_push_depth_state(push, state->depth_func,
                                          state->depth_write);
     } else {
@@ -810,7 +812,8 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
         (state->target_bytes != 2ul && state->target_bytes != 4ul) ||
         !v9x_ga102_d3d_drawable(&state->target, state->target_bytes) ||
         (state->has_zeta != 0ul &&
-         (!v9x_ga102_d3d_drawable(&state->zeta, 4ul) ||
+         ((state->zeta_bytes != 2ul && state->zeta_bytes != 4ul) ||
+          !v9x_ga102_d3d_drawable(&state->zeta, state->zeta_bytes) ||
           state->zeta.width < state->scissor.x1 ||
           state->zeta.height < state->scissor.y1)) ||
         state->scissor.x0 >= state->scissor.x1 ||
@@ -877,12 +880,14 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
 
 v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
                                       const struct v9x_ga102_d3d_surface *zeta,
+                                      v9x_u32 bytes,
                                       const struct v9x_ga102_rect *rect,
                                       v9x_u32 z)
 {
     v9x_u32 run[2];
 
-    if (!v9x_ga102_d3d_drawable(zeta, 4ul) || rect->x0 >= rect->x1 ||
+    if ((bytes != 2ul && bytes != 4ul) ||
+        !v9x_ga102_d3d_drawable(zeta, bytes) || rect->x0 >= rect->x1 ||
         rect->y0 >= rect->y1 || rect->x1 > zeta->width ||
         rect->y1 > zeta->height) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -893,7 +898,7 @@ v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
                                                0ul), run, 2ul);
     /* No colour target: the last one may be smaller than the Z buffer. */
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_SELECT, 0ul);
-    v9x_ga102_d3d_push_zeta(push, zeta);
+    v9x_ga102_d3d_push_zeta(push, zeta, bytes);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL,
                       V9X_GA102_D3D_CLEAR_USE_RECT);
     run[0] = (rect->x1 << 16) | rect->x0;

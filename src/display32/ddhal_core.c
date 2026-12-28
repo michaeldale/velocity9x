@@ -3612,6 +3612,27 @@ static DWORD v9x_blt_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     return v9x_colorfill_body(data, engine_used);
 }
 
+/*
+ * A program that presents by a copy to the whole screen never flips, so an
+ * armed grab takes that copy as its flip: Half-Life in Direct3D, on the RTX
+ * 3080 and the HD 4600. The sequence advances as a flip's does, for the
+ * frame's draw list, and only while a grab is armed.
+ */
+static void v9x_frame_grab_blt(const V9X_DDHAL_BLTDATA *data)
+{
+    if (v9x_hal == 0 ||
+        v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul ||
+        data->lpDDSrcSurface == 0 || data->lpDDDestSurface == 0 ||
+        v9x_surface_offset(data->lpDDDestSurface) != 0ul ||
+        data->rDest[0] != 0l || data->rDest[1] != 0l ||
+        data->rDest[2] != (LONG)v9x_hal->fb.width ||
+        data->rDest[3] != (LONG)v9x_hal->fb.height) {
+        return;
+    }
+    ++v9x_present_seq;
+    v9x_frame_grab_flip(0ul);
+}
+
 DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
 {
     DWORD result;
@@ -3655,6 +3676,10 @@ DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
         result == V9X_DDHAL_DRIVER_HANDLED && data->ddRVal == V9X_DD_OK) {
         v9x_convert_show(v9x_surface_offset(data->lpDDDestSurface),
                          data->rDest);
+    }
+    if (data != 0 && result == V9X_DDHAL_DRIVER_HANDLED &&
+        data->ddRVal == V9X_DD_OK) {
+        v9x_frame_grab_blt(data);
     }
     /* Three outcomes have to stay distinguishable, and ddRVal is DD_OK for
      * all of them: the engine executed the blit (BltEngine), the HAL

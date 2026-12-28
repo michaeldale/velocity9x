@@ -242,8 +242,8 @@ Michael started it on 2026-12-28. The design:
   linear target, so a linear target is drawn in a tiled shadow and copied
   back when something else reads it, as on NV50. Eight colour slots and
   eight Z slots, in video memory above the 16 MiB the CPU sees.
-- **Every Z buffer is 32-bit float**, whatever the application asked for. No
-  stencil in this step.
+- **A Z buffer is 32-bit float**, or, since boot 43, Z16 when the application
+  asked for 16 bits. No stencil in this step.
 - **One 16 MiB window for DirectDraw's surfaces**, at 04000000h in the
   graphics channel's page table. In the mode Windows started in it is video
   memory. In the copied modes, whose surfaces are in system memory, it is
@@ -260,8 +260,9 @@ Michael started it on 2026-12-28. The design:
 | 04000000h, 16 MiB | DirectDraw's surfaces: video or system memory |
 | 08200000h, 14 MiB | the work area of Step 4 |
 | 09000000h, 64 MiB | tiled textures |
+| 0D000000h, 8 x 6 MiB | 16-bit Z slots |
 | 10000000h, 8 x 16 MiB | colour slots |
-| 18000000h, 8 x 16 MiB | Z slots |
+| 18000000h, 8 x 16 MiB | 32-bit Z slots |
 
 Gate: `V9XD32`'s rows, 3DMark 99 or 2000, and one game.
 

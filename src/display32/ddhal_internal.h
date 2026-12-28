@@ -612,6 +612,10 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 #define V9X_GA102_VM_WINDOW_BYTES  0x01000000ul
 #define V9X_GA102_VM_POOL          0x09000000ul
 #define V9X_GA102_VM_POOL_BYTES    0x04000000ul
+/* A slot of 16-bit Z, mapped with that format's own page kind: 2048x1536
+ * fills one. */
+#define V9X_GA102_VM_ZETA16        0x0d000000ul
+#define V9X_GA102_VM_ZETA16_BYTES  0x00600000ul
 #define V9X_GA102_VM_COLOUR        0x10000000ul
 #define V9X_GA102_VM_ZETA          0x18000000ul
 #define V9X_GA102_VM_SLOT_BYTES    0x01000000ul

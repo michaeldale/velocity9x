@@ -139,6 +139,8 @@ static void test_pages(void)
     v9x_ga102_page_large(0x10200000ul, V9X_GA102_KIND_GENERIC, entry);
     CHECK(entry[0] == 0x01020001ul && entry[1] == 0x06000000ul &&
           entry[2] == 0ul && entry[3] == 0ul);
+    v9x_ga102_page_large(0x0d000000ul, V9X_GA102_KIND_Z16, entry);
+    CHECK(entry[0] == 0x00d00001ul && entry[1] == 0x01000000ul);
     /* A table in video memory, in the entry's second half. */
     v9x_ga102_page_table(0x08f80000ul, entry);
     CHECK(entry[0] == 0ul && entry[1] == 0ul && entry[2] == 0x008f8002ul &&

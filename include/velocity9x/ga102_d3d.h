@@ -173,6 +173,7 @@ struct v9x_ga102_d3d_state {
     v9x_u32 target_bytes;    /* 2 for R5G6B5, 4 for A8R8G8B8 */
     v9x_u32 has_zeta;
     struct v9x_ga102_d3d_surface zeta;
+    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for ZF32 */
     v9x_u32 depth_func;
     v9x_u32 depth_write;
     v9x_u32 blend;
@@ -211,9 +212,11 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
                                    const struct v9x_ga102_d3d_parts *parts,
                                    const struct v9x_ga102_program *vertex,
                                    const struct v9x_ga102_program *pixel);
-/* Sets a rectangle of a tiled Z buffer to z, a float's bits. */
+/* Sets a rectangle of a tiled Z buffer, of bytes 2 (Z16) or 4 (ZF32) a
+ * pixel, to z, a float's bits. */
 v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
                                       const struct v9x_ga102_d3d_surface *zeta,
+                                      v9x_u32 bytes,
                                       const struct v9x_ga102_rect *rect,
                                       v9x_u32 z);
 /* Copies the top left width by height, pixels of bytes 2 or 4, once

@@ -452,6 +452,7 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
                 return V9X_D3D_GA102_REFUSE_DEPTH_SURFACE;
             }
             state->zeta = view->zeta;
+            state->zeta_bytes = view->zeta_bytes;
         }
         state->has_zeta = 1ul;
         state->depth_func = draw->depth_func;

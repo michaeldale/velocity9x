@@ -46,6 +46,7 @@ typedef struct v9x_d3d_ga102_texture {
 typedef struct v9x_d3d_ga102_view {
     struct v9x_ga102_d3d_surface colour;
     struct v9x_ga102_d3d_surface zeta;
+    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for ZF32 */
     v9x_u32 with_zeta;
 } V9X_D3D_GA102_VIEW;
 

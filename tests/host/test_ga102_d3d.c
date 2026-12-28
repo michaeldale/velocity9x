@@ -645,6 +645,7 @@ static void test_draw(void)
     state.has_zeta = 1ul;
     state.zeta = state.target;
     state.zeta.address = 0x18000000ul;
+    state.zeta_bytes = 4ul;
     state.depth_func = 4ul;
     state.depth_write = 1ul;
     state.blend = 1ul;
@@ -681,6 +682,26 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x1c18ul) == parts.coordinates);
     CHECK(once(&push, 0ul, 0x060cul) == 6ul * 8ul);
     CHECK(once(&push, 0ul, 0x157cul) == 1ul);
+
+    /* A 16-bit Z buffer holds 16 bits: surfaces a program draws at one
+     * depth tie in it, as they do on the cards it was written for. */
+    state.zeta.address = 0x0d000000ul;
+    state.zeta.pitch = 1280ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);     /* too narrow for 4 bytes */
+    state.zeta_bytes = 2ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0fe4ul) == 0x0d000000ul);
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x13ul);
+    CHECK(once(&push, 0ul, 0x0ff0ul) == 1280ul / 4ul * 512ul);
+    CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
+    state.zeta_bytes = 3ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.zeta_bytes = 2ul;
 
     /* Refused: a linear target, a Z buffer smaller than the scissor, a
      * scissor past the target, no triangle; and no room. */
@@ -733,8 +754,9 @@ static void test_clear_copy(void)
     rect.x1 = 110ul;
     rect.y1 = 70ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
                                      0x3f800000ul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x0aul);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x10000000ul);
     CHECK(once(&push, 0ul, 0x121cul) == 0ul);
     CHECK(once(&push, 0ul, 0x0d6cul) == 0x006e000aul);
@@ -742,8 +764,17 @@ static void test_clear_copy(void)
     CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
     CHECK(once(&push, 0ul, 0x19d0ul) == 1ul);
     rect.x1 = 641ul;
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, &rect, 0ul) ==
-          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
+                                     0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    /* The same of a 16-bit one; the value is a float's bits still. */
+    rect.x1 = 110ul;
+    state.target.pitch = 1280ul;
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 2ul, &rect,
+                                     0x3f800000ul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x13ul);
+    CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
+    CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
 
     /* Linear to tiled, 16 bits. */
     memset(&linear, 0, sizeof linear);

@@ -1,6 +1,6 @@
 # RTX 3080: faults in the first Direct3D games
 
-**Status: open, reported only.** By the owner of M-Y594FB in the remote-help
+**Status: open; 1 looked at, not found. 2 and 3 reported only.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -21,5 +21,35 @@ owner. FIFA 2000 plays on the same boot
    skipped, as the owner remembers its name. Which capability it asks for has
    not been looked up, so it may be right.
 
-Not looked at yet. For 1, a screenshot of the glitches and the refused
-batches; for 2, a trace of what the games ask DirectDraw before giving up.
+Next, for 2: a trace of what the games ask DirectDraw before giving up.
+
+## 1, looked at on boots 42 to 44
+
+The owner left a quick save at a place that shows them, on the tram ride's
+first map, and says to shake the view slightly left and right. Half-Life
+45/1.1.0.8, 1024x768x16, a converted mode.
+
+**Not reproduced by us.** Agent screenshots at the save show no whitish
+pixels. They read the 16-bit page in system memory, not the card's screen, so
+a fault in the conversion to the 32-bit screen would not be in them.
+
+**Half-Life presents by a copy**, never a flip, so the frame grab never fired.
+An armed grab now takes a copy to the whole screen as the flip. Ten frames in
+a row, the view turning, are clean, but the tram had by then left the save's
+place for a dark tunnel. They say nothing about that place.
+
+**Ruled out: `gl_clear 1`.** With it nearly the whole scene is red, which
+looked like lost draws. The frame's draw list has one clear, of colour only
+(flags 1): the game leaves the depth of the frame before. The HD 4600 shows
+the same red.
+
+**Ruled out for that red picture: the 32-bit float Z.** A 16-bit Z buffer is
+now one on the card (`V9XD32`'s T5 passes), and the picture did not change.
+Whether it changes the whitish glitches is not known.
+
+**The PC stopped answering** on boot 44 at 06:01:44 UTC, with Half-Life still
+running from the ten-frame capture. Why is not known; the build was the one
+with the 16-bit Z and the grab.
+
+Next: the same grab at the save's own place, with game time nearly stopped;
+then the card's own screen, if those frames are clean too.

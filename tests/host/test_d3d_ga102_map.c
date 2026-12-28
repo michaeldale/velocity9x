@@ -62,6 +62,7 @@ static void base(void)
     view.zeta = view.colour;
     view.zeta.address = 0x18000000ul;
     view.zeta.pitch = 2560ul;
+    view.zeta_bytes = 4ul;
     view.with_zeta = 1ul;
 
     texture[0].format = V9X_GA102_D3D_TEX_A8R8G8B8;
@@ -164,7 +165,9 @@ static void test_depth(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     CHECK(state.has_zeta == 1ul && state.zeta.address == 0x18000000ul &&
           state.depth_func == V9X_R3D_CMP_LESSEQUAL &&
-          state.depth_write == 1ul);
+          state.depth_write == 1ul && state.zeta_bytes == 4ul);
+    view.zeta_bytes = 2ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.zeta_bytes == 2ul);
     draw.depth_func = 9ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_DEPTH_FUNC);
     draw.depth_func = V9X_R3D_CMP_ALWAYS;

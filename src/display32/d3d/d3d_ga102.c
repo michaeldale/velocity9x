@@ -93,6 +93,7 @@ typedef struct v9x_d3d_ga102_depth {
     DWORD used;
     DWORD offset;           /* its DirectDraw memory's */
     DWORD cell;             /* the application's, 2 or 4 bytes */
+    DWORD bytes;            /* the slot's: 2 is Z16, 4 is ZF32 */
     struct v9x_ga102_d3d_surface tiled;
 } V9X_D3D_GA102_DEPTH;
 
@@ -1130,9 +1131,11 @@ static int v9x_d3d_ga102_draw_body(const V9X_R3D_DRAW *draw,
     }
     view.colour = slot->tiled;
     view.zeta = slot->tiled;
+    view.zeta_bytes = 4ul;
     view.with_zeta = 0ul;
     if (depth != 0) {
         view.zeta = depth->tiled;
+        view.zeta_bytes = depth->bytes;
         view.with_zeta = 1ul;
     }
     reason = v9x_d3d_ga102_map(draw, 1, &view, &state, headers, samplers);
@@ -1208,7 +1211,7 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     area.x1 = (v9x_u32)rect[2];
     area.y1 = (v9x_u32)rect[3];
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
-    if (v9x_ga102_d3d_push_clear_z(&push, &depth->tiled, &area,
+    if (v9x_ga102_d3d_push_clear_z(&push, &depth->tiled, depth->bytes, &area,
                                    v9x_d3d_ga102_depth_bits(value,
                                                             depth->cell)) !=
             V9X_STATUS_OK ||
@@ -1218,7 +1221,13 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     return V9X_BLT_DONE;
 }
 
-/* The record and a slot; its DirectDraw memory is placed by the caller. */
+/*
+ * The record and a slot; its DirectDraw memory is placed by the caller.
+ *
+ * A 16-bit Z buffer is one here too, not a float: depths a program expects
+ * to tie in 16 bits do (V9XD32's T5). One too large for the 16-bit slots is
+ * a float still.
+ */
 static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
                                                     DWORD height, DWORD cell)
 {
@@ -1232,11 +1241,22 @@ static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
             continue;
         }
         depth->cell = cell;
-        depth->tiled.address = V9X_GA102_VM_ZETA +
-                               index * V9X_GA102_VM_SLOT_BYTES;
         depth->tiled.width = width;
         depth->tiled.height = height;
         depth->tiled.tiled = 1ul;
+        if (cell == 2ul) {
+            depth->bytes = 2ul;
+            depth->tiled.address = V9X_GA102_VM_ZETA16 +
+                                   index * V9X_GA102_VM_ZETA16_BYTES;
+            v9x_ga102_d3d_tiled(width, height, 2ul, &depth->tiled.pitch,
+                                &depth->tiled.block, &total);
+            if (total <= V9X_GA102_VM_ZETA16_BYTES) {
+                return depth;
+            }
+        }
+        depth->bytes = 4ul;
+        depth->tiled.address = V9X_GA102_VM_ZETA +
+                               index * V9X_GA102_VM_SLOT_BYTES;
         v9x_ga102_d3d_tiled(width, height, 4ul, &depth->tiled.pitch,
                             &depth->tiled.block, &total);
         return total <= V9X_GA102_VM_SLOT_BYTES ? depth : 0;
