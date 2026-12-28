@@ -28,8 +28,9 @@ build identifier so exact guest-tested binaries remain traceable.
   a full-screen program that copies each frame there.** In Flight Simulator 98
   the pointer showed over the sky only while it moved. Measured on an HD 7570:
   there 1% of the time before, 76 to 78% now; it is still lifted during each
-  copy, so it may flicker. The other packages' cards have not run it. Dragging
-  the view with the left button held still tears the top of the picture
+  copy, so it may flicker. Dragging the view with the left button held no longer
+  tears the top of the picture into stripes. The other packages' cards have not
+  run either change
   ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 cards that are not GCN or
   Trinity: DirectX 8 pixel shaders.** Pixel shader 1.1, two textures in one

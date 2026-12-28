@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **the pointer that showed over the sky only while it moved is fixed 2026-12-28 and measured in FS98 on the owner's card (boot 131); still open: the picture torn into stripes while the left button is held, reproduced and explained, not fixed (last section).** Before that: open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open. **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **the pointer that showed over the sky only while it moved and the picture torn into stripes while the left button is held are both fixed 2026-12-28 and measured in FS98 on the owner's card (boot 134, last two sections); the owner's own look at the monitor is owed.** Before that: open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open. **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -488,3 +488,39 @@ does not mark the shadow stale, so GDI draws the drag outline over old pixels
 and they are copied out with it. Not fixed. That it is older than today's
 change rests on the owner's report from 1.11.0; the sweep was not run on the
 driver before it.
+
+## 2026-12-28: the stripes while the button is held, fixed
+
+Same machine, FS98 on the runway, the same drag as in `held-screen.png` above.
+Evidence:
+[`fs98-held-button-stripes-turks-2026-12-28/`](../probe/fs98-held-button-stripes-turks-2026-12-28/).
+
+The cause above is confirmed by its fix: with the shadow's old pixels read back
+first, the same drag shows only the drag outline (`fs98/held-screen.png`; three
+builds, three clean pictures), and a GDI screenshot of FS98 shows the flight
+rather than an old picture (`fs98-every-row/flying.png`).
+
+- While a program holds the screen on GDI's own page, the HAL now marks what it
+  writes there stale: copies, fills and Locks (`v9x_shadow_mark_if_held`).
+- shadow16.c reads back what GDI is about to touch, not the whole stale area,
+  since the program marks its view again every frame
+  (`v9x_shadow_held_want`, host-tested). The area stays marked, so a nested
+  access first copies out what the nest has drawn.
+- For the same reason a mouse interrupt inside such a nest no longer reads
+  stale pixels back: it would undo GDI's drawing. Found by reading, not seen.
+
+| Build | Copies a second, sky | Pointer over the sky |
+|---|---|---|
+| `0d2a78161`, before this fix | 229, 265 | 78 %, 76 % |
+| the pointer's rectangle read twice | 150, 192 | 96 %, 91 % |
+| final | 229, 229 | 79 %, 78 % |
+
+Over the dash: 268, 291 before, 267, 266 now, the pointer there 100 % of the
+time. DirectDraw cuts FS98's copy along the dash into over a hundred one-row
+blits a frame; rows already marked are skipped.
+
+V9XCURSQ and the release probes pass on the final build (boot 134).
+
+Left: a program that hides the pointer keeps its blits queued, so GDI drawing
+over it could read back the frame before. No case is known. Drawing by a
+program that Locks the screen has not been tried.

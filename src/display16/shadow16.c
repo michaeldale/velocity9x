@@ -238,6 +238,11 @@ static void v9x_shadow_note_sides(WORD kind, WORD detail, v9x_s16 left,
  * pending holds GDI drawing, not only cursor rectangles. */
 static WORD v9x_shadow_drew;
 
+/* A drawing access of this nest began under a program that holds the screen
+ * on GDI's page: its read-backs follow v9x_shadow_held_want to the end of
+ * the nest. */
+static WORD v9x_shadow_drew_held;
+
 /* A copy out is widened to whole dwords (v9x_shadow_span): up to three
  * pixels at 8 bpp either side. What is read back for it is widened as far,
  * so the widening never writes a stale pixel out. */
@@ -298,14 +303,26 @@ static void v9x_shadow_take_stale(const struct v9x_shadow_rect *rect)
     }
 }
 
+/* A program holds the screen and GDI's page is the one shown. */
+static WORD v9x_shadow_held_on_front(void)
+{
+    return v9x_shadow_hold != 0 && *v9x_shadow_hold != 0ul &&
+           v9x_shadow_front != 0 && *v9x_shadow_front == 0ul
+               ? V9X_TRUE : V9X_FALSE;
+}
+
 /* The cursor is about to be drawn or lifted over `rect`: read back the
- * stale part of it only (v9x_shadow_stale_overlap); interrupt time. */
+ * stale part of it only (v9x_shadow_stale_overlap); interrupt time.
+ *
+ * Not inside a drawing nest under a program that holds the screen: `stale`
+ * stays marked there (v9x_shadow_held_want), so a mouse interrupt would
+ * read back over what GDI has drawn and not yet copied out. */
 static void v9x_shadow_overlap_stale(const struct v9x_shadow_rect *rect)
 {
     struct v9x_shadow_rect wide;
     struct v9x_shadow_rect fetch;
 
-    if (v9x_shadow_stale == 0) {
+    if (v9x_shadow_stale == 0 || v9x_shadow_drew_held != V9X_FALSE) {
         return;
     }
     v9x_shadow_widen(rect, &wide);
@@ -313,6 +330,16 @@ static void v9x_shadow_overlap_stale(const struct v9x_shadow_rect *rect)
         V9X_FALSE) {
         v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 0u, &fetch);
         v9x_shadow_fetch(&fetch);
+    }
+}
+
+/* The same for the cursor's own rectangle, where the read-back for a held
+ * screen follows (v9x_shadow_fetch_cursor_if_held): that one reads all of
+ * it, and once is enough. Twice cost FS98 a quarter of its frames. */
+static void v9x_shadow_overlap_cursor(const struct v9x_shadow_rect *rect)
+{
+    if (v9x_shadow_held_on_front() == V9X_FALSE) {
+        v9x_shadow_overlap_stale(rect);
     }
 }
 
@@ -630,6 +657,7 @@ static void v9x_shadow_start(WORD width, WORD height, WORD bits_per_pixel,
 #endif
     v9x_shadow_dirty_clear(&v9x_shadow_pending);
     v9x_shadow_pending.depth = 0u;
+    v9x_shadow_drew_held = V9X_FALSE;
     v9x_shadow_trail_clear(&v9x_cursor_trail);
     if (v9x_shadow_stale != 0) {
         v9x_shadow_stale->pending = V9X_FALSE;
@@ -839,6 +867,35 @@ static void v9x_shadow_copy_lift_if(WORD held)
     v9x_shadow_copy_alone(&cursor);
 }
 
+/*
+ * GDI is about to draw over `rect` while a program holds the screen: read
+ * back the stale part of what this nest will copy out (v9x_shadow_held_want,
+ * velocity9x\shadow.h). What the nest drew so far goes out first, so the
+ * read-back finds it in the frame buffer.
+ */
+static void v9x_shadow_take_held(const struct v9x_shadow_rect *rect)
+{
+    struct v9x_shadow_rect want;
+    struct v9x_shadow_rect wide;
+    struct v9x_shadow_rect fetch;
+
+    if (v9x_shadow_stale == 0 ||
+        v9x_shadow_held_want(&v9x_shadow_pending, rect, &want) ==
+            V9X_FALSE) {
+        return;
+    }
+    v9x_shadow_widen(&want, &wide);
+    if (v9x_shadow_stale_overlap(v9x_shadow_stale, &wide, &fetch) ==
+        V9X_FALSE) {
+        return;
+    }
+    if (v9x_shadow_pending.pending != V9X_FALSE) {
+        v9x_shadow_copy(&v9x_shadow_pending.rect);
+    }
+    v9x_shadow_note(V9X_SHADOW_EVENT_TAKE, 1u, &fetch);
+    v9x_shadow_fetch(&fetch);
+}
+
 static WORD v9x_shadow_begin_access(void FAR *device,
                                      WORD left, WORD top,
                                      WORD right, WORD bottom,
@@ -865,7 +922,7 @@ static WORD v9x_shadow_begin_access(void FAR *device,
         v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                                v9x_cursor_hot_y, v9x_cursor_width,
                                v9x_cursor_height, &cursor);
-        v9x_shadow_overlap_stale(&cursor);
+        v9x_shadow_overlap_cursor(&cursor);
         held = v9x_shadow_fetch_cursor_if_held(&cursor);
         v9x_shadow_dirty_add_rect(&v9x_shadow_pending, &cursor,
                                   v9x_shadow_width, v9x_shadow_height);
@@ -888,6 +945,9 @@ static WORD v9x_shadow_begin_access(void FAR *device,
         /* Before the DIB Engine lifts the cursor or reads anything: what an
          * engine left stale under this access comes back first. */
         v9x_shadow_drew = V9X_TRUE;
+        if (v9x_shadow_held_on_front() != V9X_FALSE) {
+            v9x_shadow_drew_held = V9X_TRUE;
+        }
         v9x_shadow_dirty_clear(&access);
         v9x_shadow_dirty_add_within(&access, (v9x_s16)left, (v9x_s16)top,
                                     (v9x_s16)right, (v9x_s16)bottom,
@@ -895,7 +955,11 @@ static WORD v9x_shadow_begin_access(void FAR *device,
                                         &v9x_shadow_bound : 0,
                                     v9x_shadow_width, v9x_shadow_height);
         if (access.pending != V9X_FALSE) {
-            v9x_shadow_take_stale(&access.rect);
+            if (v9x_shadow_drew_held != V9X_FALSE) {
+                v9x_shadow_take_held(&access.rect);
+            } else {
+                v9x_shadow_take_stale(&access.rect);
+            }
         }
         v9x_shadow_dirty_add_within(&v9x_shadow_pending,
                                     (v9x_s16)left, (v9x_s16)top,
@@ -928,7 +992,7 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
         v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                                v9x_cursor_hot_y, v9x_cursor_width,
                                v9x_cursor_height, &cursor);
-        v9x_shadow_overlap_stale(&cursor);
+        v9x_shadow_overlap_cursor(&cursor);
         v9x_shadow_fetch_cursor_if_held(&cursor);
     }
 
@@ -958,8 +1022,11 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
     if (v9x_shadow_pending.pending != V9X_FALSE) {
         /* A union of drawing accesses can span stale pixels no access
          * touched. A nest of cursor exclusions only holds cursor
-         * rectangles, already read back above. */
-        if (v9x_shadow_drew != V9X_FALSE) {
+         * rectangles, already read back above, and one under a program that
+         * holds the screen read the union as it grew: `stale` is still
+         * marked there, and reading it now would undo the drawing. */
+        if (v9x_shadow_drew != V9X_FALSE &&
+            v9x_shadow_drew_held == V9X_FALSE) {
             v9x_shadow_take_stale(&v9x_shadow_pending.rect);
         }
         v9x_shadow_note(V9X_SHADOW_EVENT_COPY, v9x_shadow_drew,
@@ -971,6 +1038,7 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
         if (v9x_shadow_pending.depth == 0u) {
             v9x_shadow_dirty_clear(&v9x_shadow_pending);
             v9x_shadow_drew = V9X_FALSE;
+            v9x_shadow_drew_held = V9X_FALSE;
         }
     } else if (v9x_shadow_pending.depth == 0u) {
         /* The outermost end of a nest that drew nothing on screen: the
@@ -981,6 +1049,7 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
          * left a pointer about every other time
          * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). */
         v9x_shadow_drew = V9X_FALSE;
+        v9x_shadow_drew_held = V9X_FALSE;
     }
     if ((flags & V9X_SHADOW_FB_ACCESS) == 0u &&
         v9x_shadow_pending.depth == 0u) {
@@ -1058,7 +1127,7 @@ static void v9x_shadow_cursor_overlap(short x, short y, short hot_x,
     struct v9x_shadow_rect rect;
 
     v9x_shadow_cursor_rect(x, y, hot_x, hot_y, width, height, &rect);
-    v9x_shadow_overlap_stale(&rect);
+    v9x_shadow_overlap_cursor(&rect);
     v9x_shadow_fetch_cursor_if_held(&rect);
 }
 

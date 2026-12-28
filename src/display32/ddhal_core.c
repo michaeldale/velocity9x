@@ -843,8 +843,10 @@ static void v9x_present_publish_hold(void)
  * chips have the shadow too: their GDI has no engine.
  *
  * Not while exclusive mode keeps GDI off the screen: the desktop is
- * repainted when it ends, through GDI and so through the shadow. The base,
- * or null when the shadow does not apply to an offset into the aperture.
+ * repainted when it ends, through GDI and so through the shadow. What is
+ * written to GDI's own page then is only marked stale
+ * (v9x_shadow_mark_if_held). The base, or null when the shadow does not
+ * apply to an offset into the aperture.
  */
 static BYTE *v9x_shadow_for(DWORD aperture_offset)
 {
@@ -1010,6 +1012,50 @@ static void v9x_shadow_mark_stale(DWORD surface_offset, const LONG *rect,
     event->rect = screen;
 }
 
+/* Whether a program holding exclusive mode writes GDI's page, the one on
+ * screen, at this offset. */
+static int v9x_shadow_held_page(DWORD surface_offset)
+{
+    return v9x_hal != 0 && v9x_hal->shadow_linear != 0ul &&
+           (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul &&
+           surface_offset < v9x_hal->fb.visible_bytes &&
+           !v9x_present_gdi_may_draw() && v9x_present_front == 0ul;
+}
+
+/*
+ * Such a write goes to the frame buffer alone, and Windows may still draw
+ * there: a menu, or the outline of a window being dragged. Marked stale, it
+ * is read back where GDI touches it (shadow16.c, v9x_shadow_take_held);
+ * unmarked, FS98's dragged view tore the picture into stripes of an old one
+ * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). An engine blit is
+ * finished by then only when a cursor is shown (v9x_shadow_blit_settles):
+ * without one GDI can read back the frame before.
+ *
+ * Nothing to do for a rectangle already inside what is stale: the 16-bit
+ * side leaves that marked while the screen is held. DirectDraw cuts a blit
+ * along a clip region into one call a row, over a hundred a frame in FS98,
+ * and each used to take a line of the event log.
+ */
+static void v9x_shadow_mark_if_held(DWORD surface_offset, const LONG *rect,
+                                    DWORD bytes_per_pixel)
+{
+    const struct v9x_shadow_dirty *stale;
+    struct v9x_shadow_rect screen;
+
+    if (!v9x_shadow_held_page(surface_offset)) {
+        return;
+    }
+    stale = &v9x_hal->shadow_stale;
+    v9x_shadow_screen_rect(surface_offset, rect, bytes_per_pixel, &screen);
+    if (stale->pending != V9X_FALSE && screen.left >= stale->rect.left &&
+        screen.top >= stale->rect.top &&
+        screen.right <= stale->rect.right &&
+        screen.bottom <= stale->rect.bottom) {
+        return;
+    }
+    v9x_shadow_mark_stale(surface_offset, rect, bytes_per_pixel);
+}
+
 /* The primary rectangle a Lock handed out, for its Unlock. One at a time:
  * DirectDraw holds the Win16 lock across a lock of the primary, so GDI does
  * not draw in between, and a second lock before the first's Unlock widens
@@ -1026,7 +1072,7 @@ static void v9x_shadow_note_lock(const V9X_DDHAL_LOCKDATA *data)
     int whole = !data->bHasRect;
 
     if (offset == 0xfffffffful ||
-        (v9x_shadow_for(offset) == 0 &&
+        (v9x_shadow_for(offset) == 0 && !v9x_shadow_held_page(offset) &&
          (!v9x_convert_active() ||
           offset != (v9x_present_gdi_may_draw() ? 0ul : v9x_present_front)))) {
         return;
@@ -1060,8 +1106,12 @@ static void v9x_shadow_note_unlock(const V9X_DD_SURFACE_LCL *surface)
     }
     v9x_shadow_lock_surface = 0;
     v9x_convert_show(v9x_shadow_lock_offset, v9x_shadow_lock_rect);
-    if (v9x_shadow_for(v9x_shadow_lock_offset) == 0 || surface->lpGbl == 0 ||
-        surface->lpGbl->lPitch <= 0l) {
+    if (surface->lpGbl == 0 || surface->lpGbl->lPitch <= 0l) {
+        return;
+    }
+    v9x_shadow_mark_if_held(v9x_shadow_lock_offset, v9x_shadow_lock_rect,
+                            v9x_hal->fb.bits_per_pixel >> 3);
+    if (v9x_shadow_for(v9x_shadow_lock_offset) == 0) {
         return;
     }
     v9x_shadow_mark_stale(v9x_shadow_lock_offset, v9x_shadow_lock_rect,
@@ -3054,6 +3104,8 @@ static void v9x_blt_settle_on_screen(V9X_DDHAL_BLTDATA *data,
 {
     BYTE *shadow;
 
+    v9x_shadow_mark_if_held(destination_offset, data->rDest,
+                            bytes_per_pixel);
     if (v9x_hal == 0 ||
         v9x_shadow_blit_settles(v9x_present_gdi_may_draw() ? 0ul : 1ul,
                                 v9x_present_front, destination_offset,
@@ -3063,7 +3115,7 @@ static void v9x_blt_settle_on_screen(V9X_DDHAL_BLTDATA *data,
     }
     (void)v9x_render_drain(1);
 
-    /* None in exclusive mode: the 16-bit side reads the frame buffer. */
+    /* None in exclusive mode: marked stale above. */
     shadow = v9x_shadow_for(destination_offset);
     if (shadow == 0) {
         return;
@@ -3257,6 +3309,8 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
             v9x_cpu_copy(data, source_offset, destination_offset,
                          bytes_per_pixel);
         }
+        v9x_shadow_mark_if_held(destination_offset, data->rDest,
+                                bytes_per_pixel);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
     /* Into the shadow, reading a visible source from the shadow as well
@@ -3350,6 +3404,7 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     if (shadow != 0) {
         v9x_cpu_fill_in(data, shadow, offset, bytes_per_pixel);
     }
+    v9x_shadow_mark_if_held(offset, data->rDest, bytes_per_pixel);
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 

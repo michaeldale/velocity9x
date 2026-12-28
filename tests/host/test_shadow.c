@@ -651,8 +651,65 @@ static void test_other_blits_stay_queued(void)
             V9X_FALSE);
 }
 
+/* A drawing nest under a program that holds the screen: what each access
+ * has to read back. */
+static void test_held_access_reads_the_box_it_will_copy(void)
+{
+    struct v9x_shadow_dirty pending;
+    struct v9x_shadow_rect access;
+    struct v9x_shadow_rect want;
+
+    v9x_shadow_dirty_clear(&pending);
+    pending.depth = 0u;
+    access.left = 40;
+    access.top = 100;
+    access.right = 680;
+    access.bottom = 101;
+
+    /* The first access: itself. */
+    SHCHECK(v9x_shadow_held_want(&pending, &access, &want) != V9X_FALSE);
+    SHCHECK(want.left == 40 && want.top == 100 && want.right == 680 &&
+            want.bottom == 101);
+
+    /* The outline's side, in the same nest: the box of both, since the box
+     * is what the end copies out. */
+    v9x_shadow_dirty_add_rect(&pending, &access, 1024u, 768u);
+    access.right = 41;
+    access.bottom = 400;
+    SHCHECK(v9x_shadow_held_want(&pending, &access, &want) != V9X_FALSE);
+    SHCHECK(want.left == 40 && want.top == 100 && want.right == 680 &&
+            want.bottom == 400);
+}
+
+static void test_held_access_never_reads_over_its_own_drawing(void)
+{
+    struct v9x_shadow_dirty pending;
+    struct v9x_shadow_rect access;
+    struct v9x_shadow_rect want;
+
+    v9x_shadow_dirty_clear(&pending);
+    access.left = 10;
+    access.top = 10;
+    access.right = 200;
+    access.bottom = 200;
+    v9x_shadow_dirty_add_rect(&pending, &access, 1024u, 768u);
+
+    /* The same box again, and one inside it: already read, and drawn on. */
+    SHCHECK(v9x_shadow_held_want(&pending, &access, &want) == V9X_FALSE);
+    access.left = 20;
+    access.right = 30;
+    SHCHECK(v9x_shadow_held_want(&pending, &access, &want) == V9X_FALSE);
+
+    /* Nothing to draw, nothing to read. */
+    v9x_shadow_dirty_clear(&pending);
+    access.right = 20;
+    SHCHECK(v9x_shadow_held_want(&pending, &access, &want) == V9X_FALSE);
+}
+
 unsigned int v9x_run_shadow_tests(void)
 {
+    test_held_access_reads_the_box_it_will_copy();
+    test_held_access_never_reads_over_its_own_drawing();
     test_a_blit_under_the_cursor_settles();
     test_other_blits_stay_queued();
     test_draws_without_flips_go_to_the_page_on_screen();
