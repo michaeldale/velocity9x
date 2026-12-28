@@ -1,0 +1,16 @@
+started=True after 1 input(s)
+tick=107365 flips=7 draws=474
+tick~107365 windows: Afx:400000:3:3DMark - Display Window | 3DMark2000:400000:b:0:6:3DMark2000 Pro - Untitled | #32770:NETGEAR WG111v3 Smart Wizard | Progman:Program Manager
+tick=110995 flips=14 draws=1414
+tick=114685 flips=23 draws=2437
+tick=118476 flips=31 draws=3304
+pressed Esc
+tick=123220 flips=41 draws=4244
+tick=127091 flips=50 draws=4882
+tick=130850 flips=57 draws=5548
+tick=134672 flips=65 draws=6415
+tick~134672 windows: Afx:400000:3:3DMark - Display Window | #32770:NETGEAR WG111v3 Smart Wizard | Progman:Program Manager
+tick=138413 flips=72 draws=6918
+tick=142191 flips=76 draws=7371
+tick=145973 flips=82 draws=8268
+tick=149735 flips=87 draws=9350

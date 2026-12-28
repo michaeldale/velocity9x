@@ -57,6 +57,44 @@ sharing. Every other frame is identical.
 No worker failed in any run (`Lost=0`), and the job worker was never late
 (`SpareLate=0`).
 
+## The 3DMark run that stopped: not the sharing
+
+One of the three four-core 3DMark runs stopped drawing after about 24 s, the
+first run after a restart. 3DMark says "Benchmark Aborted!" and stays open. It
+was looked into the same day, boots 648 to 669 (`s1on` to `n1release`).
+
+**It needs none of this work.** It happened with:
+
+| Run | Setup | At the stop |
+|---|---|---|
+| `m1off` | one core, `VelocityCore=0` | about 64 flips with no draws, then the message in front |
+| `m3idle` | workers started, no batch shared | the same |
+| `m2nojob` | three cores, no job | the message in front, no burst of flips |
+| `all`, `e5on`, `f4on`, `k2open`, `k4open`, `k5closed` | four cores | the same as `m1off` |
+| `e4off` | one core, `VelocityCore=0` | the message behind, no burst |
+| `n1release` | 1.13.0's own driver, hardware 3D, VelocityCore removed | the message behind, no burst |
+
+**It goes with an early start.** Every stop was in a run started within about
+a minute of the restart. Every run started later finished, but not every early
+one stopped: `e1on` and `g1off` to `g3off` ran on until they were ended.
+
+What the evidence killed:
+
+- **The sharing, or VelocityCore.** For a while it looked so: four cores had
+  stopped in three early starts of three, one core in none of three
+  (`g1off` to `g3off`). Those were ended at about frame 30; `m1off`, left
+  longer, stopped.
+- **The NETGEAR utility's window**, blamed for the same message on 2026-11-18.
+  With the window closed first, three runs of three still stopped
+  (`k1closed`, `k3closed`, `k5closed`). Its program was still running, so the
+  program itself is not cleared.
+- **The Esc key as the source.** Sent by the agent, it did nothing (`s3esc`).
+
+Taking the focus away with Notepad gives the message too (`s2steal`). What
+aborts 3DMark while Windows is still starting is not known. Timed runs on this
+PC should start a couple of minutes after a restart. In two one-core runs
+3DMark never opened its window (`e2off`, `f2off`).
+
 ## What this disputes
 
 [The plan](../plans/w9xsmp-review-improvements.md), Part 4, said that several
@@ -68,15 +106,9 @@ The textured fill is a little better than four times. No cause was looked for.
 
 ## Open
 
-- **One of three 3DMark runs stopped drawing** after about 24 s, the first run
-  after a restart. 3DMark was still running, its Direct3D context had been
-  closed in the normal way, and no worker had failed. The PC's wireless
-  adapter opens a window after each start, which could have taken the focus.
-  That is a guess: no screenshot was taken, and one core was not tried at the
-  same moment after a restart.
 - Killed programs leave `Shared=0` in `V9XVC.INI`, because the counts are
   written when a context closes. So the two full 3DMark runs have no counts.
 - 1.5 frames a second is not playable. The gain matters where the software
   engine is all there is, which is mostly the `vbe` package. That was not run.
 - Only this PC was measured. The driver files, SYSTEM.INI and VelocityCore
-  were put back afterwards (boot 647).
+  were put back afterwards.

@@ -1,0 +1,6 @@
+started=True after 1 input(s)
+tick=61048 flips=5 draws=276
+tick~61048 windows: #32770:3DMark Information | 3DMark2000:400000:b:0:6:3DMark2000 Pro - Untitled | #32770:NETGEAR WG111v3 Smart Wizard | Progman:Program Manager
+tick=62377 flips=5 draws=276
+tick=63611 flips=5 draws=276
+tick=64892 flips=5 draws=276

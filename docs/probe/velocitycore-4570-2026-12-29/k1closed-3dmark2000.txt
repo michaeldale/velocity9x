@@ -1,0 +1,5 @@
+started=True after 1 input(s)
+tick=54147 flips=5 draws=264
+tick~54147 windows: 3DMark Information | 3DMark2000 Pro - Untitled | Program Manager
+tick=55415 flips=5 draws=264
+tick=56647 flips=5 draws=264
