@@ -198,6 +198,10 @@ screen the game itself turns down that size, and 1360x768, though DirectDraw
 offers both; the `Window` line in `Hitman.ini` is the way to run it there.
 ([record](../decisions/2026-12-28-ga102-hitman-memory.md)).
 
+The owner on boot 53, in a window at 1920x1080: "The game plays nicely - only
+that green background text oddity is there". The small dark rectangle our
+screenshots showed in the opening film is not seen on the monitor.
+
 ## Boot 49: the merged tree on the card
 
 Nine of nine files by hash. V9XD32 passes at 32 bpp, 32 bpp with Z24 and

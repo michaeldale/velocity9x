@@ -1,0 +1,19 @@
+{
+    "Name":  "turks7570p2",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  136,
+    "BootAfter":  137,
+    "Installed":  9,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  136,
+    "Desktop":  true,
+    "AnswerSeconds":  40,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:675D",
+    "AdapterMismatch":  false
+}
