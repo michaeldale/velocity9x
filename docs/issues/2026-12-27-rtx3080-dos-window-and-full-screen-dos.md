@@ -1,6 +1,7 @@
 # RTX 3080: a DOS window draws wrongly, and a full-screen DOS program leaves the desktop fuzzy
 
-**Status: both fixed on the card. KGEN's picture sits off centre in plain
+**Status: both fixed on the card; a second trip to full screen is garbled
+(2026-12-28, open, at the end). KGEN's picture sits off centre in plain
 MS-DOS too, which is not the driver's doing.** Reported by the owner of
 M-Y594FB in the remote-help chat, 2026-12-27 (GitHub issue 89).
 
@@ -74,3 +75,11 @@ Nothing was measured in that mode. Left alone.
 - The fuzzy desktop: full-screen DOS sets a VGA mode through the video BIOS.
   A display scaler left set on the way back would blur the picture. The
   registers before and after a full-screen DOS box would show it.
+
+## 2026-12-28: garbled on the second trip to full screen
+
+The owner, on boot 41 (the tree of `a731a36b7`): a command prompt taken full
+screen, back to a window and full screen again with Alt+Enter "seems
+corrupted while in the full screen". Back in a window, the prompt and the
+desktop are right. They put a photo on GitHub issue 89, which has not been
+opened here. The first trip is right. No register was read on the second.
