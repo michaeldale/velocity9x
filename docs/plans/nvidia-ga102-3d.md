@@ -4,10 +4,10 @@ Date: 2026-12-27. Status: started. Michael decided the same day: **option
 A**, the owner fetches the NVIDIA-signed files and we ship none. Step 0 is
 done on the host ([record](../decisions/2026-12-27-ga102-3d-host-step.md)).
 Step 1 ran on the card on 2026-12-28 and FECS saved the drawing state
-([record](../decisions/2026-12-27-ga102-3d-setup-probe.md)). Step 2 is
-written and host-tested, not run on the card
-([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)). Nothing has
-been drawn. The stop after Step 3 stands.
+([record](../decisions/2026-12-27-ga102-3d-setup-probe.md)). Step 2 ran
+the same day: 2D fills and 3D clears byte-exact
+([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)). No shader
+has run and nothing has been drawn on the screen. The stop after Step 3 stands.
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue
@@ -34,7 +34,7 @@ Proven on the card, in a probe
 - A channel we build runs on a copy engine, 10,000 submissions without a
   fault ([record](../decisions/2026-12-27-ga102-copy-engine.md)).
 
-Nothing has been drawn by the 3D engine.
+At the time of this plan nothing had been drawn by the 3D engine.
 
 ## Decision 1: how the files reach the card
 

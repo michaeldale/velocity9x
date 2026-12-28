@@ -1,10 +1,12 @@
-# RTX 3080 3D, Step 2: the graphics channel's probe, written and not run
+# RTX 3080 3D, Step 2: the card fills and clears rectangles on our channel
 
 Date: 2026-12-28
 
-Status: **written and checked on the host. Not run on the card.** Step 2 of
-[the 3D plan](../plans/nvidia-ga102-3d.md). No driver package contains any
-of it.
+Status: **ran on the card, first time. The 2D class filled and the 3D class
+cleared, every pixel right, 10,000 submissions, two clean stops.** Step 2
+of [the 3D plan](../plans/nvidia-ga102-3d.md). Its gate is met. No driver
+package contains any of it, no shader has run, and nothing was drawn on the
+screen.
 
 ## Written
 
@@ -59,9 +61,47 @@ and 89 write windows, the new wait, and 197 requests it must refuse.
 
 `run-checks.ps1` passed.
 
-None of this shows that the card accepts the channel. The model answers as
+None of this showed that the card accepts the channel. The model answers as
 the sources say a card should, and it was written by the author of the
-probe, so a shared misreading would pass.
+probe, so a shared misreading would pass. The run below is the evidence.
+
+## On the card
+
+M-Y594FB, boot 32, 2026-12-28, build `c417df56`, `/draw` once, 14 seconds.
+Nobody was watching the screen.
+
+| Stage | Result |
+|---|---|
+| Channel started, on the first host unit | no wait timed out |
+| Host unit's word | written |
+| 2D fills, 8 rectangles | every pixel right |
+| 3D clears, 8 rectangles | every pixel right |
+| 10,000 in turn, compared after each 80 | no timeout, every pixel right |
+| The three blocks around the surfaces | unchanged |
+| Stop | both waits ended |
+| All but the 10,000 again, on a new channel | the same |
+
+- After every stage no engine interrupt, trap, data error or GPC trap, no
+  host unit error, and no new memory fault.
+- So FECS loads the copied state, header changes included, and the 71
+  dwords that differ between two saves need no special care for this.
+- **The 10,000 took 286 ms, 29 us each**, sent and waited for one at a
+  time, CPU writes included. The copy engine took 8 us for a 16x16
+  operation. Every one here changes class, which makes the engine go idle,
+  so this is not a figure for drawing speed.
+- 404200h and 40420Ch hold the two class numbers before the channel starts,
+  left from making the state. They do not show that a class was bound; the
+  pixels do.
+- The temperature field stayed between 40004120h and 40004150h.
+
+**A restart alone puts the card back.** After `v9xctl reset` the PC was at
+its desktop, network up, within about two minutes, with no power-off. `/look`
+on boot 33 equals the one after the last power-off in everything but the
+temperature and the fault registers, whose status says not valid. The
+memory from 130 to 144 MiB is zero again. The last record could not show
+this. The network that was down after that run was not down after this one.
+
+Evidence: [ga102-3d-channel-2026-12-28](../probe/ga102-3d-channel-2026-12-28/).
 
 ## Differences from the copy engine's channel
 
@@ -75,9 +115,9 @@ probe, so a shared misreading would pass.
 
 ## Not known
 
-- Whether FECS loads the copied state. The 71 dwords that differed between
-  two saves are copied as they were in the first.
-- Whether the 2D class works on this chip as on older ones.
-- Whether a stopped graphics channel leaves the engine fit for a second.
-- How long the run takes. The 250 surface compares read about 16 MB through
-  BAR1, which at the 4 MB/s measured for the CPU is about 4 seconds.
+- Whether our shader words run: Step 3.
+- The 2D class's raster operations and colour keys. Only a solid fill was
+  tried.
+- Whether a drawing channel and the driver's copy channel can run together.
+  No DirectDraw program ran during the test.
+- How fast it fills. Nothing larger than 128x128 was drawn.
