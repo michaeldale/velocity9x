@@ -6,6 +6,10 @@ smp.vxd is a citation into `C:\everything\smp.vxd` at commit `eeca7fa`.
 Nothing about what an application processor actually does on a real board
 has been observed by this project.
 
+2026-12-28: the approach here (smp.vxd, one draw call at a time) is replaced by
+Part 4 of [`w9xsmp-review-improvements.md`](w9xsmp-review-improvements.md).
+What this plan found out about the engine still holds.
+
 Parent: [`s3-trio64-voodoo2-hybrid-3d.md`](s3-trio64-voodoo2-hybrid-3d.md),
 mode 2. This is an extension of that mode, not a fifth one, and it sits
 behind that plan's work-order steps 1 and 2.
