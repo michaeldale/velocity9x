@@ -58,11 +58,6 @@
 /* CONFIG_MEMSIZE, in bytes, as the mini-VDD checks it before mapping. */
 #define V9X_RS690_MEMSIZE_MAX 0x20000000ul
 
-/* CONFIG_APER_SIZE on M-GB8KRE: the frame buffer BAR0 shows the CPU. The
- * desktop's offset into the frame buffer is its physical address within
- * that window; VBE puts it at 0. */
-#define V9X_RS690_APERTURE_BYTES 0x04000000ul
-
 /* Fault-trace tag: "RS2D". */
 #define V9X_RS690_FAULT_TAG 0x52533244ul
 
@@ -72,6 +67,11 @@
  * which is what this needs. */
 static int v9x_rs690_dirty;
 static DWORD v9x_rs690_fb_base;
+
+/* Where the surfaces DirectDraw describes start in the frame buffer: their
+ * offsets are from the mapped frame buffer, which begins at the desktop.
+ * Worked out at validation with v9x_rs690_fb_base; VBE puts it at 0. */
+static DWORD v9x_rs690_fb_offset;
 
 /* Set when a 2D fill or copy has gone to the engine since it last read
  * idle. A 3D draw that starts behind a 2D operation still running sends
@@ -108,13 +108,6 @@ static DWORD v9x_rs690_read32(DWORD offset)
 static void v9x_rs690_write32(DWORD offset, DWORD value)
 {
     *(volatile DWORD *)(v9x_hal->engine.control_linear_base + offset) = value;
-}
-
-/* Where the surfaces DirectDraw describes start in the frame buffer: their
- * offsets are from the mapped frame buffer, which begins at the desktop. */
-static DWORD v9x_rs690_desktop_offset(void)
-{
-    return v9x_hal->fb.physical_base & (V9X_RS690_APERTURE_BYTES - 1ul);
 }
 
 /* Non-zero once RBBM_STATUS reads idle within the given number of reads. */
@@ -193,6 +186,15 @@ static int v9x_rs690_validate(void)
         return 0;
     }
     if (v9x_rs690_cp_off(v9x_rs690_read32(V9X_RS690_CP_CSQ_CNTL)) == 0ul) {
+        return 0;
+    }
+    /* CONFIG_APER_0_BASE is BAR0 on the RS690, the X1300 and the X600
+     * (docs\decisions\2026-11-04-rs690-register-probe.md, 2026-11-21-rv515-
+     * register-probe.md, 2026-12-08-rv380-x600-survey.md). */
+    if (v9x_rs690_desktop_offset(
+            v9x_hal->fb.physical_base,
+            v9x_rs690_read32(V9X_RS690_CONFIG_APER_0_BASE), memsize,
+            v9x_hal->fb.vram_bytes, &v9x_rs690_fb_offset) != V9X_STATUS_OK) {
         return 0;
     }
     /* The X600 keeps the frame buffer's location in MC_FB_LOCATION, laid
@@ -340,8 +342,8 @@ static int v9x_rs690_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
         return V9X_BLT_DECLINED;
     }
     fill.fb_gpu_base = v9x_rs690_fb_base;
-    fill.fb_bytes = v9x_rs690_desktop_offset() + v9x_hal->fb.vram_bytes;
-    fill.target_offset = v9x_rs690_desktop_offset() + offset;
+    fill.fb_bytes = v9x_rs690_fb_offset + v9x_hal->fb.vram_bytes;
+    fill.target_offset = v9x_rs690_fb_offset + offset;
     fill.pitch_bytes = (DWORD)data->lpDDDestSurface->lpGbl->lPitch;
     fill.bytes_per_pixel = bytes_per_pixel;
     fill.left = (DWORD)data->rDest[0];
@@ -393,10 +395,10 @@ static int v9x_rs690_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
         return V9X_BLT_DECLINED;
     }
     copy.fb_gpu_base = v9x_rs690_fb_base;
-    copy.fb_bytes = v9x_rs690_desktop_offset() + v9x_hal->fb.vram_bytes;
-    copy.source_offset = v9x_rs690_desktop_offset() + source_offset;
+    copy.fb_bytes = v9x_rs690_fb_offset + v9x_hal->fb.vram_bytes;
+    copy.source_offset = v9x_rs690_fb_offset + source_offset;
     copy.source_pitch_bytes = (DWORD)data->lpDDSrcSurface->lpGbl->lPitch;
-    copy.destination_offset = v9x_rs690_desktop_offset() + destination_offset;
+    copy.destination_offset = v9x_rs690_fb_offset + destination_offset;
     copy.destination_pitch_bytes =
         (DWORD)data->lpDDDestSurface->lpGbl->lPitch;
     copy.bytes_per_pixel = bytes_per_pixel;
@@ -433,22 +435,22 @@ int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address)
     if (address == 0 || !v9x_rs690_wait_idle(1)) {
         return 0;
     }
-    if (byte_offset > 0xfffffffful - v9x_rs690_desktop_offset()) {
+    if (byte_offset > 0xfffffffful - v9x_rs690_fb_offset) {
         return 0;
     }
     if (v9x_rs690_is_rv380()) {
         status = v9x_rv280_crtc_start(v9x_rs690_fb_base,
-                                      v9x_rs690_desktop_offset() +
+                                      v9x_rs690_fb_offset +
                                           v9x_hal->fb.vram_bytes,
-                                      v9x_rs690_desktop_offset() +
+                                      v9x_rs690_fb_offset +
                                           byte_offset,
                                       v9x_hal->fb.bits_per_pixel / 8ul,
                                       &gpu);
     } else {
         status = v9x_rs690_scanout_address(v9x_rs690_fb_base,
-                                           v9x_rs690_desktop_offset() +
+                                           v9x_rs690_fb_offset +
                                                v9x_hal->fb.vram_bytes,
-                                           v9x_rs690_desktop_offset() +
+                                           v9x_rs690_fb_offset +
                                                byte_offset,
                                            &gpu);
     }
@@ -484,7 +486,7 @@ int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset)
         return 0;
     }
     *fb_gpu_base = v9x_rs690_fb_base;
-    *desktop_offset = v9x_rs690_desktop_offset();
+    *desktop_offset = v9x_rs690_fb_offset;
     v9x_rs690_dirty = 1;
     return 1;
 }

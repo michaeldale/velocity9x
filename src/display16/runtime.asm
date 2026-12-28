@@ -4917,7 +4917,7 @@ V9XMINIR128MMIOMAP ENDP
 ; WORD FAR PASCAL V9xMiniRs690MmioMap(DWORD bar2, DWORD FAR *linear)
 ; V9XMINI_FN_RS690_MMIO_MAP: the mini-VDD maps the RS690's 64 KiB register
 ; BAR, checks CONFIG_MEMSIZE through it, and returns the linear window.
-; BAR2 comes from V9xPciReadEgBars, which checks its high half. On any
+; BAR2 comes from V9xPciReadAtiMmioBar, the BAR's low dword. On any
 ; refusal *linear is 0. The Rage 128's wrapper with another function code.
 PUBLIC V9XMINIRS690MMIOMAP
 V9XMINIRS690MMIOMAP PROC FAR

@@ -17,16 +17,21 @@
  * (docs\decisions\2026-11-04-rs690-2d-write-probe.md). eng_rs690.c writes
  * the init list once per mode.
  *
- * BAR0 and BAR2 are read by V9xPciReadEgBars, Evergreen's 64-bit-aware
- * read, whose alignment checks (BAR0 256 MiB, BAR2 128 KiB) M-GB8KRE's
- * BARs meet; the map is the RS690's own.
+ * BAR2 is read by V9xPciReadAtiMmioBar, as the X1300's and X600's are, and
+ * not by V9xPciReadEgBars, whose alignment checks (BAR0 256 MiB, BAR2 128
+ * KiB) are Evergreen's: an HP t5730's BIOS puts BAR0 at FA000000 and BAR2
+ * at FDDF0000, and that read refused both, which left it with no engine
+ * (docs\issues\2026-12-28-github-94-t5730-x1200-no-engine.md). The read
+ * takes a 64-bit BAR's low dword; its upper dword was 0 on both PCs. The
+ * mini-VDD's map then requires 64 KiB alignment and a CONFIG_MEMSIZE of at
+ * most 512 MiB through the window.
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
 /* runtime.asm, ati family only. */
-extern unsigned short __far __pascal V9xPciReadEgBars(
-    unsigned long __far *bar0, unsigned long __far *bar2);
+extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
+    unsigned long __far *base);
 extern unsigned short __far __pascal V9xMiniRs690MmioMap(
     unsigned long bar2, unsigned long __far *linear);
 
@@ -42,7 +47,6 @@ static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *ring_linear_base,
                                   unsigned long *ring_bytes)
 {
-    unsigned long bar0 = 0ul;
     unsigned long bar2 = 0ul;
     unsigned long linear = 0ul;
 
@@ -55,7 +59,7 @@ static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
     *ring_linear_base = 0ul;
     *ring_bytes = 0ul;
 
-    if (V9xPciReadEgBars(&bar0, &bar2) == 0u) {
+    if (V9xPciReadAtiMmioBar(&bar2) == 0u) {
         return;
     }
     if (V9xMiniRs690MmioMap(bar2, &linear) == 0u || linear == 0ul) {

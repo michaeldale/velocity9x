@@ -319,6 +319,20 @@ v9x_u32 v9x_rs690_fb_gpu_base(v9x_u32 hdp_fb_location)
            V9X_RS690_FB_LOCATION_SHIFT;
 }
 
+v9x_status v9x_rs690_desktop_offset(v9x_u32 physical_base,
+                                    v9x_u32 aperture_base,
+                                    v9x_u32 memory_bytes,
+                                    v9x_u32 mapped_bytes, v9x_u32 *offset)
+{
+    if (offset == 0 || physical_base < aperture_base ||
+        mapped_bytes > memory_bytes ||
+        physical_base - aperture_base > memory_bytes - mapped_bytes) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    *offset = physical_base - aperture_base;
+    return V9X_STATUS_OK;
+}
+
 v9x_status v9x_rs690_scanout_address(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
                                      v9x_u32 offset, v9x_u32 *address)
 {

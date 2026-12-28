@@ -24,6 +24,13 @@ build identifier so exact guest-tested binaries remain traceable.
   with this. On an X1300 its owner reports that it fixes the band across the
   top of the screen in Final Reality and System Shock 2 (GitHub issue 43)
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+- **`ati` package, Radeon X1200 (RS690): hardware drawing is no longer
+  refused on PCs that place the chip's memory differently.** On an HP t5730
+  the driver ran with no hardware 2D or Direct3D (GitHub issue 94). It asked
+  for address alignment the chip does not need, and would then have drawn in
+  the wrong place. Both are fixed from that PC's report; it has not run on
+  an X1200 yet
+  ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`nvidia` package: GeForce GT 630 (`10DE:0F00`, GF108) recognised.** Page
   flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`
   package has 14 MiB and no flips. The CPU draws everything: no 2D engine

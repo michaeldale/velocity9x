@@ -311,6 +311,64 @@ static void test_status(void)
     CHECK(v9x_rs690_cp_off(0x0ffffffful) != 0ul);
 }
 
+/* The desktop's offset into the frame buffer, at the addresses each PC's
+ * BIOS chose. CONFIG_APER_0_BASE is as read on the first three; on the
+ * t5730 (GitHub issue 94) it is taken to equal BAR0, as on those. */
+static void test_desktop_offset(void)
+{
+    v9x_u32 offset = 0xdeadbeeful;
+
+    /* M-GB8KRE, RS690, 128 MiB. */
+    CHECK(v9x_rs690_desktop_offset(0xf0000000ul, 0xf0000000ul, 0x08000000ul,
+                                   0x01000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0ul);
+    /* M-5CAPM3, X1300, 256 MiB; M-NZHWBR, X600, its whole 64 MiB window. */
+    offset = 0xdeadbeeful;
+    CHECK(v9x_rs690_desktop_offset(0xd0000000ul, 0xd0000000ul, 0x10000000ul,
+                                   0x01000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0ul);
+    offset = 0xdeadbeeful;
+    CHECK(v9x_rs690_desktop_offset(0xe8000000ul, 0xe8000000ul, 0x08000000ul,
+                                   0x04000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0ul);
+    /* The t5730: BAR0 on a 32 MiB boundary, and 32 MiB of memory. */
+    offset = 0xdeadbeeful;
+    CHECK(v9x_rs690_desktop_offset(0xfa000000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0ul);
+    /* A desktop past the start, and one that ends exactly at the end. */
+    CHECK(v9x_rs690_desktop_offset(0xfa100000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0x00100000ul);
+    CHECK(v9x_rs690_desktop_offset(0xfb000000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, &offset) == V9X_STATUS_OK);
+    CHECK(offset == 0x01000000ul);
+
+    /* Refused, the offset untouched: past the end, more mapped than there
+     * is, a frame buffer below the aperture, a register that did not
+     * answer, no output. */
+    offset = 0xdeadbeeful;
+    CHECK(v9x_rs690_desktop_offset(0xfb100000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, &offset) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_rs690_desktop_offset(0xfa000000ul, 0xfa000000ul, 0x00800000ul,
+                                   0x01000000ul, &offset) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_rs690_desktop_offset(0xf0000000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, &offset) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_rs690_desktop_offset(0xfa000000ul, 0ul, 0x02000000ul,
+                                   0x01000000ul, &offset) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_rs690_desktop_offset(0xfa000000ul, 0xfffffffful, 0x02000000ul,
+                                   0x01000000ul, &offset) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(offset == 0xdeadbeeful);
+    CHECK(v9x_rs690_desktop_offset(0xfa000000ul, 0xfa000000ul, 0x02000000ul,
+                                   0x01000000ul, 0) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 /* D1GRPH's address for a flip: the frame buffer's GPU base plus the
  * surface's offset, as the probe read the VBE desktop at 78000000h. */
 static void test_scanout_address(void)
@@ -350,6 +408,7 @@ unsigned int v9x_run_rs690_2d_tests(void)
     test_copy_overlap();
     test_copy_between_surfaces();
     test_status();
+    test_desktop_offset();
     test_scanout_address();
     return failures;
 }

@@ -27,6 +27,7 @@
 
 /* Non-GUI registers. */
 #define V9X_RS690_CONFIG_MEMSIZE        0x00f8ul
+#define V9X_RS690_CONFIG_APER_0_BASE    0x0100ul
 #define V9X_RS690_HDP_FB_LOCATION       0x0134ul
 #define V9X_RS690_CP_CSQ_CNTL           0x0740ul
 #define V9X_RS690_RBBM_STATUS           0x0e40ul
@@ -172,6 +173,19 @@ v9x_u32 v9x_rs690_gui_idle(v9x_u32 rbbm_status);
 
 /* The frame buffer's GPU address from HDP_FB_LOCATION. */
 v9x_u32 v9x_rs690_fb_gpu_base(v9x_u32 hdp_fb_location);
+
+/* Where the mapped frame buffer starts in the chip's: physical_base, its
+ * CPU address, less aperture_base, which is CONFIG_APER_0_BASE as read.
+ * Not physical_base masked by an aperture size: a BIOS may place BAR0 on a
+ * smaller boundary than that size (an HP t5730 has it at FA000000, 32 MiB
+ * aligned; docs\issues\2026-12-28-github-94-t5730-x1200-no-engine.md).
+ * INVALID_ARGUMENT, with *offset untouched, when mapped_bytes from there do
+ * not lie inside memory_bytes (CONFIG_MEMSIZE): on an IGP what follows the
+ * carve-out is system memory. */
+v9x_status v9x_rs690_desktop_offset(v9x_u32 physical_base,
+                                    v9x_u32 aperture_base,
+                                    v9x_u32 memory_bytes,
+                                    v9x_u32 mapped_bytes, v9x_u32 *offset);
 
 /* Non-zero when CP_CSQ_CNTL leaves the engine to direct writes. */
 v9x_u32 v9x_rs690_cp_off(v9x_u32 cp_csq_cntl);
