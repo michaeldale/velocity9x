@@ -5119,6 +5119,14 @@ typedef struct v9x_dd_shared {
      * fb's own for a copied one, whose fb is in system memory only so
      * that a flip can be shown. Appended 2026-12-27 as above. */
     DWORD convert_bits;
+    /*
+     * Engine capabilities the 16-bit side stamped and this machine cannot
+     * use: the RTX 3080's Direct3D without NVIDIA's files. Written by the
+     * HAL at DriverInit, taken out of engine_caps by both sides, so that
+     * DDRAW is told of nothing that would not draw. Appended 2026-12-28
+     * within ABI 2026112001.
+     */
+    DWORD caps_withheld;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

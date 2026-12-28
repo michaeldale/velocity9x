@@ -50,6 +50,10 @@
 #define V9X_GA102_PDE_VRAM           0x00000002ul
 /* A 2 MiB page: address >> 4, valid, target video memory (0), kind 0. */
 #define V9X_GA102_PTE_VALID          0x00000001ul
+/* Memory of the host's that its caches are asked about (aperture 2 in bits
+ * 2:1), not kept in the chip's own (vmmgp100.c gp100_vmm_valid). */
+#define V9X_GA102_PTE_HOST_COHERENT  0x00000004ul
+#define V9X_GA102_PTE_VOLATILE       0x00000008ul
 /* The kind, bits 63:56 of the entry. */
 #define V9X_GA102_PTE_KIND_SHIFT     24u
 #define V9X_GA102_PD0_SHIFT          21u
@@ -255,6 +259,33 @@ v9x_status v9x_ga102_chan_alias(v9x_u32 *region, v9x_u32 region_words,
                       kind << V9X_GA102_PTE_KIND_SHIFT);
     }
     return V9X_STATUS_OK;
+}
+
+void v9x_ga102_page_large(v9x_u32 memory, v9x_u32 kind, v9x_u32 entry[4])
+{
+    entry[0] = (memory >> 4) | V9X_GA102_PTE_VALID;
+    entry[1] = kind << V9X_GA102_PTE_KIND_SHIFT;
+    entry[2] = 0ul;
+    entry[3] = 0ul;
+}
+
+/* NVIDIA's dev_mmu.h, DUAL_PDE: the first half names a table of 64 KiB
+ * pages, none here, the second one of 4 KiB pages. */
+void v9x_ga102_page_table(v9x_u32 table, v9x_u32 entry[4])
+{
+    entry[0] = 0ul;
+    entry[1] = 0ul;
+    entry[2] = (table >> 4) | V9X_GA102_PDE_VRAM;
+    entry[3] = 0ul;
+}
+
+/* Kind 0: the host's memory is never tiled. */
+void v9x_ga102_page_host(v9x_u32 physical, v9x_u32 entry[2])
+{
+    entry[0] = ((physical & ~(V9X_GA102_SMALL_PAGE - 1ul)) >> 4) |
+               V9X_GA102_PTE_VALID | V9X_GA102_PTE_HOST_COHERENT |
+               V9X_GA102_PTE_VOLATILE;
+    entry[1] = 0ul;
 }
 
 void v9x_ga102_gp_entry(v9x_u32 address, v9x_u32 words, v9x_u32 entry[2])

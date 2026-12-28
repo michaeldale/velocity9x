@@ -179,6 +179,7 @@ function Get-V9xHostSourceNames {
         # GA102 3D for the plan's Step 0: shaders, builders, file check.
         'src\chipsets\nvidia\ga102\ga102_shader.c',
         'src\chipsets\nvidia\ga102\ga102_3d.c',
+        'src\chipsets\nvidia\ga102\ga102_d3d.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
         'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GA102 3D start-up, its registers and memory given by the caller.
@@ -512,6 +513,8 @@ function Get-V9xHostSourceNames {
         # The neutral draw to GT218 Tesla 3D state.
         'src\display32\d3d\d3d_nv50_map.c',
         'tests\host\test_d3d_nv50_map.c',
+        'src\display32\d3d\d3d_ga102_map.c',
+        'tests\host\test_d3d_ga102_map.c',
         # The neutral draw to R6xx (HD 2600 XT) 3D builder state.
         'src\display32\d3d\d3d_r6_map.c',
         'tests\host\test_d3d_r6_map.c',
@@ -671,6 +674,7 @@ function Get-V9xHostSourceNames {
         'tests\host\ga102_sh_sim.c',
         'tests\host\test_ga102_shader.c',
         'tests\host\test_ga102_3d.c',
+        'tests\host\test_ga102_d3d.c',
         'tests\host\test_ga102_files.c',
         'tests\host\test_ga102_gr.c',
         'tests\host\test_ga102_start.c',

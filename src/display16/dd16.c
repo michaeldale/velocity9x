@@ -916,6 +916,10 @@ static void v9x_dd_refresh_framebuffer(void)
         if (v9x_d3d_mode_advertises(v9x_dd_d3d_state) == V9X_FALSE) {
             engine_caps &= ~V9X_DD_ENGINE_CAP_D3D;
         }
+        /* What the HAL found this machine cannot use (win9x_ddraw_abi.h).
+         * Not in v9x_dd_stamp_engine_caps: DriverInit follows that one and
+         * asks again. */
+        engine_caps &= ~shared->caps_withheld;
         shared->engine.control_linear_base = control_base;
         shared->engine.mapped_aperture_bytes = aperture_bytes;
         shared->engine.engine_type = engine_type;
@@ -1576,6 +1580,13 @@ static LONG v9x_gdi_command(V9X_DCICMD FAR *command, LPVOID output)
 static int v9x_dd_opengl_advertised(void)
 {
     if (v9x_dd_block() == 0) {
+        return 0;
+    }
+    /* The RTX 3080's engine has no render interface yet, which the ICD
+     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md). */
+    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
+        (v9x_dd_shared->engine.engine_caps &
+         V9X_DD_ENGINE_CAP_D3D_SOFTWARE) == 0ul) {
         return 0;
     }
     return (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul

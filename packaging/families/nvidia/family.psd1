@@ -384,12 +384,14 @@
             # firmware (eng_ga102.c). GDI draws in the screen shadow.
             # Flips move the VGA display start, in the mode Windows started
             # in; elsewhere a flip is a copy (hw16.h, SCREEN_SHADOW_COPY).
-            # Direct3D would need NVIDIA's signed firmware
-            # (docs\plans\nvidia-ga102-rtx3080.md).
+            # Direct3D is on the graphics engine, once the owner has put
+            # NVIDIA's signed files in the Windows folder; without them it
+            # is withdrawn at run time
+            # (docs\plans\nvidia-ga102-3d.md).
             Acceleration = 'directdraw-fill-copy'
-            Direct3D = 'not-advertised'
+            Direct3D = 'hardware-ampere-gr'
             EngineType = 'GA102'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 16777216
 
@@ -408,7 +410,7 @@
                 @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
             )
 
-            Objects = @('ga102_hw16', 'ga102_fb')
+            Objects = @('ga102_hw16', 'ga102_fb', 'ga102_pages16')
 
             Audit = @{
                 Required = @()
@@ -485,6 +487,7 @@
             @{ Name = 'nv34_hw16'; Path = 'src\chipsets\nvidia\nv34\nv34_hw16.c' }
             @{ Name = 'ga102_hw16'; Path = 'src\chipsets\nvidia\ga102\ga102_hw16.c' }
             @{ Name = 'ga102_fb'; Path = 'src\chipsets\nvidia\ga102\ga102_fb.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'ga102_pages16'; Path = 'src\chipsets\nvidia\ga102\ga102_pages16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'nvidia_hw16'; Path = 'src\chipsets\nvidia\nvidia_hw16.c' }
             # In LEAFCODE, as on ati, since the FX 5200's text on the engine
             # took _TEXT 151 bytes past its budget (2026-12-07): INT 10h

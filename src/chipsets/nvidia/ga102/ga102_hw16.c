@@ -13,10 +13,13 @@
  * started in; other modes are copied ones (hw16.h), because the CPU reads
  * this card's memory at about 1 us a dword.
  *
- * No hardware Direct3D yet. The 32-bit side starts the graphics engine at
- * the first Direct3D use when the card's owner has put NVIDIA's signed
- * files on the machine, which we may not ship (engines\eng_ga102_3d.c); all
- * that happens here is that the two pieces of memory it needs are mapped.
+ * Direct3D is on the graphics engine, which the 32-bit side starts at the
+ * first Direct3D use, and only when the card's owner has put NVIDIA's signed
+ * files on the machine, which we may not ship (engines\eng_ga102_3d.c). It
+ * takes the capability stamped here back when they are not there (dd16.c,
+ * caps_withheld). What happens here is that the two pieces of memory it
+ * needs are mapped, and that it is told where the pages of a copied mode's
+ * surfaces lie, which are in system memory.
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
@@ -29,13 +32,10 @@ extern unsigned short __far __pascal V9xPciReadNv3MmioBar(
     unsigned long __far *base);
 extern unsigned short __far __pascal V9xMiniNv3MmioMap(
     unsigned long bar0, unsigned long __far *linear);
-/* The mini-VDD's view of the 3D memory at 128 MiB and its buffer of RAM
- * (V9XMINI_FN_GA102_3D_MAP); both 0 when it has none to give. */
-extern void __far __pascal V9xMiniGa1023dMap(
-    unsigned long bar1, unsigned long __far *video,
-    unsigned long __far *buffer);
-/* runtime.asm: the framebuffer's physical base, here BAR1's. */
-extern unsigned long __far __pascal V9xHardwareBase(void);
+/* ga102_pages16.c: the 3D engine's memory, and the page list of a copied or
+ * converted mode's surfaces. */
+extern unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(
+    unsigned long __far *video, unsigned long __far *buffer);
 
 /* gt218_hw16.c: PAT write-combining over the whole mapping, the family's
  * one copy, since _TEXT has no room for one a row. */
@@ -92,17 +92,17 @@ static void v9x_ga102_fill_engine(unsigned long framebuffer_linear_base,
         V9xMiniNv3MmioMap(bar0, &linear) == 0u || linear == 0ul) {
         return;
     }
-    /* Zero in either leaves 2D as it is and 3D off. */
-    V9xMiniGa1023dMap(V9xHardwareBase(), gtt_linear_base, ring_linear_base);
-    if (*ring_linear_base != 0ul) {
-        *ring_bytes = V9X_GA102_BUFFER_BYTES;
-    }
+    /* Zero leaves 2D as it is and 3D off. */
+    *ring_bytes = v9x_ga102_map_3d(gtt_linear_base, ring_linear_base);
     *control_linear_base = linear;
     *mapped_aperture_bytes = V9X_GA102_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_GA102;
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
                    V9X_DD_ENGINE_CAP_FLIP;
+    if (*ring_bytes != 0ul) {
+        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
+    }
 }
 
 /* Not static: resolved by name in the link map by the per-object audit. */
@@ -113,7 +113,7 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
     "nvidia-ga102-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",
-    "not-advertised",
+    "hardware-ampere-gr",
     0,
     v9x_ga102_fill_engine,
     1u,                     /* framebuffer_bar: BAR1, a record only */

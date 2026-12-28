@@ -525,6 +525,10 @@ typedef struct v9x_engine32_ops {
      * tables that stop short leave it null.
      */
     void (*direct3d_used)(void);
+    /* The V9X_DD_ENGINE_CAP_* bits the 16-bit side stamped that this
+     * machine cannot use (win9x_ddraw_abi.h, caps_withheld). APPENDED
+     * 2026-12-28: tables that stop short leave it null. */
+    DWORD (*caps_withheld)(void);
 } V9X_ENGINE32_OPS;
 
 /* One table per engine, each in its own module under engines\. */
@@ -550,6 +554,54 @@ extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
  * Windows start, or checks that it still draws. For eng_ga102.c, whose
  * ready() must have said yes. */
 void v9x_ga102_3d_use(void);
+/* Whether it could be: it is running, or the owner's twelve files are there
+ * by name and size and no start has failed. Touches nothing. */
+int v9x_ga102_3d_possible(void);
+/*
+ * Its channel, for d3d\d3d_ga102.c. ready: it runs, and this load of the
+ * DLL, this mode and this DirectDraw memory are known to it; *generation
+ * changes when what was put on the channel before no longer holds (its
+ * setup and the programs). take: room for one submission, as the CPU
+ * writes it and as the channel sees it, at most a segment
+ * (V9X_GA102_STREAM_SEGMENT); it may wait. submit: push's words, copied to
+ * the start of the piece just taken, after a release is added to them; the
+ * push needs V9X_GA102_3D_RELEASE_WORDS to spare. settle ends it with the
+ * host's own release, which waits for both classes to be idle. idle:
+ * everything submitted is done. Each is 0 when the engine has stopped,
+ * which it then has until Windows restarts.
+ */
+struct v9x_ga102_push;
+#define V9X_GA102_3D_RELEASE_WORDS 16ul
+int v9x_ga102_3d_ready(DWORD *generation);
+int v9x_ga102_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address);
+int v9x_ga102_3d_submit(volatile DWORD *memory, DWORD address,
+                        struct v9x_ga102_push *push, int settle);
+int v9x_ga102_3d_idle(void);
+/* The memory shader programs are kept in, V9X_GA102_3D_CODE_BYTES. */
+volatile DWORD *v9x_ga102_3d_code(DWORD *address);
+/* Where the channel sees DirectDraw's surfaces, the pool for tiled
+ * textures, and the slots for tiled targets and Z buffers
+ * (docs\plans\nvidia-ga102-3d.md, Step 5). */
+#define V9X_GA102_VM_WINDOW        0x04000000ul
+#define V9X_GA102_VM_WINDOW_BYTES  0x01000000ul
+#define V9X_GA102_VM_POOL          0x09000000ul
+#define V9X_GA102_VM_POOL_BYTES    0x04000000ul
+#define V9X_GA102_VM_COLOUR        0x10000000ul
+#define V9X_GA102_VM_ZETA          0x18000000ul
+#define V9X_GA102_VM_SLOT_BYTES    0x01000000ul
+#define V9X_GA102_VM_SLOTS         8ul
+#define V9X_GA102_3D_CODE_BYTES    0x00080000ul
+/* engines\eng_ga102.c, for d3d\d3d_ga102.c: the copy channel has finished
+ * what it was given, so a surface may be read or drawn by the other. */
+int v9x_ga102_copies_done(void);
+/* d3d\d3d_ga102.c, for eng_ga102.c: what was drawn is in the surfaces it
+ * was drawn for, done; and a Z buffer's fill, a V9X_BLT_* outcome. */
+int v9x_d3d_ga102_resolve(void);
+/* The surface at offset is about to change by other hands: what was drawn
+ * for it goes back, and it is loaded again before the next draw. */
+void v9x_d3d_ga102_target_written(DWORD offset);
+int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
+                             DWORD value);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown

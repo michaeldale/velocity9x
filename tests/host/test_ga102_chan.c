@@ -127,6 +127,28 @@ static void test_alias(void)
 }
 
 /* The driver's region, 14 MiB into the 16 MiB it maps (ga102_fb.h). */
+/* One entry at a time, for a directory in use. */
+static void test_pages(void)
+{
+    v9x_u32 entry[4];
+
+    entry[0] = 0x04000000ul;
+    entry[1] = 0x1fe00000ul;
+    CHECK(V9X_GA102_PD0_ENTRY(entry[0]) == V9X_GA102_PD0 + 32ul * 16ul);
+    CHECK(V9X_GA102_PD0_ENTRY(entry[1]) == V9X_GA102_PD0 + 255ul * 16ul);
+    v9x_ga102_page_large(0x10200000ul, V9X_GA102_KIND_GENERIC, entry);
+    CHECK(entry[0] == 0x01020001ul && entry[1] == 0x06000000ul &&
+          entry[2] == 0ul && entry[3] == 0ul);
+    /* A table in video memory, in the entry's second half. */
+    v9x_ga102_page_table(0x08f80000ul, entry);
+    CHECK(entry[0] == 0ul && entry[1] == 0ul && entry[2] == 0x008f8002ul &&
+          entry[3] == 0ul);
+    /* Valid, coherent host memory, volatile; the page's own low bits
+     * (a CPU page table entry's flags) are dropped. */
+    v9x_ga102_page_host(0x12345067ul, entry);
+    CHECK(entry[0] == 0x0123450dul && entry[1] == 0ul);
+}
+
 static void test_driver_directory(void)
 {
     v9x_u32 page;
@@ -419,6 +441,7 @@ unsigned int v9x_run_ga102_chan_tests(void)
     test_instance();
     test_directory();
     test_alias();
+    test_pages();
     test_runlist();
     test_refusals();
     test_host_words();

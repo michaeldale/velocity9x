@@ -1,0 +1,266 @@
+/*
+ * GA102 (GeForce RTX 3080) Direct3D 7: the shaders, tables and method
+ * words of a fixed-function draw. Pure policy, no I/O; ga102_3d.h has the
+ * channel and what every 3D draw shares. Step 5 of
+ * docs\plans\nvidia-ga102-3d.md.
+ *
+ * The encodings are NVIDIA's class headers (clc797.h, clc797tex.h,
+ * cl902d.h), used as Mesa's nvk and nil use them. Unmeasured on the card
+ * unless a record says so.
+ */
+#ifndef VELOCITY9X_GA102_D3D_H
+#define VELOCITY9X_GA102_D3D_H
+
+#include "velocity9x/types.h"
+#include "velocity9x/status.h"
+#include "velocity9x/ga102_3d.h"
+
+/* ---- Tiled surfaces. ---- */
+
+/* A tile is 64 bytes by 8 lines; a block is 2^block tiles tall. */
+#define V9X_GA102_D3D_BLOCK_MAX      4ul
+#define V9X_GA102_D3D_LEVELS_MAX     12ul
+
+struct v9x_ga102_d3d_surface {
+    v9x_u32 address;
+    v9x_u32 pitch;           /* bytes */
+    v9x_u32 width;           /* pixels of the format it is used in */
+    v9x_u32 height;
+    v9x_u32 tiled;
+    v9x_u32 block;
+};
+
+/* The memory a tiled surface takes: its pitch in bytes and its whole size,
+ * in blocks 2^4 tiles tall. */
+void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
+                         v9x_u32 *pitch, v9x_u32 *total);
+
+/*
+ * A tiled mipmap chain, as nil's image layout has it. width and height are
+ * texels; edge is a cell's side in texels, 1 or DXT's 4, and bytes a
+ * cell's. Each level's offset and block go to offsets and blocks; *total
+ * is the chain. 0 for a chain the sampler cannot have.
+ */
+int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                        v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
+                        v9x_u32 *blocks, v9x_u32 *total);
+
+/* ---- The texture and sampler tables, V9X_GA102_TABLE_WORDS each. ---- */
+
+#define V9X_GA102_D3D_TEX_NONE       0ul
+#define V9X_GA102_D3D_TEX_A8R8G8B8   1ul
+#define V9X_GA102_D3D_TEX_X8R8G8B8   2ul
+#define V9X_GA102_D3D_TEX_R5G6B5     3ul
+#define V9X_GA102_D3D_TEX_A1R5G5B5   4ul
+#define V9X_GA102_D3D_TEX_A4R4G4B4   5ul
+#define V9X_GA102_D3D_TEX_DXT1       6ul
+#define V9X_GA102_D3D_TEX_DXT3       7ul
+#define V9X_GA102_D3D_TEX_DXT5       8ul
+#define V9X_GA102_D3D_TEX_IS_DXT(format) \
+    ((format) >= V9X_GA102_D3D_TEX_DXT1 && (format) <= V9X_GA102_D3D_TEX_DXT5)
+
+struct v9x_ga102_d3d_texture {
+    v9x_u32 format;
+    v9x_u32 address;         /* a multiple of 32, tiled of 512 */
+    v9x_u32 pitch;           /* linear only: a multiple of 32 */
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_u32 tiled;
+    v9x_u32 block;           /* level 0's */
+    v9x_u32 levels;          /* tiled only */
+};
+
+#define V9X_GA102_D3D_WRAP           0ul
+#define V9X_GA102_D3D_MIRROR         1ul
+#define V9X_GA102_D3D_CLAMP          2ul   /* to the edge texel */
+
+#define V9X_GA102_D3D_MIP_NONE       0ul
+#define V9X_GA102_D3D_MIP_NEAREST    1ul
+#define V9X_GA102_D3D_MIP_LINEAR     2ul
+
+struct v9x_ga102_d3d_sampler {
+    v9x_u32 wrap;
+    v9x_u32 mag_linear;
+    v9x_u32 min_linear;
+    v9x_u32 mip;
+    v9x_u32 levels;
+};
+
+int v9x_ga102_d3d_header(v9x_u32 *header,
+                         const struct v9x_ga102_d3d_texture *texture);
+void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
+                                 const struct v9x_ga102_d3d_sampler *sampler);
+
+/* ---- The programs. ---- */
+
+#define V9X_GA102_D3D_COLOR_REPLACE  0ul   /* Ct */
+#define V9X_GA102_D3D_COLOR_MODULATE 1ul   /* C Ct */
+#define V9X_GA102_D3D_COLOR_DECAL    2ul   /* Ct At + C (1 - At) */
+#define V9X_GA102_D3D_COLOR_ADD      3ul   /* C + Ct, at most 1 */
+#define V9X_GA102_D3D_ALPHA_FRAGMENT 0ul   /* A */
+#define V9X_GA102_D3D_ALPHA_REPLACE  1ul   /* At */
+#define V9X_GA102_D3D_ALPHA_MODULATE 2ul   /* A At */
+
+struct v9x_ga102_d3d_combine {
+    v9x_u32 units;           /* 0, 1 or 2 */
+    v9x_u32 color[2];
+    v9x_u32 alpha[2];
+    /* Unit 0's texel is discarded where it is the key's colour. */
+    v9x_u32 key;
+    v9x_u32 specular;
+    v9x_u32 fog;
+};
+
+/* One number for each different program: equal combines, equal numbers. */
+v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c);
+
+#define V9X_GA102_D3D_PROGRAM_BYTES  2048ul
+#define V9X_GA102_D3D_PROGRAM_WORDS  (V9X_GA102_D3D_PROGRAM_BYTES / 4ul)
+
+/*
+ * The vertex program: a screen position with 1/w (r3d.h's vertex) to clip
+ * space by the four floats of its constant buffer 0, the two colours, and
+ * one or two coordinate pairs.
+ */
+v9x_status v9x_ga102_d3d_vertex_program(v9x_u32 *words, v9x_u32 max,
+                                        v9x_u32 two_units,
+                                        struct v9x_ga102_program *program);
+v9x_status v9x_ga102_d3d_pixel_program(v9x_u32 *words, v9x_u32 max,
+                                       const struct v9x_ga102_d3d_combine *c,
+                                       struct v9x_ga102_program *program);
+
+/* The constants, in words. Vertex: x, y scale then x, y offset. */
+#define V9X_GA102_D3D_VC_SCALE       0ul
+#define V9X_GA102_D3D_VC_OFFSET      2ul
+#define V9X_GA102_D3D_VC_WORDS       4ul
+/* Pixel: the two texture handles, then fog red, green and blue, then the
+ * key's red, green, blue and tolerance. */
+#define V9X_GA102_D3D_PC_HANDLE      0ul
+#define V9X_GA102_D3D_PC_FOG         4ul
+#define V9X_GA102_D3D_PC_KEY         8ul
+#define V9X_GA102_D3D_PC_WORDS       12ul
+
+/* The vertex constants for a width by height target, offset added to every
+ * x and y first. */
+void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
+                                    v9x_u32 height, float offset);
+
+/* ---- The draw. ---- */
+
+/* Blend factors by OpenGL's numbers, which the class takes. */
+#define V9X_GA102_D3D_BLEND_ZERO           0x4000ul
+#define V9X_GA102_D3D_BLEND_ONE            0x4001ul
+#define V9X_GA102_D3D_BLEND_SRC_COLOR      0x4300ul
+#define V9X_GA102_D3D_BLEND_INV_SRC_COLOR  0x4301ul
+#define V9X_GA102_D3D_BLEND_SRC_ALPHA      0x4302ul
+#define V9X_GA102_D3D_BLEND_INV_SRC_ALPHA  0x4303ul
+#define V9X_GA102_D3D_BLEND_DST_COLOR      0x4306ul
+#define V9X_GA102_D3D_BLEND_INV_DST_COLOR  0x4307ul
+#define V9X_GA102_D3D_BLEND_SRC_ALPHA_SAT  0x4308ul
+
+/* The colour mask's channels, a nibble each. */
+#define V9X_GA102_D3D_MASK_RED       0x0001ul
+#define V9X_GA102_D3D_MASK_GREEN     0x0010ul
+#define V9X_GA102_D3D_MASK_BLUE      0x0100ul
+#define V9X_GA102_D3D_MASK_RGB       0x0111ul
+
+/* Compares are Direct3D's numbers, NEVER 1 to ALWAYS 8, as the class takes
+ * them. */
+struct v9x_ga102_d3d_state {
+    struct v9x_ga102_d3d_surface target;
+    v9x_u32 target_bytes;    /* 2 for R5G6B5, 4 for A8R8G8B8 */
+    v9x_u32 has_zeta;
+    struct v9x_ga102_d3d_surface zeta;
+    v9x_u32 depth_func;
+    v9x_u32 depth_write;
+    v9x_u32 blend;
+    v9x_u32 blend_src;
+    v9x_u32 blend_dst;
+    v9x_u32 alpha_test;
+    v9x_u32 alpha_func;
+    v9x_u32 alpha_ref;       /* a float's bits */
+    v9x_u32 color_mask;
+    struct v9x_ga102_rect scissor;
+    struct v9x_ga102_d3d_combine combine;
+    v9x_u32 fog[3];          /* red, green, blue, floats' bits */
+    v9x_u32 key[4];          /* red, green, blue, tolerance */
+};
+
+/* Where a draw's parts lie, as the channel sees them: the constants on 256
+ * bytes, the tables on 32, one entry a unit. */
+struct v9x_ga102_d3d_parts {
+    v9x_u32 vertex_program;
+    v9x_u32 pixel_program;
+    v9x_u32 vertex_constants;
+    v9x_u32 pixel_constants;
+    v9x_u32 headers;
+    v9x_u32 samplers;
+    v9x_u32 vertices;        /* V9X_GA102_VERTEX_BYTES each */
+    v9x_u32 coordinates;     /* unit 1's, 8 bytes each */
+    v9x_u32 count;           /* a multiple of 3 */
+};
+
+/* The most words the three below write. */
+#define V9X_GA102_D3D_DRAW_WORDS     256ul
+
+/* Everything a draw needs beyond v9x_ga102_push_3d_setup. */
+v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_d3d_state *state,
+                                   const struct v9x_ga102_d3d_parts *parts,
+                                   const struct v9x_ga102_program *vertex,
+                                   const struct v9x_ga102_program *pixel);
+/* Sets a rectangle of a tiled Z buffer to z, a float's bits. */
+v9x_status v9x_ga102_d3d_push_clear_z(struct v9x_ga102_push *push,
+                                      const struct v9x_ga102_d3d_surface *zeta,
+                                      const struct v9x_ga102_rect *rect,
+                                      v9x_u32 z);
+/* Copies the top left width by height, pixels of bytes 2 or 4, once
+ * everything before is drawn. Either side may be tiled. */
+v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_d3d_surface *source,
+                                   const struct v9x_ga102_d3d_surface *dest,
+                                   v9x_u32 bytes, v9x_u32 width,
+                                   v9x_u32 height);
+/* Holds the 3D class until everything before is done. */
+void v9x_ga102_d3d_push_wait(struct v9x_ga102_push *push);
+
+/* ---- The memory a draw's words, tables and vertices are written to. ---- */
+
+/*
+ * A ring of segments, filled in order. A submission takes one piece and is
+ * then noted; a segment is written again only when the last submission that
+ * used it is done. Submissions are numbered from first + 1 and the card
+ * writes each one's number when it is done, so completed is the last number
+ * it wrote. The caller submits no more than the channel's ring holds.
+ */
+#define V9X_GA102_STREAM_SEGMENTS    8ul
+#define V9X_GA102_STREAM_SEGMENT     0x00040000ul
+#define V9X_GA102_STREAM_BYTES       (V9X_GA102_STREAM_SEGMENTS * \
+                                      V9X_GA102_STREAM_SEGMENT)
+/* Constants want this much (V9X_GA102_CONSTANT_ALIGN). */
+#define V9X_GA102_STREAM_ALIGN       256ul
+/* Entries in flight, less than V9X_GA102_GPFIFO_ENTRIES. */
+#define V9X_GA102_STREAM_QUEUE       500ul
+
+struct v9x_ga102_stream {
+    v9x_u32 submitted;       /* the last number given out */
+    v9x_u32 segment;
+    v9x_u32 at;              /* what is taken of it */
+    v9x_u32 fence[V9X_GA102_STREAM_SEGMENTS];
+};
+
+/* Nothing is in flight, and first was the last number. */
+void v9x_ga102_stream_reset(struct v9x_ga102_stream *stream, v9x_u32 first);
+
+#define V9X_GA102_STREAM_OK          0ul
+#define V9X_GA102_STREAM_WAIT        1ul   /* for *number, then again */
+#define V9X_GA102_STREAM_TOO_BIG     2ul
+v9x_u32 v9x_ga102_stream_take(struct v9x_ga102_stream *stream, v9x_u32 bytes,
+                              v9x_u32 completed, v9x_u32 *offset,
+                              v9x_u32 *number);
+/* The piece just taken is being submitted: its number. */
+v9x_u32 v9x_ga102_stream_note(struct v9x_ga102_stream *stream);
+/* Whether submission number is done; the numbers may wrap. */
+int v9x_ga102_stream_done(v9x_u32 number, v9x_u32 completed);
+
+#endif
