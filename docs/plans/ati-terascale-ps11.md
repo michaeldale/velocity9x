@@ -18,6 +18,8 @@ Step 7 added DXT textures
 Step 8 ran 3DMark 2001 SE's Nature and the UT2004 demo, and added 24-bit
 depth, which the demo needs at 32 bpp
 ([record](../decisions/2026-12-28-terascale-ps11-step8-real-programs.md)).
+The HD 7570 passed the same checks and 3DMark 2001 SE the same day
+([record](../decisions/2026-12-28-terascale-ps11-hd7570.md)).
 Parked after step 8 on 2026-12-28, on Michael's word: steps 9 (Trinity), 10 and
 11 (R6xx, R7xx) are not started.
 
@@ -149,7 +151,7 @@ Also run dispbench's `Draw.IndexRange.NegativeBase`. It draws nothing on the
 HD 7570, and every chip that offers a shader version passes it
 ([issue](../issues/2026-12-23-dx8-negative-base-vertex-draws-nothing.md)).
 That DDI 8 will fix it is a guess.
-Passed on the HD 5450 on 2026-12-28, NegativeBase included.
+Passed on the HD 5450 and the HD 7570 on 2026-12-28, NegativeBase included.
 
 **6. Cube maps.** Placement of a whole cube, the `CUBE` instruction and its
 reciprocal. The signed formats were moved to step 5, because the core

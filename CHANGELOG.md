@@ -24,6 +24,14 @@ build identifier so exact guest-tested binaries remain traceable.
   with this. On an X1300 its owner reports that it fixes the band across the
   top of the screen in Final Reality and System Shock 2 (GitHub issue 43)
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+- **`ati` package, Radeon HD 5000 to HD 7000 cards that are not GCN or
+  Trinity: DirectX 8 pixel shaders.** Pixel shader 1.1, two textures in one
+  pass, cube maps, DXT compressed textures and signed bump maps. 24-bit
+  depth is new too, on Trinity as well. 3DMark 2001 SE runs to its score on
+  an HD 5450 and an HD 7570, and the UT2004 demo plays on the HD 5450. The
+  other cards of this kind run the same code and have not been tried
+  ([HD 5450](docs/decisions/2026-12-28-terascale-ps11-step8-real-programs.md),
+  [HD 7570](docs/decisions/2026-12-28-terascale-ps11-hd7570.md)).
 - **`ati` package, Radeon X1200 (RS690): hardware drawing is no longer
   refused on PCs that place the chip's memory differently.** On an HP t5730
   the driver ran with no hardware 2D or Direct3D (GitHub issue 94). It asked
