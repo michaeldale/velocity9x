@@ -24,3 +24,8 @@ The desktop X1300 (M-5CAPM3, remote help, same RV515 path) can be set to
 256 colours to see whether it shows the same colours; if it does, the
 8 bpp V9XBOOT.INI's `Palette=` line says which route loaded the DAC. The
 T60 is not on remote help.
+
+2026-12-28: a Radeon X1200, which has the same display controller, is
+reported with garbage in Age of Empires. The same cause is suspected, the
+VGA ports not reaching the table the screen uses:
+[the X1200 record](2026-12-28-github-94-t5730-x1200-no-engine.md).
