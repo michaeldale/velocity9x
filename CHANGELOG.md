@@ -59,8 +59,8 @@ build identifier so exact guest-tested binaries remain traceable.
   refused on PCs that place the chip's memory differently.** On an HP t5730
   the driver ran with no hardware 2D or Direct3D (GitHub issue 94). It asked
   for address alignment the chip does not need, and would then have drawn in
-  the wrong place. Both are fixed from that PC's report; it has not run on
-  an X1200 yet
+  the wrong place. Both are fixed: that PC now runs 3DMark 2001 SE on the
+  chip, slowly, and with vertical stripes in its game tests, cause not known
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
   the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
