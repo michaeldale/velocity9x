@@ -1,7 +1,8 @@
 # HD 4600, vsync off: 3DMark 2001 SE stopped once, out of video memory
 
 2026-12-28, i5-4570 (HD 4600, 8086:0412), boot 634, main `8a168990` (PR 93
-merged), `VSync=2`, 1024x768x32. Status: open, seen once in two tries.
+merged), `VSync=2`, 1024x768x32. Status: fixed the same
+day (below).
 
 3DMark 2001 SE stopped under a minute into the benchmark, after 192 flips:
 
@@ -21,13 +22,46 @@ On the same boot, `VSync=0` then ran past that point (stopped by us after
 - The author's laptop has 64 MiB stolen and a 32 MiB pool; this PC has 32
   and 32. The author records no such stop.
 
-## Not known
+## Cause (2026-12-28, the same day)
 
-Why it failed once and not again. Memory left held by the probes that ran
-just before is one possibility, not tested. How much of the heap was free
-at the stop was not read.
+Not a leak: the memory was full. `V9XHEAP /watch` (new) logged the free
+heap 20 times a second beside 3DMark, and a trial build logged each surface
+that only stolen memory can hold. In MiB, at 1024x768x32:
 
-## If it comes back
+| Holder | Size | Left |
+|---|---:|---:|
+| free before the program starts | | 25.6 |
+| back buffer, Z buffer | 6.7 | 18.9 |
+| two tiled copies (PR 93) | 6 | 12.9 |
+| start-up logo's two pages, for its first seconds | 6 | 6.9 |
+| vsync-off copy target | 3 | 3.9 |
+| 3DMark: 96 targets of 128x128x32, made at once | 6 | -2.1 |
 
-Read the free heap at the stop, and try giving the tiled copies back
-before a surface is refused: they are only for speed.
+With vsync on there is no copy target, and 0.9 was left. 3DMark's targets
+cannot go in the texture pool, which had 28 free.
+
+The build without the fix stopped in 5 launches of 6 with vsync off (the
+sixth is taken to have loaded after the logo had gone; not traced) and in
+none of 3 with vsync on.
+
+Killed on the way: tiled copies lost without being freed (free memory came
+back whole after every run), and the desktop's change from 16 to 32 bpp
+just before (it failed without one too).
+
+## Fix
+
+`v9x_d3d_hsw_make_room` (d3d_hsw.c): before a surface that only stolen
+memory can hold is placed, the heap is asked for it; with no room the tiled
+copies are given back, and the next draws take them again if room is left.
+Five launches of five with vsync off got through on the logging build, each
+having needed it: 40 KiB left at the 63rd target, 3 to 6 MiB after. Both
+copies were back once the logo had gone.
+
+## Not done
+
+- The logo's pages are not given back early. On any card, a program that
+  makes its targets while the logo shows has two screens less.
+- One launch with the fix, the first after a restart, stopped with another
+  error, "FATAL ERROR: failed to validate material", with memory free. The
+  netbook did the same once on 2026-11-07, also a first launch at `VSync=2`
+  (docs/decisions/2026-11-07-gen3-unsynced-flip-held.md). Not traced.

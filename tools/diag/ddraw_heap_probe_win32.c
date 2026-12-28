@@ -19,10 +19,20 @@
  * there; textures should, once the HAL's own placement in heap 0 runs out
  * and it hands the rest back to DirectDraw. GetAvailableVidMem is asked for
  * each kind too. Writes C:\V9XDIAG\V9XHEAP.INI.
+ *
+ * V9XHEAP /watch:SECONDS [/hold] instead logs the free video memory 20 times a
+ * second to C:\V9XDIAG\V9XFREE.TXT while another program runs, to find
+ * blocks that are not given back: tick, free off-screen (heap 0) bytes,
+ * free texture bytes. Each sample makes and releases its own DirectDraw
+ * object; /hold keeps one open throughout, so DirectDraw's heap lives on
+ * between the other program's own objects, as with any second DirectDraw
+ * program running.
  */
 #define HEAP_INI       "C:\\V9XDIAG\\V9XHEAP.INI"
 #define HEAP_DDH_INI   "C:\\V9XDIAG\\V9XDDH.INI"
 #define HEAP_MAX       4096u
+#define HEAP_WATCH_TXT "C:\\V9XDIAG\\V9XFREE.TXT"
+#define HEAP_WATCH_MS  50ul
 #define HEAP_EDGE      64ul
 
 #define DDSD_CAPS 0x00000001ul
@@ -242,6 +252,92 @@ static void heap_fill(HEAP_OBJECT *ddraw, HEAP_OBJECT *ddraw2,
     }
 }
 
+/* The number after `name` in the command line; 0 when it is not there. */
+static DWORD heap_option(const char *name, int *found)
+{
+    const char *text = GetCommandLineA();
+    DWORD value = 0ul;
+    int index;
+
+    *found = 0;
+    for (; *text != '\0'; ++text) {
+        for (index = 0; name[index] != '\0' && text[index] == name[index];
+             ++index) {
+        }
+        if (name[index] == '\0') {
+            *found = 1;
+            for (text += index; *text >= '0' && *text <= '9'; ++text) {
+                value = value * 10ul + (DWORD)(*text - '0');
+            }
+            return value;
+        }
+    }
+    return 0ul;
+}
+
+static HEAP_OBJECT *heap_open(heap_create_fn create)
+{
+    HEAP_OBJECT *ddraw = 0;
+    HEAP_OBJECT *ddraw2 = 0;
+
+    if (create(0, &ddraw, 0) != 0 || ddraw == 0) {
+        return 0;
+    }
+    if (((heap_query_fn)ddraw->vtbl[DD_QUERY_INTERFACE])(
+            ddraw, &heap_iid_ddraw2, &ddraw2) != 0) {
+        ddraw2 = 0;
+    }
+    ((heap_release_fn)ddraw->vtbl[DD_RELEASE])(ddraw);
+    return ddraw2;
+}
+
+static void heap_watch(heap_create_fn create, DWORD seconds, int hold)
+{
+    HANDLE file = CreateFileA(HEAP_WATCH_TXT, GENERIC_WRITE, FILE_SHARE_READ,
+                              0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    HEAP_OBJECT *held = hold ? heap_open(create) : 0;
+    DWORD started = GetTickCount();
+    DWORD written;
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    while (GetTickCount() - started < seconds * 1000ul) {
+        HEAP_OBJECT *ddraw2 = hold ? held : heap_open(create);
+        DWORD plain = 0xfffffffful;
+        DWORD texture = 0xfffffffful;
+        DWORD total;
+        DWORD caps;
+        char line[29];
+
+        if (ddraw2 != 0) {
+            caps = DDSCAPS_OFFSCREENPLAIN;
+            (void)((heap_avail_fn)ddraw2->vtbl[DD2_GET_AVAILABLE_VID_MEM])(
+                ddraw2, &caps, &total, &plain);
+            caps = DDSCAPS_TEXTURE;
+            (void)((heap_avail_fn)ddraw2->vtbl[DD2_GET_AVAILABLE_VID_MEM])(
+                ddraw2, &caps, &total, &texture);
+            if (!hold) {
+                ((heap_release_fn)ddraw2->vtbl[DD_RELEASE])(ddraw2);
+            }
+        }
+        heap_hex(line, GetTickCount());
+        heap_hex(line + 9, plain);
+        heap_hex(line + 18, texture);
+        line[8] = ' ';
+        line[17] = ' ';
+        line[26] = '\r';
+        line[27] = '\n';
+        WriteFile(file, line, 28ul, &written, 0);
+        FlushFileBuffers(file);
+        Sleep(HEAP_WATCH_MS);
+    }
+    if (held != 0) {
+        ((heap_release_fn)held->vtbl[DD_RELEASE])(held);
+    }
+    CloseHandle(file);
+}
+
 void WINAPI V9xHeapProbeEntry(void)
 {
     HMODULE ddraw_module;
@@ -249,14 +345,22 @@ void WINAPI V9xHeapProbeEntry(void)
     HEAP_OBJECT *ddraw = 0;
     HEAP_OBJECT *ddraw2 = 0;
     HRESULT hr;
+    DWORD seconds;
+    int found;
+    int hold;
 
     CreateDirectoryA("C:\\V9XDIAG", 0);
-    DeleteFileA(HEAP_INI);
-    WritePrivateProfileStringA("Report", "Build", V9X_BUILD_ID, HEAP_INI);
-
     ddraw_module = LoadLibraryA("DDRAW.DLL");
     create = ddraw_module != 0
         ? (heap_create_fn)GetProcAddress(ddraw_module, "DirectDrawCreate") : 0;
+    seconds = heap_option("/watch:", &found);
+    if (found && create != 0) {
+        (void)heap_option("/hold", &hold);
+        heap_watch(create, seconds, hold);
+        ExitProcess(0u);
+    }
+    DeleteFileA(HEAP_INI);
+    WritePrivateProfileStringA("Report", "Build", V9X_BUILD_ID, HEAP_INI);
     if (create == 0 || create(0, &ddraw, 0) != 0 || ddraw == 0) {
         WritePrivateProfileStringA("Report", "Result", "NO-DDRAW", HEAP_INI);
         ExitProcess(2u);

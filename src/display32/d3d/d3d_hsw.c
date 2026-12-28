@@ -8321,6 +8321,75 @@ static DWORD v9x_d3d_hsw_stencil_offset(const V9X_DD_SURFACE_LCL *surface)
     return (DWORD)surface->lpGbl->lPitch * rows;
 }
 
+/*
+ * Room in stolen memory for a surface only it can hold: anything but a plain
+ * texture, which the pool takes and whose refusal the runtime answers by
+ * evicting others. The tiled target shadows are there for speed alone, so
+ * when the heap has no room for the list they are given back, their pixels
+ * put in their rows first; the next draws take them again if room is left.
+ * Without this 3DMark 2001 SE at 1024x768x32 was refused a render target
+ * while it loaded, with vsync off: beside the start-up logo's two pages and
+ * the copy target, the shadows left 3.9 MiB for its 96 targets' 6
+ * (docs\issues\2026-12-28-haswell-vsync-off-out-of-video-memory.md).
+ */
+static void v9x_d3d_hsw_make_room(const V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    const V9X_DD_SURFACE_LCL *surface = list[0];
+    DWORD bytes = 0ul;
+    DWORD block;
+    DWORD offset;
+    DWORD index;
+
+    if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (surface->ddsCaps & V9X_DDSCAPS_3DDEVICE) == 0ul) {
+        return;
+    }
+    for (index = 0ul; index < V9X_D3D_HSW_SHADOWS; ++index) {
+        if (v9x_d3d_hsw_shadows[index].state != V9X_D3D_HSW_SHADOW_FREE &&
+            v9x_d3d_hsw_shadows[index].dd == data->lpDD) {
+            break;
+        }
+    }
+    if (index == V9X_D3D_HSW_SHADOWS) {
+        return;
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        surface = list[index];
+        if (surface == 0 || surface->lpGbl == 0) {
+            return;
+        }
+        bytes += v9x_d3d_hsw_surface_room(
+            (DWORD)surface->lpGbl->wWidth, (DWORD)surface->lpGbl->wHeight,
+            (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul
+                ? surface->lpGbl->ddpfSurface.dwRGBBitCount
+                : v9x_hal->fb.bits_per_pixel,
+            (surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul ||
+                v9x_d3d_hsw_lightweight_levels(surface) > 1ul);
+    }
+    /* Asked of the heap itself, which may have the bytes but not in one
+     * piece, with a page more for the placements that align. */
+    if (v9x_d3d_place_raw(data->lpDD, 0x1000ul,
+                          (bytes + 0xffful) / 0x1000ul + 1ul, 0x1000ul,
+                          &block, &offset)) {
+        v9x_d3d_place_raw_free(data->lpDD, block);
+        return;
+    }
+    /* A queued vsync-off present may still read a shadow. */
+    if (!v9x_engine32_hsw.wait_idle(1)) {
+        return;
+    }
+    for (index = 0ul; index < V9X_D3D_HSW_SHADOWS; ++index) {
+        V9X_D3D_HSW_SHADOW *shadow = &v9x_d3d_hsw_shadows[index];
+
+        if (shadow->state != V9X_D3D_HSW_SHADOW_FREE &&
+            shadow->dd == data->lpDD) {
+            v9x_d3d_hsw_shadow_resolve(shadow);
+            v9x_d3d_hsw_shadow_drop(shadow);
+        }
+    }
+}
+
 static DWORD v9x_d3d_hsw_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
                                       V9X_DD_SURFACE_LCL *surface)
 {
@@ -8805,6 +8874,7 @@ static DWORD v9x_d3d_hsw_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     if ((surface->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
         v9x_d3d_hsw_shadow_forget_all();
     }
+    v9x_d3d_hsw_make_room(data);
     if (data->dwSCnt == 1ul &&
         (surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         return v9x_d3d_hsw_create_depth(data, surface);

@@ -28,6 +28,20 @@ int v9x_d3d_hsw_unplaced_out_of_memory(v9x_u32 place_reason, int rgb)
     return place_reason == V9X_D3D_HSW_PLACE_ALLOC && !rgb;
 }
 
+v9x_u32 v9x_d3d_hsw_surface_room(v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 bits, int extra)
+{
+    v9x_u32 pitch;
+    v9x_u32 bytes;
+
+    if (bits == 0ul) {
+        bits = 128ul;
+    }
+    pitch = (width * ((bits + 7ul) / 8ul) + 511ul) & ~511ul;
+    bytes = pitch * ((height + 31ul) & ~31ul);
+    return extra ? bytes + bytes / 2ul : bytes;
+}
+
 v9x_u8 v9x_d3d_hsw_write_disable(v9x_u32 write_mask)
 {
     v9x_u8 disable = 0u;

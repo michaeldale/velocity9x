@@ -36,6 +36,17 @@
  */
 int v9x_d3d_hsw_unplaced_out_of_memory(v9x_u32 place_reason, int rgb);
 
+/*
+ * The most a surface can take of DirectDraw's heap, in bytes, for the check
+ * that gives the tiled target shadows back before one is refused: rows in
+ * whole 512-byte steps and 32s, half as much again for a chain's levels
+ * under its top or a Z buffer's stencil plane. `bits` 0, a FourCC format,
+ * counts as 128, the widest target. Too much only gives a shadow back
+ * early; too little would let the surface be refused.
+ */
+v9x_u32 v9x_d3d_hsw_surface_room(v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 bits, int extra);
+
 /* The RGB write mask, V9X_R3D_ABI_WRITE_RED | GREEN | BLUE. */
 #define V9X_D3D_HSW_WRITE_RGB 7ul
 

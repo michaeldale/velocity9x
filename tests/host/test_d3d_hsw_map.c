@@ -875,6 +875,18 @@ static void test_stencil(void)
     CHECK(!v9x_d3d_hsw_stencil(&s, 0, &out, &ref));
 }
 
+static void test_surface_room(void)
+{
+    /* 3DMark 2001 SE's screen: 3 MiB, and with a stencil plane 4.5. */
+    CHECK(v9x_d3d_hsw_surface_room(1024ul, 768ul, 32ul, 0) == 0x300000ul);
+    CHECK(v9x_d3d_hsw_surface_room(1024ul, 768ul, 32ul, 1) == 0x480000ul);
+    /* Rounded up, never down. */
+    CHECK(v9x_d3d_hsw_surface_room(1ul, 1ul, 16ul, 0) == 512ul * 32ul);
+    CHECK(v9x_d3d_hsw_surface_room(257ul, 33ul, 16ul, 0) == 1024ul * 64ul);
+    /* A float target's FourCC has no bit count. */
+    CHECK(v9x_d3d_hsw_surface_room(256ul, 256ul, 0ul, 0) == 0x100000ul);
+}
+
 unsigned int v9x_run_d3d_hsw_map_tests(void)
 {
     failures = 0u;
@@ -890,6 +902,7 @@ unsigned int v9x_run_d3d_hsw_map_tests(void)
     test_float_format();
     test_bc_format();
     test_unplaced();
+    test_surface_room();
     test_target();
     test_depth();
     test_accepted();
