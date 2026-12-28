@@ -192,6 +192,12 @@ alpha from the texture, which this engine does not draw. Such a draw would lose
 its texture and be counted in `NoHandleWithUv`, which stayed at 10 from before
 the text to after it. Next: a frame grab during the typing.
 
+Open: at 1920x1080 the game still says "Unable to initialize Direct3D", full
+screen and in a window, by the owner's account on boot 52; 1280x1024 and
+1024x768 work. Not traced. By arithmetic, that is the mode Windows started in,
+where the 8.3 MB screen leaves the first heap 5.7 MiB and a back buffer of the
+same size needs 8.3. The second heap takes textures and Z buffers only.
+
 ## Boot 49: the merged tree on the card
 
 Nine of nine files by hash. V9XD32 passes at 32 bpp, 32 bpp with Z24 and
