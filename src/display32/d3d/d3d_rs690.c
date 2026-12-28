@@ -42,6 +42,14 @@
  * whatever TX_FORMAT2 says (V9XD32's T6 texture on M-GB8KRE, 2026-11-05),
  * and Z16 takes Mesa's same 32-pixel alignment. */
 #define V9X_D3D_RS690_SURFACE_ALIGN 32ul
+/* The RS690's own starts, on the unit it steps rows by, so that no row
+ * lies across two of them. A mip chain's block is padded by its alignment,
+ * so at 32 every chain left the next surface 32 bytes off a 64-byte
+ * boundary. An HP t5730 drew textures from such addresses while 3DMark
+ * 2001 SE showed regular vertical lines (docs\issues\2026-12-28-github-94-
+ * t5730-x1200-no-engine.md). The suspected cause, not a measured one: no
+ * probe had drawn from such a start. */
+#define V9X_D3D_RS690_IGP_ALIGN     V9X_RS690_TEX_PITCH_ALIGN
 /* A flip target's alignment: D1GRPH_PRIMARY_SURFACE_ADDRESS keeps bits
  * 31:12 only. A flip to D00EA600 read back D00EA000 on the X1300
  * (M-5CAPM3, docs\decisions\2026-11-21-rv515-flip-address-alignment.md);
@@ -85,7 +93,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
     2048ul,         /* texture_size_max */
     2048.0f,        /* coordinate_limit */
     16ul,           /* depth_bits_per_pixel */
-    V9X_D3D_RS690_SURFACE_ALIGN, /* texture_align */
+    V9X_D3D_RS690_IGP_ALIGN, /* texture_align: what DirectDraw keeps for a
+                       texture create_surface leaves to it; the X1300
+                       shares this table and needs only 32 */
     1ul,            /* clip_in_core: no guard band measured */
     1ul,            /* depth_pitch_own: ZB_DEPTHPITCH takes the pitch */
     0ul,            /* depth_fill_shift: Z16 FFFFh is far */
@@ -1091,12 +1101,24 @@ static DWORD v9x_d3d_rs690_align(DWORD bytes)
            ~(V9X_D3D_RS690_PITCH_ALIGN - 1ul);
 }
 
+/* The start alignment of a placed texture or Z buffer: 64 bytes on the
+ * RS690 (V9X_D3D_RS690_IGP_ALIGN), 32 on the X1300 and X600, which step
+ * mip rows 32 bytes apart and have no such fault reported. */
+static DWORD v9x_d3d_rs690_surface_align(void)
+{
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RS690) {
+        return V9X_D3D_RS690_IGP_ALIGN;
+    }
+    return V9X_D3D_RS690_SURFACE_ALIGN;
+}
+
 /*
  * Placement. A video-memory texture of a format and size this engine
- * samples gets a block 32-byte aligned, its pitch rounded to 64 bytes
+ * samples gets a block 32-byte aligned (64 on the RS690,
+ * v9x_d3d_rs690_surface_align), its pitch rounded to 64 bytes
  * (TX_OFFSET's rule and the rows the chip steps); a mip chain gets one
  * block with every level where the sampler finds it (below). A Z16 buffer
- * gets 32-byte alignment and a 64-byte pitch, 32
+ * gets the same alignment and a 64-byte pitch, 32
  * pixels, which ZB_DEPTHPITCH needs here and DirectDraw's 8-byte heap
  * alignment does not give.
  */
@@ -1207,7 +1229,7 @@ static DWORD v9x_d3d_rs690_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         if (data->dwSCnt > 1ul) {
             DWORD base = 0ul;
 
-            if (v9x_d3d_place_chain(data, V9X_D3D_RS690_SURFACE_ALIGN,
+            if (v9x_d3d_place_chain(data, v9x_d3d_rs690_surface_align(),
                                     v9x_rs690_mip_offset_aligned(base_width,
                                                                  base_height,
                                                                  bytes,
@@ -1221,7 +1243,7 @@ static DWORD v9x_d3d_rs690_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             return V9X_DDHAL_DRIVER_HANDLED;
         }
     }
-    if (v9x_d3d_place_each(data, V9X_D3D_RS690_SURFACE_ALIGN, pitches,
+    if (v9x_d3d_place_each(data, v9x_d3d_rs690_surface_align(), pitches,
                            rows) != 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
@@ -1235,7 +1257,9 @@ static void v9x_d3d_rs690_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     if (v9x_d3d_place_flip_release(data)) {
         return;
     }
-    (void)v9x_d3d_place_release(data, V9X_D3D_RS690_SURFACE_ALIGN);
+    if (v9x_hal != 0) {
+        (void)v9x_d3d_place_release(data, v9x_d3d_rs690_surface_align());
+    }
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
