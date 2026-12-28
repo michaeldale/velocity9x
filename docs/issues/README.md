@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-28 HD 4600 with vsync off (`VSync=2`): 3DMark 2001 SE stopped once, out of video memory for a render target, then ran whole on the same boot (27517); PR 93's tiled copies of the screen buffers take heap; cause open](2026-12-28-haswell-vsync-off-out-of-video-memory.md)
 - [2026-12-27 RTX 3080 (GitHub issue 89): a DOS window lost its last letter and typed text, and a full-screen DOS program (KGEN) was garbled and left the desktop fuzzy; both right to the owner since the 2026-12-27 fix, one KGEN run; its picture sits off centre in plain MS-DOS too, not ours](2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)
 - [2026-12-27 HD 4600 (GitHub issue 91): every colour-keyed Direct3D draw is refused (reason 7, 196,144 of 434,614 batches), so Incoming loses its menu, text and textures; fixed and measured with V9XD32, the game not run](2026-12-27-hd4600-incoming-colour-keyed-draws-refused.md)
 - [2026-12-27 HD 4600 on VGA (GitHub issue 91): full-screen DOS games said to run at 60 Hz, not 70 Hz; the video BIOS suspected, not measured](2026-12-27-hd4600-dos-games-at-60hz.md)
