@@ -2,9 +2,9 @@
 
 Date: 2026-12-27
 
-Status: **Phase 1 run; Phase 2 booted once on 2026-12-27, to a desktop
-through BAR1, and the PC then stopped answering, cause not known**
-([record](../decisions/2026-12-27-gf108-first-boot.md)). Flips have not run.
+Status: **Phases 1 and 2 run. Flips are paced on the card and the CPU draws
+Direct3D ([record](../decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md));
+still owed from Phase 2: a person who sees the flipped picture.**
 Phases 3 to 6 are proposed. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless

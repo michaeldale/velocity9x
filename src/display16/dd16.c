@@ -76,6 +76,9 @@ static DWORD v9x_dd_engine_type = V9X_DD_ENGINE_TYPE_NONE;
      (1u << V9X_DD_ENGINE_TYPE_ATI_VI) | \
      (1u << V9X_DD_ENGINE_TYPE_ATI_EVERGREEN))
 
+/* What an absent Direct3D key means on this adapter. */
+static WORD v9x_dd_d3d_default = (WORD)V9X_D3D_DEFAULT_REQUEST;
+
 void v9x_dd_d3d_configure(void)
 {
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
@@ -84,9 +87,6 @@ void v9x_dd_d3d_configure(void)
     DWORD engine_type = V9X_DD_ENGINE_TYPE_NONE;
     DWORD engine_caps = 0ul;
     WORD requested;
-#ifdef V9X_D3D_PREFER_CHIP
-    WORD default_request;
-#endif
 
     if (device != 0 && device->fill_engine_descriptor != 0) {
         DWORD gtt_base = 0ul;
@@ -120,19 +120,14 @@ void v9x_dd_d3d_configure(void)
      * wins where it is claimed. The second read, with a default no one
      * writes, is what tells an absent key from a chosen 2.
      */
-    default_request = (WORD)V9X_D3D_DEFAULT_REQUEST;
+    v9x_dd_d3d_default = (WORD)V9X_D3D_DEFAULT_REQUEST;
     if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul) {
-        default_request = (WORD)V9X_D3D_REQUEST_HARDWARE;
+        v9x_dd_d3d_default = (WORD)V9X_D3D_REQUEST_HARDWARE;
         if (GetPrivateProfileInt(V9X_SETTINGS_SECTION, V9X_D3D_SETTING_KEY,
                                  -1, V9X_SETTINGS_INI) == 0xffffu) {
-            requested = default_request;
+            requested = v9x_dd_d3d_default;
         }
     }
-    /* ddi.c publishes the build's default for the settings page elsewhere;
-     * here it is the adapter's, known only now. */
-    WritePrivateProfileString("Velocity9xHardware", "Direct3DDefault",
-                              v9x_d3d_request_text(default_request),
-                              V9X_DIAG_HW_INI);
 #endif
 
     v9x_dd_d3d_state = v9x_d3d_mode_resolve(
@@ -150,6 +145,14 @@ void v9x_dd_d3d_configure(void)
 const char *v9x_dd_d3d_state_text(void)
 {
     return v9x_d3d_mode_text(v9x_dd_d3d_state);
+}
+
+/* The default as text, for Direct3DDefault= in V9XHW.INI. Written by ddi.c,
+ * which clears the section after the Enable-time configure, and again with
+ * each engine stamp: the adapter may claim its engine only by then. */
+const char *v9x_dd_d3d_default_text(void)
+{
+    return v9x_d3d_request_text(v9x_dd_d3d_default);
 }
 
 /*
@@ -582,6 +585,10 @@ static void v9x_dd_publish_engine_stamp(DWORD engine_type, DWORD engine_caps,
 
     WritePrivateProfileString("Velocity9xHardware", "Direct3DMode",
                               v9x_dd_d3d_state_text(), V9X_DIAG_HW_INI);
+#ifdef V9X_D3D_PREFER_CHIP
+    WritePrivateProfileString("Velocity9xHardware", "Direct3DDefault",
+                              v9x_dd_d3d_default_text(), V9X_DIAG_HW_INI);
+#endif
 
     v9x_dd_stamp_append(line, &at, "type=");
     for (nibble = 8u; nibble != 0u; --nibble) {

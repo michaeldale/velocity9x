@@ -1,6 +1,6 @@
 /*
  * NVIDIA GeForce GT 630, PCI 10DE:0F00: a GF108 (nouveau's NVC1, Fermi), on
- * M-WR8B90 (docs\plans\nvidia-gf108-gt630.md, Phase 2). Not run on the card.
+ * M-WR8B90 (docs\plans\nvidia-gf108-gt630.md, Phase 2).
  *
  * What the read-only probe found (docs\decisions\
  * 2026-12-27-gf108-register-probe.md): PMC_BOOT_0 0C1000A1h, 1 GiB, the

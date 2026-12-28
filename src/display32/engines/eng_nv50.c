@@ -983,7 +983,7 @@ static int v9x_nv50_can_blt(void)
  * it at once is not measured, and under the second this tears.
  *
  * The GT 630 (GF100) flips here too: its VBIOS writes the same registers
- * behind the same lock (4F07h's writer at C000:637C). Not run there. So
+ * behind the same lock (4F07h's writer at C000:637C). So
  * does the RTX 3080 (GA102), whose VBIOS has no 4F07h: the writes moved
  * M-Y594FB's picture 48 and 128 rows, cleanly
  * (docs\decisions\2026-12-27-ga102-hardware-flips.md). This and the

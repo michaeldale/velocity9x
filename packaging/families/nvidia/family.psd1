@@ -13,7 +13,7 @@
     SchemaVersion = 1
     Id = 'nvidia'
     DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT, GeForce FX 5200, GeForce GT 630 and GeForce RTX 3080'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise. GeForce GT 630 (PCI 10DE:0F00): VBE mode set, page flips, CPU drawing. GeForce RTX 3080 (PCI 10DE:2216): VBE mode set, 16 bpp modes converted to a 32 bpp screen, a copy engine for DirectDraw fill and copy at 8 and 32 bpp, page flips, CPU drawing otherwise.'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise. GeForce GT 630 (PCI 10DE:0F00): VBE mode set, page flips, CPU drawing, Direct3D included. GeForce RTX 3080 (PCI 10DE:2216): VBE mode set, 16 bpp modes converted to a 32 bpp screen, a copy engine for DirectDraw fill and copy at 8 and 32 bpp, page flips, CPU drawing otherwise.'
 
     Chips = @(
         @{
@@ -528,7 +528,10 @@
         # The boot-time scan offers them only where the BIOS has no 16 bpp
         # mode of its own, so no other row changes. It also builds the
         # copied modes, for a row whose screen_shadow asks for them.
-        Defines = @('V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
+        # The chip's Direct3D where a row claims one, the CPU's where none does
+        # (the GT 630), as in the vm family (V9X_D3D_PREFER_CHIP, dd16.c).
+        Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_D3D_PREFER_CHIP',
+                    'V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
                     'V9X_SCREEN_SHADOW', 'V9X_VBE16_LEAF',
                     'V9X_CONVERT_16BPP')
         # runtime.asm's BAR0 read and mini-VDD map for the 2D engine;
@@ -572,7 +575,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3), the GeForce 9800 GT (G92), the GeForce GT 630 (GF108; page flips and CPU drawing) and the GeForce RTX 3080 (GA102; DirectDraw fills and copies)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3), the GeForce 9800 GT (G92) and the GeForce RTX 3080 (GA102; DirectDraw fills and copies). Run once, no game: the GeForce GT 630 (GF108), page flips and the CPU''s Direct3D (2026-12-28)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'

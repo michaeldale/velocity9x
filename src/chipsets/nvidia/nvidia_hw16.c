@@ -156,6 +156,26 @@ static const char *v9x_nvidia_word(const char *value, const char *fallback)
 
 static int v9x_nvidia_is_tesla(void);
 
+/* Opens the engine selector on the BAR0 window the row's engine hook has
+ * the mini-VDD map; 0 when the row has none or it is refused. */
+static int v9x_nvidia_open_registers(const V9X_HW16_DEVICE *device)
+{
+    unsigned long control = 0ul;
+    unsigned long aperture = 0ul;
+    unsigned long type = 0ul;
+    unsigned long caps = 0ul;
+    unsigned long gtt = 0ul;
+    unsigned long ring = 0ul;
+    unsigned long ring_bytes = 0ul;
+
+    if (device == 0 || device->fill_engine_descriptor == 0) {
+        return 0;
+    }
+    device->fill_engine_descriptor(0ul, &control, &aperture, &type, &caps,
+                                   &gtt, &ring, &ring_bytes);
+    return control != 0ul && V9xNv3Selector(control) != 0u;
+}
+
 /*
  * The Tesla rows' video memory, from PFB 10020Ch through the BAR0 window
  * the engine hook has the mini-VDD map (gt218_hw16.c), the window
@@ -166,20 +186,7 @@ static int v9x_nvidia_is_tesla(void);
  */
 static unsigned long v9x_nvidia_tesla_vram(const V9X_HW16_DEVICE *device)
 {
-    unsigned long control = 0ul;
-    unsigned long aperture = 0ul;
-    unsigned long type = 0ul;
-    unsigned long caps = 0ul;
-    unsigned long gtt = 0ul;
-    unsigned long ring = 0ul;
-    unsigned long ring_bytes = 0ul;
-
-    if (!v9x_nvidia_is_tesla() || device->fill_engine_descriptor == 0) {
-        return 0ul;
-    }
-    device->fill_engine_descriptor(0ul, &control, &aperture, &type, &caps,
-                                   &gtt, &ring, &ring_bytes);
-    if (control == 0ul || V9xNv3Selector(control) == 0u) {
+    if (!v9x_nvidia_is_tesla() || !v9x_nvidia_open_registers(device)) {
         return 0ul;
     }
     return v9x_gt218_vram_bytes(V9xNv3Read(V9X_GT218_PFB_MEM_SIZE));
@@ -310,24 +317,11 @@ static unsigned long v9x_nvidia_reserve_video_memory(
 static void v9x_nvidia_scan_out_555(void)
 {
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
-    unsigned long control = 0ul;
-    unsigned long aperture = 0ul;
-    unsigned long type = 0ul;
-    unsigned long caps = 0ul;
-    unsigned long gtt = 0ul;
-    unsigned long ring = 0ul;
-    unsigned long ring_bytes = 0ul;
     unsigned long general;
 
     /* The register below is a RIVA's; the RTX 3080 has none there, and its
      * 16 bpp modes are converted ones, 5:6:5 always. */
-    if (device == 0 || device->fill_engine_descriptor == 0 ||
-        device == &v9x_ga102_device) {
-        return;
-    }
-    device->fill_engine_descriptor(0ul, &control, &aperture, &type, &caps,
-                                   &gtt, &ring, &ring_bytes);
-    if (control == 0ul || V9xNv3Selector(control) == 0u) {
+    if (device == &v9x_ga102_device || !v9x_nvidia_open_registers(device)) {
         return;
     }
 
