@@ -863,6 +863,13 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD float_targets;
     /*
+     * Nonzero when float_textures and float_targets cover only the
+     * four-channel formats, A16B16G16R16F and A32B32G32R32F: an engine
+     * with no channel selects (Ivy Bridge) reads a missing channel as 0
+     * where Direct3D 9 has 1. Appended 2026-12-28.
+     */
+    DWORD float_four_channel;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

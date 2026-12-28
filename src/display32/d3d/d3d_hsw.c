@@ -319,7 +319,17 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
     0ul,                        /* depth32_shift */
     /* Haswell's decal stage, the same kernels: Madagascar's footprints
      * are drawn so on the HD 2500 (GitHub issue 50). */
-    1ul                         /* color_input */
+    1ul,                        /* color_input */
+    0ul,                        /* specular_fog_program */
+    0ul,                        /* cube_textures_off */
+    0ul,                        /* pool_targets */
+    0ul,                        /* flip_waits_itself: Haswell's */
+    /* Haswell's float textures and targets (2026-12-28), the four-channel
+     * ones alone: Gen7 has no channel selects (hsw_3d.c's surface_2d), so
+     * R16F's green would read 0, not Direct3D 9's 1. */
+    1ul,                        /* float_textures */
+    1ul,                        /* float_targets */
+    1ul                         /* float_four_channel */
 };
 
 /*
@@ -1761,7 +1771,11 @@ static int v9x_d3d_hsw_texture_format_of(const V9X_DD_SURFACE_LCL *surface,
                                              pf->dwRBitMask, format,
                                              has_alpha, &texel_bytes) &&
                !(v9x_d3d_hsw_limits.float_textures != 0ul &&
-                 v9x_d3d_hsw_on_haswell() &&
+                 (v9x_d3d_hsw_on_haswell() ||
+                  /* Ivy Bridge: four channels, no selects to fill. */
+                  (v9x_d3d_hsw_on_gen7() &&
+                   (pf->dwFourCC == 113ul /* A16B16G16R16F */ ||
+                    pf->dwFourCC == 116ul /* A32B32G32R32F */))) &&
                  v9x_d3d_hsw_float_format(pf->dwFlags, pf->dwFourCC, format,
                                           has_alpha, &texel_bytes))) {
         return 0;
@@ -11810,8 +11824,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
     v9x_d3d_hsw_draw_shader,
     v9x_d3d_hsw_surface_written,        /* surface_written: shadows */
     /* DDI 9 for a DirectX 9 runtime, with PS 1.1 as at DDI 8 (step H1 of
-     * docs\plans\haswell-ps20-ps30-pixel-shaders.md). Haswell only: Sandy
-     * Bridge and Ivy Bridge are untested at DDI 9 (H6). */
+     * docs\plans\haswell-ps20-ps30-pixel-shaders.md). Ivy Bridge's table
+     * has it too since 2026-12-27; Sandy Bridge is untested at DDI 9. */
     1ul,                                /* ddi9 */
     v9x_d3d_hsw_draw_shader9,           /* draw_shader9: PS 2.0, H4 */
     v9x_d3d_hsw_texture_level,          /* texture_level: DDI 9's chains */
