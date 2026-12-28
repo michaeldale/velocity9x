@@ -458,8 +458,8 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
             DWORD at = index * V9X_GA102_3D_LARGE;
 
             if (at < V9X_GA102_FB_BYTES ||
-                (at >= V9X_GA102_POOL_START &&
-                 at - V9X_GA102_POOL_START < V9X_GA102_POOL_BYTES)) {
+                (at >= V9X_GA102_HEAP_START &&
+                 at - V9X_GA102_HEAP_START < V9X_GA102_HEAP_BYTES)) {
                 v9x_ga102_page_large(at, 0ul, words);
             } else {
                 words[0] = 0ul;

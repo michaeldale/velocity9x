@@ -607,6 +607,16 @@ static void v9x_dd_publish_engine_stamp(DWORD engine_type, DWORD engine_caps,
                               V9X_DIAG_HW_INI);
 }
 
+/* Where DirectDraw's first heap starts; fb.vram_bytes is its end. Behind the
+ * screen, unless a chip's reserve_video_memory sets it: external for that
+ * (hw16.h), and only in the family that has such a chip. */
+#ifdef V9X_CONVERT_16BPP
+DWORD v9x_dd_heap_start = 0ul;
+#define V9X_DD_HEAP_START v9x_dd_heap_start
+#else
+#define V9X_DD_HEAP_START shared->fb.visible_bytes
+#endif
+
 /*
  * The texture pool the chip's family mapped at Enable, or none: the engine
  * record's pool_offset and pool_bytes, which refresh_info publishes as
@@ -855,6 +865,9 @@ static void v9x_dd_refresh_framebuffer(void)
     shared->fb.height = height;
     shared->fb.bits_per_pixel = bpp;
     shared->fb.visible_bytes = (DWORD)pitch * (DWORD)height;
+#ifdef V9X_CONVERT_16BPP
+    v9x_dd_heap_start = shared->fb.visible_bytes;
+#endif
     if (v9x_hw16.reserve_video_memory != 0) {
         shared->fb.vram_bytes = v9x_hw16.reserve_video_memory(
             shared->fb.vram_bytes, shared->fb.visible_bytes);
@@ -891,6 +904,7 @@ static void v9x_dd_refresh_framebuffer(void)
         shared->fb.linear_base = v9x_shadow16_convert_linear();
         shared->fb.physical_base = 0ul;
         shared->fb.vram_bytes = v9x_shadow16_convert_bytes();
+        v9x_dd_heap_start = shared->fb.visible_bytes;
         v9x_shadow16_attach_present(&shared->present_front_offset,
                                     &shared->present_flip_serial,
                                     shared->fb.vram_bytes);
@@ -1089,8 +1103,7 @@ static void v9x_dd_refresh_info(void)
         }
     }
     shared->heaps[0].dwFlags = V9X_VIDMEM_ISLINEAR;
-    shared->heaps[0].fpStart =
-        shared->fb.linear_base + shared->fb.visible_bytes;
+    shared->heaps[0].fpStart = shared->fb.linear_base + V9X_DD_HEAP_START;
     shared->heaps[0].fpEnd =
         shared->fb.linear_base + shared->fb.vram_bytes - 1ul;
     shared->heaps[0].ddsCaps = 0ul;
@@ -1099,8 +1112,7 @@ static void v9x_dd_refresh_info(void)
     info->vmiData.dwNumHeaps = 1ul;
     /* DriverInit runs before the framebuffer descriptor is valid, so the
      * video-memory totals it computed were zero. The heap is known here. */
-    info->ddCaps.dwVidMemTotal =
-        shared->fb.vram_bytes - shared->fb.visible_bytes;
+    info->ddCaps.dwVidMemTotal = shared->fb.vram_bytes - V9X_DD_HEAP_START;
     /*
      * The texture pool as heap 1, textures only: every other kind of
      * surface is excluded, in both passes. The 98 SE runtime honours the

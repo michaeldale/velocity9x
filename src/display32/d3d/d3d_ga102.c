@@ -1375,7 +1375,6 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_D3D_GA102_DEPTH *depth = 0;
     v9x_u32 pitches[V9X_GA102_D3D_LEVELS_MAX];
     v9x_u32 rows[V9X_GA102_D3D_LEVELS_MAX];
-    v9x_u32 offset;
     DWORD bytes = 0ul;
     DWORD edge = 1ul;
     DWORD format;
@@ -1455,15 +1454,6 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     }
     reason = v9x_d3d_place_each(data, V9X_D3D_GA102_SURFACE_ALIGN, pitches,
                                 rows);
-    if (reason == V9X_D3D_PLACE_ALLOC && depth != 0) {
-        /* The second heap is DirectDraw's for textures only; a Z buffer goes
-         * there when the first is full, as Gen3's does (d3d_i9xx.c). The
-         * engine draws in a slot of its own either way. */
-        offset = 0ul;
-        reason = v9x_d3d_place_block_pool(data, V9X_D3D_GA102_SURFACE_ALIGN,
-                                          pitches[0], rows[0], &offset,
-                                          &bytes);
-    }
     if (reason == V9X_D3D_PLACE_ALLOC && texture) {
         /* Out of video memory, not NOTHANDLED: DirectDraw finds room for a
          * small texture where this did not, at a pitch the engine does not

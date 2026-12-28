@@ -181,6 +181,25 @@ static void test_region_start(void)
           0x00e00000ul);
 }
 
+/* Surfaces lie on the screen's side of the region or in the heap, whole. */
+static void test_surface_fits(void)
+{
+    CHECK(v9x_ga102_surface_fits(0ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x00dff000ul, 0x1000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x00dff000ul, 0x1001ul) == 0u);
+    /* The channel's region, and the BIOS's data at 010E0000h. */
+    CHECK(v9x_ga102_surface_fits(0x00e00000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x010e0000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x011ffffful, 2ul) == 0u);
+    /* A 1920x1080x32 back buffer at each end of the heap. */
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9001ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x04000000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0xfffffffful) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0ul) == 0u);
+}
+
 static void test_runlist(void)
 {
     CHECK(word_at(0x5000ul) == 0x80030001ul);
@@ -453,5 +472,6 @@ unsigned int v9x_run_ga102_chan_tests(void)
     test_bands();
     test_driver_directory();
     test_region_start();
+    test_surface_fits();
     return failures;
 }

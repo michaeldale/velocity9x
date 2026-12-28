@@ -483,6 +483,10 @@ typedef struct v9x_hw16_ops {
      * to diagnostics and the VDD; this affects only surface allocation and
      * address containment in the shared DirectDraw block.  NULL publishes the
      * complete usable range, as every pre-Intel family does.
+     *
+     * Under V9X_CONVERT_16BPP a chip whose surfaces do not follow the screen
+     * also sets v9x_dd_heap_start (dd16.c), where they start; what it
+     * returns is their end (velocity9x\ga102_fb.h).
      */
     unsigned long (*reserve_video_memory)(unsigned long usable_bytes,
                                            unsigned long visible_bytes);

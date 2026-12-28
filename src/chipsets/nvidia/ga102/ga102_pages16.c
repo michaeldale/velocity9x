@@ -43,6 +43,11 @@ extern unsigned short __far __pascal V9xMiniPatCover(
 /* BAR0's 16 MiB, all of it mapped by the mini-VDD. */
 #define V9X_GA102_MMIO_BYTES 0x01000000ul
 
+/* dd16.c: where DirectDraw's heap starts, behind the screen unless set; and
+ * ddi.c: the high word of the frame buffer mapping's last byte. */
+extern unsigned long v9x_dd_heap_start;
+extern unsigned short v9x_map_pages_hi;
+
 /* The mapping at 128 MiB, V9X_GA102_3D_MEMORY_BYTES (ga102_start.h, whose
  * structures are too large for this side). */
 #define V9X_GA102_WINDOW_BYTES    0x01000000ul
@@ -50,15 +55,9 @@ extern unsigned short __far __pascal V9xMiniPatCover(
 /* The 3D memory already covered: every DirectDraw open asks again. */
 static unsigned long v9x_ga102_window_covered;
 
-/* DirectDraw's second heap (ga102_fb.h): 0 without the engine, or in a
- * copied or converted mode, whose surfaces are all in system memory. In data
- * for ga102_hw16.c's hook. */
-unsigned long v9x_ga102_pool;
-
 /* Past the BIOS's data at 010E0000h, mapped whole, short of the 3D memory. */
-typedef char v9x_ga102_pool_lies_free[
-    V9X_GA102_POOL_START >= 0x01100000ul &&
-    V9X_GA102_POOL_START + V9X_GA102_POOL_BYTES <= V9X_GA102_MAP_BYTES &&
+typedef char v9x_ga102_heap_lies_free[
+    V9X_GA102_HEAP_START >= 0x01100000ul &&
     V9X_GA102_MAP_BYTES <= 0x08000000ul ? 1 : -1];
 
 #define V9X_GA102_HOST_PAGE_SHIFT 12
@@ -98,13 +97,25 @@ static void V9X_LEAF_FAR v9x_ga102_combine_window(unsigned long linear)
     }
 }
 
+/* External for ga102_hw16.c: the end of DirectDraw's heap (ga102_fb.h), whose
+ * start it sets; a mapping cut short leaves the memory between the screen
+ * and the region. dd16.c puts both right for a copied or converted mode. */
+unsigned long V9X_LEAF_FAR v9x_ga102_heap_end(unsigned long region_start)
+{
+    if (v9x_map_pages_hi <
+        (unsigned short)((V9X_GA102_MAP_BYTES - 1ul) >> 16)) {
+        return region_start;
+    }
+    v9x_dd_heap_start = V9X_GA102_HEAP_START;
+    return V9X_GA102_MAP_BYTES;
+}
+
 /* The buffer's size, 0 without the two. */
 static unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(
     unsigned long __far *video, unsigned long __far *buffer)
 {
     unsigned long linear;
 
-    v9x_ga102_pool = 0ul;
     V9xMiniGa1023dMap(V9xHardwareBase(), video, buffer);
     if (*video == 0ul || *buffer == 0ul) {
         return 0ul;
@@ -115,8 +126,6 @@ static unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(
         V9xMiniGa102Pages(linear, (v9x_shadow16_convert_bytes() +
                                    V9X_GA102_HOST_PAGE_MASK) >>
                                   V9X_GA102_HOST_PAGE_SHIFT);
-    } else {
-        v9x_ga102_pool = V9X_GA102_POOL_BYTES;
     }
     return V9X_GA102_BUFFER_BYTES;
 }

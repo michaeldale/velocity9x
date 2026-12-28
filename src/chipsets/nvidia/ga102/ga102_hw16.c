@@ -42,30 +42,25 @@ extern void v9x_nvidia_pat_write_combine(
  * before that, or when the screen left no room. */
 static unsigned long v9x_ga102_region_at;
 
-/* External for nvidia_hw16.c's family hook, as the GT218's is: the heap
- * ends where the channel's region starts. */
+/* ga102_pages16.c: DirectDraw's heap, given where the region starts. */
+extern unsigned long V9X_LEAF_FAR v9x_ga102_heap_end(
+    unsigned long region_start);
+
+/* External for nvidia_hw16.c's family hook, as the GT218's is. No heap apart
+ * from the screen where that left the engine no region: the CPU draws there,
+ * in the memory the BIOS reports. */
 unsigned long v9x_ga102_reserve_video_memory(unsigned long usable_bytes,
                                              unsigned long visible_bytes)
 {
     v9x_ga102_region_at = v9x_ga102_region_start(usable_bytes,
                                                  visible_bytes);
-    return v9x_ga102_region_at != 0ul ? v9x_ga102_region_at : usable_bytes;
+    return v9x_ga102_region_at != 0ul ?
+           v9x_ga102_heap_end(v9x_ga102_region_at) : usable_bytes;
 }
 
 static unsigned long v9x_ga102_reserve_offset(void)
 {
     return v9x_ga102_region_at;
-}
-
-/* ga102_pages16.c: the second heap's size as v9x_ga102_engine left it. */
-extern unsigned long v9x_ga102_pool;
-
-/* hw16.h engine_pool, asked after the descriptor each time. dd16.c refuses
- * it when the mapping was cut short. */
-static unsigned long v9x_ga102_engine_pool(unsigned long *bytes)
-{
-    *bytes = v9x_ga102_pool;
-    return V9X_GA102_POOL_START;
 }
 
 /* hw16.h fill_engine_descriptor. */
@@ -106,6 +101,6 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
      * conv16-rtx3080-2026-12-27\V9XBOOT.INI). */
     v9x_nvidia_pat_write_combine,
     V9X_HW16_SCREEN_SHADOW_COPY,
-    v9x_ga102_engine_pool,
+    0,                      /* engine_pool */
     0u                      /* aperture_from_bar: the VBE's is BAR1 */
 };

@@ -76,4 +76,39 @@ memory, and the game says "Unable to initialize Direct3D".
 - The GT218 and G96 (`d3d_nv50.c`) have the same two gaps, one repeat setting
   for both directions and "not handled" for a texture without room. They were
   not changed and no fault is known from them.
-- A render-target texture still has only the first heap on the desktop.
+
+## 1920x1080: one heap instead of two (boot 53)
+
+The owner reported on boot 52 that the game finds no Direct3D at 1920x1080,
+full screen or in a window. In a window the cause was memory: the screen
+leaves 5.7 MiB, a back buffer of its own size takes 7.9, and the second heap
+took textures and Z buffers only.
+
+Build `heap-1` (this change, dirty) replaces both desktop heaps with one of
+46 MiB at 18 MiB in the card's memory, open to every kind of surface. The
+copy engine's page directory maps it, and still not the BIOS's data at
+MiB 16.
+
+Measured on boot 53:
+
+- The display start reaches that memory. `V9XFRNT` at 1920x1080x32 made 101
+  flips in 1.678 s, 60.2 a second, with no error from any call; the second
+  picture is on the page at 18 MiB. The owner: "all good with the pictures"
+  ([log](../probe/ga102-direct3d-2026-12-28/boot53-1920x1080x32-V9XFRNT.INI)).
+- Hitman starts in a window at 1920x1080 and draws its intro over the whole
+  screen; no draw refused. No level was played.
+- Full screen at 1280x1024 still draws, none refused. V9XD32 passes at
+  32 bpp and 16 bpp with Z24.
+
+Full screen at 1920x1080 the game still stops: "Unable to find a suitable
+display mode for true color". That is not the driver refusing anything. In
+the [trace](../probe/ga102-direct3d-2026-12-28/boot53-hitman-1920x1080-trace.txt)
+the game is handed 1920x1080 at 32 and 16 bpp, then closes DirectDraw without
+setting a mode or asking for a surface. It does the same with 1920x1080x16
+and with 1360x768x32, which is smaller than the 1280x1024x32 it accepts. So
+size is ruled out; that it takes only the older, squarer shapes is inferred
+from these three.
+
+Not explained: a small rectangle just right of and below the centre of the
+intro, dark blue in the 1280x1024 screenshot and an outline in the 1920x1080
+one.

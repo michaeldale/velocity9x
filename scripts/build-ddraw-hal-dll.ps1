@@ -203,6 +203,7 @@ $sources = @(
     # words from the host-tested builder.
     "src\display32\engines\eng_ga102.c",
     "src\chipsets\nvidia\ga102\ga102_chan.c",
+    "src\chipsets\nvidia\ga102\ga102_fb.c",
     # Its 3D start-up at the first Direct3D use, from the owner's files:
     # the policy is host-tested against a model of the card.
     "src\display32\engines\eng_ga102_3d.c",
