@@ -2059,6 +2059,206 @@ static DWORD d32_t21_judge(const D32_SURFACE_DESC *desc)
     return ok != 0xful ? 1ul : 0ul;
 }
 
+/*
+ * Texel ties, recorded and not judged. A point-sampled pixel whose exact
+ * texture coordinate falls on the border of two texels may take either, and
+ * an engine whose interpolation is a hair out takes one or the other by
+ * position. Two uses want opposite answers: a 1:1 picture drawn with 0..1 at
+ * whole pixels has every pixel on a border and needs the upper texel, and
+ * Tarzan's 64x64 tiles, drawn 64x128 from half a texel in, end on one and
+ * need the lower (docs\decisions\2026-12-28-ga102-texel-ties.md).
+ *
+ * Each case: a quad, the texels it spans, and for each axis how many pixels
+ * on a border took the upper texel, the lower, and how many of all pixels
+ * took neither right one.
+ */
+#define D32_TIE_CASES 12ul
+#define D32_TIE_SIDE  256ul
+#define D32_TIE_RHW   0x37810e36ul  /* Tarzan's */
+
+typedef struct d32_tie_case {
+    const char *name;
+    DWORD x;
+    DWORD y;
+    DWORD width;
+    DWORD height;
+    DWORD first[2];     /* the texel coordinate at x, y, in halves */
+    DWORD span[2];      /* texels across and down */
+    DWORD rhw;          /* the float's bits */
+} D32_TIE_CASE;
+
+static const D32_TIE_CASE d32_tie_cases[D32_TIE_CASES] = {
+    { "TieTileV0", 384ul, 0ul, 64ul, 128ul, { 129ul, 1ul }, { 64ul, 64ul }, D32_TIE_RHW },
+    { "TieTileV64", 0ul, 128ul, 64ul, 128ul, { 1ul, 129ul }, { 64ul, 64ul }, D32_TIE_RHW },
+    { "TieTileV128", 192ul, 256ul, 64ul, 128ul, { 257ul, 257ul }, { 64ul, 64ul }, D32_TIE_RHW },
+    { "TieOne", 0ul, 0ul, 256ul, 256ul, { 0ul, 0ul }, { 256ul, 256ul }, 0x3f800000ul },
+    { "TieOneMoved", 333ul, 171ul, 256ul, 256ul, { 0ul, 0ul }, { 256ul, 256ul }, 0x3f800000ul },
+    { "TieOnePart", 517ul, 301ul, 64ul, 64ul, { 128ul, 256ul }, { 64ul, 64ul }, 0x3f800000ul },
+    { "TieDouble", 100ul, 60ul, 256ul, 256ul, { 0ul, 0ul }, { 128ul, 128ul }, 0x3f800000ul },
+    { "TieHalved", 40ul, 200ul, 128ul, 128ul, { 0ul, 0ul }, { 256ul, 256ul }, 0x3f800000ul },
+    { "TieOneFar", 0ul, 0ul, 256ul, 256ul, { 0ul, 0ul }, { 256ul, 256ul }, D32_TIE_RHW },
+    { "TieOneFarMoved", 333ul, 171ul, 256ul, 256ul, { 0ul, 0ul }, { 256ul, 256ul }, D32_TIE_RHW },
+    { "TieOneFarPart", 517ul, 301ul, 64ul, 64ul, { 128ul, 256ul }, { 64ul, 64ul }, D32_TIE_RHW },
+    { "TieDoubleFar", 100ul, 60ul, 256ul, 256ul, { 0ul, 0ul }, { 128ul, 128ul }, D32_TIE_RHW }
+};
+
+/* A texture whose texels hold their own column (axis 0) or row. */
+static D32_OBJECT *d32_tie_texture(D32_OBJECT *ddraw, DWORD axis)
+{
+    D32_SURFACE_DESC desc;
+    D32_OBJECT *surface = 0;
+    DWORD x;
+    DWORD y;
+    DWORD at;
+    HRESULT hr;
+
+    d32_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = D32_TIE_SIDE;
+    desc.dwHeight = D32_TIE_SIDE;
+    desc.ddpfPixelFormat[0] = 32ul;
+    desc.ddpfPixelFormat[1] = DDPF_RGB;
+    desc.ddpfPixelFormat[3] = 16ul;
+    desc.ddpfPixelFormat[4] = 0x0000f800ul;
+    desc.ddpfPixelFormat[5] = 0x000007e0ul;
+    desc.ddpfPixelFormat[6] = 0x0000001ful;
+    desc.ddsCaps = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY;
+    hr = ((d32_create_surface_fn)ddraw->vtbl[DD_CREATE_SURFACE])(
+        ddraw, &desc, &surface, 0);
+    d32_hx("TieCreateHr", (DWORD)hr);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d32_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    hr = ((d32_lock_fn)surface->vtbl[DDS_LOCK])(surface, 0, &desc,
+                                                DDLOCK_WAIT, 0);
+    if (hr != 0 || desc.lpSurface == 0) {
+        d32_hx("TieLockHr", (DWORD)hr);
+        ((d32_release_fn)surface->vtbl[COM_RELEASE])(surface);
+        return 0;
+    }
+    for (y = 0ul; y < D32_TIE_SIDE; ++y) {
+        WORD *row = (WORD *)((BYTE *)desc.lpSurface + y * (DWORD)desc.lPitch);
+
+        for (x = 0ul; x < D32_TIE_SIDE; ++x) {
+            /* The low five bits in red, the high three atop green. */
+            at = axis == 0ul ? x : y;
+            row[x] = (WORD)(((at & 31ul) << 11) | ((at >> 5) << 8));
+        }
+    }
+    ((d32_unlock_fn)surface->vtbl[DDS_UNLOCK])(surface, desc.lpSurface);
+    return surface;
+}
+
+static void d32_tie_count(const D32_SURFACE_DESC *desc, const D32_TIE_CASE *c,
+                          DWORD axis)
+{
+    DWORD pixels = axis == 0ul ? c->width : c->height;
+    DWORD upper = 0ul;
+    DWORD lower = 0ul;
+    DWORD wrong = 0ul;
+    DWORD x;
+    DWORD y;
+    DWORD at;
+    DWORD halves;
+    DWORD pixel;
+    DWORD got;
+    char key[32];
+    char text[64];
+
+    for (y = 0ul; y < c->height; ++y) {
+        for (x = 0ul; x < c->width; ++x) {
+            at = axis == 0ul ? x : y;
+            /* In halves; every span here is a whole or half step. */
+            halves = c->first[axis] + (at * c->span[axis] * 2ul) / pixels;
+            pixel = d32_pixel(desc, c->x + x, c->y + y);
+            got = (d32_channel(pixel, d32_masks[0]) >> 3) |
+                  ((d32_channel(pixel, d32_masks[1]) >> 5) << 5);
+            if ((halves & 1ul) != 0ul) {
+                wrong += got != halves >> 1 ? 1ul : 0ul;
+            } else if (got == ((halves >> 1) & 255ul)) {
+                ++upper;
+            } else if (got == (((halves >> 1) + 255ul) & 255ul)) {
+                ++lower;
+            } else {
+                ++wrong;
+            }
+        }
+    }
+    wsprintfA(key, "%s%s", c->name, axis == 0ul ? "Cols" : "Rows");
+    wsprintfA(text, "upper=%lu lower=%lu wrong=%lu", upper, lower, wrong);
+    d32_line(key, text);
+}
+
+static void d32_texel_ties(D32_OBJECT *ddraw, D32_OBJECT *device,
+                           D32_OBJECT *back)
+{
+    D32_TLVERTEX v[6];
+    D32_SURFACE_DESC desc;
+    const D32_TIE_CASE *c;
+    D32_OBJECT *surface;
+    DWORD handle;
+    DWORD axis;
+    DWORD index;
+    DWORD k;
+    float edge[2][2];
+    float uv[2][2];
+    HRESULT hr;
+
+    d32_line("Stage", "10-texel-ties");
+    for (axis = 0ul; axis < 2ul; ++axis) {
+        surface = d32_tie_texture(ddraw, axis);
+        handle = surface != 0 ? d32_handle_of(surface, device, "Tie") : 0ul;
+        for (index = 0ul; handle != 0ul && index < D32_TIE_CASES; ++index) {
+            c = &d32_tie_cases[index];
+            (void)d32_fill(back, DDBLT_COLORFILL, 0ul);
+            d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, handle);
+            d32_state(device, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_DECAL);
+            d32_state(device, D3DRENDERSTATE_TEXTUREMAG, D3DFILTER_NEAREST);
+            d32_state(device, D3DRENDERSTATE_TEXTUREMIN, D3DFILTER_NEAREST);
+            d32_state(device, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+            d32_state(device, D3DRENDERSTATE_ZENABLE, 0ul);
+            edge[0][0] = (float)c->x;
+            edge[0][1] = (float)(c->x + c->width);
+            edge[1][0] = (float)c->y;
+            edge[1][1] = (float)(c->y + c->height);
+            for (k = 0ul; k < 2ul; ++k) {
+                uv[k][0] = (float)c->first[k] / 512.0f;
+                uv[k][1] = (float)(c->first[k] + c->span[k] * 2ul) / 512.0f;
+            }
+            for (k = 0ul; k < 6ul; ++k) {
+                /* Tarzan's order: right bottom, right top, left bottom. */
+                DWORD left = k == 2ul || k == 3ul || k == 5ul ? 0ul : 1ul;
+                DWORD top = k == 1ul || k == 3ul || k == 4ul ? 0ul : 1ul;
+
+                d32_vertex(&v[k], edge[0][left], edge[1][top], 0.5f,
+                           0xfffffffful);
+                *(DWORD *)&v[k].rhw = c->rhw;
+                v[k].tu = uv[0][left];
+                v[k].tv = uv[1][top];
+            }
+            hr = d32_draw(device, v, 6ul);
+            d32_zero(&desc, sizeof(desc));
+            desc.dwSize = sizeof(desc);
+            if (hr != 0 ||
+                ((d32_lock_fn)back->vtbl[DDS_LOCK])(back, 0, &desc,
+                                                    DDLOCK_WAIT, 0) != 0) {
+                d32_hx("TieDrawHr", (DWORD)hr);
+                continue;
+            }
+            d32_tie_count(&desc, c, axis);
+            ((d32_unlock_fn)back->vtbl[DDS_UNLOCK])(back, desc.lpSurface);
+        }
+        d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, 0ul);
+        d32_state(device, D3DRENDERSTATE_ZENABLE, 1ul);
+        if (surface != 0) {
+            ((d32_release_fn)surface->vtbl[COM_RELEASE])(surface);
+        }
+    }
+}
+
 static int d32_dominant(DWORD pixel, int channel)
 {
     DWORD values[3];
@@ -9809,6 +10009,7 @@ void WINAPI V9xD3d32ProbeEntry(void)
 
     failures += d32_cull_matrix(device, back);
     failures += d32_volume(device, back);
+    d32_texel_ties(ddraw, device, back);
 
     /* T4, an offscreen render target with a device of its own. */
     d32_line("Stage", "10-t4-offscreen");

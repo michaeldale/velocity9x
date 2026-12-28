@@ -455,6 +455,77 @@ static void test_key(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_COLOR_KEY);
 }
 
+/* Tarzan's menu tile: 64x64 texels from half a texel in, 64x128 pixels, one
+ * 1/w for every corner. Its last row lands on a texel border, and the texel
+ * past it is another tile's. */
+static void test_screen_triangle(void)
+{
+    static const float corner[3][2] = {
+        { 1.0f, 1.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } };
+    V9X_R3D_VERTEX in[3];
+    V9X_R3D_VERTEX out[3];
+    v9x_u32 k;
+    double last;
+
+    memset(in, 0, sizeof(in));
+    for (k = 0ul; k < 3ul; ++k) {
+        in[k].sx = 384.0f + corner[k][0] * 64.0f;
+        in[k].sy = corner[k][1] * 128.0f;
+        in[k].sz = 0.5f;
+        in[k].rhw = 0.99176025f;
+        in[k].tu = (64.5f + corner[k][0] * 64.0f) / 256.0f;
+        in[k].tv = (0.5f + corner[k][1] * 64.0f) / 256.0f;
+    }
+    v9x_d3d_ga102_screen_triangle(out, in, 256ul, 256ul);
+    for (k = 0ul; k < 3ul; ++k) {
+        CHECK(out[k].rhw == 1.0f);
+        CHECK(out[k].sx == in[k].sx && out[k].sy == in[k].sy &&
+              out[k].sz == in[k].sz);
+        CHECK(out[k].tu == in[k].tu - 1.0f / 32768.0f);
+    }
+    /* Row 127, exactly 64.0 before. */
+    last = 256.0 * (out[1].tv + (out[0].tv - out[1].tv) * 127.0 / 128.0);
+    CHECK(last < 64.0 && last > 63.9);
+
+    /* Filtered, or untextured: 1/w only. */
+    v9x_d3d_ga102_screen_triangle(out, in, 0ul, 0ul);
+    CHECK(out[0].rhw == 1.0f && out[0].tu == in[0].tu &&
+          out[0].tv == in[0].tv);
+
+    /* One corner off a centre leaves that axis alone, not the other. */
+    in[2].tv = 64.0f / 256.0f;
+    v9x_d3d_ga102_screen_triangle(out, in, 256ul, 256ul);
+    CHECK(out[0].tv == in[0].tv && out[2].tv == in[2].tv);
+    CHECK(out[0].tu != in[0].tu);
+
+    /* A 1:1 picture's corners are on texel edges: its ties stay up. */
+    for (k = 0ul; k < 3ul; ++k) {
+        in[k].tu = corner[k][0];
+        in[k].tv = corner[k][1];
+    }
+    v9x_d3d_ga102_screen_triangle(out, in, 256ul, 256ul);
+    for (k = 0ul; k < 3ul; ++k) {
+        CHECK(out[k].rhw == 1.0f && out[k].tu == in[k].tu &&
+              out[k].tv == in[k].tv);
+    }
+
+    /* A triangle in perspective is left as it came. */
+    for (k = 0ul; k < 3ul; ++k) {
+        in[k].tu = 0.5f / 256.0f;
+        in[k].tv = 0.5f / 256.0f;
+    }
+    in[1].rhw = 0.5f;
+    v9x_d3d_ga102_screen_triangle(out, in, 256ul, 256ul);
+    CHECK(memcmp(out, in, sizeof(in)) == 0);
+
+    /* Coordinates too large to have a half are not touched. */
+    in[1].rhw = in[0].rhw;
+    in[0].tu = 1.0e30f;
+    in[1].tu = -1.0e30f;
+    v9x_d3d_ga102_screen_triangle(out, in, 256ul, 256ul);
+    CHECK(out[0].tu == in[0].tu && out[1].tu == in[1].tu);
+}
+
 unsigned int v9x_run_d3d_ga102_map_tests(void)
 {
     failures = 0u;
@@ -467,5 +538,6 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_texture_refusals();
     test_combine();
     test_key();
+    test_screen_triangle();
     return failures;
 }

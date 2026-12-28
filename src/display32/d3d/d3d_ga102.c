@@ -863,10 +863,13 @@ static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     }
 }
 
+/* size may be 0; it takes unit 0's width and height when the draw samples
+ * points from it, else zeros. */
 static v9x_u32 v9x_d3d_ga102_map(const V9X_R3D_DRAW *draw, int update,
                                  const V9X_D3D_GA102_VIEW *view,
                                  struct v9x_ga102_d3d_state *state,
-                                 v9x_u32 *headers, v9x_u32 *samplers)
+                                 v9x_u32 *headers, v9x_u32 *samplers,
+                                 v9x_u32 *size)
 {
     V9X_D3D_GA102_TEXTURE texture[2];
 
@@ -877,6 +880,16 @@ static v9x_u32 v9x_d3d_ga102_map(const V9X_R3D_DRAW *draw, int update,
     }
     if (draw->texcoords1 != 0 && draw->texture1.object != 0) {
         v9x_d3d_ga102_resolve_texture(&draw->texture1, update, &texture[1]);
+    }
+    if (size != 0) {
+        size[0] = 0ul;
+        size[1] = 0ul;
+        if (draw->texture.object != 0 &&
+            draw->texture.mag_filter == V9X_R3D_FILTER_NEAREST &&
+            draw->texture.min_filter == V9X_R3D_FILTER_NEAREST) {
+            size[0] = texture[0].width;
+            size[1] = texture[0].height;
+        }
     }
     return v9x_d3d_ga102_map_draw(draw, texture, view, state, headers,
                                   samplers);
@@ -892,7 +905,7 @@ static int v9x_d3d_ga102_accepts(const V9X_R3D_DRAW *draw)
     if (draw == 0 || v9x_hal == 0) {
         return 0;
     }
-    reason = v9x_d3d_ga102_map(draw, 0, 0, &state, headers, samplers);
+    reason = v9x_d3d_ga102_map(draw, 0, 0, &state, headers, samplers, 0);
     if (reason != V9X_D3D_GA102_REFUSE_NONE && reason < 20ul) {
         ++v9x_hal->d3d_diagnostics.m64_accept_policy[reason];
     }
@@ -999,7 +1012,8 @@ static void v9x_d3d_ga102_write_triangle(volatile DWORD *out,
 static int v9x_d3d_ga102_batch(const V9X_R3D_DRAW *draw,
                                const struct v9x_ga102_d3d_state *state,
                                const v9x_u32 *headers,
-                               const v9x_u32 *samplers, DWORD pixel,
+                               const v9x_u32 *samplers,
+                               const v9x_u32 *size, DWORD pixel,
                                const V9X_R3D_VERTEX *vertices,
                                const float *uv1, DWORD triangles)
 {
@@ -1014,6 +1028,7 @@ static int v9x_d3d_ga102_batch(const V9X_R3D_DRAW *draw,
     DWORD address;
     DWORD bytes = V9X_D3D_GA102_AT_VERTICES +
                   triangles * 3ul * V9X_GA102_VERTEX_BYTES;
+    V9X_R3D_VERTEX flat[3];
     DWORD index;
 
     parts.coordinates = bytes;
@@ -1033,9 +1048,10 @@ static int v9x_d3d_ga102_batch(const V9X_R3D_DRAW *draw,
             v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_DROP_GUARD);
             continue;
         }
+        v9x_d3d_ga102_screen_triangle(flat, &vertices[index * 3ul], size[0],
+                                      size[1]);
         v9x_d3d_ga102_write_triangle(
-            out + parts.count * (V9X_GA102_VERTEX_BYTES / 4ul),
-            &vertices[index * 3ul],
+            out + parts.count * (V9X_GA102_VERTEX_BYTES / 4ul), flat,
             uv_out != 0 ? uv_out + parts.count * 2ul : 0,
             uv1 != 0 ? uv1 + index * 6ul : 0);
         parts.count += 3ul;
@@ -1103,6 +1119,7 @@ static int v9x_d3d_ga102_draw_body(const V9X_R3D_DRAW *draw,
     struct v9x_ga102_d3d_state state;
     v9x_u32 headers[2ul * V9X_GA102_TABLE_WORDS];
     v9x_u32 samplers[2ul * V9X_GA102_TABLE_WORDS];
+    v9x_u32 size[2];
     V9X_D3D_GA102_VIEW view;
     V9X_D3D_GA102_SLOT *slot;
     const V9X_D3D_GA102_DEPTH *depth = 0;
@@ -1112,7 +1129,7 @@ static int v9x_d3d_ga102_draw_body(const V9X_R3D_DRAW *draw,
     DWORD chunk;
 
     /* Whether it can be drawn at all, before a slot is loaded for it. */
-    reason = v9x_d3d_ga102_map(draw, 0, 0, &state, headers, samplers);
+    reason = v9x_d3d_ga102_map(draw, 0, 0, &state, headers, samplers, 0);
     if (reason != V9X_D3D_GA102_REFUSE_NONE) {
         v9x_d3d_ga102_count_refusal(draw, reason);
         return 0;
@@ -1138,7 +1155,8 @@ static int v9x_d3d_ga102_draw_body(const V9X_R3D_DRAW *draw,
         view.zeta_bytes = depth->bytes;
         view.with_zeta = 1ul;
     }
-    reason = v9x_d3d_ga102_map(draw, 1, &view, &state, headers, samplers);
+    reason = v9x_d3d_ga102_map(draw, 1, &view, &state, headers, samplers,
+                               size);
     if (reason != V9X_D3D_GA102_REFUSE_NONE) {
         v9x_d3d_ga102_count_refusal(draw, reason);
         return 0;
@@ -1152,7 +1170,7 @@ static int v9x_d3d_ga102_draw_body(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_GA102_CHUNK_TRIANGLES ?
                 V9X_D3D_GA102_CHUNK_TRIANGLES : triangle_count;
-        if (!v9x_d3d_ga102_batch(draw, &state, headers, samplers, pixel,
+        if (!v9x_d3d_ga102_batch(draw, &state, headers, samplers, size, pixel,
                                  vertices, uv1, chunk)) {
             return 0;
         }

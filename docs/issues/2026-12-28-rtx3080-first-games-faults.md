@@ -1,7 +1,7 @@
 # RTX 3080: faults in the first Direct3D games
 
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
-(boot 46). 3 reported only. 4 and 5 open.** By the owner of M-Y594FB in the remote-help
+(boot 46), 4 fixed (boot 47). 3 reported only. 5 open.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -106,14 +106,17 @@ Seen by the way: `V9XD32.EXE /bpp16` faulted at exit twice on the 4570 (page
 fault, module unknown, 75d91f93) after its report said PASS, with the logger
 beside it and without. Not investigated.
 
-## 4 and 5, reported by the owner on boot 46
+## 4 and 5, reported by the owner on boot 46; 4 fixed on boot 47
 
 4. **Tarzan: thin lines**, "nothing game breaking". In the owner's picture of
    the menu ([picture](../probe/ga102-direct3d-2026-12-28/boot46-tarzan-owner-lines.png))
    row 127 is wrong from about column 320 to 575 and row 255 from 320 to 448.
    Both are the last row before a multiple of 128, so they look like seams
    between the background's tiles, drawn from the wrong texel at a texture's
-   edge. That is an inference; the draws have not been read, and no other
-   card has been compared.
+   edge. The draws, read on boot 46, confirm it. Fixed on boot 47: every
+   background tile's last row now equals its own row above in the menu
+   ([picture](../probe/ga102-direct3d-2026-12-28/boot47-tarzan-menu.png),
+   [cause and fix](../decisions/2026-12-28-ga102-texel-ties.md)). Levels were
+   not looked at, and the owner has not said yet.
 5. **Mortal Kombat 4: stutters for a bit** between the menu and a fight. The
    owner wonders whether it is the loading. Not measured.

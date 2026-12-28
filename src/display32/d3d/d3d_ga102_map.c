@@ -7,6 +7,14 @@
 
 #define V9X_D3D_GA102_DEPTH24_MASK 0x00fffffful
 
+/* How far a point-sampled tile's coordinates move back, in texels: past the
+ * interpolation's rounding, far below what a texel's choice shows. */
+#define V9X_D3D_GA102_TIE_TEXELS   (1.0f / 128.0f)
+/* A float's exponents from a half to under 16384 texels: past that its step
+ * is no longer well under the move. */
+#define V9X_D3D_GA102_TIE_EXP_MIN  126ul
+#define V9X_D3D_GA102_TIE_EXP_MAX  140ul
+
 static v9x_u32 v9x_d3d_ga102_bits(double value)
 {
     union {
@@ -31,6 +39,76 @@ v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes)
                                   V9X_D3D_GA102_DEPTH24_MASK);
     }
     return v9x_d3d_ga102_part(value & 0xfffful, 0xfffful);
+}
+
+/* Whether value lies on a texel's centre, a whole number and a half. Told
+ * from the float's bits: the HAL links no float to integer conversion. */
+static int v9x_d3d_ga102_on_centre(float value, v9x_u32 size)
+{
+    v9x_u32 bits = v9x_d3d_ga102_bits((double)value * (double)(long)size);
+    v9x_u32 exponent = (bits >> 23) & 0xfful;
+    v9x_u32 half;
+
+    if (exponent < V9X_D3D_GA102_TIE_EXP_MIN ||
+        exponent > V9X_D3D_GA102_TIE_EXP_MAX) {
+        return 0;
+    }
+    /* The mantissa's bit worth a half; none below it may be set. */
+    half = 1ul << (23ul - (exponent - V9X_D3D_GA102_TIE_EXP_MIN));
+    return (((bits & 0x007ffffful) | 0x00800000ul) &
+            (half * 2ul - 1ul)) == half;
+}
+
+static int v9x_d3d_ga102_on_centres(float a, float b, float c, v9x_u32 size)
+{
+    return v9x_d3d_ga102_on_centre(a, size) &&
+           v9x_d3d_ga102_on_centre(b, size) &&
+           v9x_d3d_ga102_on_centre(c, size);
+}
+
+/*
+ * Two things the engine gets wrong on a flat picture, both measured with
+ * V9XD32's texel ties (docs\decisions\2026-12-28-ga102-texel-ties.md).
+ *
+ * A pixel whose texture coordinate falls exactly on the border of two texels
+ * takes the upper one. With every corner's 1/w the same but not 1 the
+ * division leaves the coordinate a hair out, and the pixel takes either.
+ * Where 1/w is one constant it changes nothing in the picture, so 1 is sent
+ * and the coordinate is exact.
+ *
+ * A tile cut from a larger texture from half a texel in, stretched, then
+ * ends on such a border, and the upper texel is the next tile's: a line at
+ * every tile's edge in Tarzan's menu. Moved back by a fraction of a texel it
+ * ends on its own. A 1:1 picture, whose every pixel is on a border and needs
+ * the upper texel, has its corners on texel edges and is not moved.
+ */
+void v9x_d3d_ga102_screen_triangle(V9X_R3D_VERTEX *out,
+                                   const V9X_R3D_VERTEX *in,
+                                   v9x_u32 width, v9x_u32 height)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        out[index] = in[index];
+    }
+    if (in[0].rhw != in[1].rhw || in[0].rhw != in[2].rhw) {
+        return;
+    }
+    for (index = 0ul; index < 3ul; ++index) {
+        out[index].rhw = 1.0f;
+    }
+    if (width != 0ul &&
+        v9x_d3d_ga102_on_centres(in[0].tu, in[1].tu, in[2].tu, width)) {
+        for (index = 0ul; index < 3ul; ++index) {
+            out[index].tu -= V9X_D3D_GA102_TIE_TEXELS / (float)(long)width;
+        }
+    }
+    if (height != 0ul &&
+        v9x_d3d_ga102_on_centres(in[0].tv, in[1].tv, in[2].tv, height)) {
+        for (index = 0ul; index < 3ul; ++index) {
+            out[index].tv -= V9X_D3D_GA102_TIE_TEXELS / (float)(long)height;
+        }
+    }
 }
 
 static int v9x_d3d_ga102_compare(v9x_u32 func)

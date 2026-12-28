@@ -83,6 +83,16 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
                                struct v9x_ga102_d3d_state *state,
                                v9x_u32 *headers, v9x_u32 *samplers);
 
+/*
+ * One triangle as the engine should get it. width and height are unit 0's
+ * texture when it is point-sampled, else 0. Only a triangle whose corners
+ * share one 1/w is changed: 1/w becomes 1, and a coordinate that starts and
+ * ends on texel centres moves back by 1/128 of a texel.
+ */
+void v9x_d3d_ga102_screen_triangle(V9X_R3D_VERTEX *out,
+                                   const V9X_R3D_VERTEX *in,
+                                   v9x_u32 width, v9x_u32 height);
+
 /* A Z buffer's cell as the HAL composes it, of 2 bytes or 4 (the low 24
  * bits), as the bits of the float the tiled Z holds. */
 v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes);
