@@ -5197,6 +5197,69 @@ static void d9_floatrt_quad(D9_OBJECT *device)
     ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
 }
 
+/*
+ * Kill9: ps_2_0 texkill, per pixel inside a 2 x 2 quad. r0 is c29
+ * (0, 1, 1, 1) with x replaced by t0.x - 0.42, and texkill drops a pixel
+ * when any of its x, y, z is below 0: every pixel left of u 0.42, which
+ * falls between pixels 26 and 27 (u 26/64 or 26.5/64 against 27/64 or
+ * 27.5/64, either centre convention), the middle of the quad 26-27. The
+ * killed pixels keep the clear's blue, the rest are c31 green. Ivy
+ * Bridge sends this through the render target write's header
+ * (hsw_ps20.c, 2026-12-28); Haswell predicates the write.
+ *   dcl t0.xy; mov r0, c29; add r0.x, t0.x, c30.x; texkill r0;
+ *   mov oC0, c31
+ */
+static const DWORD d9_ps_kill[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb0030000ul,
+    0x02000001ul, 0x800f0000ul, 0xa0e4001dul,
+    0x03000002ul, 0x80010000ul, 0xb0000000ul, 0xa000001eul,
+    0x01000041ul, 0x800f0000ul,
+    0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+
+static int d9_kill9(D9_OBJECT *device)
+{
+    static const float keep[4] = { 0.0f, 1.0f, 1.0f, 1.0f };
+    static const float edge[4] = { -0.42f, 0.0f, 0.0f, 0.0f };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    static const UINT x[4] = { 8u, 26u, 27u, 56u };
+    static const UINT y[4] = { 32u, 32u, 33u, 40u };
+    static const DWORD want[4] = { D9_BLUE, D9_BLUE, D9_GREEN, D9_GREEN };
+    d9_ps_const_fn constant =
+        (d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F];
+    D9_OBJECT *shader = 0;
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Kill9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "kill9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_kill, &shader);
+    d9_hx("Kill9CreateHr", (DWORD)hr);
+    if (hr != 0 || shader == 0) {
+        d9_line("Kill9", "NO-SHADER");
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    constant(device, 29u, keep, 1u);
+    constant(device, 30u, edge, 1u);
+    constant(device, 31u, green, 1u);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    d9_floatrt_quad(device);
+    pass = d9_points_are(device, "Kill9", 4ul, x, y, want);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    return pass;
+}
+
 static int d9_floatrt9(D9_OBJECT *device)
 {
     static const char *const names[6] = {
@@ -9654,6 +9717,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_long(device) && pass;
     pass = d9_sm3_limits(device) && pass;
     pass = d9_floatrt9(device) && pass;
+    pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
