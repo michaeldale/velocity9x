@@ -65,6 +65,17 @@ static unsigned long v9x_ga102_reserve_offset(void)
     return v9x_ga102_region_at;
 }
 
+/* ga102_pages16.c: the second heap's size as v9x_ga102_map_3d left it. */
+extern unsigned long v9x_ga102_pool;
+
+/* hw16.h engine_pool, asked after the descriptor each time. dd16.c refuses
+ * it when the mapping was cut short. */
+static unsigned long v9x_ga102_engine_pool(unsigned long *bytes)
+{
+    *bytes = v9x_ga102_pool;
+    return V9X_GA102_POOL_START;
+}
+
 /* hw16.h fill_engine_descriptor. BAR0 refused leaves no engine, and the
  * CPU draws, as under the vbe package. */
 static void v9x_ga102_fill_engine(unsigned long framebuffer_linear_base,
@@ -118,7 +129,7 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
     v9x_ga102_fill_engine,
     1u,                     /* framebuffer_bar: BAR1, a record only */
     0u,                     /* packed_pitch */
-    V9X_GA102_FB_BYTES,
+    V9X_GA102_MAP_BYTES,
     v9x_ga102_reserve_offset,
     V9X_HW16_WC_VRAM,
     /* PAT entry 4 over the mapping: M-Y594FB's BIOS leaves no variable
@@ -127,6 +138,6 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
      * conv16-rtx3080-2026-12-27\V9XBOOT.INI). */
     v9x_nvidia_pat_write_combine,
     V9X_HW16_SCREEN_SHADOW_COPY,
-    0,                      /* engine_pool */
+    v9x_ga102_engine_pool,
     0u                      /* aperture_from_bar: the VBE's is BAR1 */
 };

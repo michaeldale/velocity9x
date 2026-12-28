@@ -239,9 +239,16 @@ static v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         texture->height > V9X_D3D_GA102_TEXTURE_SIDE_MAX) {
         return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
     }
-    /* The cylindrical WRAPU/WRAPV states have no sampler function. */
+    /* The cylindrical WRAPU/WRAPV states have no sampler function. Each
+     * axis its own address where the draw states one: the shared one is
+     * only what was set last. */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
-        !v9x_d3d_ga102_address(sampler->address, &state.wrap)) {
+        !v9x_d3d_ga102_address(sampler->address_u != 0ul ?
+                                   sampler->address_u : sampler->address,
+                               &state.wrap_u) ||
+        !v9x_d3d_ga102_address(sampler->address_v != 0ul ?
+                                   sampler->address_v : sampler->address,
+                               &state.wrap_v)) {
         return V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS;
     }
     if (!v9x_d3d_ga102_filter(sampler->mag_filter, 1, &state.mag_linear,

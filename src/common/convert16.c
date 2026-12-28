@@ -119,14 +119,15 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_screen_row(
     return count;
 }
 
-v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes)
+v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes,
+                                             v9x_u32 most)
 {
     v9x_u32 bytes = (ram_bytes >> 2) & 0xfffff000ul;
 
     if (ram_bytes == 0ul) {
         return V9X_CONVERT_BLOCK_UNKNOWN_RAM;
     }
-    return bytes < V9X_CONVERT_BLOCK_BYTES ? bytes : V9X_CONVERT_BLOCK_BYTES;
+    return bytes < most ? bytes : most;
 }
 
 v9x_u16 V9X_LEAF_FAR v9x_convert_room_to_flip(v9x_u32 visible_bytes,

@@ -505,7 +505,8 @@ static void test_tables(void)
     v9x_ga102_d3d_sampler_words(header, &sampler);
     CHECK(header[0] == 0x00026000ul && header[1] == 0x00000251ul &&
           header[2] == 0ul);
-    sampler.wrap = V9X_GA102_D3D_CLAMP;
+    sampler.wrap_u = V9X_GA102_D3D_CLAMP;
+    sampler.wrap_v = V9X_GA102_D3D_CLAMP;
     sampler.mag_linear = 1ul;
     sampler.min_linear = 1ul;
     sampler.mip = V9X_GA102_D3D_MIP_LINEAR;
@@ -513,6 +514,9 @@ static void test_tables(void)
     v9x_ga102_d3d_sampler_words(header, &sampler);
     CHECK(header[0] == 0x00026092ul && header[1] == 0x000002e2ul &&
           header[2] == 0x00800000ul);
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x0002608aul);
 }
 
 /* ---- Methods. ---- */

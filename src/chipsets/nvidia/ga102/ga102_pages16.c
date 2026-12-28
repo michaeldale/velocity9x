@@ -39,6 +39,17 @@ extern unsigned short __far __pascal V9xMiniPatCover(
 /* The 3D memory already covered: every DirectDraw open asks again. */
 static unsigned long v9x_ga102_window_covered;
 
+/* DirectDraw's second heap (ga102_fb.h): 0 without the engine, or in a
+ * copied or converted mode, whose surfaces are all in system memory. In data
+ * for ga102_hw16.c's hook. */
+unsigned long v9x_ga102_pool;
+
+/* Past the BIOS's data at 010E0000h, mapped whole, short of the 3D memory. */
+typedef char v9x_ga102_pool_lies_free[
+    V9X_GA102_POOL_START >= 0x01100000ul &&
+    V9X_GA102_POOL_START + V9X_GA102_POOL_BYTES <= V9X_GA102_MAP_BYTES &&
+    V9X_GA102_MAP_BYTES <= 0x08000000ul ? 1 : -1];
+
 #define V9X_GA102_HOST_PAGE_SHIFT 12
 #define V9X_GA102_HOST_PAGE_MASK  0xffful
 
@@ -82,6 +93,7 @@ unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(unsigned long __far *video,
 {
     unsigned long linear;
 
+    v9x_ga102_pool = 0ul;
     V9xMiniGa1023dMap(V9xHardwareBase(), video, buffer);
     if (*video == 0ul || *buffer == 0ul) {
         return 0ul;
@@ -92,6 +104,8 @@ unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(unsigned long __far *video,
         V9xMiniGa102Pages(linear, (v9x_shadow16_convert_bytes() +
                                    V9X_GA102_HOST_PAGE_MASK) >>
                                   V9X_GA102_HOST_PAGE_SHIFT);
+    } else {
+        v9x_ga102_pool = V9X_GA102_POOL_BYTES;
     }
     return V9X_GA102_BUFFER_BYTES;
 }

@@ -13,6 +13,9 @@
  * from d3dim.dll, private to the process, so their vtables are patched in
  * place, but only below 80000000h.
  *
+ * The DLLs a program loads are followed too, as Hitman: Codename 47 draws
+ * from one of its own.
+ *
  * Surfaces are the real ones. A Direct3D device a DirectX 3 game gets by
  * QueryInterface on a surface is therefore not logged. The log is
  * C:\V9XDIAG\V9XDDTR.LOG, appended to.
@@ -799,6 +802,8 @@ static HRESULT __stdcall w_enumerate(void *callback, void *context)
     return r;
 }
 
+static void t_take_module(BYTE *base, int list);
+
 static HMODULE __stdcall w_load(const char *name)
 {
     HMODULE r = 0;
@@ -819,6 +824,9 @@ static HMODULE __stdcall w_load(const char *name)
     wsprintfA(line, "%lu LoadLibraryA %.120s = %08lX\r\n", GetTickCount(),
               name, (DWORD)r);
     t_write(line);
+    t_take_module((BYTE *)r, 0);
+    /* Hitman's renderer is a DLL of the game's own. */
+    t_take_module((BYTE *)GetModuleHandleA("RenderD3D.dll"), 0);
     return r;
 }
 
@@ -1098,9 +1106,6 @@ static void t_take_imports(void)
 {
     BYTE *base = (BYTE *)GetModuleHandleA(0);
     V9X_DDTRACE_NOTE *note = (V9X_DDTRACE_NOTE *)(base + V9X_DDTRACE_OFFSET);
-    IMAGE_NT_HEADERS *nt;
-    IMAGE_IMPORT_DESCRIPTOR *import;
-    DWORD directory;
     DWORD old;
     unsigned i;
 
@@ -1115,6 +1120,22 @@ static void t_take_imports(void)
         }
     }
     note->magic = 0ul;
+    t_take_module(base, 1);
+}
+
+/* A module's imports from the real ddraw.dll and of the hooked calls to
+ * ours: the program's own, and each DLL it loads, but none that every
+ * process shares. A slot already ours is left. */
+static void t_take_module(BYTE *base, int list)
+{
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_IMPORT_DESCRIPTOR *import;
+    DWORD directory;
+    DWORD old;
+
+    if (base == 0 || (DWORD)base >= T_SHARED_ARENA) {
+        return;
+    }
     nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]
                     .VirtualAddress;
@@ -1132,7 +1153,7 @@ static void t_take_imports(void)
             void *ours = t_ours(*slot);
 
             /* What the program imports, by name. */
-            if (name != 0) {
+            if (list && name != 0) {
                 wsprintfA(line, "import %.40s %.100s\r\n",
                           (char *)(base + (DWORD)import->Name),
                           (*name & 0x80000000ul) != 0ul ? "(ordinal)"

@@ -49,12 +49,18 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_screen_row(
 
 /*
  * The most system memory to ask for on a machine with this much RAM: a
- * quarter of it, because the block is locked, and never more than 16 MiB.
+ * quarter of it, because the block is locked, and never more than `most`.
  * 0 bytes of RAM means it could not be read.
+ *
+ * most is V9X_CONVERT_BLOCK_BYTES, which a family's manifest may set: 16 MiB
+ * unless its engine draws from the block and is shown more of it.
  */
+#ifndef V9X_CONVERT_BLOCK_BYTES
 #define V9X_CONVERT_BLOCK_BYTES 0x01000000ul
+#endif
 #define V9X_CONVERT_BLOCK_UNKNOWN_RAM 0x00400000ul
-v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes);
+v9x_u32 V9X_LEAF_FAR v9x_convert_block_limit(v9x_u32 ram_bytes,
+                                             v9x_u32 most);
 
 /*
  * The system memory to ask for, first attempt 0: `limit`, for the visible

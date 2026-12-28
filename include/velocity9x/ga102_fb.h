@@ -30,9 +30,22 @@
 unsigned long V9X_LEAF_FAR v9x_ga102_region_start(
     unsigned long usable_bytes, unsigned long visible_bytes);
 
+/*
+ * DirectDraw's second heap in the mode Windows started in, for textures and
+ * for a Z buffer the first has no room for: a 1920x1080x32 desktop leaves
+ * that one 5.7 MiB, and Hitman's 1280x1024x32 window took 5 for its back
+ * buffer and was refused its Z buffer (docs\decisions\
+ * 2026-12-28-ga102-hitman-memory.md). It lies past the BIOS's data at
+ * 010E0000h; MiB 17 to 127 read zero (docs\decisions\
+ * 2026-12-27-ga102-copy-engine.md). MAP_BYTES of BAR1 reach its end.
+ */
+#define V9X_GA102_MAP_BYTES     0x04000000ul
+#define V9X_GA102_POOL_START    0x02000000ul
+#define V9X_GA102_POOL_BYTES    0x02000000ul
+
 /* The mini-VDD's block of system memory for the 3D start-up (ga102_start.h),
  * here because the 16-bit side publishes its size and cannot take a header
  * with structures past 64 KiB. */
-#define V9X_GA102_BUFFER_BYTES       0x00014000ul
+#define V9X_GA102_BUFFER_BYTES       0x00020000ul
 
 #endif

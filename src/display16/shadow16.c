@@ -572,7 +572,8 @@ static WORD v9x_convert_take(DWORD visible, WORD flips)
         }
         selector = V9xShadowAlloc(bytes);
     }
-    limit = v9x_convert_block_limit(V9xPhysicalRam());
+    limit = v9x_convert_block_limit(V9xPhysicalRam(),
+                                    V9X_CONVERT_BLOCK_BYTES);
     for (attempt = 0u; selector == 0u; ++attempt) {
         bytes = v9x_convert_block_bytes(visible, limit, attempt);
         if (bytes == 0ul ||

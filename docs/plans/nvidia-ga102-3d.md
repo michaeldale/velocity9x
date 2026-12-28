@@ -212,7 +212,7 @@ How it is built (2026-12-28):
 |---|---|
 | The whole start-up, no I/O of its own, tested against a model of the card with 29 faults | `ga102_start.c`, `ga102_wpr.c` |
 | When it runs, the owner's files, the log | `engines\eng_ga102_3d.c` |
-| 16 MiB of video memory at 128 MiB, and 64 KiB of fixed RAM | mini-VDD call `V9XMINI_FN_GA102_3D_MAP` |
+| 16 MiB of video memory at 128 MiB, and 128 KiB of fixed RAM | mini-VDD call `V9XMINI_FN_GA102_3D_MAP` |
 
 - The files go in `V9XGA102` in the Windows folder, under NVIDIA's names in
   linux-firmware (`scrubber.bin`, `ucode_ahesasc.bin` and ten more). Each is
@@ -244,7 +244,7 @@ Michael started it on 2026-12-28. The design:
   eight Z slots, in video memory above the 16 MiB the CPU sees.
 - **A Z buffer is 32-bit float**, or, since boot 43, Z16 when the application
   asked for 16 bits. No stencil in this step.
-- **One 16 MiB window for DirectDraw's surfaces**, at 04000000h in the
+- **One 64 MiB window for DirectDraw's surfaces** (16 until boot 52), at 04000000h in the
   graphics channel's page table. In the mode Windows started in it is video
   memory. In the copied modes, whose surfaces are in system memory, it is
   that memory, page by page; the mini-VDD gives the page numbers.
@@ -257,7 +257,8 @@ Michael started it on 2026-12-28. The design:
 
 | Address, as the channel sees it | What |
 |---|---|
-| 04000000h, 16 MiB | DirectDraw's surfaces: video or system memory |
+| 03000000h, 16 MiB | the screen, for a copied or converted mode |
+| 04000000h, 64 MiB | DirectDraw's surfaces: video or system memory |
 | 08200000h, 14 MiB | the work area of Step 4 |
 | 09000000h, 64 MiB | tiled textures |
 | 0D000000h, 8 x 6 MiB | 16-bit Z slots |
