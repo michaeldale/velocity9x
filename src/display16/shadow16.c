@@ -51,6 +51,7 @@ extern WORD FAR PASCAL V9xDibBeginAccessRect(void FAR *device,
                                              WORD right, WORD bottom,
                                              WORD flags);
 extern WORD FAR PASCAL V9xDibEndAccessRect(void FAR *device, WORD flags);
+extern void FAR PASCAL V9xDibCheckCursorCall(void FAR *device);
 extern WORD FAR PASCAL V9xDibOutputCall(void FAR *device, WORD style,
                                         WORD count, void FAR *points,
                                         void FAR *pen, void FAR *brush,
@@ -911,6 +912,8 @@ static WORD v9x_shadow_begin_access(void FAR *device,
     return V9xDibBeginAccessRect(device, left, top, right, bottom, flags);
 }
 
+static void v9x_shadow_redraw_cursor(void);
+
 static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
 {
     WORD result;
@@ -929,10 +932,8 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
         v9x_shadow_fetch_cursor_if_held(&cursor);
     }
 
-    /* The DIB Engine first, because ending the access is also where it puts
-     * a lifted cursor back - into the shadow, so the copy below has to come
-     * after it. Outside the drawn rectangle the cursor comes back exactly as
-     * it was, so the copy need not reach the cursor's whole rectangle. */
+    /* The DIB Engine first. This only allows the cursor again; what the
+     * begin lifted is still lifted in the shadow, and copied below. */
     result = V9xDibEndAccessRect(device, flags);
     if (v9x_shadow_on == V9X_FALSE) {
         return result;
@@ -942,7 +943,9 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
         --v9x_shadow_pending.depth;
     }
     v9x_shadow_note(V9X_SHADOW_EVENT_END,
-                    (WORD)((flags & 0x00ffu) |
+                    (WORD)((flags & 0x007fu) |
+                           (v9x_shadow_screen_busy() != V9X_FALSE ?
+                                V9X_SHADOW_EVENT_END_BUSY : 0u) |
                            (v9x_shadow_pending.depth << 8)),
                     v9x_shadow_pending.pending != V9X_FALSE ?
                         &v9x_shadow_pending.rect : 0);
@@ -978,6 +981,10 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
          * left a pointer about every other time
          * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). */
         v9x_shadow_drew = V9X_FALSE;
+    }
+    if ((flags & V9X_SHADOW_FB_ACCESS) == 0u &&
+        v9x_shadow_pending.depth == 0u) {
+        v9x_shadow_redraw_cursor();
     }
     return result;
 }
@@ -1187,6 +1194,42 @@ static void v9x_shadow_check_cursor(void)
     v9x_shadow_copy_cursor();
     v9x_shadow_cursor_now(&now);
     v9x_shadow_copy_trail(&now, &now);
+}
+
+/*
+ * CheckCursor, at the outermost end of a cursor exclusion.
+ *
+ * Ending an exclusion does not draw the cursor again: the DIB Engine does
+ * that at its next CheckCursor, a few times a second, and there only while
+ * the screen is not busy. DirectDraw holds it busy for the whole of each
+ * clipped blit to the primary, so a program that copies every frame there
+ * lifts the pointer again long before a check gets through: FS98's was on
+ * the screen, and in the shadow, 1 % of the time over its 3D view (HD 7570,
+ * 2026-12-28, docs\issues\2026-12-09-fs98-flip-cursor-trail.md).
+ *
+ * The flag is lifted for this one check and put back for DirectDraw, which
+ * clears it itself. It guards a frame buffer someone else is writing; that
+ * writing is over (the exclusion has ended, and the HAL waited for a blit
+ * under the cursor), and the DIB Engine draws here in system memory. A
+ * mouse interrupt in between meets the DIB Engine's own lock, as always.
+ */
+static void v9x_shadow_redraw_cursor(void)
+{
+    WORD busy;
+
+    if (v9x_driver_pdevice == 0) {
+        return;
+    }
+    busy = v9x_shadow_screen_busy();
+    if (busy != V9X_FALSE) {
+        v9x_driver_pdevice->deFlags &= (WORD)~V9X_DE_BUSY;
+    }
+    v9x_shadow_before_check_cursor();
+    V9xDibCheckCursorCall((void FAR *)v9x_driver_pdevice);
+    v9x_shadow_check_cursor();
+    if (busy != V9X_FALSE) {
+        v9x_driver_pdevice->deFlags |= V9X_DE_BUSY;
+    }
 }
 
 /*

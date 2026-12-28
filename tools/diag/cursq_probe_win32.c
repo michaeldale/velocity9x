@@ -38,10 +38,24 @@
  * outside the cursor's last rectangle (V9X_CSQ_TRAIL_MARGIN around the
  * arrow's 32x32 cell, hot spot at its top left).
  *
+ * Two copy cases, run first so that no flip chain has given the screen
+ * back to GDI, are what FS98 does on that card: it renders off screen and
+ * copies the picture to the primary every frame, never flipping and never
+ * locking, while the pointer rests. The picture changes colour each frame.
+ * With a clipper on the primary DirectDraw brackets each copy with a
+ * cursor exclusion, as it does FS98's; without one it does not (both on
+ * M-P2BQPT, 2026-12-28), and nothing tells the driver to draw the pointer
+ * again: that case is reported and does not fail the run. After each copy
+ * the frame buffer is read through its flat address, not through a Lock,
+ * which would itself make the driver redraw the cursor. Verdict HIDDEN
+ * when the pointer was missing from more than one frame in ten, STALE when
+ * an earlier frame's colour was left around it as often, CURSOR otherwise.
+ *
  * Writes C:\V9XDIAG\V9XCURSQ.INI (one section a case, the shadow's event
  * log before and after) and, for each case with differing pixels, the box
  * eight times enlarged as C:\V9XDIAG\V9XCSQ<n>.PPM. 16 bpp only. Result is
- * PASS when no case reads SQUARE or TRAIL, FAIL when one does.
+ * PASS when no case reads SQUARE, TRAIL, HIDDEN or STALE (Case640Copy
+ * aside), FAIL when one does.
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -77,6 +91,14 @@
 #define V9X_CSQ_TRAIL_MARGIN 2l
 /* Frames the still case fills before it holds the picture. */
 #define V9X_CSQ_STILL_SETTLE 16ul
+/* The copy case: frames sampled, and the second of its two colours in turn
+ * (green as above, and a blue the arrow does not hold). */
+#define V9X_CSQ_COPY_FRAMES 120ul
+#define V9X_CSQ_COPY_OTHER 0x001ful
+/* Fills of the picture queued ahead of each copy, so it is still running
+ * when Blt returns, as behind a 3D frame. One fill was too quick: the
+ * pointer stayed in 120 of 120 frames (HD 7570, 2026-12-28). */
+#define V9X_CSQ_COPY_FILLS 48ul
 
 typedef HRESULT (WINAPI *V9X_CSQ_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
@@ -84,6 +106,7 @@ static HWND v9x_csq_window;
 static DWORD v9x_csq_ppm_number;
 static int v9x_csq_square_seen;
 static int v9x_csq_trail_seen;
+static int v9x_csq_copy_bad;
 static WORD v9x_csq_copy[V9X_CSQ_MAX_WIDTH * 480ul];
 
 static void v9x_csq_zero(void *block, DWORD bytes)
@@ -1320,6 +1343,320 @@ static void v9x_csq_case(LPDIRECTDRAW dd, const char *section, DWORD width,
     IDirectDrawSurface_Release(primary);
 }
 
+/*
+ * /sample: beside another program, how much of the time the pointer is on
+ * the screen. For V9X_CSQ_SAMPLE_MS the frame buffer is read at the
+ * cursor's own solid pixels (AND 0: black, or white where XOR is 1), taken
+ * from the shape the driver keeps for its flips. Seen when nine in ten are
+ * the colour they should be. Reads GDI's page only, so it says nothing of
+ * a program that flips. Monochrome cursors at 16 or 32 bpp.
+ */
+#define V9X_CSQ_SAMPLE_SETTLE_MS 1500ul
+#define V9X_CSQ_SAMPLE_MS 8000ul
+
+/* The cursor's solid pixels right in a picture laid out as the visible
+ * screen: 2 for nine in ten, 1 for half, 0 for fewer. */
+static int v9x_csq_cursor_in(const V9X_DD_SHARED *shared, DWORD base)
+{
+    const struct v9x_flip_cursor *cursor = &shared->flip_cursor;
+    DWORD solid = 0ul;
+    DWORD right = 0ul;
+    DWORD row;
+
+    for (row = 0ul; row < cursor->height; ++row) {
+        LONG at_y = (LONG)cursor->y - (LONG)cursor->hot_y + (LONG)row;
+        const BYTE *line = (const BYTE *)base +
+                           (DWORD)at_y * shared->fb.pitch;
+        DWORD column;
+
+        if (at_y < 0l || at_y >= (LONG)shared->fb.height) {
+            continue;
+        }
+        for (column = 0ul; column < cursor->width; ++column) {
+            DWORD byte = row * V9X_FLIP_CURSOR_ROW_BYTES + (column >> 3);
+            BYTE bit = (BYTE)(0x80u >> (column & 7ul));
+            LONG at_x = (LONG)cursor->x - (LONG)cursor->hot_x +
+                        (LONG)column;
+            DWORD want;
+            DWORD got;
+
+            if ((cursor->and_mask[byte] & bit) != 0u || at_x < 0l ||
+                at_x >= (LONG)shared->fb.width) {
+                continue;
+            }
+            ++solid;
+            want = (cursor->xor_mask[byte] & bit) != 0u ? 0xfffffffful : 0ul;
+            if (shared->fb.bits_per_pixel == 16ul) {
+                got = ((const WORD *)line)[at_x];
+                want &= 0xfffful;
+            } else {
+                got = ((const DWORD *)line)[at_x] & 0x00fffffful;
+                want &= 0x00fffffful;
+            }
+            if (got == want) {
+                ++right;
+            }
+        }
+    }
+    if (solid != 0ul && right * 10ul >= solid * 9ul) {
+        return 2;
+    }
+    return right * 2ul >= solid ? 1 : 0;
+}
+
+static void v9x_csq_sample(void)
+{
+    const V9X_DD_SHARED *shared = v9x_csq_shared();
+    const struct v9x_flip_cursor *cursor;
+    DWORD started;
+    DWORD polls = 0ul;
+    DWORD seen = 0ul;
+    DWORD partly = 0ul;
+    DWORD in_shadow = 0ul;
+    DWORD changes = 0ul;
+    DWORD moved = 0ul;
+    DWORD stale_first;
+    int last = -1;
+    v9x_s16 last_x = 0;
+
+    WritePrivateProfileStringA("Sample", 0, 0, V9X_CSQ_PATH);
+    if (shared == 0 || shared->fb.linear_base == 0ul) {
+        v9x_csq_text("Sample", "Result", "NO-SHARED");
+        return;
+    }
+    cursor = &shared->flip_cursor;
+    Sleep(V9X_CSQ_SAMPLE_SETTLE_MS);
+    if (cursor->shown == 0u || cursor->bits_pixel != 1u ||
+        (shared->fb.bits_per_pixel != 16ul &&
+         shared->fb.bits_per_pixel != 32ul)) {
+        v9x_csq_uint("Sample", "CursorShown", cursor->shown);
+        v9x_csq_uint("Sample", "CursorBits", cursor->bits_pixel);
+        v9x_csq_text("Sample", "Result", "NO-CURSOR");
+        return;
+    }
+    stale_first = shared->shadow_log_count;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    started = GetTickCount();
+    while (GetTickCount() - started < V9X_CSQ_SAMPLE_MS) {
+        int found = v9x_csq_cursor_in(shared, shared->fb.linear_base);
+        int now = found == 2;
+
+        if (shared->shadow_linear != 0ul &&
+            v9x_csq_cursor_in(shared, shared->shadow_linear) == 2) {
+            ++in_shadow;
+        }
+        ++polls;
+        if (now) {
+            ++seen;
+        } else if (found == 1) {
+            ++partly;
+        }
+        if (last >= 0 && now != last) {
+            ++changes;
+        }
+        if (polls > 1ul && cursor->x != last_x) {
+            ++moved;
+        }
+        last = now;
+        last_x = cursor->x;
+        /* Leave the program its processor. */
+        Sleep(1ul);
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    v9x_csq_uint("Sample", "ShadowHold", shared->shadow_hold);
+    v9x_csq_uint("Sample", "Bpp", shared->fb.bits_per_pixel);
+    v9x_csq_uint("Sample", "CursorX", (DWORD)(LONG)cursor->x);
+    v9x_csq_uint("Sample", "CursorY", (DWORD)(LONG)cursor->y);
+    v9x_csq_uint("Sample", "Polls", polls);
+    v9x_csq_uint("Sample", "Seen", seen);
+    v9x_csq_uint("Sample", "Partly", partly);
+    v9x_csq_uint("Sample", "InShadow", in_shadow);
+    v9x_csq_uint("Sample", "Changes", changes);
+    v9x_csq_uint("Sample", "Moved", moved);
+    v9x_csq_uint("Sample", "ShadowEvents",
+                 shared->shadow_log_count - stale_first);
+    v9x_csq_uint("Sample", "SeenPercent",
+                 polls != 0ul ? seen * 100ul / polls : 0ul);
+    v9x_csq_log("SampleLog");
+    v9x_csq_text("Sample", "Result", "DONE");
+}
+
+/* A copy case, with a clipper or without; see the head of this file. */
+static void v9x_csq_copy_case(LPDIRECTDRAW dd, const char *section,
+                              const char *log_section, int clipped,
+                              DWORD fill_count)
+{
+    static const DWORD waits[4] = { 0ul, 2ul, 6ul, 12ul };
+    DWORD on_screen[4];
+    DWORD in_shadow[4];
+    DWORD step;
+    const V9X_DD_SHARED *shared;
+    LPDIRECTDRAWSURFACE primary = 0;
+    LPDIRECTDRAWSURFACE picture = 0;
+    LPDIRECTDRAWCLIPPER clipper = 0;
+    DDSURFACEDESC desc;
+    DDPIXELFORMAT format;
+    HRESULT hr;
+    DWORD colours[2];
+    DWORD frame;
+    DWORD missing = 0ul;
+    DWORD stale = 0ul;
+    DWORD stale_pixels = 0ul;
+    LONG x = 320l;
+    LONG y = 240l;
+
+    for (step = 0ul; step < 4ul; ++step) {
+        on_screen[step] = 0ul;
+        in_shadow[step] = 0ul;
+    }
+    WritePrivateProfileStringA(section, 0, 0, V9X_CSQ_PATH);
+    hr = IDirectDraw_SetDisplayMode(dd, 640ul, 480ul, 16ul);
+    v9x_csq_hr(section, "SetModeHr", hr);
+    if (hr != DD_OK) {
+        v9x_csq_text(section, "Verdict", "NO-MODE");
+        return;
+    }
+    v9x_csq_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS;
+    desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    hr = IDirectDraw_CreateSurface(dd, &desc, &primary, 0);
+    v9x_csq_hr(section, "CreateHr", hr);
+    if (hr != DD_OK) {
+        v9x_csq_text(section, "Verdict", "NO-SURFACE");
+        return;
+    }
+    v9x_csq_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    desc.dwWidth = 640ul;
+    desc.dwHeight = 480ul;
+    hr = IDirectDraw_CreateSurface(dd, &desc, &picture, 0);
+    v9x_csq_hr(section, "PictureHr", hr);
+    if (hr != DD_OK) {
+        IDirectDrawSurface_Release(primary);
+        v9x_csq_text(section, "Verdict", "NO-SURFACE");
+        return;
+    }
+    v9x_csq_zero(&format, sizeof(format));
+    format.dwSize = sizeof(format);
+    IDirectDrawSurface_GetPixelFormat(primary, &format);
+    colours[0] = format.dwGBitMask == 0x03e0ul ? V9X_CSQ_FILL_555
+                                                : V9X_CSQ_FILL_565;
+    colours[1] = V9X_CSQ_COPY_OTHER;
+
+    shared = v9x_csq_shared();
+    if (shared == 0 || shared->fb.linear_base == 0ul ||
+        shared->fb.bits_per_pixel != 16ul) {
+        IDirectDrawSurface_Release(picture);
+        IDirectDrawSurface_Release(primary);
+        v9x_csq_text(section, "Verdict", "NO-SHARED");
+        return;
+    }
+    if (clipped) {
+        hr = IDirectDraw_CreateClipper(dd, 0, &clipper, 0);
+        if (hr == DD_OK) {
+            IDirectDrawClipper_SetHWnd(clipper, 0, v9x_csq_window);
+            hr = IDirectDrawSurface_SetClipper(primary, clipper);
+        }
+        v9x_csq_hr(section, "ClipperHr", hr);
+    }
+    SetCursorPos((int)x, (int)y);
+    for (frame = 0ul; frame < V9X_CSQ_STILL_SETTLE + V9X_CSQ_COPY_FRAMES;
+         ++frame) {
+        DWORD fill = colours[frame & 1ul];
+        DWORD old = colours[(frame + 1ul) & 1ul];
+        DWORD drawn = 0ul;
+        DWORD left = 0ul;
+        DWORD fills;
+        LONG row;
+        LONG column;
+
+        v9x_csq_pump();
+        for (fills = 0ul; fills < fill_count; ++fills) {
+            v9x_csq_fill(picture, fill);
+        }
+        hr = IDirectDrawSurface_Blt(primary, 0, picture, 0, DDBLT_WAIT, 0);
+        /* Straight after the copy, then 2, 8 and 20 ms on: on the screen
+         * and in the driver's shadow of it. */
+        for (step = 0ul; step < 4ul; ++step) {
+            if (waits[step] != 0ul) {
+                Sleep(waits[step]);
+            }
+            if (frame < V9X_CSQ_STILL_SETTLE) {
+                continue;
+            }
+            if (v9x_csq_cursor_in(shared, shared->fb.linear_base) == 2) {
+                ++on_screen[step];
+            }
+            if (shared->shadow_linear != 0ul &&
+                v9x_csq_cursor_in(shared, shared->shadow_linear) == 2) {
+                ++in_shadow[step];
+            }
+        }
+        if (frame < V9X_CSQ_STILL_SETTLE) {
+            continue;
+        }
+        for (row = y - 8l; row < y + V9X_CSQ_CURSOR_CELL + 8l; ++row) {
+            const WORD *from =
+                (const WORD *)(shared->fb.linear_base +
+                               (DWORD)row * shared->fb.pitch);
+
+            for (column = x - 8l; column < x + V9X_CSQ_CURSOR_CELL + 8l;
+                 ++column) {
+                DWORD pixel = from[column];
+
+                if (pixel == old) {
+                    ++left;
+                } else if (pixel != fill) {
+                    ++drawn;
+                }
+            }
+        }
+        if (drawn == 0ul) {
+            ++missing;
+        }
+        if (left != 0ul) {
+            ++stale;
+            stale_pixels += left;
+        }
+    }
+    v9x_csq_hr(section, "LastHr", hr);
+    v9x_csq_uint(section, "ShadowHold", shared->shadow_hold);
+    v9x_csq_uint(section, "CursorShown", shared->flip_cursor.shown);
+    v9x_csq_uint(section, "Frames", V9X_CSQ_COPY_FRAMES);
+    v9x_csq_uint(section, "FramesWithoutCursor", missing);
+    v9x_csq_uint(section, "FramesWithStale", stale);
+    v9x_csq_uint(section, "StalePixels", stale_pixels);
+    {
+        char text[64];
+
+        wsprintfA(text, "%lu %lu %lu %lu", on_screen[0], on_screen[1],
+                  on_screen[2], on_screen[3]);
+        v9x_csq_text(section, "FramesOnScreenAt0-2-8-20ms", text);
+        wsprintfA(text, "%lu %lu %lu %lu", in_shadow[0], in_shadow[1],
+                  in_shadow[2], in_shadow[3]);
+        v9x_csq_text(section, "FramesInShadowAt0-2-8-20ms", text);
+    }
+    v9x_csq_log(log_section);
+    if (missing * 10ul > V9X_CSQ_COPY_FRAMES) {
+        v9x_csq_text(section, "Verdict", "HIDDEN");
+        v9x_csq_copy_bad |= clipped;
+    } else if (stale * 10ul > V9X_CSQ_COPY_FRAMES) {
+        v9x_csq_text(section, "Verdict", "STALE");
+        v9x_csq_copy_bad |= clipped;
+    } else {
+        v9x_csq_text(section, "Verdict", "CURSOR");
+    }
+    if (clipper != 0) {
+        IDirectDrawSurface_SetClipper(primary, 0);
+        IDirectDrawClipper_Release(clipper);
+    }
+    IDirectDrawSurface_Release(picture);
+    IDirectDrawSurface_Release(primary);
+}
+
 void __stdcall V9xCursorSquareProbeEntry(void)
 {
     V9X_CSQ_CREATE create;
@@ -1345,6 +1682,10 @@ void __stdcall V9xCursorSquareProbeEntry(void)
             v9x_csq_dump_top = V9X_CSQ_DUMP_MID_TOP;
         }
         v9x_csq_dump();
+        ExitProcess(0u);
+    }
+    if (v9x_csq_has_switch("/sample")) {
+        v9x_csq_sample();
         ExitProcess(0u);
     }
     if (v9x_csq_has_switch("/watch")) {
@@ -1390,6 +1731,11 @@ void __stdcall V9xCursorSquareProbeEntry(void)
         ExitProcess(1u);
     }
 
+    v9x_csq_copy_case(dd, "Case640CopyClipOne", "Case640CopyClipOneLog", 1,
+                      1ul);
+    v9x_csq_copy_case(dd, "Case640CopyClip", "Case640CopyClipLog", 1,
+                      V9X_CSQ_COPY_FILLS);
+    v9x_csq_copy_case(dd, "Case640Copy", "Case640CopyLog", 0, 1ul);
     v9x_csq_case(dd, "Case320Flip", 320ul, 240ul, V9X_CSQ_STYLE_FLIP);
     v9x_csq_case(dd, "Case320Blit", 320ul, 240ul, V9X_CSQ_STYLE_BLIT);
     v9x_csq_case(dd, "Case640Flip", 640ul, 480ul, V9X_CSQ_STYLE_FLIP);
@@ -1404,9 +1750,13 @@ void __stdcall V9xCursorSquareProbeEntry(void)
     DestroyWindow(v9x_csq_window);
     v9x_csq_log("ShadowLogAfter");
     v9x_csq_text("CursorSquare", "Result",
-                 v9x_csq_square_seen || v9x_csq_trail_seen ? "FAIL" : "PASS");
+                 v9x_csq_square_seen || v9x_csq_trail_seen ||
+                         v9x_csq_copy_bad ? "FAIL" : "PASS");
     if (v9x_csq_square_seen) {
         ExitProcess(2u);
     }
-    ExitProcess(v9x_csq_trail_seen ? 3u : 0u);
+    if (v9x_csq_trail_seen) {
+        ExitProcess(3u);
+    }
+    ExitProcess(v9x_csq_copy_bad ? 4u : 0u);
 }

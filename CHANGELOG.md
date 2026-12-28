@@ -24,6 +24,13 @@ build identifier so exact guest-tested binaries remain traceable.
   with this. On an X1300 its owner reports that it fixes the band across the
   top of the screen in Final Reality and System Shock 2 (GitHub issue 43)
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+- **`ati`, `nvidia` and `vbe` packages: the mouse pointer stays on screen over
+  a full-screen program that copies each frame there.** In Flight Simulator 98
+  the pointer showed over the sky only while it moved. Measured on an HD 7570:
+  there 1% of the time before, 76 to 78% now; it is still lifted during each
+  copy, so it may flicker. The other packages' cards have not run it. Dragging
+  the view with the left button held still tears the top of the picture
+  ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 cards that are not GCN or
   Trinity: DirectX 8 pixel shaders.** Pixel shader 1.1, two textures in one
   pass, cube maps, DXT compressed textures and signed bump maps. 24-bit

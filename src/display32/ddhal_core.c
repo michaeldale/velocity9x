@@ -3029,9 +3029,11 @@ static int v9x_blt_drain(int wait)
  * later read the new frame
  * (docs\issues\2026-10-21-haswell-gl-present-at-32-bpp-half-width.md).
  * A destination that starts past the visible bytes is off-screen memory,
- * which GDI does not touch. In exclusive mode with the application's own
- * buffers shown, blits stay queued. A wait that runs out leaves the engine
- * to the timeout handling every drain has; the blit was submitted.
+ * which GDI does not touch. In exclusive mode blits stay queued, except
+ * into GDI's own page while it is shown with a cursor over it, which GDI's
+ * software cursor reads back (v9x_shadow_blit_settles, velocity9x\shadow.h).
+ * A wait that runs out leaves the engine to the timeout handling every
+ * drain has; the blit was submitted.
  *
  * With the screen shadow on (a chip whose GDI has no engine), the engine
  * wrote the frame buffer and not the shadow, and GDI's next copy out of
@@ -3052,12 +3054,16 @@ static void v9x_blt_settle_on_screen(V9X_DDHAL_BLTDATA *data,
 {
     BYTE *shadow;
 
-    if (v9x_hal == 0 || destination_offset >= v9x_hal->fb.visible_bytes ||
-        !v9x_present_gdi_may_draw()) {
+    if (v9x_hal == 0 ||
+        v9x_shadow_blit_settles(v9x_present_gdi_may_draw() ? 0ul : 1ul,
+                                v9x_present_front, destination_offset,
+                                v9x_hal->fb.visible_bytes,
+                                v9x_hal->flip_cursor.shown) == V9X_FALSE) {
         return;
     }
     (void)v9x_render_drain(1);
 
+    /* None in exclusive mode: the 16-bit side reads the frame buffer. */
     shadow = v9x_shadow_for(destination_offset);
     if (shadow == 0) {
         return;

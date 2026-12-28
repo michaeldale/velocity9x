@@ -479,3 +479,21 @@ v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
     }
     return redirect->page;
 }
+
+v9x_u16 v9x_shadow_blit_settles(v9x_u32 hold, v9x_u32 front,
+                                v9x_u32 destination, v9x_u32 visible,
+                                v9x_u16 cursor_shown)
+{
+    /* Off-screen memory: GDI reads none of it. */
+    if (destination >= visible) {
+        return V9X_FALSE;
+    }
+
+    /* GDI has the screen. */
+    if (hold == 0ul) {
+        return V9X_TRUE;
+    }
+
+    /* A program has it: only the cursor over GDI's own page. */
+    return front == 0ul && cursor_shown != 0u ? V9X_TRUE : V9X_FALSE;
+}

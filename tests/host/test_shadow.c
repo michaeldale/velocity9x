@@ -622,8 +622,39 @@ static void test_no_redirect_without_a_hold_or_a_reachable_page(void)
     }
 }
 
+/* An engine blit to the screen is waited for when GDI, or its cursor, is
+ * about to read what it wrote. */
+static void test_a_blit_under_the_cursor_settles(void)
+{
+    /* GDI owns the screen: anything visible, cursor or not. */
+    SHCHECK(v9x_shadow_blit_settles(0ul, 0ul, 0ul, 0x258000ul, 0u) !=
+            V9X_FALSE);
+    /* FS98: exclusive, GDI's page shown, the pointer over it. */
+    SHCHECK(v9x_shadow_blit_settles(1ul, 0ul, 0ul, 0x258000ul, 1u) !=
+            V9X_FALSE);
+    SHCHECK(v9x_shadow_blit_settles(1ul, 0ul, 0x257ffcul, 0x258000ul, 1u) !=
+            V9X_FALSE);
+}
+
+static void test_other_blits_stay_queued(void)
+{
+    /* Off-screen memory, whoever owns the screen. */
+    SHCHECK(v9x_shadow_blit_settles(0ul, 0ul, 0x258000ul, 0x258000ul, 1u) ==
+            V9X_FALSE);
+    SHCHECK(v9x_shadow_blit_settles(1ul, 0ul, 0x258000ul, 0x258000ul, 1u) ==
+            V9X_FALSE);
+    /* A game with the pointer hidden. */
+    SHCHECK(v9x_shadow_blit_settles(1ul, 0ul, 0ul, 0x258000ul, 0u) ==
+            V9X_FALSE);
+    /* A flipped page is on screen, so GDI's is a back buffer. */
+    SHCHECK(v9x_shadow_blit_settles(1ul, 0x258000ul, 0ul, 0x258000ul, 1u) ==
+            V9X_FALSE);
+}
+
 unsigned int v9x_run_shadow_tests(void)
 {
+    test_a_blit_under_the_cursor_settles();
+    test_other_blits_stay_queued();
     test_draws_without_flips_go_to_the_page_on_screen();
     test_a_presenting_program_is_never_redirected();
     test_no_redirect_without_a_hold_or_a_reachable_page();
