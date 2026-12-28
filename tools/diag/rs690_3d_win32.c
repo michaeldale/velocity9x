@@ -116,6 +116,11 @@
 #define TEX_OFFSET (TEST_BASE + 0x10000ul)
 #define TEX_WIDTH 32ul
 #define TEX_HEIGHT 16ul
+/* A start on 32 bytes and not on 64. The chip steps rows by 64, so each
+ * 64-byte piece of a row then lies across two of its units. The HAL placed
+ * textures so until 2026-12-28 (docs\issues\2026-12-28-github-94-t5730-
+ * x1200-no-engine.md). */
+#define TEX_OFFSET_ODD32 (TEX_OFFSET + 0x520ul)
 
 /* Modulate and bilinear tolerance: one step of the channel. */
 #define RS_TEX_TOLERANCE 1l
@@ -866,8 +871,8 @@ static void rs_tex_quad(struct v9x_rs690_3d_tex_vertex vertices[4],
  * colour-buffer state, the texture state, the draw, the finish, wait idle,
  * read back - all in one run. As rs_draw otherwise.
  */
-static int rs_draw_textured(const char *name, DWORD filter, DWORD address,
-                            DWORD combine,
+static int rs_draw_textured(const char *name, DWORD offset, DWORD filter,
+                            DWORD address, DWORD combine,
                             const struct v9x_rs690_3d_tex_vertex *vertices,
                             DWORD count)
 {
@@ -887,7 +892,7 @@ static int rs_draw_textured(const char *name, DWORD filter, DWORD address,
     target.height = rs_height;
 
     rs_zero(&texture, sizeof(texture));
-    texture.offset = TEX_OFFSET;
+    texture.offset = offset;
     texture.pitch_bytes = TEX_WIDTH * rs_bpp;
     texture.format = rs_bpp == 2u ? V9X_RS690_TEXFMT_RGB565 :
                      V9X_RS690_TEXFMT_ARGB8888;
@@ -899,7 +904,7 @@ static int rs_draw_textured(const char *name, DWORD filter, DWORD address,
 
     rs_begin();
     rs_add(RS_OP_LFB_FILL32, TEST_BASE, TEST_PREFILL, TEST_DWORDS);
-    rs_add(RS_OP_LFB_GRADIENT, TEX_OFFSET, 0u,
+    rs_add(RS_OP_LFB_GRADIENT, offset, 0u,
            TEX_WIDTH * TEX_HEIGHT * rs_bpp / 4u);
     before_index = rs_add(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
     if (v9x_rs690_build_3d_target(&target, &list) != V9X_STATUS_OK) {
@@ -949,8 +954,9 @@ static int rs_draw_textured(const char *name, DWORD filter, DWORD address,
  * ((x - left) mod 32, y), every other pixel the prefill. TexDecal maps the
  * texture once, clamped; TexWrap twice across 64 pixels, wrapping.
  */
-static void rs_tex_exact_test(const char *name, char letter, DWORD address,
-                              DWORD left, DWORD right, DWORD s_right)
+static void rs_tex_exact_test(const char *name, char letter, DWORD offset,
+                              DWORD address, DWORD left, DWORD right,
+                              DWORD s_right)
 {
     struct v9x_rs690_3d_tex_vertex vertices[4];
     char key[64];
@@ -960,7 +966,7 @@ static void rs_tex_exact_test(const char *name, char letter, DWORD address,
 
     rs_tex_quad(vertices, left, 0u, right, TEX_HEIGHT, s_right,
                 v9x_rs690_float_integer(1u), 255u, 255u, 255u);
-    if (!rs_draw_textured(name, V9X_RS690_TEXFILTER_NEAREST, address,
+    if (!rs_draw_textured(name, offset, V9X_RS690_TEXFILTER_NEAREST, address,
                           V9X_RS690_TEXCOMBINE_REPLACE, vertices, 4u)) {
         return;
     }
@@ -1115,7 +1121,7 @@ static void rs_tex_modulate_test(void)
                 TEX_HEIGHT, v9x_rs690_float_integer(1u),
                 v9x_rs690_float_integer(1u), RS_MOD_RED, RS_MOD_GREEN,
                 RS_MOD_BLUE);
-    if (!rs_draw_textured(name, V9X_RS690_TEXFILTER_NEAREST,
+    if (!rs_draw_textured(name, TEX_OFFSET, V9X_RS690_TEXFILTER_NEAREST,
                           V9X_RS690_TEXADDR_CLAMP,
                           V9X_RS690_TEXCOMBINE_MODULATE, vertices, 4u)) {
         return;
@@ -1210,20 +1216,20 @@ static void rs_bilinear_model(DWORD x, DWORD y, long expected[4],
  * TexBilinear: texels 0-31 x 0-7 magnified to 64 x 16 pixels, bilinear,
  * clamped. Each channel within one step of the exact filter.
  */
-static void rs_tex_bilinear_test(void)
+static void rs_tex_bilinear_test(const char *name, char letter,
+                                 DWORD offset)
 {
-    static const char name[] = "TexBilinear";
     struct v9x_rs690_3d_tex_vertex vertices[4];
 
     rs_tex_quad(vertices, 0u, 0u, TEST_WIDTH, TEX_HEIGHT,
                 v9x_rs690_float_integer(1u), v9x_rs690_float_ratio(1u, 2u),
                 255u, 255u, 255u);
-    if (!rs_draw_textured(name, V9X_RS690_TEXFILTER_LINEAR,
+    if (!rs_draw_textured(name, offset, V9X_RS690_TEXFILTER_LINEAR,
                           V9X_RS690_TEXADDR_CLAMP,
                           V9X_RS690_TEXCOMBINE_REPLACE, vertices, 4u)) {
         return;
     }
-    rs_save_block('B');
+    rs_save_block(letter);
     rs_tex_judge(name, 0u, TEST_WIDTH, 16l, rs_bilinear_model);
 }
 
@@ -2939,8 +2945,9 @@ static void rs_tex_specular_test(void)
  * white quadrants, alpha set - drawn over a square of the surface's
  * height, nearest, REPLACE with the texel's alpha, through the TL state;
  * at an offset aligned as every other probe texture is (64 KiB) and at
- * one aligned only to 32 bytes, as Direct3D's placement put T6 (offset
- * ...500h, M-GB8KRE 2026-11-05). Every pixel exact. Its first run put the
+ * Direct3D's own for T6 (offset ...500h, M-GB8KRE 2026-11-05), which is a
+ * multiple of 64 too: TexDecalOdd32 has the 32-byte start. Every pixel
+ * exact. Its first run put the
  * rows 32 bytes apart and read them 64 apart at both offsets; the rows
  * are now 64 bytes apart, the builder's rule.
  */
@@ -3803,12 +3810,16 @@ void WINAPI V9xRs6903dProbeEntry(void)
     rs_quad_test("Quad", 'Q');
     rs_triangle_test("Triangle", 0, 'T', 0);
     rs_triangle_test("Gouraud", 1, 'G', 0);
-    rs_tex_exact_test("TexDecal", 'D', V9X_RS690_TEXADDR_CLAMP, 4u,
-                      4u + TEX_WIDTH, v9x_rs690_float_integer(1u));
-    rs_tex_exact_test("TexWrap", 'W', V9X_RS690_TEXADDR_WRAP, 0u, TEST_WIDTH,
-                      v9x_rs690_float_integer(2u));
+    rs_tex_exact_test("TexDecal", 'D', TEX_OFFSET, V9X_RS690_TEXADDR_CLAMP,
+                      4u, 4u + TEX_WIDTH, v9x_rs690_float_integer(1u));
+    rs_tex_exact_test("TexDecalOdd32", '%', TEX_OFFSET_ODD32,
+                      V9X_RS690_TEXADDR_CLAMP, 4u, 4u + TEX_WIDTH,
+                      v9x_rs690_float_integer(1u));
+    rs_tex_exact_test("TexWrap", 'W', TEX_OFFSET, V9X_RS690_TEXADDR_WRAP, 0u,
+                      TEST_WIDTH, v9x_rs690_float_integer(2u));
     rs_tex_modulate_test();
-    rs_tex_bilinear_test();
+    rs_tex_bilinear_test("TexBilinear", 'B', TEX_OFFSET);
+    rs_tex_bilinear_test("TexBilinearOdd32", '&', TEX_OFFSET_ODD32);
     /* The TL-vertex state, as the HAL will use it. */
     rs_triangle_test("TlGouraud", 1, 'H', 1);
     rs_z_test();

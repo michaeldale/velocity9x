@@ -60,19 +60,22 @@ build identifier so exact guest-tested binaries remain traceable.
   the driver ran with no hardware 2D or Direct3D (GitHub issue 94). It asked
   for address alignment the chip does not need, and would then have drawn in
   the wrong place. Both are fixed: that PC now runs 3DMark 2001 SE on the
-  chip, slowly, and with vertical stripes in its game tests, cause not known
+  chip, slowly. It showed vertical stripes there; textures now start on the
+  chip's 64-byte rows, the suspected cause, not yet run on an X1200
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`ati` package, Radeon X1200 (RS690): more graphics memory for games, and
   faster writes to it.** The driver used 16 MB however much the BIOS had set
-  aside. It now asks the chip and uses up to 64 MB: 32 MB expected on the HP
-  t5730. Writes to that memory are now write-combined, as on the X1300 and
-  X600; `C:\V9XDIAG\NOWC.TXT` turns that off. Not yet run on an X1200.
+  aside. It now asks the chip and uses as much as the BIOS lets the CPU
+  reach, up to 64 MB; on the HP t5730 that is still 16 MB. Writes to that
+  memory are now write-combined, as on the X1300 and X600;
+  `C:\V9XDIAG\NOWC.TXT` turns that off. 3DMark 2001 SE went from 266 to 543
+  on the t5730.
 - **`ati` package, Radeon X1200 and X1300, the Mobility X1300 included:
   256-colour palettes go into the chip's own colour table.** The driver
   loaded them through the old VGA ports. A ThinkPad T60 showed wrong colours
-  on a 256-colour desktop (GitHub issue 47), and an HP t5730 shows garbage in
-  Age of Empires (GitHub issue 94). The ports are the suspected cause of
-  both, not proven. Not yet run on either chip
+  on a 256-colour desktop (GitHub issue 47), not yet run there. An HP t5730
+  showed garbage in Age of Empires (GitHub issue 94), which its owner reports
+  fixed
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **All packages with Direct3D: a game that streams many textures no longer
   loses them.** After 4,096 of the driver's texture records were in use,
