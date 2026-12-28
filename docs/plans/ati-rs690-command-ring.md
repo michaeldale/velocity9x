@@ -1,0 +1,120 @@
+# Radeon X1200 (RS690): Direct3D through a command ring
+
+Date: 2026-12-28. Status: Phase 1's test program is built; nothing has run
+on a chip. Not for 1.13.0.
+
+Asked for by the owner of the HP t5730 on
+[GitHub 94](../issues/2026-12-28-github-94-t5730-x1200-no-engine.md). The
+[X1200 plan](ati-rs690-x1200.md) deferred this ("CP: not needed for any
+phase here").
+
+## Why
+
+Direct3D writes each vertex to a chip register, one dword at a time, with a
+status read every 16 dwords (`v9x_d3d_rs690_write_run`). With a ring the
+CPU writes to memory, which can be write-combined, and the chip's command
+processor (CP) fetches from there while the CPU goes on.
+
+What there is to win, from the t5730's 3DMark 2001 SE run at 543 points
+(`V9XSNA5.INI` in the reporter's second zip):
+
+| | |
+|---|---|
+| Triangles in | 58,595,554 |
+| Culled by the core | 20,298,929 |
+| Cycles in draws (`M64PolicyLast` x 256) | 1.26 x 10^11 |
+| At 1 GHz, assumed | 126 s |
+| The whole run | at most 487 s, loading included |
+
+So at most about a third more speed over that run, if a ring made sending
+free. It will not: the CPU still copies every vertex. The game tests alone
+may gain more. Two costs a ring does not touch:
+
+- the application's own CPU work;
+- 150,117 texture locks in 2,371 flips, 63 a flip, in a 16 MiB heap.
+
+Phase 1 measures the sending cost both ways before any driver work.
+
+## What the sources settle
+
+| | | Source |
+|---|---|---|
+| Microcode | `RS690_cp.bin`, 2,048 bytes, 256 pairs, high dword first, big-endian | `r100.c:1123`, `r100_cp_load_microcode` |
+| Licence | MIT, "Copyright 2007-2009 Advanced Micro Devices, Inc." | linux-firmware `WHENCE`, read 2026-12-28 |
+| Start | Load, `CP_RB_CNTL`, base, pointers to 0, `CP_CSQ_MODE`, `CP_CSQ_CNTL` = 4 << 28 | `r100_cp_init` |
+| Stop | `CP_CSQ_MODE`, `CP_CSQ_CNTL`, `SCRATCH_UMSK` = 0 | `r100_cp_disable` |
+| Draw | `3D_DRAW_IMMD_2`: `VAP_VF_CNTL`'s value, then the vertices | `radeon_exa_render.c:2420` |
+| Fence | A scratch register written from the ring | `r100_ring_test` |
+| Bus mastering | On this chip `BUS_CNTL` bit 14 disables it, not bit 6 | `rs400.c:155` |
+
+**Not settled: can the CP fetch from video memory?** Linux puts this
+generation's ring in system memory behind the GART. We have no GART here
+and would rather not need one, so the ring goes in video memory, at the
+address the 3D engine already draws to. If the ring test fails there, the
+next step is the GART (`rs400_gart_enable`), which writes the memory
+controller, a bigger risk.
+
+## Phases
+
+1. **Test program.** `V9XRING.EXE` (below). Pass: every test that passes
+   by registers passes through the ring, the wrap test passes, and the
+   engine works by registers again after the CP stops.
+2. **Decide on the numbers.** The program reports CPU cycles per triangle
+   both ways, with the triangle count and shape the HAL sends. If the ring
+   does not at least halve it, stop here and record why.
+3. **HAL.** A ring behind `eng_rs690.c`, `rs690_ring.c` doing the packets,
+   the 2D engine's fills and copies through it too. Mixing register writes
+   with a running CP is what
+   [T15](../issues/2026-11-05-rs690-t15-heap-words-zeroed-once.md) warns
+   about. If the start or the ring test fails, the driver stays on
+   registers, as now. Things the test program does not cover: the ring
+   being shared between processes, mode changes, DOS boxes, and flips
+   behind queued draws.
+4. **The same for the X1300 and X600,** each with its own microcode
+   (`R520_cp.bin`, `R300_cp.bin`), once measured on one of them.
+
+## The test program
+
+`V9XRING.EXE`, with `RS3D.VXD` beside it, writes `C:\V9XDIAG\V9XRING.TXT`.
+It is `V9XRS3D.EXE`'s source built with `RS_RING_PROGRAM`:
+
+1. The whole existing test suite by registers, then a timed burst of 2,688
+   triangles by registers.
+2. Bus mastering on, microcode in, CP started, ring test.
+3. The suite again, every register write turned into packets by
+   `rs690_ring.c`. Each surface is judged by the same models and compared
+   with the first pass's.
+4. The same burst through the ring, timed, and the two images compared.
+5. A quad whose packets run over the ring's end.
+6. CP stopped, bus mastering as it was, then a quad and a 2D fill by
+   registers.
+
+Rules:
+
+- **The X1200 only**, and only when both CP queues are off at the start.
+- A wait that runs out ends the run: the CP is stopped, the state is
+  written out, nothing more is sent. The chip is **not** reset. Linux's own
+  comment says resetting this CP can lock the computer.
+- Each step is flushed to disk before it starts, so a hang names the step.
+- Work area: 14 MiB to 16 MiB of video memory. The t5730's BIOS gives the
+  CPU a 16 MiB window (`Rs690AperSize=01000000`), and the program used to
+  draw just above 16 MiB and to want BAR0 on 64 MiB. It would have refused
+  this PC. No DirectDraw program may be running.
+
+## Checked so far, 2026-12-28
+
+- Host test `test_rs690_ring.c`: the init, state, draw and finish lists
+  survive the packets, decoded by a second reader.
+- The whole program against a simulated chip (scratch code, not kept): a
+  register file and a CP that decodes the ring. All 50 surfaces' register
+  writes are the same both ways, the wrap crosses the end, no engine
+  register is written beside a running CP, and a CP that never starts or
+  stops after 30 sends is stopped and reported. The simulation draws no
+  pixels and says nothing about the real CP.
+
+## Testing without the chip here
+
+We have no X1200. M-GB8KRE last came online 2026-11-14. The only one in
+use is the t5730, whose owner runs builds by hand and has not joined remote
+help. A failed CP can hang the PC, so ask first and say so. One run of
+Phase 1 answers the open question either way.

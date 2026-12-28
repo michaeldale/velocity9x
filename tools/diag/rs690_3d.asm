@@ -6,7 +6,7 @@
 ; (rs690_2d.asm) is the model, with the write windows moved to the 3D
 ; engine and two waits added. It finds 1002:791F (or the X600's 1002:5B62,
 ; whose R300-class 3D core this probe also drives) with configuration
-; mechanism 1, maps BAR2 (64 KiB of registers) and the first 32 MiB of
+; mechanism 1, maps BAR2 (64 KiB of registers) and the first 16 MiB of
 ; BAR0 (the frame buffer) once, refusing either BAR if it is 64-bit with a
 ; non-zero high half, checks that CONFIG_MEMSIZE answers through the
 ; mapping (the RS690 keeps no configuration copy at 0F00h:
@@ -24,7 +24,8 @@
 ;                       VAP_CNTL_STATUS (2140h), GB_TILE_CONFIG (4018h),
 ;                       GB_PIPE_SELECT (402Ch), RB3D_DSTCACHE_CTLSTAT
 ;                       (4E4Ch) and ZB_ZCACHE_CTLSTAT (4F18h). Aligned.
-;   LFB write/read    - BAR0, dword-aligned offsets below 32 MiB.
+;   LFB write/read    - BAR0, dword-aligned offsets below 16 MiB: the HP
+;                       t5730's BIOS opens no more to the CPU (GitHub 94).
 ;   LFB fill          - a dword run of one value.
 ;   LFB gradient      - a dword run where dword i holds 2i and 2i+1 in its
 ;                       two halves.
@@ -49,9 +50,23 @@
 ; A wait that runs out of reads stops the op list there, so nothing more
 ; is written to an engine that has stopped taking writes.
 ;
-; It never writes the CP's registers, the host data ports, the memory
-; controller's index, or the display controller. Offsets: xf86-video-ati
-; 6.14.6 radeon_reg.h, Mesa 22.3 r300_reg.h, Linux rs690d.h.
+; The command ring (docs\plans\ati-rs690-command-ring.md) adds:
+;
+;   MMIO write32      - the CP's ring, queue, scratch-mask and microcode
+;                       registers, ISYNC_CNTL, and BUS_CNTL when only its
+;                       bus-master disable (bit 14) changes.
+;   wait scratch      - SCRATCH_REG0 reads a value the ring wrote.
+;   wait quiet        - wait idle without its cache flush, so nothing is
+;                       written to the engine beside a running CP.
+;   time              - the time-stamp counter's low half.
+;   PCI command       - reads it, or sets or clears bus mastering.
+;   burst by port     - the block as a VF_CNTL draw, repeated, as
+;                       d3d_rs690.c's v9x_d3d_rs690_write_run sends it.
+;   burst to memory   - the block copied to BAR0, repeated.
+;
+; It never resets the chip or writes the host data ports, the memory
+; controller, or the display controller. Offsets: xf86-video-ati 6.14.6
+; radeon_reg.h, Mesa 22.3 r300_reg.h, Linux rs690d.h and radeon_reg.h.
 
 .386p
 
@@ -68,15 +83,15 @@ RS_DIOC_RUN             equ 1
 RS_VENDOR_ATI           equ 1002h
 RS_DEVICE_RS690         equ 791fh
 RS_DEVICE_X600          equ 5b62h ; the X600 (RV380): docs\plans\ati-rv380-x600.md
-RS_OP_MAX               equ 512
+RS_OP_MAX               equ 2048
 RS_BLOCK_DWORDS         equ 1024
 RS_WAIT_LIMIT           equ 1000000
 RS_TIMEOUT              equ 0ffffffffh
 
 RS_MMIO_BYTES           equ 00010000h
 RS_MMIO_ALIGN           equ 0000ffffh
-RS_LFB_BYTES            equ 02000000h
-RS_LFB_ALIGN            equ 03ffffffh ; CONFIG_APER_SIZE reads 64 MiB
+RS_LFB_BYTES            equ 01000000h
+RS_LFB_ALIGN            equ 00ffffffh
 RS_BAR_TYPE_MASK        equ 00000006h
 RS_BAR_TYPE_64          equ 00000004h
 RS_CONFIG_MEMSIZE       equ 00f8h
@@ -101,6 +116,22 @@ RS_OP_LFB_READ_BLOCK    equ 7
 RS_OP_WAIT_IDLE         equ 8
 RS_OP_WAIT_FIFO         equ 9
 RS_OP_PHYS_READ_BLOCK   equ 10
+RS_OP_WAIT_SCRATCH      equ 11
+RS_OP_WAIT_QUIET        equ 12
+RS_OP_TIME              equ 13
+RS_OP_PCI_COMMAND       equ 14
+RS_OP_BURST_PORT        equ 15
+RS_OP_BURST_MEMORY      equ 16
+
+RS_BUS_CNTL             equ 0030h
+RS_BUS_MASTER_DIS       equ 00004000h ; RS600, RS690, RS740
+RS_SCRATCH_REG0         equ 15e0h
+RS_SE_PORT_DATA0        equ 2000h
+RS_VAP_VF_CNTL          equ 2084h
+RS_PCI_BUS_MASTER       equ 0004h
+RS_BURST_MAX            equ 256
+RS_BURST_FIFO           equ 16      ; d3d_rs690.c's FIFO batch
+RS_BURST_HEAD           equ 2       ; packet header and VF_CNTL
 RS_PHYS_WINDOW_BASE     equ 05c00000h
 RS_PHYS_WINDOW_BYTES    equ 00800000h
 
@@ -121,11 +152,16 @@ RS_RESULT_DWORDS        equ (RS_HEADER_DWORDS + RS_OP_MAX * RS_OP_DWORDS + \
 VxD_LOCKED_DATA_SEG
 ; Readable windows: start, limit (exclusive).
 RSReadWindows label dword
+    dd 0030h, 0034h     ; BUS_CNTL
     dd 0078h, 0080h     ; MC_INDEX, MC_DATA (MC registers, read only)
     dd 00f8h, 00fch     ; CONFIG_MEMSIZE
     dd 0134h, 0138h     ; HDP_FB_LOCATION
     dd 0148h, 014ch     ; MC_FB_LOCATION (the X600's frame buffer base)
-    dd 0740h, 0744h     ; CP_CSQ_CNTL
+    dd 0700h, 0720h     ; CP_RB_*
+    dd 0740h, 0748h     ; CP_CSQ_CNTL, CP_CSQ_MODE
+    dd 0770h, 0774h     ; SCRATCH_UMSK
+    dd 07c0h, 07c4h     ; CP_STAT
+    dd 07f8h, 0800h     ; CP_CSQ_STAT, CP_CSQ2_STAT
     dd 0e40h, 0e44h     ; RBBM_STATUS
     dd 1400h, 1720h     ; the 2D block below WAIT_UNTIL
     dd 1724h, 17c0h     ; DSTCACHE_*, the rest below HOST_DATA0
@@ -136,7 +172,7 @@ RSReadWindows label dword
     dd 402ch, 4030h     ; GB_PIPE_SELECT
     dd 4e4ch, 4e50h     ; RB3D_DSTCACHE_CTLSTAT
     dd 4f18h, 4f1ch     ; ZB_ZCACHE_CTLSTAT
-RS_READ_WINDOW_COUNT    equ 15
+RS_READ_WINDOW_COUNT    equ 20
 
 ; Writable windows: start, limit (exclusive). MC_INDEX takes an index
 ; only: a value with MC_IND_WR_EN (bit 9) is refused, so the memory
@@ -145,16 +181,22 @@ RS_READ_WINDOW_COUNT    equ 15
 RS_MC_INDEX             equ 0078h
 RS_MC_IND_WR_EN         equ 0200h
 RSWriteWindows label dword
+    dd 0030h, 0034h     ; BUS_CNTL, its bus-master disable only
     dd 0078h, 007ch     ; MC_INDEX
+    dd 0700h, 0720h     ; CP_RB_*
+    dd 0740h, 0748h     ; CP_CSQ_CNTL, CP_CSQ_MODE
+    dd 0770h, 0774h     ; SCRATCH_UMSK
+    dd 07d4h, 07d8h     ; CP_ME_RAM_ADDR
+    dd 07dch, 07e4h     ; CP_ME_RAM_DATAH, CP_ME_RAM_DATAL
     dd 1400h, 1700h     ; the 2D engine
     dd 170ch, 1710h     ; DST_PIPE_CONFIG
     dd 1714h, 1718h     ; DSTCACHE_CTLSTAT (eng_rs690.c's 2D flush)
-    dd 1720h, 1724h     ; WAIT_UNTIL
+    dd 1720h, 1728h     ; WAIT_UNTIL, ISYNC_CNTL
     dd 2000h, 2004h     ; SE_PORT_DATA0
     dd 2080h, 2300h     ; VAP
     dd 3428h, 342ch     ; RB2D_DSTCACHE_MODE (Linux r420_pipes_init)
     dd 4000h, 5000h     ; GB, GA, SU, RS, SC, US, FG, RB3D, ZB
-RS_WRITE_WINDOW_COUNT   equ 9
+RS_WRITE_WINDOW_COUNT   equ 15
 
 RSResult label dword
     dd RS_MAGIC                 ; 00 magic
@@ -172,6 +214,8 @@ RSMmioLinear dd 0
 RSPhysLinear dd 0
 RSLfbPhys    dd 0
 RSMmioPhys   dd 0
+RSPciAddress dd 0
+RSBurstWords dd 0
 RSCount      dd 0
 VxD_LOCKED_DATA_ENDS
 
@@ -199,6 +243,56 @@ BeginProc RS_Pci_Read
     pop     ebx
     ret
 EndProc RS_Pci_Read
+
+; EAX = PCI configuration address of the command register, CX = its new
+; value. A word write: the status half beside it clears bits when written.
+BeginProc RS_Pci_Write_Command
+    push    eax
+    push    ebx
+    push    edx
+    pushfd
+    cli
+    mov     ebx, eax
+    mov     dx, 0cf8h
+    in      eax, dx
+    xchg    eax, ebx
+    out     dx, eax
+    mov     dx, 0cfch
+    mov     ax, cx
+    out     dx, ax
+    mov     eax, ebx
+    mov     dx, 0cf8h
+    out     dx, eax
+    popfd
+    pop     edx
+    pop     ebx
+    pop     eax
+    ret
+EndProc RS_Pci_Write_Command
+
+; EAX = FIFO entries wanted, EDI = registers. CF set if they never come.
+BeginProc RS_Fifo_Room
+    push    ebx
+    push    ecx
+    mov     ebx, eax
+    mov     ecx, RS_WAIT_LIMIT
+RS_Fifo_Room_Next:
+    mov     eax, [edi+RS_RBBM_STATUS]
+    and     eax, RS_RBBM_FIFO_MASK
+    cmp     eax, ebx
+    jae     short RS_Fifo_Room_Found
+    dec     ecx
+    jnz     short RS_Fifo_Room_Next
+    pop     ecx
+    pop     ebx
+    stc
+    ret
+RS_Fifo_Room_Found:
+    pop     ecx
+    pop     ebx
+    clc
+    ret
+EndProc RS_Fifo_Room
 
 ; EAX = configuration id dword. Returns CF clear for 1002:791F or the
 ; X600's 1002:5B62.
@@ -266,6 +360,7 @@ RS_Map_Next:
 
 RS_Map_Found:
     or      RSResult[4], RS_PCI_FOUND
+    mov     RSPciAddress, ebx
     lea     eax, [ebx+10h]
     call    RS_Bar_Base
     jc      RS_Map_Done
@@ -436,7 +531,150 @@ BeginProc RS_Execute_One
     je      RS_Do_Wait_Fifo
     cmp     eax, RS_OP_PHYS_READ_BLOCK
     je      RS_Do_Phys_Read_Block
+    cmp     eax, RS_OP_WAIT_SCRATCH
+    je      RS_Do_Wait_Scratch
+    cmp     eax, RS_OP_WAIT_QUIET
+    je      RS_Do_Wait_Quiet
+    cmp     eax, RS_OP_TIME
+    je      RS_Do_Time
+    cmp     eax, RS_OP_PCI_COMMAND
+    je      RS_Do_Pci_Command
+    cmp     eax, RS_OP_BURST_PORT
+    je      RS_Do_Burst_Port
+    cmp     eax, RS_OP_BURST_MEMORY
+    je      RS_Do_Burst_Memory
     jmp     RS_Do_Refuse
+
+; b = the value SCRATCH_REG0 should reach. Result: reads, or RS_TIMEOUT.
+RS_Do_Wait_Scratch:
+    mov     edi, RSMmioLinear
+    xor     edx, edx
+RS_Do_Wait_Scratch_Next:
+    inc     edx
+    cmp     [edi+RS_SCRATCH_REG0], ecx
+    je      short RS_Do_Wait_Scratch_Done
+    cmp     edx, RS_WAIT_LIMIT
+    jb      short RS_Do_Wait_Scratch_Next
+    mov     dword ptr [esi+16], RS_TIMEOUT
+    jmp     RS_Do_Refuse
+RS_Do_Wait_Scratch_Done:
+    mov     [esi+16], edx
+    jmp     RS_Do_Done
+
+; As wait idle, up to its flush. Result: reads, or RS_TIMEOUT.
+RS_Do_Wait_Quiet:
+    mov     edi, RSMmioLinear
+    xor     edx, edx
+RS_Do_Wait_Quiet_Next:
+    inc     edx
+    mov     eax, [edi+RS_RBBM_STATUS]
+    test    eax, RS_RBBM_ACTIVE
+    jnz     short RS_Do_Wait_Quiet_Again
+    and     eax, RS_RBBM_FIFO_MASK
+    cmp     eax, RS_RBBM_FIFO_SLOTS
+    jae     short RS_Do_Wait_Quiet_Done
+RS_Do_Wait_Quiet_Again:
+    cmp     edx, RS_WAIT_LIMIT
+    jb      short RS_Do_Wait_Quiet_Next
+    mov     dword ptr [esi+16], RS_TIMEOUT
+    jmp     RS_Do_Refuse
+RS_Do_Wait_Quiet_Done:
+    mov     [esi+16], edx
+    jmp     RS_Do_Done
+
+RS_Do_Time:
+    db      0fh, 31h            ; rdtsc
+    mov     [esi+16], eax
+    jmp     RS_Do_Done
+
+; a = 0 to read, 1 to set bus mastering, 2 to clear it. Result: the
+; status and command dword as it was.
+RS_Do_Pci_Command:
+    cmp     ebx, 2
+    ja      RS_Do_Refuse
+    mov     eax, RSPciAddress
+    add     eax, 4
+    mov     edx, eax
+    call    RS_Pci_Read
+    mov     [esi+16], eax
+    test    ebx, ebx
+    jz      RS_Do_Done
+    mov     ecx, eax
+    or      ecx, RS_PCI_BUS_MASTER
+    cmp     ebx, 1
+    je      short RS_Do_Pci_Command_Write
+    and     ecx, not RS_PCI_BUS_MASTER
+RS_Do_Pci_Command_Write:
+    mov     eax, edx
+    call    RS_Pci_Write_Command
+    jmp     RS_Do_Done
+
+; a = VF_CNTL, b = repeats, c = vertex dwords, taken from the block after
+; its two head dwords. A wait that runs out refuses the op.
+RS_Do_Burst_Port:
+    cmp     ecx, RS_BURST_MAX
+    ja      RS_Do_Refuse
+    test    ecx, ecx
+    jz      RS_Do_Refuse
+    cmp     edx, RS_BLOCK_DWORDS - RS_BURST_HEAD
+    ja      RS_Do_Refuse
+    test    edx, edx
+    jz      RS_Do_Refuse
+    mov     RSBurstWords, edx
+    mov     edi, RSMmioLinear
+    cld
+RS_Do_Burst_Port_Draw:
+    mov     eax, 1
+    call    RS_Fifo_Room
+    jc      RS_Do_Refuse
+    mov     [edi+RS_VAP_VF_CNTL], ebx
+    mov     esi, OFFSET32 RSBlock + RS_BURST_HEAD * 4
+    mov     edx, RSBurstWords
+RS_Do_Burst_Port_Batch:
+    mov     eax, RS_BURST_FIFO
+    call    RS_Fifo_Room
+    jc      RS_Do_Refuse
+    push    ecx
+    mov     ecx, RS_BURST_FIFO
+RS_Do_Burst_Port_Word:
+    lodsd
+    mov     [edi+RS_SE_PORT_DATA0], eax
+    dec     edx
+    jz      short RS_Do_Burst_Port_Sent
+    dec     ecx
+    jnz     short RS_Do_Burst_Port_Word
+RS_Do_Burst_Port_Sent:
+    pop     ecx
+    test    edx, edx
+    jnz     short RS_Do_Burst_Port_Batch
+    dec     ecx
+    jnz     short RS_Do_Burst_Port_Draw
+    jmp     RS_Do_Done
+
+; a = BAR0 offset, b = repeats, c = dwords of the block.
+RS_Do_Burst_Memory:
+    cmp     ecx, RS_BURST_MAX
+    ja      RS_Do_Refuse
+    test    ecx, ecx
+    jz      RS_Do_Refuse
+    cmp     edx, RS_BLOCK_DWORDS
+    ja      RS_Do_Refuse
+    push    ecx
+    imul    ecx, edx
+    call    RS_Check_Lfb_Run
+    pop     ecx
+    jc      RS_Do_Refuse
+    mov     edi, RSLfbLinear
+    add     edi, ebx
+    mov     ebx, ecx
+    cld
+RS_Do_Burst_Memory_Next:
+    mov     esi, OFFSET32 RSBlock
+    mov     ecx, edx
+    rep     movsd
+    dec     ebx
+    jnz     short RS_Do_Burst_Memory_Next
+    jmp     RS_Do_Done
 
 ; a = byte offset into the physical window, c = dword count (at most the
 ; block). Read only: the window is the system RAM the T15 hunt found the
@@ -506,6 +744,14 @@ RS_Do_Wait_Fifo_Done:
 RS_Do_Mmio_Write32:
     call    RS_Write_Allowed
     jc      RS_Do_Refuse
+    cmp     ebx, RS_BUS_CNTL
+    jne     short RS_Do_Mmio_Write32_Index
+    mov     edi, RSMmioLinear
+    mov     eax, [edi+RS_BUS_CNTL]
+    xor     eax, ecx
+    test    eax, not RS_BUS_MASTER_DIS
+    jnz     RS_Do_Refuse
+RS_Do_Mmio_Write32_Index:
     cmp     ebx, RS_MC_INDEX
     jne     short RS_Do_Mmio_Write32_Go
     test    ecx, RS_MC_IND_WR_EN
