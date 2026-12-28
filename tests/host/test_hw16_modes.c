@@ -735,6 +735,16 @@ const char *v9x_dcn21_audio_state(void)
     return "not-run";
 }
 
+/* rs690_memory16.c's register values, which read the chip; the size they
+ * give is tested in test_rs690_2d.c. */
+const char *v9x_rs690_memory_diagnostic(unsigned short index,
+                                        const char **key)
+{
+    (void)index;
+    (void)key;
+    return 0;
+}
+
 /* ati_timing16.c's plan, which ati_hw16.c's diagnostics hook calls on the
  * X1300; it reads the ROM and writes INI files, and the plan itself is
  * test_atom_vesa.c's. */
@@ -997,6 +1007,15 @@ static void test_ati_heap_follows_the_mapping(void)
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
     v9x_test_active_device = &v9x_rv280_9250_device;
     HCHECK("ati", v9x_hw16_ati.measure_video_memory(mapped, reported) == 0ul);
+    /* The X1200: what its registers allowed, or the VBE's figure when the
+     * mapping stayed at the family's 16 MiB (rs690_memory.h). */
+    v9x_test_active_device = &v9x_rs690_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(
+                      0x02000000ul, reported) == 0x02000000ul);
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(
+                      0x01000000ul, 0x00800000ul) == 0ul);
     v9x_test_active_device = &v9x_si_oland_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);

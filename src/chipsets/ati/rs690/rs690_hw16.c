@@ -28,12 +28,16 @@
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
+#include "velocity9x/leaf16.h"
 
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
     unsigned long __far *base);
 extern unsigned short __far __pascal V9xMiniRs690MmioMap(
     unsigned long bar2, unsigned long __far *linear);
+
+/* rs690_memory16.c (LEAFCODE): how much of the carve-out to map. */
+extern void V9X_LEAF_FAR v9x_rs690_size_mapping_leaf(void);
 
 /* V9X_RS690_MMIO_BYTES in the mini-VDD: the register BAR. */
 #define V9X_RS690_MMIO_BYTES 0x00010000ul
@@ -78,6 +82,18 @@ static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
 }
 
 /*
+ * The row's enable_aperture hook, which runs once the VBE has said where
+ * the frame buffer is and before it is mapped. Nothing to enable: it sizes
+ * the mapping, and any refusal there leaves the family's, so it never
+ * fails the Enable.
+ */
+static unsigned short v9x_rs690_enable_aperture(void)
+{
+    v9x_rs690_size_mapping_leaf();
+    return 1u;
+}
+
+/*
  * Not static: the per-object audit resolves this symbol by name out of the
  * link map to prove this chip's module is actually in the family image.
  */
@@ -89,6 +105,6 @@ const V9X_HW16_DEVICE v9x_rs690_device = {
     "vbe-lfb",
     "directdraw-fill-copy",
     "hardware-rs690-pio",
-    0,
+    v9x_rs690_enable_aperture,
     v9x_rs690_fill_engine
 };

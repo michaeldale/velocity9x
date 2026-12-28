@@ -62,6 +62,10 @@ build identifier so exact guest-tested binaries remain traceable.
   the wrong place. Both are fixed: that PC now runs 3DMark 2001 SE on the
   chip, slowly, and with vertical stripes in its game tests, cause not known
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
+- **`ati` package, Radeon X1200 (RS690): more graphics memory for games.**
+  The driver used 16 MB however much the BIOS had set aside. It now asks the
+  chip and uses up to 64 MB: 32 MB expected on the HP t5730. Not yet run on
+  an X1200.
 - **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
   the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
   Hardware 2D, page flips and Direct3D, on the HD 5450's code. Built from

@@ -854,8 +854,8 @@
             # FLIP: D1GRPH (docs\decisions\2026-11-05-rs690-flips.md).
             EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # What M-GB8KRE's VBE 4F00h reports; the carve-out is 128 MiB.
-            # The heap sizes from 4F00h, clamped to the family's 16 MiB
-            # mapping.
+            # The heap is sized at run time from the chip's CONFIG_MEMSIZE
+            # and CONFIG_APER_SIZE, 16 to 64 MiB (rs690_memory16.c).
             VideoMemoryBytes = 16777216
 
             # The family's baseline table, which every chip must carry row for
@@ -871,7 +871,7 @@
                 @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
             )
 
-            Objects = @('rs690_hw16')
+            Objects = @('rs690_hw16', 'rs690_memory', 'rs690_memory16')
             Audit = @{
                 Required = @()
                 Forbidden = @()
@@ -1409,6 +1409,10 @@
             # (oland_engine16.c says why only these moved).
             @{ Name = 'oland_engine16'; Path = 'src\chipsets\ati\si\oland_engine16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'rs690_hw16'; Path = 'src\chipsets\ati\rs690\rs690_hw16.c' }
+            # How much of its memory the X1200's row maps: the rule (pure)
+            # and the register reads, in LEAFCODE for the reason above.
+            @{ Name = 'rs690_memory'; Path = 'src\chipsets\ati\rs690\rs690_memory.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'rs690_memory16'; Path = 'src\chipsets\ati\rs690\rs690_memory16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'rv280_hw16'; Path = 'src\chipsets\ati\rv280\rv280_hw16.c' }
             @{ Name = 'rv515_hw16'; Path = 'src\chipsets\ati\rv515\rv515_hw16.c' }
             # The RV515 row's hook body: _TEXT has no room (rv515_engine16.c).
