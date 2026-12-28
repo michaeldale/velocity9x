@@ -21,7 +21,7 @@
 
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/vbe_parse.h"
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
 #include "velocity9x/hw16.h"
 #endif
 
@@ -30,6 +30,10 @@
 #define V9X_PALETTE16_VBE_SLOTS   128u
 #define V9X_PALETTE16_ROUTE_PORTS 0u
 #define V9X_PALETTE16_ROUTE_VBE   1u
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+/* Traced only: the family's hook is asked first on every load. */
+#define V9X_PALETTE16_ROUTE_OWN   2u
+#endif
 
 /* runtime.asm. */
 extern WORD FAR PASCAL V9xMiniVbeController(void);
@@ -48,11 +52,18 @@ static WORD v9x_palette16_route = V9X_PALETTE16_ROUTE_PORTS;
 /* The mini-VDD's answer to the last VBE load: 1 loaded, 2 the BIOS refused,
  * 0 no API or scratch. */
 static WORD v9x_palette16_vbe_result = 0u;
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+/* The last load went through the family's own registers. */
+static WORD v9x_palette16_own = 0u;
+#endif
 
 void V9X_LEAF_FAR v9x_palette16_choose(void)
 {
     v9x_palette16_route = V9X_PALETTE16_ROUTE_PORTS;
     v9x_palette16_vbe_result = 0u;
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+    v9x_palette16_own = 0u;
+#endif
     if (V9xMiniVbeController() != 0u &&
         (v9x_minivdd_capabilities & V9X_VBE_CAP_NOT_VGA_COMPAT) != 0ul) {
         v9x_palette16_route = V9X_PALETTE16_ROUTE_VBE;
@@ -111,23 +122,25 @@ static WORD v9x_palette16_load_vbe(const RGBQUAD FAR *table, WORD start,
     return 1u;
 }
 
-void V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
+WORD V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
                                      WORD count)
 {
     const RGBQUAD FAR *entry;
 
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+    v9x_palette16_own = 0u;
     /* The family's own palette registers first (hw16.h load_palette). */
     if (v9x_hw16.load_palette != 0 &&
         v9x_hw16.load_palette((const unsigned char FAR *)table, start,
                               count) != 0u) {
-        return;
+        v9x_palette16_own = 1u;
+        return 1u;
     }
 #endif
 
     if (v9x_palette16_route == V9X_PALETTE16_ROUTE_VBE) {
         if (v9x_palette16_load_vbe(table, start, count) != 0u) {
-            return;
+            return 0u;
         }
         v9x_palette16_route = V9X_PALETTE16_ROUTE_PORTS;
     }
@@ -140,6 +153,7 @@ void V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
         v9x_palette16_out(0x03c9u, (BYTE)(entry->rgbBlue >> 2));
         ++entry;
     }
+    return 0u;
 }
 
 void V9X_LEAF_FAR v9x_palette16_trace(void)
@@ -148,6 +162,11 @@ void V9X_LEAF_FAR v9x_palette16_trace(void)
     static char text[] = "route=0 vbe=0";
 
     text[6] = (char)('0' + v9x_palette16_route);
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+    if (v9x_palette16_own != 0u) {
+        text[6] = (char)('0' + V9X_PALETTE16_ROUTE_OWN);
+    }
+#endif
     text[12] = (char)('0' + v9x_palette16_vbe_result);
     V9xEnsureDiagDir();
     WritePrivateProfileString("Velocity9x", "Palette", (LPCSTR)text,

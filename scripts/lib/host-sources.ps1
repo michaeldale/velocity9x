@@ -215,6 +215,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\rage128\r128_3d.c',
         # RS690 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rs690\rs690_2d.c',
+        'src\chipsets\ati\rs690\rs690_memory.c',
         # RS690 3D engine: init, colour-buffer state and draws by register
         # writes, no I/O.
         'src\chipsets\ati\rs690\rs690_3d.c',

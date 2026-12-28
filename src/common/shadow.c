@@ -479,3 +479,56 @@ v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
     }
     return redirect->page;
 }
+
+v9x_u16 v9x_shadow_blit_settles(v9x_u32 hold, v9x_u32 front,
+                                v9x_u32 destination, v9x_u32 visible,
+                                v9x_u16 cursor_shown)
+{
+    /* Off-screen memory: GDI reads none of it. */
+    if (destination >= visible) {
+        return V9X_FALSE;
+    }
+
+    /* GDI has the screen. */
+    if (hold == 0ul) {
+        return V9X_TRUE;
+    }
+
+    /* A program has it: only the cursor over GDI's own page. */
+    return front == 0ul && cursor_shown != 0u ? V9X_TRUE : V9X_FALSE;
+}
+
+v9x_u16 v9x_shadow_held_want(const struct v9x_shadow_dirty *pending,
+                             const struct v9x_shadow_rect *access,
+                             struct v9x_shadow_rect *want)
+{
+    if (access->right <= access->left || access->bottom <= access->top) {
+        return V9X_FALSE;
+    }
+    *want = *access;
+    if (pending->pending == V9X_FALSE) {
+        return V9X_TRUE;
+    }
+
+    /* Inside what this nest has read back already. */
+    if (access->left >= pending->rect.left &&
+        access->top >= pending->rect.top &&
+        access->right <= pending->rect.right &&
+        access->bottom <= pending->rect.bottom) {
+        return V9X_FALSE;
+    }
+
+    if (pending->rect.left < want->left) {
+        want->left = pending->rect.left;
+    }
+    if (pending->rect.top < want->top) {
+        want->top = pending->rect.top;
+    }
+    if (pending->rect.right > want->right) {
+        want->right = pending->rect.right;
+    }
+    if (pending->rect.bottom > want->bottom) {
+        want->bottom = pending->rect.bottom;
+    }
+    return V9X_TRUE;
+}

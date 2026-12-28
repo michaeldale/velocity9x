@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "velocity9x/rs690_2d.h"
+#include "velocity9x/rs690_memory.h"
 
 static unsigned int failures = 0u;
 #define CHECK(e) do { if (!(e)) { \
@@ -369,6 +370,42 @@ static void test_desktop_offset(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* The heap's size from the chip's registers: base, CONFIG_APER_0_BASE,
+ * CONFIG_APER_SIZE, CONFIG_MEMSIZE. */
+static void test_map_bytes(void)
+{
+    /* M-GB8KRE as its register probe read it: 128 MiB of memory behind a
+     * 64 MiB aperture. */
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0x04000000ul,
+                              0x08000000ul) == 0x04000000ul);
+    /* The HP t5730: 32 MiB carved out, BAR0 at FA000000h. Its two size
+     * registers have not been read, so each is taken at its worst. */
+    CHECK(v9x_rs690_map_bytes(0xfa000000ul, 0xfa000000ul, 0x04000000ul,
+                              0x02000000ul) == 0x02000000ul);
+    CHECK(v9x_rs690_map_bytes(0xfa000000ul, 0xfa000000ul, 0x04000000ul,
+                              0x08000000ul) == 0x02000000ul);
+    /* No more than the memory or the window holds, rounded down. */
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0x02000000ul,
+                              0x08000000ul) == 0x02000000ul);
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0x08000000ul,
+                              0x03000000ul) == 0x02000000ul);
+    /* A large carve-out stops at the maximum. */
+    CHECK(v9x_rs690_map_bytes(0xe0000000ul, 0xe0000000ul, 0x10000000ul,
+                              0x20000000ul) == V9X_RS690_MAP_MAX);
+    /* The 16 MiB of before for less memory, a register that did not
+     * answer, and a frame buffer that is not where the aperture starts. */
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0x04000000ul,
+                              0x00800000ul) == V9X_RS690_MAP_FLOOR);
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0ul,
+                              0x08000000ul) == V9X_RS690_MAP_FLOOR);
+    CHECK(v9x_rs690_map_bytes(0xf0000000ul, 0xf0000000ul, 0x04000000ul,
+                              0ul) == V9X_RS690_MAP_FLOOR);
+    CHECK(v9x_rs690_map_bytes(0xf4000000ul, 0xf0000000ul, 0x04000000ul,
+                              0x08000000ul) == V9X_RS690_MAP_FLOOR);
+    CHECK(v9x_rs690_map_bytes(0ul, 0ul, 0x04000000ul, 0x08000000ul) ==
+          V9X_RS690_MAP_FLOOR);
+}
+
 /* D1GRPH's address for a flip: the frame buffer's GPU base plus the
  * surface's offset, as the probe read the VBE desktop at 78000000h. */
 static void test_scanout_address(void)
@@ -409,6 +446,7 @@ unsigned int v9x_run_rs690_2d_tests(void)
     test_copy_between_surfaces();
     test_status();
     test_desktop_offset();
+    test_map_bytes();
     test_scanout_address();
     return failures;
 }

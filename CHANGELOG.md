@@ -7,6 +7,21 @@ build identifier so exact guest-tested binaries remain traceable.
 ## 1.13.0 - not yet released
 
 - **`intel-gma` package, Intel HD Graphics on 4th-generation Core (HD 4600
+  class): hardware transform and lighting, vertex shaders 1.1 to 3.0, and
+  much faster Direct3D.** For DirectX 7 to 9 programs. Pixel shaders 1.2 and
+  1.3, bump mapping, cube maps, DXT textures, and float textures and render
+  targets for DirectX 9 are new too. Contributed by sdz (GitHub PR 93).
+  Measured on an i5-4570 at 1024x768 in 32-bit colour: 3DMark 2001 SE 5954
+  where the driver before scored 4331, and 27528 with vsync off. 3DMark03,
+  the UT2004 demo and the Quake 3 demo run and draw right there. The Dell
+  Precision M4800 also gets 32 MiB more texture memory
+  ([record](docs/decisions/2026-12-28-pr93-haswell-on-the-4570.md)).
+- **`intel-gma` package, the same graphics: sound over HDMI**, with a separate
+  audio driver such as WDMHDA. Contributed by steam-roku (GitHub PR 90), whose
+  ZBOX plays sound at 1920x1080, 640x480 and 1024x768, and after a DOS window.
+  The other chips of this kind have not been heard. Not over DisplayPort, nor
+  to a monitor the BIOS drives as DVI.
+- **`intel-gma` package, Intel HD Graphics on 4th-generation Core (HD 4600
   class): Direct3D textures with a transparent colour are drawn.** The
   driver dropped every such draw, which is why Incoming lost its menu text
   and some textures (GitHub issue 91). Measured with our test program on an
@@ -24,6 +39,14 @@ build identifier so exact guest-tested binaries remain traceable.
   with this. On an X1300 its owner reports that it fixes the band across the
   top of the screen in Final Reality and System Shock 2 (GitHub issue 43)
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+- **`ati`, `nvidia` and `vbe` packages: the mouse pointer stays on screen over
+  a full-screen program that copies each frame there.** In Flight Simulator 98
+  the pointer showed over the sky only while it moved. Measured on an HD 7570:
+  there 1% of the time before, 76 to 78% now; it is still lifted during each
+  copy, so it may flicker. Dragging the view with the left button held no longer
+  tears the top of the picture into stripes. The other packages' cards have not
+  run either change
+  ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 cards that are not GCN or
   Trinity: DirectX 8 pixel shaders.** Pixel shader 1.1, two textures in one
   pass, cube maps, DXT compressed textures and signed bump maps. 24-bit
@@ -36,8 +59,20 @@ build identifier so exact guest-tested binaries remain traceable.
   refused on PCs that place the chip's memory differently.** On an HP t5730
   the driver ran with no hardware 2D or Direct3D (GitHub issue 94). It asked
   for address alignment the chip does not need, and would then have drawn in
-  the wrong place. Both are fixed from that PC's report; it has not run on
-  an X1200 yet
+  the wrong place. Both are fixed: that PC now runs 3DMark 2001 SE on the
+  chip, slowly, and with vertical stripes in its game tests, cause not known
+  ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
+- **`ati` package, Radeon X1200 (RS690): more graphics memory for games, and
+  faster writes to it.** The driver used 16 MB however much the BIOS had set
+  aside. It now asks the chip and uses up to 64 MB: 32 MB expected on the HP
+  t5730. Writes to that memory are now write-combined, as on the X1300 and
+  X600; `C:\V9XDIAG\NOWC.TXT` turns that off. Not yet run on an X1200.
+- **`ati` package, Radeon X1200 and X1300, the Mobility X1300 included:
+  256-colour palettes go into the chip's own colour table.** The driver
+  loaded them through the old VGA ports. A ThinkPad T60 showed wrong colours
+  on a 256-colour desktop (GitHub issue 47), and an HP t5730 shows garbage in
+  Age of Empires (GitHub issue 94). The ports are the suspected cause of
+  both, not proven. Not yet run on either chip
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
   the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
@@ -48,21 +83,33 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-28-hd6250-palm-from-a-survey.md)).
 - **`nvidia` package: GeForce GT 630 (`10DE:0F00`, GF108) recognised.** Page
   flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`
-  package has 14 MiB and no flips. The CPU draws everything: no 2D engine
-  and no hardware Direct3D. Other cards sold as GT 630 have other ids and
-  are not covered. Booted once, to a desktop; that PC then stopped answering,
-  cause not known, and flips have not run
-  ([record](docs/decisions/2026-12-27-gf108-first-boot.md)).
+  package has 14 MiB and no flips. The CPU draws everything, Direct3D
+  included. Other cards sold as GT 630 have other ids and are not covered.
+  Flips run at the monitor's 60 Hz and our Direct3D test passes on one card;
+  no game has been run
+  ([record](docs/decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md)).
 - **`nvidia` package: GeForce RTX 3080 (`10DE:2216`, GA102) recognised.**
   DirectDraw fills and copies at 8 and 32 bpp run on one of the card's
   copy engines, which needs no NVIDIA firmware: copying a 512x512 picture
   inside video memory takes 0.07 ms where the CPU takes 352 ms. 16 bpp
-  modes are the converted ones below, drawn by the CPU. Page flips run in
-  hardware, timed to the refresh, in the mode Windows started in
-  ([record](docs/decisions/2026-12-27-ga102-hardware-flips.md)). No
-  hardware Direct3D: that would need firmware NVIDIA does not let us
-  ship. Road Rash, the one game run, plays smoothly with the change below
+  modes are the converted ones below, where the CPU does the 2D drawing.
+  Page flips run in hardware, timed to the refresh, in the mode Windows
+  started in ([record](docs/decisions/2026-12-27-ga102-hardware-flips.md)).
+  Road Rash plays smoothly with the change below
   ([record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md)).
+- **`nvidia` package, GeForce RTX 3080: early Direct3D 7 on the card, only
+  with firmware files from NVIDIA that you fetch yourself.** Their licence
+  does not let us ship them; without them Windows' own software Direct3D is
+  used. 3DMark 99 runs to its score. By the owner's account FIFA 2000 plays,
+  Half-Life shows whitish glitches, and Mortal Kombat 4 and Tarzan find no
+  Direct3D
+  ([record](docs/decisions/2026-12-28-ga102-direct3d-7.md),
+  [faults](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
+- **`nvidia` package, and `vbe` on an NVIDIA card: a DOS window shows all its
+  text.** On an RTX 3080 the last letter of each string and whatever was typed
+  were missing. Fixed there by its owner's account; no other NVIDIA card has
+  been tried
+  ([record](docs/decisions/2026-12-27-nvidia-dos-window-text.md)).
 - **`vbe` package and the RTX 3080: full-screen programs that flip show
   every frame.** Their flips were declined, and every other
   frame was seen while it was being drawn. In a mode other than the one

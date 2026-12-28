@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open (last section).** Before that: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **the pointer that showed over the sky only while it moved and the picture torn into stripes while the left button is held are both fixed 2026-12-28 and measured in FS98 on the owner's card (boot 134, last two sections); the owner's own look at the monitor is owed.** Before that: open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open. **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -422,3 +422,105 @@ The PC holds the 1.11.0 `ati` set today (V9XDISP.DRV `70542DE3`, V9XHAL.DLL
 not an old driver. A video, `FS98_Pointer_Corruption.mp4` (89 MB), is on the
 desktop; not fetched or watched yet. Both cases are ones where FS98 or Windows
 draws a menu or drags something, which none of the probes does. Open.
+
+## 2026-12-28: the pointer over the sky, cause and fix
+
+Machine: M-P2BQPT, HD 7570, FS98 full screen (1024x768, 16 bpp) on the
+runway, pointer resting. Builds are `10906b6e1` plus the working tree (dirty).
+Evidence:
+[`fs98-pointer-over-copies-turks-2026-12-28/`](../probe/fs98-pointer-over-copies-turks-2026-12-28/).
+`V9XCURSQ /sample` (new) reads the frame buffer beside FS98 for 8 s and counts
+the polls in which the pointer's own pixels are there.
+
+| Driver | Over the sky | Over the dash | Copies a second (sky, dash) |
+|---|---|---|---|
+| before | 1 % | 100 % | 333, 339 |
+| the HAL waits for the copy | 1 % (0.98) | 100 % | 317, 325 |
+| and CheckCursor called at the exclusion's end | 1 % (0.86) | 100 % | 321, 327 |
+| and with DE_BUSY lifted for that call | 78 %, 76 % | 100 % | 229, 268; 265, 291 |
+
+- FS98 copies its 3D view to the screen every frame. DirectDraw puts a cursor
+  exclusion around each copy, and the DIB Engine lifts the pointer for it.
+- Ending an exclusion does not draw the pointer again. The DIB Engine does that
+  at its next `CheckCursor`, which does nothing while DE_BUSY is set
+  (`DIB_CheckCursorExt`, read from a Windows 98 DIBENG.DLL). The log shows
+  DE_BUSY still set at every exclusion's end (`end 0088`). At 300 copies a
+  second a check almost never got through.
+- Fix: `v9x_shadow_redraw_cursor` (shadow16.c) makes that check at the
+  outermost end of an exclusion, with DE_BUSY lifted for the one call.
+- The part of each frame in which the pointer is still missing, about a
+  quarter, is the copy itself, for which it has to be lifted. FS98 runs far
+  above the monitor's rate here, so it may be seen to flicker; nobody has
+  looked at the monitor yet.
+- Cost, from the two runs above: 0.5 to 1.4 ms a frame.
+
+Killed: the copy landing after the pointer was drawn. It happens (V9XCURSQ's
+queued copies left the last frame's pixels under the pointer in 3 of 120
+frames, none once the HAL waits, `v9x_shadow_blit_settles`), and that wait is
+kept because the redraw reads those pixels, but alone it changed nothing in
+FS98.
+
+V9XCURSQ's new `Case640CopyClip` is the regression test: pointer missing in 109
+of 120 frames before, 0 after. The release probes pass on the final build.
+
+Not fixed: `Case640Copy`, the same copy without a clipper on the primary.
+DirectDraw makes no exclusion there, so nothing tells the driver to draw the
+pointer again, and it is missing in 120 of 120 frames. No game is known to do
+this.
+
+The shadow is shared by the `ati`, `nvidia` and `vbe` packages. Only this card
+has run the change.
+
+### The held button and the menu
+
+Swept over the sky with the frame buffer saved after each (`fs98-after-busy/`):
+plain is clean (`plain-screen.png`), and so is the pointer with the menu bar
+open (`menu-screen.png`; the black band is where the drag before it had moved
+the view from). With the left button held FS98 drags its view, and the top of
+the screen is torn into stripes (`held-screen.png`), which is the owner's
+"moves the top area around".
+
+Likely cause, from the pictures: the stripes hold sky up to x = 640 and black
+after it, which is what the shadow holds at that moment (`flying.png`, a GDI
+screenshot, so a picture of the shadow), not what is on the screen. FS98's
+copies reach the frame buffer only. While a program holds the screen the HAL
+does not mark the shadow stale, so GDI draws the drag outline over old pixels
+and they are copied out with it. Not fixed. That it is older than today's
+change rests on the owner's report from 1.11.0; the sweep was not run on the
+driver before it.
+
+## 2026-12-28: the stripes while the button is held, fixed
+
+Same machine, FS98 on the runway, the same drag as in `held-screen.png` above.
+Evidence:
+[`fs98-held-button-stripes-turks-2026-12-28/`](../probe/fs98-held-button-stripes-turks-2026-12-28/).
+
+The cause above is confirmed by its fix: with the shadow's old pixels read back
+first, the same drag shows only the drag outline (`fs98/held-screen.png`; three
+builds, three clean pictures), and a GDI screenshot of FS98 shows the flight
+rather than an old picture (`fs98-every-row/flying.png`).
+
+- While a program holds the screen on GDI's own page, the HAL now marks what it
+  writes there stale: copies, fills and Locks (`v9x_shadow_mark_if_held`).
+- shadow16.c reads back what GDI is about to touch, not the whole stale area,
+  since the program marks its view again every frame
+  (`v9x_shadow_held_want`, host-tested). The area stays marked, so a nested
+  access first copies out what the nest has drawn.
+- For the same reason a mouse interrupt inside such a nest no longer reads
+  stale pixels back: it would undo GDI's drawing. Found by reading, not seen.
+
+| Build | Copies a second, sky | Pointer over the sky |
+|---|---|---|
+| `0d2a78161`, before this fix | 229, 265 | 78 %, 76 % |
+| the pointer's rectangle read twice | 150, 192 | 96 %, 91 % |
+| final | 229, 229 | 79 %, 78 % |
+
+Over the dash: 268, 291 before, 267, 266 now, the pointer there 100 % of the
+time. DirectDraw cuts FS98's copy along the dash into over a hundred one-row
+blits a frame; rows already marked are skipped.
+
+V9XCURSQ and the release probes pass on the final build (boot 134).
+
+Left: a program that hides the pointer keeps its blits queued, so GDI drawing
+over it could read back the frame before. No case is known. Drawing by a
+program that Locks the screen has not been tried.

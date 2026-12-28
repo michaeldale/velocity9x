@@ -297,6 +297,13 @@ CheckCursor PROC FAR
 V9xCheckCursorDone:
     retf
 CheckCursor ENDP
+
+; The DIB Engine's own check, for shadow16.c at the end of a cursor
+; exclusion: same argument, no shadow work around it.
+PUBLIC V9XDIBCHECKCURSORCALL
+V9XDIBCHECKCURSORCALL PROC FAR
+    jmp DIB_CheckCursorExt
+V9XDIBCHECKCURSORCALL ENDP
 ENDIF
 
 END

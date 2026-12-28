@@ -29,6 +29,13 @@
  *   would step it twice. Every one goes through V9xEngineWrite. ddi.c's v9x_program_gamma has
  *   just described V9xEngineSel over the same window it passes here.
  *
+ * The AVIVO rows' 256-colour palette goes into the same LUT A
+ * (v9x_ati_load_palette_leaf). palette16.c's VGA ports are not known to
+ * reach it: two PCs with this display controller, a Mobility X1300 and an
+ * X1200, showed wrong 256-colour pictures through them (docs\issues\
+ * 2026-12-10-x1300-mobility-256-colour-palette.md, 2026-12-28-github-94-
+ * t5730-x1200-no-engine.md). Linux loads its palette here too.
+ *
  * Every other row with a register window has its palette elsewhere - the
  * Rage 128 and the R100/R200 Radeons at PALETTE_INDEX/DATA, Evergreen and
  * GCN in their own DC_LUT blocks - so neither writer is right there; those
@@ -60,6 +67,9 @@ extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 #define V9X_ATI_DAC_CNTL        0x04c4u
 #define V9X_ATI_DAC_PAL_SECOND  0x20u
 #define V9X_ATI_DAC_8BIT_HIGH   0x01u   /* bit 8: byte 1 of DAC_CNTL, bit 0 */
+
+/* rv515_engine16.c: the AVIVO rows' register window, or 0. */
+extern volatile unsigned char * V9X_LEAF_FAR v9x_avivo_register_window(void);
 
 /* The Mach64 rows: the Rage IIC (the Rage II class) and the Mobility-M
  * (the Rage Pro class, which includes the Rage XL the hook was measured
@@ -128,20 +138,14 @@ static unsigned short v9x_ati_load_gamma_mach64(
 /*
  * LUT A, as avivo_crtc_load_lut writes it for CRTC 0: no black or white
  * offset, LUT A addressed for write in its 30-bit mode with every channel
- * enabled, index 0, 256 entries, and D1GRPH_LUT_SEL's bit 0 cleared so D1
- * scans through LUT A. Linux writes RW_INDEX as a byte; it is a byte here
- * too. LUT_SEL's other bits are kept, as Linux's WREG32_P keeps them.
+ * enabled, the first index, the entries, and D1GRPH_LUT_SEL's bit 0
+ * cleared so D1 scans through LUT A. Linux writes RW_INDEX as a byte; it is
+ * a byte here too. LUT_SEL's other bits are kept, as Linux's WREG32_P keeps
+ * them. The caller writes the entries between these two.
  */
-static unsigned short v9x_ati_load_gamma_avivo(
-    volatile unsigned char *registers,
-    unsigned long register_bytes,
-    const unsigned char *table)
+static void v9x_ati_avivo_lut_open(volatile unsigned char *registers,
+                                   unsigned short start)
 {
-    unsigned short index;
-
-    if (register_bytes <= (unsigned long)V9X_AVIVO_DC_LUTA_WHITE_OFFSET_RED) {
-        return 0u;
-    }
     V9xEngineWrite(V9X_AVIVO_DC_LUTA_CONTROL, 0ul);
     V9xEngineWrite(V9X_AVIVO_DC_LUTA_BLACK_OFFSET_BLUE, 0ul);
     V9xEngineWrite(V9X_AVIVO_DC_LUTA_BLACK_OFFSET_GREEN, 0ul);
@@ -153,17 +157,64 @@ static unsigned short v9x_ati_load_gamma_avivo(
     V9xEngineWrite(V9X_AVIVO_DC_LUT_RW_SELECT, 0ul);
     V9xEngineWrite(V9X_AVIVO_DC_LUT_RW_MODE, 0ul);
     V9xEngineWrite(V9X_AVIVO_DC_LUT_WRITE_EN_MASK, V9X_AVIVO_LUT_WRITE_ALL);
-    registers[V9X_AVIVO_DC_LUT_RW_INDEX] = 0u;
+    registers[V9X_AVIVO_DC_LUT_RW_INDEX] = (unsigned char)start;
+}
+
+static void v9x_ati_avivo_lut_close(void)
+{
+    V9xEngineWrite(V9X_AVIVO_D1GRPH_LUT_SEL,
+                   V9xEngineRead(V9X_AVIVO_D1GRPH_LUT_SEL) &
+                       ~V9X_AVIVO_LUT_SEL_CRTC);
+}
+
+static unsigned short v9x_ati_load_gamma_avivo(
+    volatile unsigned char *registers,
+    unsigned long register_bytes,
+    const unsigned char *table)
+{
+    unsigned short index;
+
+    if (register_bytes <= (unsigned long)V9X_AVIVO_DC_LUTA_WHITE_OFFSET_RED) {
+        return 0u;
+    }
+    v9x_ati_avivo_lut_open(registers, 0u);
     for (index = 0u; index < 256u; ++index) {
         V9xEngineWrite(V9X_AVIVO_DC_LUT_30_COLOR,
                        v9x_avivo_lut_entry(table[index],
                                            table[256u + index],
                                            table[512u + index]));
     }
+    v9x_ati_avivo_lut_close();
+    return 1u;
+}
 
-    V9xEngineWrite(V9X_AVIVO_D1GRPH_LUT_SEL,
-                   V9xEngineRead(V9X_AVIVO_D1GRPH_LUT_SEL) &
-                       ~V9X_AVIVO_LUT_SEL_CRTC);
+/*
+ * hw16.h load_palette for the AVIVO rows. 0 for any other row, or when the
+ * window is refused, with nothing written: palette16.c then takes the VGA
+ * ports, as it did here before.
+ */
+unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
+    const unsigned char *table, unsigned short start, unsigned short count,
+    const V9X_HW16_DEVICE *device)
+{
+    volatile unsigned char *registers;
+    const unsigned char *entry;
+
+    if (table == 0 || !v9x_ati_avivo_row(device)) {
+        return 0u;
+    }
+    registers = v9x_avivo_register_window();
+    if (registers == 0) {
+        return 0u;
+    }
+    v9x_ati_avivo_lut_open(registers, start);
+    entry = table + start * 4u;     /* RGBQUAD: blue, green, red, reserved */
+    while (count-- != 0u) {
+        V9xEngineWrite(V9X_AVIVO_DC_LUT_30_COLOR,
+                       v9x_avivo_lut_entry(entry[2], entry[1], entry[0]));
+        entry += 4;
+    }
+    v9x_ati_avivo_lut_close();
     return 1u;
 }
 

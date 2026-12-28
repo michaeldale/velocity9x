@@ -103,6 +103,40 @@ static void test_plans_the_ordinary_machine(void)
     MTCHECK(plan.base + plan.size <= 0xD0000000ul + 0x00C00000ul);
 }
 
+/*
+ * The two Radeon X1200 PCs, as their V9XBOOT.INI recorded them, over the
+ * mapping v9x_rs690_map_bytes gives each. On the t5730 the BIOS also marks
+ * the carve-out's own address in RAM uncached, which is not the BAR and
+ * must not stop the plan.
+ */
+static void test_x1200_pcs(void)
+{
+    struct v9x_mtrr_state state;
+    struct v9x_mtrr_plan plan;
+
+    fixture_typical(&state);
+    state.cap = 0x00000508ul;
+    state.def_type = 0x00000c00ul;
+    state.mask[0] = 0xc0000800ul;
+    state.base[1] = 0x3e000000ul;
+    state.mask[1] = 0xfe000800ul;
+    MTCHECK(v9x_mtrr_plan_wc(&state, 0xfa000000ul, 0x02000000ul, &plan));
+    MTCHECK(plan.reason == V9X_MTRR_OK);
+    MTCHECK(plan.slot == 2u);
+    MTCHECK(plan.base == 0xfa000000ul);
+    MTCHECK(plan.size == 0x02000000ul);
+
+    fixture_typical(&state);
+    state.cap = 0x00000508ul;
+    state.def_type = 0x00000c00ul;
+    state.mask[0] = 0x80000800ul;
+    MTCHECK(v9x_mtrr_plan_wc(&state, 0xf0000000ul, 0x04000000ul, &plan));
+    MTCHECK(plan.reason == V9X_MTRR_OK);
+    MTCHECK(plan.slot == 1u);
+    MTCHECK(plan.base == 0xf0000000ul);
+    MTCHECK(plan.size == 0x04000000ul);
+}
+
 static void test_capability_ladder(void)
 {
     struct v9x_mtrr_state state;
@@ -488,6 +522,7 @@ unsigned int v9x_run_mtrr_tests(void)
 {
     test_window_arithmetic();
     test_plans_the_ordinary_machine();
+    test_x1200_pcs();
     test_capability_ladder();
     test_default_type_is_the_safety_rule();
     test_aperture_gates();

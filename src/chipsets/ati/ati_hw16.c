@@ -15,6 +15,7 @@
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/rs690_memory.h"
 
 /* enable16.c, filled in by the tier-0 stage-3 default from VBE 4F00h. */
 extern unsigned long v9x_vbe_vram_reported;
@@ -54,6 +55,9 @@ unsigned long v9x_cedar_measure_video_memory(unsigned long mapped_bytes,
                                              unsigned long reported_bytes);
 extern const V9X_HW16_DEVICE v9x_vi_carrizo_device;
 extern const V9X_HW16_DEVICE v9x_rs690_device;
+/* rs690_memory16.c (LEAFCODE): the registers its mapping was sized from. */
+const char * V9X_LEAF_FAR v9x_rs690_memory_diagnostic(unsigned short index,
+                                                      const char **key);
 extern const V9X_HW16_DEVICE v9x_r600_rv630_device;
 extern const V9X_HW16_DEVICE v9x_r600_rv610_device;
 extern const V9X_HW16_DEVICE v9x_r600_rs880_device;
@@ -138,6 +142,19 @@ static unsigned short v9x_ati_load_gamma(volatile unsigned char *registers,
 static unsigned short v9x_ati_gamma_device(const V9X_HW16_DEVICE *device)
 {
     return v9x_ati_gamma_device_leaf(device);
+}
+
+extern unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
+    const unsigned char *table, unsigned short start, unsigned short count,
+    const V9X_HW16_DEVICE *device);
+
+/* The 256-colour palette hook. Far itself, since palette16.c is in LEAFCODE
+ * here, and in _TEXT, since v9x_hw16_active_device is near. */
+static unsigned short V9X_LEAF_FAR v9x_ati_load_palette(
+    const unsigned char *table, unsigned short start, unsigned short count)
+{
+    return v9x_ati_load_palette_leaf(table, start, count,
+                                     v9x_hw16_active_device());
 }
 
 /* ati_wc16.c, in LEAFCODE: the PAT plan and cover, and the record. */
@@ -381,6 +398,17 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     if (v9x_ati_si_row(device)) {
         v9x_oland_publish_diagnostics(write);
     }
+    if (device == &v9x_rs690_device) {
+        const char *key;
+        const char *value;
+        unsigned short index;
+
+        for (index = 0u;
+             (value = v9x_rs690_memory_diagnostic(index, &key)) != 0;
+             ++index) {
+            write(key, value);
+        }
+    }
     /* The desktop X1300's monitor at its own size: the AtomBIOS timing
      * patch, planned here and applied by the mini-VDD at the next boot
      * (ati_timing16.c). */
@@ -392,7 +420,8 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
 /* Only the Evergreen chips, the R6xx ones, the GCN 1 rows, Mullins, the
  * Carrizo, the X600 and the Cezanne answer, each with what its row maps (128 MiB;
  * the X600's 64 MiB BAR0 window, rv380_hw16.c; the Cezanne's carve-out up
- * to its TMR, cezanne_engine16.c): every other chip of the family keeps
+ * to its TMR, cezanne_engine16.c), and the X1200 when its registers let it
+ * map more than the family's 16 MiB (rs690_memory16.c): every other chip of the family keeps
  * the VBE's figure, which a zero leaves in place (enable16.c). */
 /* V9X_VI_VB_SPAN_BYTES and V9X_VI_VB_SPAN_MAP_BYTES in vi_sdma.h: the
  * Carrizo's, Mullins' and the GCN 1 rows' resident buffer span, the top of a full heap mapping, which
@@ -433,6 +462,9 @@ static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
         device == &v9x_cik_mullins_9850_device ||
         v9x_ati_si_row(device)) {
         return v9x_cedar_measure_video_memory(mapped_bytes, reported_bytes);
+    }
+    if (device == &v9x_rs690_device && mapped_bytes > V9X_RS690_MAP_FLOOR) {
+        return mapped_bytes;
     }
     return 0ul;
 }
@@ -501,5 +533,12 @@ const V9X_HW16_OPS v9x_hw16 = {
     /* The Mobility HD 4200's 1366x768 panel (rs880_panel16.c). */
     , v9x_ati_panel_rows
     , v9x_ati_panel_scanout
+#endif
+#ifdef V9X_HW16_SET_MODE
+    , 0     /* set_mode: the host test's define, never this family's */
+#endif
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+    /* The AVIVO rows' LUT, as the gamma ramp's (ati_gamma16.c). */
+    , v9x_ati_load_palette
 #endif
 };

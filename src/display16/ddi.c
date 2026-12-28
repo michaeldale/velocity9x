@@ -1202,7 +1202,12 @@ static void v9x_build_palette(RGBQUAD FAR *palette)
     v9x_set_color(&palette[255], 255u, 255u, 255u, V9X_COLOR_MAP_TO_WHITE);
 }
 
-/* The DAC ports or VBE 4F09h: palette16.c decides, at each Enable. */
+#ifdef V9X_HW16_LOAD_PALETTE
+static void v9x_gamma_after_palette(void);
+#endif
+
+/* The family's own registers, the DAC ports or VBE 4F09h: palette16.c
+ * decides. */
 static void v9x_program_palette(WORD start, WORD count)
 {
     if (v9x_color_table == 0 || start >= V9X_PALETTE_ENTRIES) {
@@ -1211,7 +1216,13 @@ static void v9x_program_palette(WORD start, WORD count)
     if (count > V9X_PALETTE_ENTRIES - start) {
         count = V9X_PALETTE_ENTRIES - start;
     }
+#ifdef V9X_HW16_LOAD_PALETTE
+    if (v9x_palette16_load(v9x_color_table, start, count) != 0u) {
+        v9x_gamma_after_palette();
+    }
+#else
     v9x_palette16_load(v9x_color_table, start, count);
+#endif
 }
 
 /*
@@ -1302,6 +1313,26 @@ static void v9x_gamma_identity(void)
     }
     v9x_gamma_initialised = 1u;
 }
+
+#ifdef V9X_HW16_LOAD_PALETTE
+/*
+ * A palette went into the family's own table. Where that is also the table
+ * a high-colour mode's gamma goes through, as on the AVIVO Radeons, nothing
+ * says the BIOS puts it back at the next mode set, so the next high-colour
+ * Enable writes the ramp: the one last asked for, or the identity. Only in
+ * a family with that hook; nvidia's _TEXT has no room for it.
+ */
+static void v9x_gamma_after_palette(void)
+{
+    if (v9x_gamma_loaded != 0u || v9x_gamma_hardware() == 0u) {
+        return;
+    }
+    if (v9x_gamma_initialised == 0u) {
+        v9x_gamma_identity();
+    }
+    v9x_gamma_loaded = 1u;
+}
+#endif
 
 /*
  * The ramp into the family's DAC table, through its register window: the

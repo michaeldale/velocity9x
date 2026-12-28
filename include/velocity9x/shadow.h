@@ -78,6 +78,10 @@ struct v9x_shadow_event {
 #define V9X_SHADOW_EVENT_FLUSH_ALL  8u  /* mode restore               */
 #define V9X_SHADOW_EVENT_STALE      9u  /* HAL marked stale           */
 
+/* In an end's detail: the screen was still busy (DE_BUSY), so the DIB
+ * Engine's cursor entries would have done nothing. */
+#define V9X_SHADOW_EVENT_END_BUSY   0x0080u
+
 void v9x_shadow_dirty_clear(struct v9x_shadow_dirty *dirty);
 
 /*
@@ -291,5 +295,48 @@ void v9x_shadow_redirect_clear(struct v9x_shadow_redirect *redirect);
 v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
                                  v9x_u32 hold, v9x_u32 front,
                                  v9x_u32 serial, v9x_u32 limit);
+
+/*
+ * Whether an engine copy or fill must be finished before Blt returns,
+ * because something of GDI's reads the screen straight after it.
+ *
+ * With GDI on the screen (HOLD 0) that is GDI itself, for anything in the
+ * visible bytes. While a program holds exclusive mode it is the software
+ * cursor: DirectDraw brackets a clipped blit to the primary with a cursor
+ * exclusion, and at its end the driver reads the cursor's rectangle back
+ * from the frame buffer and draws the cursor on it. A blit still queued
+ * then lands afterwards, over the pointer, and what was read back is the
+ * picture before it: V9XCURSQ's queued copies on the HD 7570 left the last
+ * frame's pixels under the cursor in 3 of 120 frames, and none once waited
+ * for (docs\issues\2026-12-09-fs98-flip-cursor-trail.md).
+ * Only for GDI's own page while it is the one shown (FRONT 0), and only
+ * with a cursor set: a program that flips, or hides the pointer, keeps its
+ * blits queued.
+ */
+v9x_u16 v9x_shadow_blit_settles(v9x_u32 hold, v9x_u32 front,
+                                v9x_u32 destination, v9x_u32 visible,
+                                v9x_u16 cursor_shown);
+
+/*
+ * GDI drawing while a program holds exclusive mode and copies its picture
+ * to GDI's page (FS98). The program's pixels are in the frame buffer only,
+ * so what GDI is about to touch is read back first, or the old pixels
+ * around a thin outline are copied out with it: FS98's view, dragged,
+ * tore the top of the screen into stripes
+ * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md).
+ *
+ * Only what is touched, not all of `stale` as v9x_shadow_stale_take has it:
+ * the program marks the whole view again every frame. `stale` therefore
+ * stays marked, and a later access in the same nest must not read back over
+ * what an earlier one drew. So the caller copies `pending` out first, which
+ * makes the frame buffer the truth for all of it, and then reads `want`:
+ * the box of pending and access, because the copy at the end is that box.
+ *
+ * V9X_FALSE when nothing needs reading: the access is empty, or inside a
+ * box already read.
+ */
+v9x_u16 v9x_shadow_held_want(const struct v9x_shadow_dirty *pending,
+                             const struct v9x_shadow_rect *access,
+                             struct v9x_shadow_rect *want);
 
 #endif
