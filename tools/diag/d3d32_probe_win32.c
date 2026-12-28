@@ -6014,8 +6014,35 @@ static HRESULT d32_t19_dxt_texture(D32_OBJECT *device, DWORD kind,
         *texture, 0u);
 }
 
+/*
+ * CubeMips: every level of every face, which Cube's magnified lookups never
+ * reach. An 8x8 cube of four levels; level n of face f is drawn as a square
+ * of 8 >> n pixels holding the whole face, so every pixel's level of detail
+ * is n exactly and its centre a texel's centre. Four levels, because the
+ * sampler is told where level 1 starts and finds levels 2 and 3 by the
+ * chip's own spacing of the faces (docs\plans\ati-terascale-ps11.md, step
+ * 6). A driver that samples a cube at level 0 alone (the GT218, GFX9) is
+ * named so and not failed.
+ *
+ * The texel: red the face and x's second bit, green the level and x's
+ * first, blue y, each step wider than 565's tolerance.
+ */
+#define D32_T19_MIP_LEVELS 4u
+#define D32_T19_MIP_BADS   8ul
+
+static D32_OBJECT *d32_t19_cube_mips;
+
+static DWORD d32_t19_mip_texel(DWORD face, DWORD level, long x, long y)
+{
+    return 0xff000000ul |
+           ((face * 40ul + ((DWORD)x >> 1 & 1ul) * 20ul + 5ul) << 16) |
+           ((level * 64ul + ((DWORD)x & 1ul) * 32ul + 8ul) << 8) |
+           ((DWORD)y * 32ul + 16ul);
+}
+
 /* The cube: each face and level filled through LockRect. */
-static HRESULT d32_t19_cube_texture(D32_OBJECT *device, D32_OBJECT **cube)
+static HRESULT d32_t19_cube_texture(D32_OBJECT *device, UINT levels,
+                                    D32_OBJECT **cube)
 {
     D32_D3DLOCKED_RECT locked;
     HRESULT hr;
@@ -6028,14 +6055,14 @@ static HRESULT d32_t19_cube_texture(D32_OBJECT *device, D32_OBJECT **cube)
     *cube = 0;
     hr = ((d32_d3d8_create_cube_fn)
           device->vtbl[D3DDEV8_CREATE_CUBE_TEXTURE])(
-        device, (UINT)D32_T19_TEXELS, D32_T19_CUBE_LEVELS, 0ul,
+        device, (UINT)D32_T19_TEXELS, levels, 0ul,
         D32_D3DFMT_A8R8G8B8, D32_D3DPOOL_MANAGED, cube);
     if (hr != 0 || *cube == 0) {
         *cube = 0;
         return hr != 0 ? hr : (HRESULT)0x80004005ul;
     }
     for (face = 0ul; face < 6ul; ++face) {
-        for (level = 0ul; level < D32_T19_CUBE_LEVELS; ++level) {
+        for (level = 0ul; level < levels; ++level) {
             side = D32_T19_TEXELS >> level;
             d32_zero(&locked, sizeof(locked));
             hr = ((d32_d3d8_cube_lock_fn)(*cube)->vtbl[D3DCUBE8_LOCK_RECT])(
@@ -6048,7 +6075,9 @@ static HRESULT d32_t19_cube_texture(D32_OBJECT *device, D32_OBJECT **cube)
                                        y * locked.Pitch);
 
                 for (x = 0l; x < side; ++x) {
-                    row[x] = d32_t19_face_texel(face, level, x, y);
+                    row[x] = levels == D32_T19_CUBE_LEVELS
+                                 ? d32_t19_face_texel(face, level, x, y)
+                                 : d32_t19_mip_texel(face, level, x, y);
                 }
             }
             hr = ((d32_d3d8_cube_unlock_fn)
@@ -6275,6 +6304,185 @@ static DWORD d32_t19_lines(D32_OBJECT *device, DWORD format)
     }
     d32_line("T19LinesVerdict", verdict);
     return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
+}
+
+/* The direction to (s, t) of a face, the major axis 1: d32_t19_face's
+ * table read backwards. */
+static void d32_t19_face_direction(DWORD face, float s, float t, float *d)
+{
+    float sc = 2.0f * s - 1.0f;
+    float tc = 2.0f * t - 1.0f;
+
+    if (face < 2ul) {
+        d[0] = face == 0ul ? 1.0f : -1.0f;
+        d[1] = -tc;
+        d[2] = face == 0ul ? -sc : sc;
+    } else if (face < 4ul) {
+        d[0] = sc;
+        d[1] = face == 2ul ? 1.0f : -1.0f;
+        d[2] = face == 2ul ? tc : -tc;
+    } else {
+        d[0] = face == 4ul ? sc : -sc;
+        d[1] = -tc;
+        d[2] = face == 4ul ? 1.0f : -1.0f;
+    }
+}
+
+static DWORD d32_t19_cube_mip_row(D32_OBJECT *device, DWORD format)
+{
+    static const DWORD tokens[] = {
+        D32_PT_VER11,
+        D32_PT_TEX, D32_PT_TO_T(1),
+        D32_PT_MOV, D32_PT_TO_R(0), D32_PT_T(1),
+        D32_PT_END
+    };
+    static const BYTE right[6] = { 0, 1, 0, 1, 1, 0 };
+    static const BYTE down[6] = { 0, 0, 1, 0, 1, 1 };
+    static D32_T19_VERTEX vertex[6];
+    D32_D3DLOCKED_RECT locked;
+    D32_OBJECT *back = 0;
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    const char *verdict = "draw-failed";
+    char key[48];
+    DWORD handle = 0ul;
+    DWORD bad[D32_T19_MIP_LEVELS];
+    DWORD bads = 0ul;
+    DWORD level0 = 0ul;
+    DWORD face;
+    DWORD level;
+    DWORD k;
+    DWORD got;
+    DWORD want;
+    long side;
+    long x;
+    long y;
+    HRESULT hr;
+    HRESULT lock_hr = (HRESULT)0x80004005ul;
+
+    d32_line("T19Program", "CubeMips");
+    if (d32_t19_cube_mips == 0) {
+        d32_line("T19CubeMipsVerdict", "skip-no-cube");
+        return 1ul;
+    }
+    ((d32_clear7_fn)device->vtbl[D3DDEV8_CLEAR])(
+        device, 0ul, 0, D32_D3DCLEAR_TARGET, D32_T19_GUARD, 1.0f, 0ul);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_BEGIN_SCENE])(device);
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D32_RS_FOGENABLE, 0ul);
+    ((d32_set_texture_fn)device->vtbl[D3DDEV8_SET_TEXTURE])(
+        device, 1ul, d32_t19_cube_mips);
+    tss(device, 1ul, D32_TSS_MIPFILTER, D32_D3DTEXF_POINT);
+    hr = ((d32_d3d8_create_ps_fn)device->vtbl[D3DDEV8_CREATE_PIXEL_SHADER])(
+        device, tokens, &handle);
+    if (hr == 0) {
+        hr = ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(
+            device, handle);
+    }
+    /* Face f, level n: a square at (8f, 8n), its edges half a pixel up and
+     * left of the first pixel's centre. */
+    for (face = 0ul; face < 6ul; ++face) {
+        for (level = 0ul; level < D32_T19_MIP_LEVELS; ++level) {
+            side = D32_T19_TEXELS >> level;
+            d32_zero(vertex, sizeof(vertex));
+            for (k = 0ul; k < 6ul; ++k) {
+                vertex[k].sx = (float)(long)(face * 8ul) - 0.5f +
+                               (right[k] != 0u ? (float)side : 0.0f);
+                vertex[k].sy = (float)(long)(level * 8ul) - 0.5f +
+                               (down[k] != 0u ? (float)side : 0.0f);
+                vertex[k].sz = 0.5f;
+                vertex[k].rhw = 1.0f;
+                vertex[k].diffuse = 0xfffffffful;
+                d32_t19_face_direction(face, right[k] != 0u ? 1.0f : 0.0f,
+                                       down[k] != 0u ? 1.0f : 0.0f,
+                                       vertex[k].tc[1]);
+                vertex[k].tc[1][3] = 1.0f;
+            }
+            if (hr == 0) {
+                hr = ((d32_d3d8_draw_up_fn)
+                      device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+                    device, D3DPT_TRIANGLELIST, 2u, vertex,
+                    (UINT)sizeof(D32_T19_VERTEX));
+            }
+        }
+    }
+    d32_hx("T19CubeMipsDrawHr", (DWORD)hr);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_END_SCENE])(device);
+    d32_zero(&locked, sizeof(locked));
+    if (((d32_d3d8_back_buffer_fn)device->vtbl[D3DDEV8_GET_BACK_BUFFER])(
+            device, 0u, D32_D3DBACKBUFFER_TYPE_MONO, &back) == 0 &&
+        back != 0) {
+        lock_hr = ((d32_d3d8_surf_lock_fn)back->vtbl[D3DSURF8_LOCK_RECT])(
+            back, &locked, 0, D32_D3DLOCK_READONLY);
+    }
+    if (hr == 0 && lock_hr == 0 && locked.pBits != 0) {
+        for (level = 0ul; level < D32_T19_MIP_LEVELS; ++level) {
+            side = D32_T19_TEXELS >> level;
+            bad[level] = 0ul;
+            for (k = 0ul; k < 6ul * (DWORD)(side * side); ++k) {
+                long tx;
+                long ty;
+                int found = 0;
+
+                face = k / (DWORD)(side * side);
+                x = (long)(k % (DWORD)side);
+                y = (long)(k / (DWORD)side) % side;
+                want = d32_t19_mip_texel(face, level, x, y);
+                got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                    (DWORD)locked.Pitch, format,
+                                    face * 8ul + (DWORD)x,
+                                    level * 8ul + (DWORD)y);
+                if (d32_t19_near(got, want, format)) {
+                    continue;
+                }
+                ++bad[level];
+                ++bads;
+                for (ty = 0l; ty < D32_T19_TEXELS && !found; ++ty) {
+                    for (tx = 0l; tx < 4l && !found; ++tx) {
+                        found = d32_t19_near(
+                            got, d32_t19_mip_texel(face, 0ul, tx, ty),
+                            format);
+                    }
+                }
+                if (found) {
+                    ++level0;
+                }
+                if (bads <= D32_T19_MIP_BADS) {
+                    /* face, level, x and y, four bits each. */
+                    wsprintfA(key, "T19CubeMipsBad%luAt", bads);
+                    d32_hx(key, (face << 12) | (level << 8) |
+                                ((DWORD)x << 4) | (DWORD)y);
+                    wsprintfA(key, "T19CubeMipsBad%luGot", bads);
+                    d32_hx(key, got);
+                    wsprintfA(key, "T19CubeMipsBad%luWant", bads);
+                    d32_hx(key, want & 0x00fffffful);
+                }
+            }
+            wsprintfA(key, "T19CubeMipsLevel%luBad", level);
+            d32_hx(key, bad[level]);
+        }
+        verdict = bads == 0ul ? "pass"
+                  : bad[0] == 0ul && level0 == bads ? "level0-only"
+                                                    : "mismatch";
+    }
+    if (lock_hr == 0) {
+        ((d32_d3d8_surf_unlock_fn)back->vtbl[D3DSURF8_UNLOCK_RECT])(back);
+    }
+    if (back != 0) {
+        ((d32_release_fn)back->vtbl[COM_RELEASE])(back);
+    }
+    if (handle != 0ul) {
+        ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device,
+                                                                   0ul);
+        ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_DELETE_PIXEL_SHADER])(
+            device, handle);
+    }
+    tss(device, 1ul, D32_TSS_MIPFILTER, D32_D3DTEXF_NONE);
+    ((d32_set_texture_fn)device->vtbl[D3DDEV8_SET_TEXTURE])(
+        device, 1ul, d32_t19_stage1);
+    d32_line("T19CubeMipsVerdict", verdict);
+    return lstrcmpA(verdict, "pass") == 0 ||
+           lstrcmpA(verdict, "level0-only") == 0 ? 1ul : 0ul;
 }
 
 static DWORD d32_t19_program(D32_OBJECT *device, DWORD program,
@@ -6761,10 +6969,18 @@ static DWORD d32_ps11(void)
     d32_hx("T19TextureCaps", caps[D32_D3DCAPS8_TEXTURE_CAPS]);
     if ((caps[D32_D3DCAPS8_TEXTURE_CAPS] & D32_D3DPTEXTURECAPS_CUBEMAP) !=
         0ul) {
-        hr = d32_t19_cube_texture(device, &d32_t19_cube);
+        hr = d32_t19_cube_texture(device, D32_T19_CUBE_LEVELS,
+                                  &d32_t19_cube);
         d32_hx("T19CubeHr", (DWORD)hr);
         if (hr != 0) {
             reason = "no-cube";
+            goto release;
+        }
+        hr = d32_t19_cube_texture(device, D32_T19_MIP_LEVELS,
+                                  &d32_t19_cube_mips);
+        d32_hx("T19CubeMipsHr", (DWORD)hr);
+        if (hr != 0) {
+            reason = "no-cube-mips";
             goto release;
         }
     }
@@ -6788,6 +7004,10 @@ static DWORD d32_ps11(void)
             reason == 0) {
             reason = d32_t19_programs[program].name;
         }
+    }
+    if (d32_t19_has_ps && d32_t19_cube_mip_row(device, mode.Format) == 0ul &&
+        reason == 0) {
+        reason = "CubeMips";
     }
     if (d32_t19_has_ps && d32_t19_lines(device, mode.Format) == 0ul &&
         reason == 0) {
@@ -6830,6 +7050,11 @@ release:
     if (d32_t19_cube != 0) {
         ((d32_release_fn)d32_t19_cube->vtbl[COM_RELEASE])(d32_t19_cube);
         d32_t19_cube = 0;
+    }
+    if (d32_t19_cube_mips != 0) {
+        ((d32_release_fn)d32_t19_cube_mips->vtbl[COM_RELEASE])(
+            d32_t19_cube_mips);
+        d32_t19_cube_mips = 0;
     }
     if (d32_t19_normal != 0) {
         ((d32_release_fn)d32_t19_normal->vtbl[COM_RELEASE])(d32_t19_normal);

@@ -534,6 +534,39 @@ static void test_refusals(void)
     CHECK(read_packets(stream.count));
     CHECK(resource[8ul + 4ul] == 0x0b080055ul &&
           FIELD(resource[8ul + 7ul], 0, 6) == V9X_EG_COLOR_8_8);
+
+    /* A cube: DIM 3, linear aligned whether or not it has levels, one
+     * cube deep, array slices 0 to 5. */
+    ps11 = good;
+    ps11.texture[1].cube = 1ul;
+    ps11.texture[1].pitch = 64ul;
+    ps11.texture[1].gpu = 0x10000ul;
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(FIELD(resource[8ul], 0, 3) == 3ul &&
+          FIELD(resource[8ul], 6, 12) == 7ul &&
+          FIELD(resource[8ul + 1ul], 28, 4) == 1ul &&
+          FIELD(resource[8ul + 1ul], 14, 13) == 0ul &&
+          resource[8ul + 5ul] == (5ul << 17));
+    ps11.texture[1].levels = 4ul;
+    ps11.texture[1].mip_gpu = 0x14000ul;
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(resource[8ul + 3ul] == 0x140ul &&
+          resource[8ul + 5ul] == ((5ul << 17) | 3ul));
+    /* Not square, and rows that are not a chain's: refused. */
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    ps11.texture[1].height = 4ul;
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    ps11.texture[1].height = 8ul;
+    ps11.texture[1].levels = 1ul;
+    ps11.texture[1].pitch = 16ul;
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(stream.count == 0ul);
 }
 
 unsigned int v9x_run_eg_ps11_draw_tests(void)

@@ -94,7 +94,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* depth32_shift */
     0ul,            /* color_input */
     0ul,            /* specular_fog_program */
-    1ul             /* cube_textures_off, until step 6 of docs\plans\
+    V9X_D3D_CUBES_WITH_DDI8 /* cube_textures_off: step 6 of docs\plans\
                      * ati-terascale-ps11.md places them */
 };
 
@@ -439,6 +439,66 @@ static void v9x_d3d_eg_resolve_chain(const V9X_DD_SURFACE_LCL *surface,
     }
 }
 
+/*
+ * Cubes, step 6 of docs\plans\ati-terascale-ps11.md, as the Oland's
+ * (d3d_vi.c). The Direct3D 8 runtime hands a video-memory cube to
+ * CreateSurface whole, its six faces named in DDSCAPS2. It is placed in
+ * v9x_eg_3d_cube_layout's order and remembered by +X's top's offset, which
+ * is what a stage's texture record carries; a texture there samples as a
+ * cube. HAL statics are shared by every process, as video memory is.
+ */
+#define V9X_D3D_EG_CUBES 64ul
+
+typedef struct v9x_d3d_eg_cube {
+    DWORD base;         /* 0: the slot is free */
+    DWORD levels;
+    DWORD mip_offset;   /* level 1, or base for one level */
+} V9X_D3D_EG_CUBE;
+
+static V9X_D3D_EG_CUBE v9x_d3d_eg_cubes[V9X_D3D_EG_CUBES];
+
+/* The placed cube whose +X top is at offset, or null. */
+static V9X_D3D_EG_CUBE *v9x_d3d_eg_cube_at(DWORD offset)
+{
+    DWORD n;
+
+    for (n = 0ul; offset != 0ul && n < V9X_D3D_EG_CUBES; ++n) {
+        if (v9x_d3d_eg_cubes[n].base == offset) {
+            return &v9x_d3d_eg_cubes[n];
+        }
+    }
+    return 0;
+}
+
+static DWORD v9x_d3d_eg_caps2(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS2 + 4ul)) {
+        return 0ul;
+    }
+    return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS2);
+}
+
+/* The face a surface's DDSCAPS2 names, 0 to 5 from +X, or
+ * V9X_EG_CUBE_FACES for none or more than one. */
+static DWORD v9x_d3d_eg_cube_face(DWORD caps2)
+{
+    DWORD bits = caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES;
+    DWORD face;
+
+    for (face = 0ul; face < V9X_EG_CUBE_FACES; ++face) {
+        if (bits == (0x400ul << face)) {
+            return face;
+        }
+    }
+    return V9X_EG_CUBE_FACES;
+}
+
 /* The bound texture's level 0 as the map takes it. */
 static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
                                        V9X_D3D_EG_TEXTURE *texture)
@@ -447,10 +507,12 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    const V9X_D3D_EG_CUBE *cube;
     DWORD snorm = 0ul;
     DWORD offset;
 
     texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+    texture->cube = 0ul;
     texture->has_key = 0ul;
     texture->key = 0ul;
     if (surface == 0 || surface->lpGbl == 0 ||
@@ -481,7 +543,19 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         texture->has_key = 1ul;
         texture->key = surface->ddckCKSrcBltLow;
     }
-    if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+    /* A cube's other faces are attached to its +X top as levels are, so
+     * its levels come from the record and the list is not walked. */
+    cube = v9x_d3d_eg_cube_at(offset);
+    if (cube != 0) {
+        texture->cube = 1ul;
+        texture->levels = cube->levels;
+        texture->mip_offset = cube->mip_offset;
+    } else if ((v9x_d3d_eg_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+        /* A cube DirectDraw placed, its faces wherever they fell: refused
+         * and counted, where sampling its +X face flat would draw a wrong
+         * picture. */
+        texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+    } else if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
         v9x_d3d_eg_resolve_chain(surface, bytes, texture);
     }
 }
@@ -640,6 +714,7 @@ typedef struct v9x_d3d_eg_program_key {
     DWORD serial;
     DWORD projected;
     DWORD unbound;      /* stages sampled with no texture */
+    DWORD cube;         /* stages whose texture is a cube */
     DWORD fog;
 } V9X_D3D_EG_PROGRAM_KEY;
 
@@ -669,6 +744,7 @@ static int v9x_d3d_eg_program_is(const V9X_D3D_EG_PROGRAM *entry,
            entry->key.serial == key->serial &&
            entry->key.projected == key->projected &&
            entry->key.unbound == key->unbound &&
+           entry->key.cube == key->cube &&
            entry->key.fog == key->fog;
 }
 
@@ -704,7 +780,7 @@ static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_make(
     DWORD gpu;
     DWORD index;
 
-    desc.cube = 0ul;
+    desc.cube = key->cube;
     desc.projected = key->projected;
     desc.unbound = key->unbound;
     desc.fog = key->fog;
@@ -853,6 +929,7 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
     key.serial = 0ul;
     key.projected = 0ul;
     key.unbound = 0ul;
+    key.cube = 0ul;
     key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
     reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &key.combine);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
@@ -993,10 +1070,11 @@ static int v9x_d3d_eg_send_wide(const V9X_R3D_DRAW *draw,
                                    triangle_count * 3ul);
 }
 
-/* Whether the program looks a bound texture up with a 3D direction
- * (texm3x3tex and its kin): a cube, which nothing places here yet. */
+/* Whether the program looks one of the flat textures up with a 3D
+ * direction (texm3x3tex and its kin), which only a cube or a volume takes;
+ * volumes are not offered here. */
 static int v9x_d3d_eg_wants_cube(const V9X_PS11_PROGRAM *program,
-                                 v9x_u32 bound)
+                                 v9x_u32 flat)
 {
     v9x_u32 index;
 
@@ -1006,7 +1084,7 @@ static int v9x_d3d_eg_wants_cube(const V9X_PS11_PROGRAM *program,
         if ((inst->op == V9X_PS11_TEXM3X3TEX ||
              inst->op == V9X_PS11_TEXM3X3SPEC ||
              inst->op == V9X_PS11_TEXM3X3VSPEC) &&
-            (bound & (1ul << inst->dst_reg)) != 0ul) {
+            (flat & (1ul << inst->dst_reg)) != 0ul) {
             return 1;
         }
     }
@@ -1031,6 +1109,7 @@ static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
     DWORD index;
     DWORD started;
     v9x_u32 bound = 0ul;
+    v9x_u32 cubes = 0ul;
     v9x_u32 reason;
 
     if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
@@ -1044,11 +1123,14 @@ static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
             v9x_d3d_eg_resolve_texture(&shader->texture[index],
                                        &texture[index]);
             bound |= 1ul << index;
+            if (texture[index].cube != 0ul) {
+                cubes |= 1ul << index;
+            }
         }
     }
     if (!v9x_eg_cp_addresses(&gpu_high, &heap_gpu)) {
         reason = V9X_D3D_EG_REFUSE_ADDRESS;
-    } else if (v9x_d3d_eg_wants_cube(shader->program, bound)) {
+    } else if (v9x_d3d_eg_wants_cube(shader->program, bound & ~cubes)) {
         reason = V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
     } else {
         reason = v9x_d3d_eg_map_shader(draw, shader->texture, texture, bound,
@@ -1067,6 +1149,7 @@ static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
     key.serial = shader->serial;
     key.projected = shader->env.projected;
     key.unbound = shader->program->samples & ~bound;
+    key.cube = cubes;
     key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
     entry = v9x_d3d_eg_program_find(&key);
     if (entry == 0) {
@@ -1306,6 +1389,95 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
 }
 
 /*
+ * A video-memory cube, placed whole in v9x_eg_3d_cube_layout's order: six
+ * square faces of equal levels, +X's top first, and a free slot to
+ * remember it by. Declined, for DirectDraw to place, when any of that does
+ * not hold.
+ */
+static DWORD v9x_d3d_eg_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 level_offsets[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 level_pitches[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 slices[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 offsets[V9X_EG_CUBE_FACES * V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_CUBE_FACES * V9X_D3D_EG_LEVELS_MAX];
+    DWORD seen[V9X_EG_CUBE_FACES];
+    V9X_D3D_EG_CUBE *slot = 0;
+    v9x_u32 total;
+    DWORD side = (DWORD)list[0]->lpGbl->wWidth;
+    DWORD levels = data->dwSCnt / V9X_EG_CUBE_FACES;
+    DWORD bytes = 0ul;
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+    DWORD index;
+    DWORD face;
+    DWORD level;
+    DWORD base;
+
+    format = v9x_d3d_eg_format_of(list[0], &bytes, &has_alpha, &snorm);
+    if (format == V9X_D3D_EG_TEXTURE_UNKNOWN ||
+        data->dwSCnt % V9X_EG_CUBE_FACES != 0ul || levels == 0ul ||
+        levels > V9X_D3D_EG_LEVELS_MAX ||
+        side > v9x_d3d_eg_limits.texture_size_max ||
+        !v9x_eg_3d_cube_layout(format, side, levels, level_offsets, slices,
+                               level_pitches, &total)) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (index = 0ul; index < V9X_D3D_EG_CUBES; ++index) {
+        if (v9x_d3d_eg_cubes[index].base == 0ul) {
+            slot = &v9x_d3d_eg_cubes[index];
+            break;
+        }
+    }
+    if (slot == 0) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+
+    /* Each surface's face from its DDSCAPS2 and level from its edge, each
+     * pair once; +X's top must lead the list, the block's first byte. */
+    for (face = 0ul; face < V9X_EG_CUBE_FACES; ++face) {
+        seen[face] = 0ul;
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        const V9X_DD_SURFACE_LCL *surface = list[index];
+        DWORD edge;
+
+        if (surface == 0 || surface->lpGbl == 0 ||
+            (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        face = v9x_d3d_eg_cube_face(v9x_d3d_eg_caps2(surface));
+        edge = (DWORD)surface->lpGbl->wWidth;
+        for (level = 0ul; level < levels; ++level) {
+            if (edge == ((side >> level) != 0ul ? side >> level : 1ul)) {
+                break;
+            }
+        }
+        if (face >= V9X_EG_CUBE_FACES || level == levels ||
+            (DWORD)surface->lpGbl->wHeight != edge ||
+            (seen[face] & (1ul << level)) != 0ul ||
+            (index == 0ul && (face != 0ul || level != 0ul))) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        seen[face] |= 1ul << level;
+        offsets[index] = level_offsets[level] + face * slices[level];
+        pitches[index] = level_pitches[level] * bytes;
+    }
+    if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total, offsets,
+                            pitches, &base) != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    slot->base = base;
+    slot->levels = levels;
+    slot->mip_offset = levels > 1ul ? base + level_offsets[1] : base;
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
  * Placement. An offscreen render target gets its pitch rounded to 8
  * pixels and 32 bytes, 256-aligned. A Z16 buffer gets its pitch rounded to 16 pixels,
  * the bind alignment and whole 8-pixel tiles, and its rows to 8, the DB's
@@ -1333,7 +1505,7 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD level;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
-        data->dwSCnt > V9X_D3D_EG_LEVELS_MAX || data->lplpSList == 0) {
+        data->lplpSList == 0) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
@@ -1345,6 +1517,13 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     width = (DWORD)surface->lpGbl->wWidth;
     height = (DWORD)surface->lpGbl->wHeight;
     if (width == 0ul || height == 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (v9x_d3d_eg_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+        return v9x_d3d_eg_create_cube(data);
+    }
+    if (data->dwSCnt > V9X_D3D_EG_LEVELS_MAX) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
 
@@ -1443,7 +1622,21 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
 
 static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
-    (void)v9x_d3d_place_release(data, V9X_D3D_EG_SURFACE_ALIGN);
+    const V9X_DD_SURFACE_LCL *surface =
+        data != 0 ? (const V9X_DD_SURFACE_LCL *)data->lpDDSurface : 0;
+    V9X_D3D_EG_CUBE *cube;
+    DWORD offset;
+
+    /* A cube's +X top frees the block; forget the cube that started there,
+     * by the offset it had before the release. */
+    offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
+                                                 : 0xfffffffful;
+    if (v9x_d3d_place_release(data, V9X_D3D_EG_SURFACE_ALIGN)) {
+        cube = v9x_d3d_eg_cube_at(offset);
+        if (cube != 0) {
+            cube->base = 0ul;
+        }
+    }
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */

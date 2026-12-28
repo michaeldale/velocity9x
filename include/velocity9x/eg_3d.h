@@ -389,6 +389,20 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
                               v9x_u32 *offsets, v9x_u32 *pitches,
                               v9x_u32 *total_bytes);
 
+/*
+ * A cube map of side x side texels: linear aligned like a chain, whatever
+ * its levels, each level its faces one after another from +X in
+ * D3DCUBEMAP_FACES order, level 1 at MIP_ADDRESS. With more than one level
+ * a level takes eight faces' room, as GCN's does (vi_3d.h,
+ * v9x_vi_3d_cube_slots). Fills each level's offset, the bytes from one of
+ * its faces to the next, and its pitch in texels; 1, or 0 for what
+ * v9x_eg_3d_mip_layout refuses.
+ */
+#define V9X_EG_CUBE_FACES 6ul
+int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
+                          v9x_u32 *offsets, v9x_u32 *slices,
+                          v9x_u32 *pitches, v9x_u32 *total_bytes);
+
 /* SQ_TEX_SAMPLER_WORD0's MIP_FILTER (bits 16:15). */
 #define V9X_EG_MIP_NONE   0ul
 #define V9X_EG_MIP_POINT  1ul
@@ -429,6 +443,8 @@ struct v9x_eg_3d_texture {
     /* Texels read as signed, -1 to 1, the low byte red: 8_8 (V8U8) and
      * 8_8_8_8 (Q8W8V8U8). */
     v9x_u32 snorm;
+    /* A cube map laid out by v9x_eg_3d_cube_layout. */
+    v9x_u32 cube;
 };
 struct v9x_eg_3d_ps11 {
     v9x_u32 export_count;   /* the vertex shader's, export n semantic n */

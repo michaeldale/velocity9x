@@ -544,6 +544,9 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_VTX_CNTL_ROUND           0x00000004ul
 #define EG_VTX_CNTL_CENTRE_HALF     0x00000001ul
 #define EG_TEX_DIM_2D               1ul
+#define EG_TEX_DIM_CUBEMAP          3ul
+/* WORD5's LAST_ARRAY (29:17): a cube's faces are array slices 0 to 5. */
+#define EG_TEX_LAST_ARRAY_SHIFT     17
 #define EG_TEX_PITCH_SHIFT          6
 #define EG_TEX_WIDTH_SHIFT          18
 #define EG_TEX_ARRAY_MODE_SHIFT     28
@@ -926,6 +929,35 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
     return 1;
 }
 
+/* Face slots a level takes once a cube has levels: six rounded up to a
+ * power of two. */
+#define EG_CUBE_PADDED_SLOTS 8ul
+
+int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
+                          v9x_u32 *offsets, v9x_u32 *slices,
+                          v9x_u32 *pitches, v9x_u32 *total_bytes)
+{
+    v9x_u32 bytes = v9x_eg_3d_texel_bytes(format);
+    v9x_u32 slots = levels > 1ul ? EG_CUBE_PADDED_SLOTS : V9X_EG_CUBE_FACES;
+    v9x_u32 edge = side;
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+
+    /* One face's chain gives the pitches; its offsets are replaced. */
+    if (!v9x_eg_3d_mip_layout(format, side, side, levels, offsets, pitches,
+                              total_bytes)) {
+        return 0;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        slices[level] = pitches[level] * bytes * edge;
+        offsets[level] = offset;
+        offset += slices[level] * slots;
+        edge = edge > 1ul ? edge >> 1 : 1ul;
+    }
+    *total_bytes = offset;
+    return 1;
+}
+
 static int v9x_eg_3d_aligned(v9x_u32 gpu)
 {
     return (gpu & EG_ALIGN_256) == 0ul;
@@ -1255,11 +1287,15 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
             texture->levels > V9X_EG_MIP_LEVELS_MAX) {
             return 0;
         }
-        /* One level linear general, a chain linear aligned, as in
-         * v9x_eg_3d_state_valid. */
-        if (texture->levels == 1ul ?
+        if (texture->cube != 0ul && texture->width != texture->height) {
+            return 0;
+        }
+        /* One level linear general, a chain or a cube linear aligned, as
+         * in v9x_eg_3d_state_valid. */
+        if (texture->levels == 1ul && texture->cube == 0ul ?
             ((texture->pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) != 0ul :
-            (!v9x_eg_3d_aligned(texture->mip_gpu) ||
+            ((texture->levels > 1ul &&
+              !v9x_eg_3d_aligned(texture->mip_gpu)) ||
              (texture->pitch %
               v9x_eg_3d_mip_palign(EG_MIP_PITCH_BYTES, bytes)) != 0ul)) {
             return 0;
@@ -1329,12 +1365,13 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE,
                                               EG_RESOURCE_DWORDS + 1ul));
         v9x_eg_pm4_put(stream, n * EG_RESOURCE_DWORDS);
-        v9x_eg_pm4_put(stream, EG_TEX_DIM_2D |
+        v9x_eg_pm4_put(stream, (texture->cube != 0ul ? EG_TEX_DIM_CUBEMAP :
+                                                       EG_TEX_DIM_2D) |
                        (((texture->pitch >> 3) - 1ul) <<
                         EG_TEX_PITCH_SHIFT) |
                        ((texture->width - 1ul) << EG_TEX_WIDTH_SHIFT));
         v9x_eg_pm4_put(stream, (texture->height - 1ul) |
-                       ((texture->levels > 1ul ?
+                       ((texture->levels > 1ul || texture->cube != 0ul ?
                          V9X_EG_ARRAY_LINEAR_ALIGNED :
                          V9X_EG_ARRAY_LINEAR_GENERAL) <<
                         EG_TEX_ARRAY_MODE_SHIFT));
@@ -1351,7 +1388,10 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                texture->format == V9X_EG_COLOR_5_6_5 ||
                                texture->opaque != 0ul ?
                                EG_TEX_SWIZZLE_ZYX1 : EG_TEX_SWIZZLE_ZYXW);
-        v9x_eg_pm4_put(stream, texture->levels - 1ul);
+        v9x_eg_pm4_put(stream, (texture->levels - 1ul) |
+                               (texture->cube != 0ul ?
+                                (V9X_EG_CUBE_FACES - 1ul) <<
+                                EG_TEX_LAST_ARRAY_SHIFT : 0ul));
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, texture->format | EG_TEX_VALID_TEXTURE);
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_SAMPLER,

@@ -56,6 +56,7 @@ static void base_texture(V9X_R3D_DRAW *draw, V9X_D3D_EG_TEXTURE *texture)
     texture->mip_offset = 0ul;
     texture->has_key = 0ul;
     texture->snorm = 0ul;
+    texture->cube = 0ul;
     texture->key = 0ul;
 }
 
@@ -983,6 +984,40 @@ static void test_shader_map(void)
     CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 8ul, HEAP_GPU, 0ul,
                                 &state, &ps11) ==
           V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS);
+
+    /* A cube on stage 1, its levels and mip filter as a chain's and its
+     * faces clamped whatever the stage asks. */
+    texture[1] = texture[0];
+    texture[1].cube = 1ul;
+    texture[1].width = 32ul;
+    texture[1].height = 32ul;
+    texture[1].levels = 6ul;
+    texture[1].mip_offset = 0x00210000ul;
+    sampler[1].min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    sampler[1].address_u = V9X_R3D_ADDRESS_MIRROR;
+    CHECK(v9x_d3d_eg_map_shader(&draw, sampler, texture, 3ul, HEAP_GPU, 0ul,
+                                &state, &ps11) == V9X_D3D_EG_REFUSE_NONE);
+    CHECK(ps11.texture[0].cube == 0ul && ps11.texture[1].cube == 1ul &&
+          ps11.texture[1].levels == 6ul &&
+          ps11.texture[1].mip_gpu == HEAP_GPU + 0x00210000ul &&
+          ps11.texture[1].mip_filter == V9X_EG_MIP_LINEAR &&
+          ps11.texture[1].sampler_word0 ==
+              v9x_eg_3d_sampler(1ul, 1ul, V9X_EG_TEX_CLAMP_LAST_TEXEL,
+                                V9X_EG_TEX_CLAMP_LAST_TEXEL));
+
+    /* A cube under the fixed function, one unit and two. */
+    base_texture(&draw, &texture[0]);
+    texture[0].width = 32ul;
+    texture[0].cube = 1ul;
+    CHECK(map(&draw, texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_SHAPE);
+    base_two(&draw, texture);
+    texture[1].width = 32ul;
+    texture[1].height = 32ul;
+    texture[1].cube = 1ul;
+    CHECK(map_two(&draw, texture, &state) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_SHAPE);
+    base_draw(&draw);
 
     /* A signed texture under the fixed function, one unit and two. */
     base_texture(&draw, &texture[0]);

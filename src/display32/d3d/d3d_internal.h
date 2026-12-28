@@ -779,8 +779,11 @@ typedef struct v9x_d3d_engine_limits {
      * taken to do (v9x_d3d_cubes_claimed): the Cezanne, whose GFX9 cube
      * layout is not ported (d3d_vi_map.c refuses cubes on GFX9).
      * Appended 2026-12-19; an initialiser that stops short leaves it
-     * zero.
+     * zero. V9X_D3D_CUBES_WITH_DDI8 is off unless the chip claims DDI 8:
+     * d3d_eg.c's chips share one table, and below DDI 8 a stage with a
+     * cube has no program to draw it.
      */
+#define V9X_D3D_CUBES_WITH_DDI8 2ul
     DWORD cube_textures_off;
     /*
      * Nonzero when the engine renders into the texture pool

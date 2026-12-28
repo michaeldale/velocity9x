@@ -210,7 +210,7 @@ static v9x_u32 v9x_d3d_eg_alpha_ref(v9x_u32 ref)
 }
 
 /* One unit's texture as the builder takes it, whatever is done with the
- * texel. A signed one is the caller's to refuse. */
+ * texel. A signed one or a cube is the caller's to refuse. */
 static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
                                    const V9X_D3D_EG_TEXTURE *texture,
                                    v9x_u32 heap_gpu,
@@ -261,6 +261,7 @@ static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
     unit->format = texture->format;
     unit->opaque = texture->has_alpha == 0ul ? 1ul : 0ul;
     unit->snorm = texture->snorm;
+    unit->cube = texture->cube;
     unit->sampler_word0 = v9x_eg_3d_sampler(mag, min, clamp, clamp);
     return V9X_D3D_EG_REFUSE_NONE;
 }
@@ -281,6 +282,9 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     }
     if (unit.snorm != 0ul) {
         return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
+    }
+    if (unit.cube != 0ul) {
+        return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
     }
     if (!v9x_d3d_eg_op(draw->texture.op, &shader_op)) {
         return V9X_D3D_EG_REFUSE_TEXTURE_OP;
@@ -559,6 +563,9 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
         if (ps11->texture[unit].snorm != 0ul) {
             return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
         }
+        if (ps11->texture[unit].cube != 0ul) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+        }
         if (!v9x_d3d_eg_combine_unit(sampler, unit, combine)) {
             return V9X_D3D_EG_REFUSE_TEXTURE_OP;
         }
@@ -615,6 +622,14 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
         if (sampler[stage].address_v != 0ul) {
             ps11->texture[stage].sampler_word0 =
                 (ps11->texture[stage].sampler_word0 & ~0x38ul) | (v << 3);
+        }
+        /* The CUBE instruction's coordinates are a face's own: a filter at
+         * its edge takes the last texel, not the opposite edge's. */
+        if (texture[stage].cube != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x3ful) |
+                V9X_EG_TEX_CLAMP_LAST_TEXEL |
+                (V9X_EG_TEX_CLAMP_LAST_TEXEL << 3);
         }
     }
     state->vs_gprs = V9X_EG_WIDE_VS_GPRS;

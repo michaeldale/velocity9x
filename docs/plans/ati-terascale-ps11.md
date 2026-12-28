@@ -1,6 +1,6 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **steps 1 to 5 done**. Step 1, the
+Date: 2026-12-23. Status: **steps 1 to 6 done**. Step 1, the
 encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
 has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
 ([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
@@ -11,7 +11,9 @@ Step 4 gave the HD 5450 two texture stages the same day
 ([record](../decisions/2026-12-28-terascale-ps11-step4-two-stages.md)).
 Step 5 opened DirectX 8 pixel shaders on the HD 5450, signed bump formats
 included ([record](../decisions/2026-12-28-terascale-ps11-step5-ddi8.md)).
-Step 6 is next: cube maps.
+Step 6 added cube maps with their levels
+([record](../decisions/2026-12-28-terascale-ps11-step6-cubes.md)).
+Step 7 is next: DXT.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -144,6 +146,8 @@ Passed on the HD 5450 on 2026-12-28, NegativeBase included.
 reciprocal. The signed formats were moved to step 5, because the core
 publishes them with the shader version; T19 Normal and Bem passed there.
 *Gate:* T19 Cube has no bad pixel at both depths.
+Passed on the HD 5450 on 2026-12-28, with a new row, CubeMips, that reads
+four levels of all six faces.
 
 **7. DXT.** The layout is measured by probe first: on GCN a linear
 compressed texture did not sample by the documented rule and 1D tiles did.

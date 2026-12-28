@@ -846,6 +846,33 @@ static void test_mip(void)
           buffer[at + 7ul] == 0ul && buffer[at + 13ul] == 0ul);
 }
 
+/* A cube's levels: each its six faces, a slice apart, and with levels two
+ * slots more that hold nothing. */
+static void test_cube(void)
+{
+    v9x_u32 offsets[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, offsets,
+                                slices, pitches, &total) == 1);
+    CHECK(slices[0] == 0x800ul && slices[1] == 0x400ul &&
+          slices[2] == 0x200ul && slices[3] == 0x100ul);
+    CHECK(offsets[0] == 0ul && offsets[1] == 0x4000ul &&
+          offsets[2] == 0x6000ul && offsets[3] == 0x7000ul &&
+          total == 0x7800ul);
+    CHECK(pitches[0] == 64ul && pitches[3] == 64ul);
+    /* One level: the six faces alone, its rows still a chain's. */
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_COLOR_5_6_5, 16ul, 1ul, offsets,
+                                slices, pitches, &total) == 1);
+    CHECK(pitches[0] == 128ul && slices[0] == 0x1000ul && total == 0x6000ul);
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 5ul, offsets,
+                                slices, pitches, &total) == 0);
+    CHECK(v9x_eg_3d_cube_layout(0x31ul, 8ul, 1ul, offsets, slices, pitches,
+                                &total) == 0);
+}
+
 static void test_draw(void)
 {
     struct v9x_eg_pm4 stream;
@@ -879,6 +906,7 @@ unsigned int v9x_run_eg_3d_tests(void)
     test_state_high();
     test_state_vertex_cache();
     test_mip();
+    test_cube();
     test_draw();
     return failures;
 }
