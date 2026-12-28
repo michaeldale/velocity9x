@@ -117,6 +117,12 @@ $probeReports = @(
     # read back through GDI: what windowed Quake 3 found in 0.47.0's screen
     # shadow (docs\decisions\2026-11-12-ati-screen-shadow.md).
     @{ Exe = 'V9XWPRS.EXE'; Report = 'V9XWPRS.INI'; Prefix = 'wprs' }
+    # From 1.13.0. DirectX 9 on the HAL, its vertex and pixel shaders
+    # against the runtime's own. None of the others draws with a DirectX 9
+    # shader: they all passed a driver that dropped every such draw on the
+    # GCN Radeons (docs\issues\2026-12-28-gcn-vertex-shader-draws-
+    # dropped.md).
+    @{ Exe = 'V9XD9.EXE'; Report = 'V9XD9.TXT'; Prefix = 'd3d9' }
     # Last: the frame buffer against what GDI reads, after every probe has
     # drawn and closed its window.
     @{ Exe = 'V9XFBCMP.EXE'; Report = 'V9XFBCMP.INI'; Prefix = 'fbcmp' }
@@ -485,6 +491,7 @@ if ($Worker) {
             'V9XGLIDP.EXE' = Join-Path $repoRoot 'build\glide-probe\V9XGLIDP.EXE'
             'V9XR3DP.EXE'  = Join-Path $repoRoot 'build\r3d-probe\V9XR3DP.EXE'
             'V9XWPRS.EXE'  = Join-Path $repoRoot 'build\wpresent-probe\V9XWPRS.EXE'
+            'V9XD9.EXE'    = Join-Path $repoRoot 'build\d3d9-probe\V9XD9.EXE'
             'V9XFBCMP.EXE' = Join-Path $repoRoot 'build\fbcmp-probe\V9XFBCMP.EXE'
             'V9XTRACE.EXE' = Join-Path $package 'V9XTRACE.EXE'
         }
@@ -904,6 +911,7 @@ if ($SummaryOnly) {
     & (Join-Path $PSScriptRoot "build-glide-probe.ps1") -BuildId $buildId | Out-Null
     & (Join-Path $PSScriptRoot "build-r3d-probe.ps1") -BuildId $buildId | Out-Null
     & (Join-Path $PSScriptRoot "build-wpresent-probe.ps1") -BuildId $buildId | Out-Null
+    & (Join-Path $PSScriptRoot "build-d3d9-probe.ps1") -BuildId $buildId | Out-Null
     & (Join-Path $PSScriptRoot "build-fbcmp-probe.ps1") -BuildId $buildId | Out-Null
 }
 
@@ -1072,7 +1080,7 @@ function Get-V9xCheckName {
     if ($FileName -match '^v9xd32-(.+)-V9XD32\.TXT$') {
         return "V9XD32 $($Matches[1])"
     }
-    if ($FileName -match '^[a-z0-9]+-(V9X[A-Z0-9]+)\.INI$') {
+    if ($FileName -match '^[a-z0-9]+-(V9X[A-Z0-9]+)\.(INI|TXT)$') {
         return $Matches[1]
     }
     return $null
@@ -1111,7 +1119,7 @@ function Get-V9xCell {
         # Some V9XD32 tests (T21) fail only through the Failures mask.
         $result += " (Failures=$($verdicts['Failures']))"
     }
-    $build = Select-String -LiteralPath $Path -Pattern '^Build=(.*)$' | Select-Object -First 1
+    $build = Select-String -LiteralPath $Path -Pattern '^(?:\[\w+\])?Build=(.*)$' | Select-Object -First 1
     if ($build -and $build.Matches[0].Groups[1].Value -ne $buildId) {
         $result += " (Build=$($build.Matches[0].Groups[1].Value))"
     }
@@ -1195,7 +1203,7 @@ if ($buildId -match '-dirty$') {
     $statusLine += ' from a clean tree.'
 }
 if (-not $SkipProbeBuild -and -not $SummaryOnly) {
-    $statusLine += " The probes (V9XD32, V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS, V9XFBCMP) were rebuilt with that build id first."
+    $statusLine += " The probes (V9XD32, V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS, V9XD9, V9XFBCMP) were rebuilt with that build id first."
 }
 $statusLine += " Every probe report's ``Build=`` line is checked against it below."
 $md += $statusLine

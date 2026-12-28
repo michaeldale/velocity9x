@@ -91,7 +91,8 @@ It prints one line per machine as each finishes.
 It rebuilds the probes with the packages' build id, then on every
 machine at once installs the machine's family package by WININIT renames
 and `reset`, checks each installed file's hash, and runs V9XD32 (once per
-switch the list gives), V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS and V9XFBCMP.
+switch the list gives), V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS, V9XD9 and
+V9XFBCMP. V9XD9 is the only one that draws with DirectX 9 shaders.
 V9XWPRS presents into a window through DirectDraw and OpenGL, times it and
 reads the window back through GDI; the record sets its times beside the
 previous release's. V9XFBCMP, last, compares the frame buffer with what
