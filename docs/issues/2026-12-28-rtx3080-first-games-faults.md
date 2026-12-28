@@ -1,7 +1,8 @@
 # RTX 3080: faults in the first Direct3D games
 
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
-(boot 46), 4 fixed (boot 47). 3 reported only. 5 open.** By the owner of M-Y594FB in the remote-help
+(boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
+the game's sound loading, not ours.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -119,4 +120,27 @@ beside it and without. Not investigated.
    [cause and fix](../decisions/2026-12-28-ga102-texel-ties.md)). Levels were
    not looked at, and the owner has not said yet.
 5. **Mortal Kombat 4: stutters for a bit** between the menu and a fight. The
-   owner wonders whether it is the loading. Not measured.
+   owner wonders whether it is the loading. It is: the game stops drawing
+   once, for about a second, while it sets up the fight's sounds.
+
+## 5, measured on boot 47: DirectSound, not the display driver
+
+`V9XPROF.EXE` samples the game's main thread about once a millisecond. In
+three runs from the menu into a fight the only pause over 0.3 s was just
+before the fight: 1382, 832 and 839 ms without one sample in `V9XHAL.DLL`,
+so no frame was being drawn. The fights after it had no pause over 60 ms
+([pauses](../probe/ga102-direct3d-2026-12-28/boot47-mk4-pauses.txt)).
+
+Of the 639 samples in the last run's pause, 615 (96 %) were under two calls in
+the game's code, both through an object's table of methods: at `004C2049`
+method 3 with a description, a result pointer and 0 (511), and at `004C20E6`
+method 5 with two objects (104). Those are IDirectSound's `CreateSoundBuffer`
+and `DuplicateSoundBuffer`. That is read from the method numbers and
+arguments; the object itself was not logged.
+
+Ruled out, with `V9XDDTR.EXE` timing them: the disk (1206 reads and seeks for
+3.6 MB, 8 ms in all) and the CD audio commands (under 0.2 ms each at that
+point) ([log](../probe/ga102-direct3d-2026-12-28/boot47-mk4-files-and-cd.txt)).
+
+Nothing to fix here. Whether the pause is as long with another sound driver
+or on another PC was not measured.

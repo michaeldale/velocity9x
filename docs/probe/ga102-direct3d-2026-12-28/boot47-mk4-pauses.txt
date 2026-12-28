@@ -1,0 +1,39 @@
+at    292 ms for  171 ms
+       54 K32_NtCreateFile+2f<4c20e6
+       35 K32 bff712c5<4aed35
+       29 Sleep+e<0
+       17 K32_NtCreateFile+2f<4c2049
+        7 IsBadWritePtr+1135<4c2049
+        3 WINMM+62d4<0
+        3 EXE+ac1eb<4b06eb
+        2 SetCommConfig+b84<4c2049
+        1 EXE+ad695<0
+        1 DDRAW+114a2<0
+        1 16:2a17
+        1 EXE+ac1ca<4b06eb
+at   4066 ms for  291 ms
+       13 Sleep+e<0
+       11 K32 bff712c5<480020
+        6 WINMM+62d4<0
+        1 EXE+bc550<0
+        1 SetCommConfig+b84<4c24be
+at   5733 ms for   61 ms
+       13 Sleep+e<0
+        1 WINMM+62d4<0
+at  39103 ms for   62 ms
+        6 Sleep+e<0
+        1 WINMM+62d4<0
+at  80236 ms for  839 ms
+      235 K32_NtCreateFile+2f<4c2049
+      199 IsBadWritePtr+1135<4c2049
+      104 K32_NtCreateFile+2f<4c20e6
+       75 SetCommConfig+b84<4c2049
+       13 Sleep+e<0
+        6 IsBadWritePtr+1135<4c21c0
+        1 EXE+bc544<0
+        1 GetUserDefaultLCID+be8<4c283a
+        1 EXE+ac18c<4b06eb
+        1 Sleep+84<4c2049
+        1 Sleep+c7<4c2049
+        1 WINMM+62d4<0
+normal [('Sleep+e<0', 809), ('HAL+355f2<4adcc2', 62), ('WINMM+62d4<0', 59), ('HAL+2e6a<4adcc2', 11), ('HAL+2ff8<4adcc2', 9)]

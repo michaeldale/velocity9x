@@ -1,0 +1,29 @@
+1364717 CreateFileA filesys.dat = 00000024 kc=9
+1364721 reads from 1364717: calls=1 seeks=0 bytes=12288 span=3734 in reads=5 in seeks=0 from 004C7EBD 00000000
+1364838 mciSendCommandA device=0 message=803 flags=00002100 = 0 kc=94482
+1364838 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=119
+1365053 reads from 1364851: calls=48 seeks=10 bytes=1323520 span=167183 in reads=534 in seeks=10 from 004C7EBD 004C7928
+1365053 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=142
+1365053 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=114
+1365053 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=119
+1365054 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=117
+1365054 mciSendCommandA device=1 message=814 flags=00000110 = 0 kc=118
+1422158 reads from 1365085: calls=287 seeks=118 bytes=3123200 span=49374020 in reads=1186 in seeks=214 from 004C7EBD 004C7928
+1422158 mciSendCommandA device=1 message=814 flags=00000100 = 0 kc=135
+1422158 mciSendCommandA device=1 message=80D flags=00000400 = 0 kc=1
+1422158 mciSendCommandA device=1 message=806 flags=0000000C = 282 kc=121
+1431861 mciSendCommandA device=1 message=804 flags=00000000 = 0 kc=77
+
+The fight's load, an earlier run, times in microseconds:
+861732 reads and seeks from 860995: calls=1206 bytes=3596184 us=8161
+861732 mciSendCommandA device=1 message=814 flags=00000100 = 0 us=177
+861732 mciSendCommandA device=1 message=80D flags=00000400 = 0 us=6
+861732 mciSendCommandA device=1 message=806 flags=0000000C = 282 us=153
+862389 dd FlipToGDISurface hr=00000000 00000000 00000000 00000000 00000000
+862670 GetDeviceCaps index,answer hr=00000000 0000000C 00000020 00000000 00000000
+862670 GetDeviceCaps index,answer hr=00000000 0000000E 00000001 00000000 00000000
+
+code 004C2049: E2 00 00 00 89 4C 24 40 74 0E 8B 10 6A 00 8D 4C 24 34 55 51 50 FF 52 0C
+code 004C20E6: 52 4C 8D BE B4 9D F8 00 A1 B0 92 F9 00 8B 55 00 57 52 8B 08 50 FF 51 14
+code 004C21C0: 04 00 00 00 8B 06 85 C0 74 14 8B 08 50 FF 51 48 8B 06 50 8B 10 FF 52 08
+code 004AED35: 1C 8B 15 5C 6B 58 00 8B 08 68 68 6B 58 00 52 8D 54 24 6C 52 50 FF 51 20

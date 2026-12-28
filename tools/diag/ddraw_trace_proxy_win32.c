@@ -930,7 +930,135 @@ static HRESULT __stdcall w_cocreate(DWORD *class, void *outer, DWORD context,
     return r;
 }
 
+/* Where a pause goes: file calls and CD audio, timed. Reads and seeks are
+ * added up and written as one line at the next open, close or MCI call. */
+typedef DWORD (__stdcall *T_MCI)(DWORD, UINT, DWORD, DWORD);
+
+static DWORD t_io_calls;
+static DWORD t_io_seeks;
+static DWORD t_io_bytes;
+static DWORD t_io_first;
+static DWORD t_io_begin;
+static DWORD t_io_read;
+static DWORD t_io_seek;
+static DWORD t_io_from[2];
+
+/* The processor's counter over 4096: a step of about a microsecond, and over
+ * an hour in 32 bits. */
+static DWORD t_now(void);
+#pragma aux t_now = \
+    0x0f 0x31 \
+    "shrd eax,edx,12" \
+    value [eax] modify [edx];
+
+static void t_io_note(DWORD begin, DWORD bytes, int seek, DWORD from)
+{
+    DWORD spent = t_now() - begin;
+
+    if (t_io_calls++ == 0ul) {
+        t_io_first = GetTickCount();
+        t_io_begin = begin;
+    }
+    t_io_from[seek] = from;
+    if (seek) {
+        ++t_io_seeks;
+        t_io_seek += spent;
+    } else {
+        t_io_bytes += bytes;
+        t_io_read += spent;
+    }
+}
+
+/* Counts are of 4096 cycles; the span's own tells how many are a second. */
+static void t_io_flush(void)
+{
+    char line[200];
+
+    if (t_io_calls == 0ul) {
+        return;
+    }
+    wsprintfA(line, "%lu reads from %lu: calls=%lu seeks=%lu bytes=%lu "
+              "span=%lu in reads=%lu in seeks=%lu from %08lX %08lX\r\n",
+              GetTickCount(), t_io_first, t_io_calls, t_io_seeks, t_io_bytes,
+              t_now() - t_io_begin, t_io_read, t_io_seek, t_io_from[0],
+              t_io_from[1]);
+    t_io_calls = 0ul;
+    t_io_seeks = 0ul;
+    t_io_bytes = 0ul;
+    t_io_read = 0ul;
+    t_io_seek = 0ul;
+    t_write(line);
+}
+
+static BOOL __stdcall w_read(HANDLE file, void *to, DWORD bytes, DWORD *got,
+                             OVERLAPPED *overlapped)
+{
+    DWORD begin = t_now();
+    BOOL r = ReadFile(file, to, bytes, got, overlapped);
+
+    t_io_note(begin, got != 0 ? *got : 0ul, 0, ((DWORD *)&file)[-1]);
+    return r;
+}
+
+static DWORD __stdcall w_seek(HANDLE file, LONG low, LONG *high, DWORD method)
+{
+    DWORD begin = t_now();
+    DWORD r = SetFilePointer(file, low, high, method);
+
+    t_io_note(begin, 0ul, 1, ((DWORD *)&file)[-1]);
+    return r;
+}
+
+static HANDLE __stdcall w_open(const char *name, DWORD access, DWORD share,
+                               SECURITY_ATTRIBUTES *security, DWORD how,
+                               DWORD flags, HANDLE template)
+{
+    DWORD begin;
+    HANDLE r;
+    char line[240];
+
+    t_io_flush();
+    begin = t_now();
+    r = CreateFileA(name, access, share, security, how, flags, template);
+    begin = t_now() - begin;
+    wsprintfA(line, "%lu CreateFileA %.150s = %08lX kc=%lu\r\n",
+              GetTickCount(), name != 0 ? name : "", (DWORD)r,
+              begin);
+    t_write(line);
+    return r;
+}
+
+static BOOL __stdcall w_close(HANDLE handle)
+{
+    t_io_flush();
+    return CloseHandle(handle);
+}
+
+static DWORD __stdcall w_mci(DWORD device, UINT message, DWORD flags,
+                             DWORD parameters)
+{
+    DWORD begin;
+    DWORD r;
+    char line[160];
+
+    t_io_flush();
+    begin = t_now();
+    r = ((T_MCI)t_from("WINMM.DLL", "mciSendCommandA"))
+            (device, message, flags, parameters);
+    begin = t_now() - begin;
+    wsprintfA(line, "%lu mciSendCommandA device=%lu message=%03lX "
+              "flags=%08lX = %lu kc=%lu\r\n", GetTickCount(), device,
+              (DWORD)message, flags, r, begin);
+    t_write(line);
+    return r;
+}
+
 static const T_IMPORT_HOOK t_import_hooks[] = {
+    { "KERNEL32.DLL", "ReadFile", (void *)w_read },
+    { "KERNEL32.DLL", "SetFilePointer", (void *)w_seek },
+    { "KERNEL32.DLL", "CreateFileA", (void *)w_open },
+    { "KERNEL32.DLL", "CloseHandle", (void *)w_close },
+    { "WINMM.DLL", "mciSendCommandA", (void *)w_mci },
     { "DDRAW.DLL", "DirectDrawEnumerateA", (void *)w_enumerate },
     { "KERNEL32.DLL", "LoadLibraryA", (void *)w_load },
     { "KERNEL32.DLL", "GetProcAddress", (void *)w_proc },

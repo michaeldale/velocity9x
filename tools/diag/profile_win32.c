@@ -16,7 +16,12 @@
  *   C:\V9XDIAG\V9XPROF.BIN  one record a sample: tick, eip, cs (3 DWORDs)
  *   C:\V9XDIAG\V9XPROF.TXT  the program's 32-bit modules as they appeared
  *                            (toolhelp, polled once a second), the base of
- *                            every 16-bit code selector seen, and totals
+ *                            every 16-bit code selector seen, totals, and
+ *                            KERNEL32's exports: Windows 98 maps it at one
+ *                            address in every program
+ *   C:\V9XDIAG\V9XPROF.STK  one DWORD a sample: the first address on the
+ *                            stack in the program's own code, or 0 - who
+ *                            called the module the sample is in
  * The host resolves addresses against those (scripts\report-profile.ps1).
  * Only the main thread is seen: a program that draws from another thread
  * shows its main thread waiting in USER32.
@@ -33,6 +38,10 @@
 
 #define V9X_PROF_BIN_PATH      V9X_DIAG_PATH("V9XPROF.BIN")
 #define V9X_PROF_TXT_PATH      V9X_DIAG_PATH("V9XPROF.TXT")
+#define V9X_PROF_STK_PATH      V9X_DIAG_PATH("V9XPROF.STK")
+/* Where a Win32 program loads unless it says otherwise. */
+#define V9X_PROF_IMAGE_BASE    0x00400000ul
+#define V9X_PROF_STACK_DWORDS  512ul
 /* 1,048,576 samples: over 17 minutes at a millisecond. */
 #define V9X_PROF_MAX_SAMPLES   0x100000ul
 #define V9X_PROF_RECORD_DWORDS 3ul
@@ -45,6 +54,9 @@ typedef HANDLE (WINAPI *V9X_PROF_SNAPSHOT)(DWORD, DWORD);
 typedef BOOL (WINAPI *V9X_PROF_MODULE_WALK)(HANDLE, LPMODULEENTRY32);
 
 static DWORD *v9x_prof_samples;
+static DWORD *v9x_prof_callers;
+static DWORD v9x_prof_code_start;
+static DWORD v9x_prof_code_bytes;
 static DWORD v9x_prof_count;
 static DWORD v9x_prof_module_base[V9X_PROF_MAX_MODULES];
 static DWORD v9x_prof_module_count;
@@ -66,6 +78,71 @@ static void v9x_prof_write(const char *text, int length)
 }
 
 /* The program's command line: ours past our own name, quoted or not. */
+/* The program's code, from its headers in memory. */
+static void v9x_prof_find_code(HANDLE process)
+{
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS nt;
+    DWORD got;
+
+    if (ReadProcessMemory(process, (const void *)V9X_PROF_IMAGE_BASE, &dos,
+                          sizeof(dos), &got) &&
+        ReadProcessMemory(process,
+                          (const void *)(V9X_PROF_IMAGE_BASE + dos.e_lfanew),
+                          &nt, sizeof(nt), &got)) {
+        v9x_prof_code_start = V9X_PROF_IMAGE_BASE +
+                              nt.OptionalHeader.BaseOfCode;
+        v9x_prof_code_bytes = nt.OptionalHeader.SizeOfCode;
+    }
+}
+
+/* The first DWORD on the thread's stack that points into the program's code.
+ * A guess at the caller: a stale value reads the same. */
+static DWORD v9x_prof_caller(HANDLE process, DWORD stack)
+{
+    DWORD words[V9X_PROF_STACK_DWORDS];
+    DWORD got = 0ul;
+    DWORD index;
+
+    if (!ReadProcessMemory(process, (const void *)stack, words,
+                           sizeof(words), &got)) {
+        return 0ul;
+    }
+    for (index = 0ul; index < got / sizeof(DWORD); ++index) {
+        if (words[index] - v9x_prof_code_start < v9x_prof_code_bytes) {
+            return words[index];
+        }
+    }
+    return 0ul;
+}
+
+static void v9x_prof_kernel_exports(void)
+{
+    const BYTE *base = (const BYTE *)GetModuleHandleA("KERNEL32.DLL");
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)
+        (base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const IMAGE_EXPORT_DIRECTORY *exports = (const IMAGE_EXPORT_DIRECTORY *)
+        (base + nt->OptionalHeader
+                    .DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT]
+                    .VirtualAddress);
+    const DWORD *functions = (const DWORD *)
+        (base + (DWORD)exports->AddressOfFunctions);
+    const DWORD *names = (const DWORD *)
+        (base + (DWORD)exports->AddressOfNames);
+    const WORD *ordinals = (const WORD *)
+        (base + (DWORD)exports->AddressOfNameOrdinals);
+    DWORD index;
+    int length;
+    char line[160];
+
+    for (index = 0ul; index < exports->NumberOfNames; ++index) {
+        length = wsprintfA(line, "export %08lX %.100s\r\n",
+                           (DWORD)base + functions[ordinals[index]],
+                           (const char *)(base + names[index]));
+        v9x_prof_write(line, length);
+    }
+}
+
 static const char *v9x_prof_target(void)
 {
     const char *line = GetCommandLineA();
@@ -227,6 +304,8 @@ void __stdcall V9xProfileEntry(void)
         ExitProcess(3ul);
     }
 
+    v9x_prof_callers = (DWORD *)VirtualAlloc(
+        0, V9X_PROF_MAX_SAMPLES * sizeof(DWORD), MEM_COMMIT, PAGE_READWRITE);
     /* Toolhelp and the multimedia timer by name: the tool's static imports
      * stay KERNEL32, USER32 and GDI32. */
     module = GetModuleHandleA("KERNEL32.DLL");
@@ -266,6 +345,7 @@ void __stdcall V9xProfileEntry(void)
         v9x_prof_write(line, length);
         ExitProcess(4ul);
     }
+    v9x_prof_find_code(process.hProcess);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     started = GetTickCount();
     length = wsprintfA(line, "start %lu pid %08lX\r\n", started,
@@ -294,6 +374,11 @@ void __stdcall V9xProfileEntry(void)
             ++lost;
             continue;
         }
+        if (v9x_prof_callers != 0) {
+            v9x_prof_callers[v9x_prof_count] =
+                (WORD)context.SegCs == flat_cs
+                    ? v9x_prof_caller(process.hProcess, context.Esp) : 0ul;
+        }
         ResumeThread(process.hThread);
         record = &v9x_prof_samples[v9x_prof_count * V9X_PROF_RECORD_DWORDS];
         record[0] = now - started;
@@ -312,12 +397,21 @@ void __stdcall V9xProfileEntry(void)
     length = wsprintfA(line, "end %lu samples %lu lost %lu\r\n",
                        now - started, v9x_prof_count, lost);
     v9x_prof_write(line, length);
+    v9x_prof_kernel_exports();
     CloseHandle(v9x_prof_text);
     binary = CreateFileA(V9X_PROF_BIN_PATH, GENERIC_WRITE, 0, 0,
                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (binary != INVALID_HANDLE_VALUE) {
         WriteFile(binary, v9x_prof_samples,
                   v9x_prof_count * V9X_PROF_RECORD_DWORDS * sizeof(DWORD),
+                  &written, 0);
+        CloseHandle(binary);
+    }
+    binary = v9x_prof_callers == 0 ? INVALID_HANDLE_VALUE :
+             CreateFileA(V9X_PROF_STK_PATH, GENERIC_WRITE, 0, 0,
+                         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (binary != INVALID_HANDLE_VALUE) {
+        WriteFile(binary, v9x_prof_callers, v9x_prof_count * sizeof(DWORD),
                   &written, 0);
         CloseHandle(binary);
     }
