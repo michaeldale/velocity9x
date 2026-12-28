@@ -2,10 +2,10 @@
  * The image the RTX 3080's secure loader checks and copies into protected
  * memory: a table, and for each of three processors a header, its program
  * and its start-up data. Pure arithmetic on files already in memory, so it
- * can be checked on any machine. See ga102_wpr_image.c.
+ * can be checked on any machine. See ga102_wpr.c.
  */
-#ifndef V9X_GA102_WPR_IMAGE_H
-#define V9X_GA102_WPR_IMAGE_H
+#ifndef VELOCITY9X_GA102_WPR_H
+#define VELOCITY9X_GA102_WPR_H
 
 #include "velocity9x/types.h"
 

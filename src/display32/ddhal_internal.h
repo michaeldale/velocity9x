@@ -518,6 +518,13 @@ typedef struct v9x_engine32_ops {
      */
     int (*fill_masked)(V9X_DDHAL_BLTDATA *data, DWORD offset, DWORD mask,
                        int wait);
+    /*
+     * A program is about to get a Direct3D context, whoever will draw for
+     * it. For an engine whose 3D half is started only then: the GA102's
+     * needs its owner's files and some seconds. APPENDED 2026-12-28:
+     * tables that stop short leave it null.
+     */
+    void (*direct3d_used)(void);
 } V9X_ENGINE32_OPS;
 
 /* One table per engine, each in its own module under engines\. */
@@ -539,6 +546,10 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
 extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
+/* engines\eng_ga102_3d.c: starts the RTX 3080's graphics engine, once in a
+ * Windows start, or checks that it still draws. For eng_ga102.c, whose
+ * ready() must have said yes. */
+void v9x_ga102_3d_use(void);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown

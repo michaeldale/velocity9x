@@ -7,7 +7,7 @@
  * in subdev/acr/lsfw.c, engine/gr/ga102.c and engine/sec2/ga102.c. The
  * contents are NVIDIA's and pass through unread.
  */
-#include "ga102_wpr_image.h"
+#include "velocity9x/ga102_wpr.h"
 
 /* include/nvkm/subdev/acr.h: the processors' numbers. */
 #define V9X_WPR_ID_GSP       1ul

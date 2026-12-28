@@ -90,7 +90,7 @@ if (-not [Text.Encoding]::ASCII.GetString($vxdBytes).Contains('GAFW_DDB')) {
 # The publisher.
 $sources = @(
     (Join-Path $repoRoot 'tools\diag\ga102_firmware_probe_win32.c'),
-    (Join-Path $repoRoot 'tools\diag\ga102_wpr_image.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_wpr.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_chan.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_3d.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_shader.c'),

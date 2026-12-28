@@ -30,4 +30,9 @@
 unsigned long V9X_LEAF_FAR v9x_ga102_region_start(
     unsigned long usable_bytes, unsigned long visible_bytes);
 
+/* The mini-VDD's block of system memory for the 3D start-up (ga102_start.h),
+ * here because the 16-bit side publishes its size and cannot take a header
+ * with structures past 64 KiB. */
+#define V9X_GA102_BUFFER_BYTES       0x00010000ul
+
 #endif

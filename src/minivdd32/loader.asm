@@ -348,6 +348,19 @@ V9X_NV50_BOOT_CHIPSET_GF108 equ 0c100000h
 V9X_NV50_BOOT_CHIPSET_GA102 equ 17200000h
 V9xNv3MmioBase   dd 0
 V9xNv3MmioLinear dd 0
+; The GA102's 3D memory and the buffer its processors read files from
+; (V9XMINI_FN_GA102_3D_MAP). The numbers are velocity9x\ga102_start.h's.
+V9X_GA102_3D_OFFSET     equ 08000000h
+V9X_GA102_3D_BYTES      equ 01000000h
+V9X_GA102_BAR1_ALIGN    equ 0fffffffh    ; 256 MiB on M-Y594FB
+V9X_GA102_BUFFER_PAGES  equ 10h
+V9X_GA102_PAGE_MAX      equ 0fffffh      ; page numbers below 4 GiB
+V9X_GA102_RECORD        equ 0f000h
+V9X_GA102_RECORD_MAGIC  equ 44334147h
+V9xGa102Bar1     dd 0
+V9xGa102Video    dd 0
+V9xGa102Buffer   dd 0
+V9xGa102Physical dd 0
 ENDIF
 
 IFDEF V9X_VM_POOL
@@ -3842,6 +3855,8 @@ BeginProc MiniVDD_PM_API
     je      V9xMini_Api_PatCover
     cmp     ax, V9XMINI_FN_NV3_MMIO_MAP
     je      V9xMini_Api_Nv3MmioMap
+    cmp     ax, V9XMINI_FN_GA102_3D_MAP
+    je      V9xMini_Api_Ga1023dMap
     cmp     ax, V9XMINI_FN_VM_POOL
     je      V9xMini_Api_VmPool
     cmp     ax, V9XMINI_FN_RS690_MMIO_MAP
@@ -5206,6 +5221,64 @@ V9xMini_Api_Nv3MmioMap_Failed:
     mov     V9xNv3MmioBase, 0
 V9xMini_Api_Nv3MmioMap_Refused:
     mov     [ebp.Client_EBX], 0
+ENDIF
+    mov     [ebp.Client_AX], 0
+    ret
+
+; EBX = BAR1 physical. See V9XMINI_FN_GA102_3D_MAP in V9XMAPI.INC.
+V9xMini_Api_Ga1023dMap:
+IFDEF V9X_NV3_MMIO
+    mov     edx, V9xNv3MmioLinear
+    test    edx, edx
+    jz      V9xMini_Api_Ga1023dMap_Refused
+    mov     eax, [edx+V9X_NV3_PMC_BOOT_0]
+    and     eax, V9X_NV50_BOOT_CHIPSET_MASK
+    cmp     eax, V9X_NV50_BOOT_CHIPSET_GA102
+    jne     V9xMini_Api_Ga1023dMap_Refused
+    mov     eax, [ebp.Client_EBX]
+    test    eax, eax
+    jz      V9xMini_Api_Ga1023dMap_Refused
+    test    eax, V9X_GA102_BAR1_ALIGN
+    jnz     V9xMini_Api_Ga1023dMap_Refused
+
+    cmp     V9xGa102Video, 0
+    je      short V9xMini_Api_Ga1023dMap_Map
+    cmp     eax, V9xGa102Bar1
+    jne     V9xMini_Api_Ga1023dMap_Refused
+    jmp     short V9xMini_Api_Ga1023dMap_Buffer
+
+V9xMini_Api_Ga1023dMap_Map:
+    mov     V9xGa102Bar1, eax
+    add     eax, V9X_GA102_3D_OFFSET
+    VMMcall _MapPhysToLinear,<eax,V9X_GA102_3D_BYTES,0>
+    cmp     eax, 0ffffffffh
+    je      V9xMini_Api_Ga1023dMap_Refused
+    mov     V9xGa102Video, eax
+
+V9xMini_Api_Ga1023dMap_Buffer:
+    cmp     V9xGa102Buffer, 0
+    jne     short V9xMini_Api_Ga1023dMap_Have
+    push    ebp
+    VMMcall _PageAllocate,<V9X_GA102_BUFFER_PAGES,PG_SYS,0,0,0,V9X_GA102_PAGE_MAX,<OFFSET32 V9xGa102Physical>,PAGEFIXED+PAGEUSEALIGN+PAGECONTIG+PAGEZEROINIT>
+    pop     ebp
+    ; EAX is the handle, 0 when refused; EDX the linear address.
+    test    eax, eax
+    jz      V9xMini_Api_Ga1023dMap_Refused
+    mov     V9xGa102Buffer, edx
+    mov     eax, V9xGa102Physical
+    mov     [edx+V9X_GA102_RECORD+4], eax
+    mov     dword ptr [edx+V9X_GA102_RECORD], V9X_GA102_RECORD_MAGIC
+
+V9xMini_Api_Ga1023dMap_Have:
+    mov     eax, V9xGa102Video
+    mov     [ebp.Client_EBX], eax
+    mov     eax, V9xGa102Buffer
+    mov     [ebp.Client_ECX], eax
+    mov     [ebp.Client_AX], 1
+    ret
+V9xMini_Api_Ga1023dMap_Refused:
+    mov     [ebp.Client_EBX], 0
+    mov     [ebp.Client_ECX], 0
 ENDIF
     mov     [ebp.Client_AX], 0
     ret

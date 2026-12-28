@@ -75,7 +75,7 @@
 #include "velocity9x/ga102_chan.h"
 #include "velocity9x/ga102_3d.h"
 #include "velocity9x/ga102_gr.h"
-#include "ga102_wpr_image.h"
+#include "velocity9x/ga102_wpr.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"

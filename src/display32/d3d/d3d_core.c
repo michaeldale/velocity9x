@@ -3843,6 +3843,7 @@ static V9X_D3D_TNL_BLOCK *v9x_d3d_tnl_block_new(void)
 DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    const V9X_ENGINE32_OPS *engine2d;
     DWORD index;
     V9X_D3D_CONTEXT *context;
 
@@ -3851,6 +3852,10 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
     V9X_DP2_RING_EVENT(V9X_DP2R_CONTEXT_CREATE, 0ul, 0ul);
     v9x_dp2_ring_rearm();
     v9x_d3d_dp2_forget_probes();
+    engine2d = v9x_engine32();
+    if (engine2d != 0 && engine2d->direct3d_used != 0) {
+        engine2d->direct3d_used();
+    }
     if (ops == 0 || data == 0 || v9x_hal == 0 || data->lpDDS == 0 ||
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
         !v9x_d3d_engine_renders_bpp(ops->limits,

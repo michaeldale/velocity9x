@@ -5588,6 +5588,41 @@ V9xMiniNv3MmioMapDone:
     retf    8
 V9XMININV3MMIOMAP ENDP
 
+; void FAR PASCAL V9xMiniGa1023dMap(DWORD bar1, DWORD FAR *video,
+;                                   DWORD FAR *buffer)
+; V9XMINI_FN_GA102_3D_MAP: the RTX 3080's 3D memory and its buffer of RAM.
+; Both are 0 on a refusal. After V9xMiniNv3MmioMap, which found the API.
+PUBLIC V9XMINIGA1023DMAP
+V9XMINIGA1023DMAP PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    ecx
+    push    edx
+    push    es
+    ; PASCAL pushes left to right: bar1 is the farthest argument.
+    mov     ebx, dword ptr [bp+14]
+    mov     eax, V9XMINI_FN_GA102_3D_MAP
+    call    dword ptr V9xMiniApiEntry
+    or      ax, ax
+    jnz     short V9xMiniGa1023dMapStore
+    xor     ebx, ebx
+    xor     ecx, ecx
+V9xMiniGa1023dMapStore:
+    ; Save EBX before `les bx`, which overwrites its low half.
+    mov     edx, ebx
+    les     bx, dword ptr [bp+10]
+    mov     es:[bx], edx
+    les     bx, dword ptr [bp+6]
+    mov     es:[bx], ecx
+    pop     es
+    pop     edx
+    pop     ecx
+    pop     bx
+    pop     bp
+    retf    12
+V9XMINIGA1023DMAP ENDP
+
 ; WORD FAR PASCAL V9xNv3Selector(DWORD linear)
 ; Describe V9xEngineSel over all 16 MiB of BAR0, the window the mini-VDD
 ; mapped: NV3's registers span PMC at 0 to the USER area at 800000h, past

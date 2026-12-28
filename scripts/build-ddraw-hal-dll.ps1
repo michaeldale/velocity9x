@@ -203,6 +203,15 @@ $sources = @(
     # words from the host-tested builder.
     "src\display32\engines\eng_ga102.c",
     "src\chipsets\nvidia\ga102\ga102_chan.c",
+    # Its 3D start-up at the first Direct3D use, from the owner's files:
+    # the policy is host-tested against a model of the card.
+    "src\display32\engines\eng_ga102_3d.c",
+    "src\chipsets\nvidia\ga102\ga102_start.c",
+    "src\chipsets\nvidia\ga102\ga102_wpr.c",
+    "src\chipsets\nvidia\ga102\ga102_files.c",
+    "src\chipsets\nvidia\ga102\ga102_gr.c",
+    "src\chipsets\nvidia\ga102\ga102_3d.c",
+    "src\chipsets\nvidia\ga102\ga102_shader.c",
     "src\display32\d3d\d3d_nv50_map.c",
     "src\display32\d3d\d3d_nv50.c",
     # The RS690 2D engine: fill and copy through the host-tested builder;

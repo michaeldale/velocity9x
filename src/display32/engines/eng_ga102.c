@@ -706,6 +706,17 @@ static int v9x_ga102_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     return V9X_BLT_DONE;
 }
 
+/* The 3D half. What is queued here is finished first, so the two engines
+ * are never started and drawing at once. */
+static void v9x_ga102_direct3d_used(void)
+{
+    if (!v9x_ga102_ready()) {
+        return;
+    }
+    (void)v9x_ga102_wait_idle(1);
+    v9x_ga102_3d_use();
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_ready,
     v9x_ga102_validate,
@@ -713,5 +724,8 @@ const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_can_blt,
     v9x_ga102_wait_idle,
     v9x_ga102_fill,
-    v9x_ga102_copy
+    v9x_ga102_copy,
+    0ul,                    /* surface_align */
+    0,                      /* fill_masked */
+    v9x_ga102_direct3d_used
 };

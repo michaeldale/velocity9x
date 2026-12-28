@@ -719,6 +719,22 @@ V9XMINI_FN_VM_POOL          EQU 0035h
 ; Later chipsets are in loader.asm's V9X_NV50_BOOT_CHIPSET_* list.
 V9XMINI_FN_NV3_MMIO_MAP     EQU 002Ah
 
+; NVIDIA GeForce RTX 3080 (GA102): what its 3D start-up needs from ring 0
+; (Step 4 of docs\plans\nvidia-ga102-3d.md). Call V9XMINI_FN_NV3_MMIO_MAP
+; first.
+;
+; In: EBX = BAR1's physical base, the framebuffer's. Out: AX=1, EBX = linear
+; address of BAR1 + 128 MiB, 16 MiB of it; ECX = linear address of one
+; block of RAM, V9X_GA102_BUFFER_BYTES of velocity9x\ga102_start.h, fixed,
+; contiguous and zeroed when made, whose last page starts with that header's
+; magic and the block's physical address. AX=0 leaves both zero.
+;
+; Nothing of the card is touched. Both are made once and kept until Windows
+; ends, so the last page is where the 32-bit HAL keeps what must outlast it.
+; Only the nvidia family image implements it, and only once the window above
+; has named chipset 172h.
+V9XMINI_FN_GA102_3D_MAP     EQU 0036h
+
 ; ATI Radeon X1200 IGP (RS690): map the 64 KiB register BAR (BAR2) for the
 ; 2D engine (Phase 3 of docs\plans\ati-rs690-x1200.md).
 ;

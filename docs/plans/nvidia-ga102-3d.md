@@ -9,8 +9,8 @@ the same day: 2D fills and 3D clears byte-exact
 ([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)), and so did
 Step 3: our shaders, a texture and a Z buffer, no wrong pixel
 ([record](../decisions/2026-12-28-ga102-3d-triangle-probe.md)). Nothing has
-been drawn on the screen. **Stopped after Step 3; Step 4 waits for
-Michael's decision.**
+been drawn on the screen. Michael chose Step 4 on 2026-12-28; it is
+written and passes on the host, and has not run on the card.
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue
@@ -198,6 +198,30 @@ known kind; everything before it could fail for reasons we cannot see.
   running engine. The protected region stays until a restart.
 
 Gate: a week of the owner's normal use with no new fault.
+
+How it is built (2026-12-28):
+
+| Part | Where |
+|---|---|
+| The whole start-up, no I/O of its own, tested against a model of the card with 29 faults | `ga102_start.c`, `ga102_wpr.c` |
+| When it runs, the owner's files, the log | `engines\eng_ga102_3d.c` |
+| 16 MiB of video memory at 128 MiB, and 64 KiB of fixed RAM | mini-VDD call `V9XMINI_FN_GA102_3D_MAP` |
+
+- The files go in `V9XGA102` in the Windows folder, under NVIDIA's names in
+  linux-firmware (`scrubber.bin`, `ucode_ahesasc.bin` and ten more). Each is
+  checked by size and SHA-256 before the card is touched. A missing file may
+  be added without a restart.
+- What happened is kept in the last page of the mini-VDD's RAM, because the
+  32-bit driver unloads with the last DirectDraw program. A start that
+  failed, or never ended, is not tried again before a restart.
+- `C:\V9XDIAG\V9XGA3D.TXT` holds each stage and the reason of a failure.
+- Each later Direct3D context draws one rectangle with each class and
+  compares it. That is how a mode change or a DOS box is judged.
+- Direct3D reaches the driver on this card only with CPU Direct3D chosen
+  (`Direct3D=2`, or the settings page). By default Windows' own software
+  Direct3D draws and the start-up never runs.
+- The memory for 3D is the 16 MiB above. DirectDraw's heap stays at 14 MiB
+  until Step 5 has something to put in more.
 
 ### Step 5: Direct3D 7
 
