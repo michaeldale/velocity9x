@@ -3,8 +3,9 @@
 Date: 2026-12-28. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
 Status: a cause that draws exactly this is found, reproduced on the HP t630
-and fixed in the source. Not run on M-VEYK4N, so not proven to be the
-owner's fault.
+and fixed in the source. On M-VEYK4N the table did run full in the session
+where the buildings turned black. The fixed driver is installed there since
+boot 355; the owner has not reported on it yet.
 
 ## Reported
 
@@ -70,8 +71,23 @@ stage 2 were wrong. That is the record staying with its handle.
 
 A snapshot of the owner's boot 354, taken after GTA had closed, 42 minutes
 up, reads `D3dTextureTableFull=0`, with 9,373 textures placed over 7
-contexts. Whether anything was black on that boot was not asked. If it was,
-this is not the cause, or not the only one.
+contexts. Nothing had been black by then, the owner says.
+
+## The owner's session with the fault
+
+The same boot 354, old driver `79c37149`. The owner went on playing,
+reported black buildings at 09:18Z and again at 09:34Z, and closed GTA. The
+snapshot then taken, 96 minutes up:
+
+| | before any black | after |
+|---|---|---|
+| `D3dTextureTableFull` | 0 | 343,681 |
+| `CountD3dContextCreate` | 7 | 17 |
+
+So the table was full in the session that showed the fault, and not in the
+part that did not. It does not show that every black surface was one of
+those.
+Snapshot: `V9XSNAP-m-veyk4n-boot354-after-black.INI`, in the folder below.
 
 ## The fix
 
@@ -89,6 +105,7 @@ The owner's 42 minutes released 9,380 surfaces.
 
 ## Open
 
-- The owner's run on the fixed driver. If buildings still turn black:
+- The owner's run on the fixed driver, `3046747f0`, installed 2026-12-28
+  (boot 355, all nine files match the build). If buildings still turn black:
   V9XTRACE, from `C:\WINDOWS\SYSTEM`, before the menu or Alt+Tab. The copy
   in `C:\V9XDIAG` on that PC is older and reads `abi-mismatch`.
