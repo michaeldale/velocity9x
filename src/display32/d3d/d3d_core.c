@@ -1012,6 +1012,11 @@ V9X_D3D_COLOR_KEY *v9x_d3d_color_key_find(const V9X_DD_SURFACE_LCL *surface)
     return 0;
 }
 
+/* The source key into this process's held copies of surface (defined with
+ * the copies below). */
+static void v9x_d3d_held_key(const V9X_DD_SURFACE_LCL *surface, DWORD low,
+                             DWORD high);
+
 void v9x_d3d_color_key_set(const V9X_DD_SURFACE_LCL *surface, DWORD flags,
                            DWORD low, DWORD high)
 {
@@ -1046,6 +1051,7 @@ void v9x_d3d_color_key_set(const V9X_DD_SURFACE_LCL *surface, DWORD flags,
     entry->low = low;
     entry->high = high;
     entry->dirty = 1ul;
+    v9x_d3d_held_key(surface, low, high);
 }
 
 void v9x_d3d_color_key_touch(const V9X_DD_SURFACE_LCL *surface)
@@ -11239,6 +11245,9 @@ typedef struct v9x_d3d_held {
     V9X_DD_SURFACE_GBL gbl[V9X_D3D_HELD_LEVELS];
     V9X_DD_ATTACH_NODE node[V9X_D3D_HELD_LEVELS];
     DWORD face_handles[V9X_D3D_CUBE_FACES];
+    /* The surface the copy was made from, for a key set on it later
+     * (v9x_d3d_held_key). */
+    const V9X_DD_SURFACE_LCL *source;
 } V9X_D3D_HELD;
 
 /* Whether a DDI 8 surface's halves are copied: anything but a flip
@@ -11359,6 +11368,46 @@ static void v9x_d3d_held_fill(V9X_D3D_HELD *held,
         level = v9x_d3d_held_next_level(level);
     }
     v9x_d3d_held_cube_faces(held, top);
+    held->source = top;
+}
+
+/*
+ * A source colour key set on a surface after its copy was made. The copy
+ * is taken at CreateSurfaceEx, and a DirectX 7 or earlier program sets its
+ * key after that: the copy kept no key, and an engine that reads the key
+ * from the surface it draws (Haswell's, d3d_hsw.c) drew the keyed texels.
+ * A DDI 8 object's level outlives the program that latched it, so after
+ * any DirectX 8 or 9 program every DirectDraw texture is entered so: V9XD32
+ * T20's key passed on a fresh boot and failed on its second run (the
+ * M4800, 2026-12-28). The copy must still name the same memory, as a
+ * DirectX 8 runtime's surface may since name another.
+ */
+static void v9x_d3d_held_key(const V9X_DD_SURFACE_LCL *surface, DWORD low,
+                             DWORD high)
+{
+    V9X_D3D_HANDLES *table = v9x_d3d_handles_here(0);
+    DWORD i;
+
+    if (table == 0 || surface == 0 || surface->lpGbl == 0) {
+        return;
+    }
+    for (i = 0ul; i < V9X_D3D_SURFACE_HANDLES; ++i) {
+        V9X_D3D_SURFACE_HANDLE *entry = &table->entry[i];
+        V9X_D3D_HELD *held;
+
+        if (entry->handle == 0ul || entry->held == 0ul ||
+            entry->surface == 0) {
+            continue;
+        }
+        held = (V9X_D3D_HELD *)entry->surface;
+        if (held->source != surface ||
+            held->gbl[0].fpVidMem != surface->lpGbl->fpVidMem) {
+            continue;
+        }
+        held->lcl[0].dwFlags |= V9X_DDRAWISURF_HASCKEYSRCBLT;
+        held->lcl[0].ddckCKSrcBltLow = low;
+        held->lcl[0].ddckCKSrcBltHigh = high;
+    }
 }
 
 /*

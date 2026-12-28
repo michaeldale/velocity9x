@@ -833,6 +833,18 @@ if ($Worker) {
                 (Join-Path $machineDir "$($probe.Prefix)-$($probe.Report)")
             Note "$($probe.Exe) exit=$($result.ExitCode)"
         }
+        # V9XD32 once more, after the probes: a DirectX 8 or 9 program
+        # latches the DirectDraw object's DDI level for the ones after it,
+        # and a defect of that state passed every run above, each before
+        # V9XD9 (the HD 4600's colour key, 1.13.0: T20 failed on a second
+        # run only, docs\issues\2026-12-28-hd4600-colour-key-after-ddi8.md).
+        Send-GuestFile $notRun 'C:\V9XDIAG\V9XD32.TXT'
+        $result = Invoke-Ctl exec @{
+            Application = "$guestDir\V9XD32.EXE"
+            WorkingDirectory = $guestDir; TimeoutSeconds = 120
+        } 120
+        Get-GuestFile 'C:\V9XDIAG\V9XD32.TXT' (Join-Path $machineDir 'v9xd32-after-probes-V9XD32.TXT')
+        Note "V9XD32 after-probes exit=$($result.ExitCode)"
     }
     catch {
         $status.Error = $_.Exception.Message
