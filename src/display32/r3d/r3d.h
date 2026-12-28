@@ -241,6 +241,11 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_FORMAT_RGB565   1ul
 #define V9X_R3D_FORMAT_XRGB1555 2ul
 #define V9X_R3D_FORMAT_XRGB8888 5ul
+/* Direct3D 9's float targets, 16 + (D3DFORMAT - 111): R16F, G16R16F,
+ * A16B16G16R16F, R32F, G32R32F, A32B32G32R32F. Drawn by an engine with
+ * limits.float_targets only; the CPU paths refuse them. */
+#define V9X_R3D_FORMAT_R16F          16ul
+#define V9X_R3D_FORMAT_A32B32G32R32F 21ul
 
 /* A draw's depth.format: zero is the engine's 16-bit depth, as every draw
  * had; Z24X8 a 32-bit cell with 24 bits of depth, which only an engine

@@ -18,7 +18,10 @@
 #include "velocity9x/r3d_tnl.h"
 #include "velocity9x/types.h"
 
-/* Light indices a context keeps; a higher one is ignored and counted. */
+/* Lights a context keeps. Direct3D's light index is any DWORD: each
+ * index the application names gets a slot (light_id), its own number
+ * when that is free, so a light past the slots is counted only when every
+ * slot holds an enabled light. */
 #define V9X_D3D_TNL_LIGHT_SLOTS 32u
 
 /* Render states the T&L device reads (d3dtypes.h, D3DRENDERSTATETYPE). */
@@ -41,14 +44,45 @@
 #define V9X_D3D_TNL_RS_AMBIENTMATERIALSOURCE  147ul
 #define V9X_D3D_TNL_RS_EMISSIVEMATERIALSOURCE 148ul
 #define V9X_D3D_TNL_RS_VERTEXBLEND      151ul
+#define V9X_D3D_TNL_RS_CLIPPLANEENABLE  152ul
+#define V9X_D3D_TNL_RS_POINTSIZE        154ul
+#define V9X_D3D_TNL_RS_POINTSIZE_MIN    155ul
+#define V9X_D3D_TNL_RS_POINTSCALEENABLE 157ul
+#define V9X_D3D_TNL_RS_POINTSCALE_A     158ul
+#define V9X_D3D_TNL_RS_POINTSCALE_B     159ul
+#define V9X_D3D_TNL_RS_POINTSCALE_C     160ul
+#define V9X_D3D_TNL_RS_POINTSIZE_MAX    166ul
+#define V9X_D3D_TNL_RS_INDEXEDVERTEXBLENDENABLE 167ul
+/* VERTEXBLEND's DirectX 8 value for one matrix by index, weight 1. */
+#define V9X_D3D_TNL_VBF_0WEIGHTS        256ul
 
-/* SETTRANSFORM's types (D3DTRANSFORMSTATETYPE). */
+/* User clip planes a context keeps (D3DCAPS's MaxUserClipPlanes). */
+#define V9X_D3D_TNL_CLIP_PLANES 6u
+
+/* SETTRANSFORM's types (D3DTRANSFORMSTATETYPE). DirectX 7 numbers the
+ * world matrices 1 and 4 to 6; DirectX 8's runtime hands its own
+ * D3DTS_WORLDMATRIX(n), 256 + n, to the driver as they are (3DMark 2001
+ * SE on the M4800 set 256 to 511 and never 1, V9XTNL.LOG 2026-12-18). */
 #define V9X_D3D_TNL_WORLD      1ul
 #define V9X_D3D_TNL_VIEW       2ul
 #define V9X_D3D_TNL_PROJECTION 3ul
-/* DDI 8 and 9 name the world matrix D3DTS_WORLDMATRIX(0) (d3d9types.h);
- * a DDI 7 runtime never sends it, so taking both serves either. */
-#define V9X_D3D_TNL_WORLD9     256ul
+#define V9X_D3D_TNL_WORLD1     4ul  /* to WORLD3, 6 */
+#define V9X_D3D_TNL_TEXTURE0   16ul /* to TEXTURE7, 23 */
+#define V9X_D3D_TNL_WORLDMATRIX(n) (256ul + (n))
+/* The world matrices indexed blending names (D3DCAPS8's
+ * MaxVertexBlendMatrixIndex + 1): 0 the world, 1 to 3 WORLD1 to 3. */
+#define V9X_D3D_TNL_WORLD_MATRICES 256u
+
+/* Texture stage states the T&L device reads (D3DTEXTURESTAGESTATETYPE),
+ * and what they hold. */
+#define V9X_D3D_TNL_TSS_TEXCOORDINDEX         11ul
+#define V9X_D3D_TNL_TSS_TEXTURETRANSFORMFLAGS 24ul
+#define V9X_D3D_TNL_TTFF_COUNT_MASK  0xfful
+#define V9X_D3D_TNL_TTFF_PROJECTED   0x100ul
+/* The stages whose coordinate state is kept: Direct3D's eight. A key
+ * carries the first V9X_R3D_TNL_MAX_TEXTURES; the CPU path
+ * (d3d_tnl_cpu.h) reads more. */
+#define V9X_D3D_TNL_STAGES 8u
 
 /* D3DLIGHT7, 104 bytes (d3dtypes.h). */
 typedef struct v9x_d3d_light7 {
@@ -83,8 +117,16 @@ typedef struct v9x_d3d_tnl_state {
     float world[4][4];          /* D3D's layout: m[row][column] */
     float view[4][4];
     float projection[4][4];
+    float world_blend[3][4][4]; /* WORLD1 to WORLD3 */
+    /* Stage s's texture matrix, D3DTS_TEXTURE0 + s, and its coordinate
+     * index and transform flags, as the runtime sends them. */
+    float texture[V9X_D3D_TNL_STAGES][4][4];
+    v9x_u32 texcoord_index[V9X_D3D_TNL_STAGES];
+    v9x_u32 transform_flags[V9X_D3D_TNL_STAGES];
     V9X_D3D_LIGHT7 light[V9X_D3D_TNL_LIGHT_SLOTS];
     v9x_u32 light_enabled;      /* one bit a slot */
+    v9x_u32 light_used;         /* one bit a slot that holds an index */
+    v9x_u32 light_id[V9X_D3D_TNL_LIGHT_SLOTS];
     V9X_D3D_MATERIAL7 material;
     v9x_u32 lighting;
     v9x_u32 ambient;            /* D3DCOLOR */
@@ -101,6 +143,19 @@ typedef struct v9x_d3d_tnl_state {
     float fog_end;
     float fog_density;
     v9x_u32 vertex_blend;
+    /* SETCLIPPLANE's planes, in world space as Direct3D gives them, and
+     * CLIPPLANEENABLE's bits. A draw with any enabled is the CPU path's
+     * (d3d_tnl_cpu.h). */
+    float clip_plane[V9X_D3D_TNL_CLIP_PLANES][4];
+    v9x_u32 clip_enable;
+    /* Point sizes: POINTSIZE, its bounds, and POINTSCALEENABLE's terms. */
+    float point_size;
+    float point_min;
+    float point_max;
+    float point_a;
+    float point_b;
+    float point_c;
+    v9x_u32 point_scale;
     /* VIEWPORTINFO and ZRANGE; viewport_set zero until one arrives, when
      * the target's whole extent is the viewport. */
     v9x_u32 viewport_set;
@@ -113,12 +168,22 @@ typedef struct v9x_d3d_tnl_state {
      * W-friendly; counted, and which of them as V9X_D3D_TNL_IGNORED_*. */
     v9x_u32 ignored;
     v9x_u32 ignored_reasons;
+    v9x_u32 indexed_blend;      /* INDEXEDVERTEXBLENDENABLE */
+    /* WORLDMATRIX(4) to WORLDMATRIX(255), for indexed blending. */
+    float world_index[V9X_D3D_TNL_WORLD_MATRICES - 4u][4][4];
+    /* World matrix i times the view as v9x_d3d_tnl_world_view gives it,
+     * made when a blend first reads it (v9x_d3d_tnl_blend_ready); a
+     * SETTRANSFORM clears blend_valid. */
+    v9x_u32 blend_valid[V9X_D3D_TNL_WORLD_MATRICES / 32u];
+    float blend_rows[V9X_D3D_TNL_WORLD_MATRICES][4][4];
+    float blend_normal[V9X_D3D_TNL_WORLD_MATRICES][3][4];
 } V9X_D3D_TNL_STATE;
 
 #define V9X_D3D_TNL_IGNORED_SLOT      0x1ul
 #define V9X_D3D_TNL_IGNORED_LIGHTS    0x2ul
 #define V9X_D3D_TNL_IGNORED_BLEND     0x4ul
 #define V9X_D3D_TNL_IGNORED_TABLE_FOG 0x8ul
+#define V9X_D3D_TNL_IGNORED_TEXGEN    0x10ul
 
 /* Direct3D 7's initial state: identity matrices, no lights, a black
  * material, LIGHTING, COLORVERTEX and LOCALVIEWER on, diffuse from colour 1
@@ -132,6 +197,12 @@ void v9x_d3d_tnl_init(V9X_D3D_TNL_STATE *state);
 int v9x_d3d_tnl_render_state(V9X_D3D_TNL_STATE *state, v9x_u32 rs,
                              v9x_u32 value, int apply);
 
+/* A texture stage state, as v9x_d3d_tnl_render_state: non-zero when it is
+ * one the T&L device reads (stages 0 and 1's coordinate index and
+ * transform flags) and its value would change. */
+int v9x_d3d_tnl_stage_state(V9X_D3D_TNL_STATE *state, v9x_u32 stage,
+                            v9x_u32 tss, v9x_u32 value, int apply);
+
 /*
  * A DP2 record the T&L device keeps: SETTRANSFORM, SETLIGHT, CREATELIGHT,
  * SETMATERIAL, VIEWPORTINFO, ZRANGE; its length already checked by the
@@ -141,14 +212,19 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
                        const v9x_u8 *payload, v9x_u32 bytes);
 
 /*
- * An untransformed vertex format: D3DFVF_XYZ, an optional NORMAL, DIFFUSE,
- * SPECULAR and up to eight coordinate sets. Positions with blend weights,
- * XYZRHW and point sizes are not taken (0).
+ * An untransformed vertex format: D3DFVF_XYZ or XYZB1 to XYZB5, an
+ * optional NORMAL, DIFFUSE, SPECULAR and up to eight coordinate sets.
+ * XYZRHW is not taken (0). The betas (blend weights) follow the
+ * position; with LASTBETA_UBYTE4 the last of them is four matrix indices,
+ * a byte each (indices), and is not counted in betas.
  */
 #define V9X_D3D_TNL_ABSENT 0xfffffffful
 
 typedef struct v9x_d3d_tnl_layout {
     v9x_u32 stride;
+    v9x_u32 betas;              /* weights after the position, 0 to 5 */
+    v9x_u32 indices;            /* the packed indices, or ABSENT */
+    v9x_u32 psize;              /* DirectX 8's point size, or ABSENT */
     v9x_u32 normal;             /* byte offsets, or V9X_D3D_TNL_ABSENT */
     v9x_u32 diffuse;
     v9x_u32 specular;
@@ -169,6 +245,61 @@ int v9x_d3d_tnl_layout(v9x_u32 fvf, V9X_D3D_TNL_LAYOUT *layout);
 void v9x_d3d_tnl_vertex(const V9X_D3D_TNL_LAYOUT *layout, v9x_u32 set0,
                         v9x_u32 set1, const v9x_u8 *source, v9x_u8 *vertex,
                         float *normal, float *uv1);
+
+/* Whether a draw under `state` clips to a user plane. */
+int v9x_d3d_tnl_clips(const V9X_D3D_TNL_STATE *state);
+
+/*
+ * The weights a draw of `layout` blends under `state` (D3DRS_VERTEXBLEND's
+ * 1WEIGHTS to 3WEIGHTS, and no more than the vertex carries): 0 when it
+ * does not blend. weights + 1 world matrices are blended, the last by one
+ * less the others. Only the CPU path blends (d3d_tnl_cpu.h).
+ */
+v9x_u32 v9x_d3d_tnl_weights(const V9X_D3D_TNL_STATE *state,
+                            const V9X_D3D_TNL_LAYOUT *layout);
+
+/*
+ * Where a vertex of `layout` keeps its four matrix indices under `state`,
+ * or ABSENT: the format's LASTBETA_UBYTE4 beta, or - as DirectX 8's
+ * runtime sends it, the bit taken off the FVF - its last beta while
+ * INDEXEDVERTEXBLENDENABLE is on (V9XTNLP's IndexBlend, 2026-12-19).
+ */
+v9x_u32 v9x_d3d_tnl_indices(const V9X_D3D_TNL_STATE *state,
+                            const V9X_D3D_TNL_LAYOUT *layout);
+
+/*
+ * Whether a draw of `layout` blends by index under `state`: the vertex
+ * carries indices, INDEXEDVERTEXBLENDENABLE is on and VERTEXBLEND is
+ * 1WEIGHTS to 3WEIGHTS or 0WEIGHTS. Weight s then weighs the world matrix
+ * the vertex's index byte s names, and 0WEIGHTS takes byte 0's at 1.
+ */
+int v9x_d3d_tnl_indexed(const V9X_D3D_TNL_STATE *state,
+                        const V9X_D3D_TNL_LAYOUT *layout);
+
+/* Whether a draw of `layout` blends under `state` at all: weights, or by
+ * index. Only the CPU path blends. */
+int v9x_d3d_tnl_blends(const V9X_D3D_TNL_STATE *state,
+                       const V9X_D3D_TNL_LAYOUT *layout);
+
+/* World matrix i's (0 to 255) blend_rows and blend_normal made. */
+void v9x_d3d_tnl_blend_ready(V9X_D3D_TNL_STATE *state, v9x_u32 i);
+
+/*
+ * World matrix i (0 the world, 1 to 3 WORLD1 to WORLD3, then
+ * WORLDMATRIX(i) to 255) times the view,
+ * as the constant block's rows for column vectors, and the rows of its
+ * normal matrix (the inverse transpose of the upper 3x3).
+ */
+void v9x_d3d_tnl_world_view(const V9X_D3D_TNL_STATE *state, v9x_u32 i,
+                            float rows[4][4], float normal[3][4]);
+
+/*
+ * A key (from v9x_d3d_tnl_key, under the same state) made wide for a
+ * pixel-shader draw: sets 2 and 3 generated and put through their
+ * matrices as the state says, the constants' texture23 holding those;
+ * nothing divided. 0 for a generation mode the key has no name for.
+ */
+int v9x_d3d_tnl_wide(const V9X_D3D_TNL_STATE *state, V9X_R3D_TNL_KEY *key);
 
 /*
  * The key and constant block for drawing a layout under a state. The

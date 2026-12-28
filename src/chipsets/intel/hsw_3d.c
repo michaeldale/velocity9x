@@ -84,7 +84,8 @@ static const struct v9x_hsw_command v9x_hsw_commands[V9X_HSW_CMD_COUNT] = {
     { 3u, 0u, 0x06u, 3u },   /* 3DSTATE_STENCIL_BUFFER */
     { 3u, 0u, 0x04u, 3u },   /* 3DSTATE_CLEAR_PARAMS */
     { 3u, 0u, 0x0au, 3u },   /* 3DSTATE_INDEX_BUFFER */
-    { 3u, 0u, 0x15u, 7u }    /* 3DSTATE_CONSTANT_VS (Vol 2b p766-767) */
+    { 3u, 0u, 0x15u, 7u },   /* 3DSTATE_CONSTANT_VS (Vol 2b p766-767) */
+    { 3u, 0u, 0x26u, 2u }    /* 3DSTATE_BINDING_TABLE_POINTERS_VS */
 };
 
 /* The chip the builders target, and the dword Ivy Bridge's workaround
@@ -112,6 +113,33 @@ static int v9x_hsw_3d_is_ivb(void)
 {
     return v9x_hsw_3d_chip == V9X_HSW_3D_CHIP_IVYBRIDGE;
 }
+
+/* The MOCS each class of surface is given (V9X_HSW_MOCS_*): 0, the PTE's,
+ * unless a measurement mask said otherwise (v9x_intel_hsw_set_omit). */
+static v9x_u32 v9x_hsw_mocs_depth;
+static v9x_u32 v9x_hsw_mocs_tex;
+static v9x_u32 v9x_hsw_mocs_vb;
+static v9x_u32 v9x_hsw_mocs_state;
+static v9x_u32 v9x_hsw_mocs_rt;
+/* V9X_HSW_PS_THREADS_204: GT2's 204 PS threads, not 64 (v9x_hsw_ps_simd8). */
+static int v9x_hsw_ps_threads_204;
+/* V9X_HSW_URB_*, measuring: the VS URB entries, 0 for the shipped 64. */
+static v9x_u16 v9x_hsw_urb_entries;
+static int v9x_hsw_rt_tile_x;
+static int v9x_hsw_draw_twice;
+static int v9x_hsw_tex_tile_y;
+/* Set while v9x_intel_hsw_draw_workload_open builds: the batch's end is left
+ * to v9x_intel_hsw_draw_close. */
+static int v9x_hsw_leave_open;
+/* The next draw's own vertex format (v9x_intel_hsw_fvf_source), or null. */
+static const struct v9x_hsw_fvf *v9x_hsw_fvf_next;
+
+/* 3DSTATE_VS's URB read length for the next draw's vertices: a vertex
+ * shader's elements, half their count rounded up; the wide or sized
+ * point form's four; else the T&L kernel's. */
+static v9x_u8 v9x_hsw_vs_read_length(void);
+/* V9X_HSW_PS_SIMD16: the fixed-function kernels run 16 wide. */
+static int v9x_hsw_ps16;
 
 /* GT1's thread limits, Ivy Bridge's or Haswell's (intel_hsw_3d.h). */
 static int v9x_hsw_3d_gt1 = 0;
@@ -319,6 +347,17 @@ v9x_status v9x_intel_hsw_pipeline_select_3d(struct v9x_hsw_batch *batch)
 /* Each base is 31:12 with Modify Enable in bit 0; each bound 31:12 with
  * its Modify Enable in bit 0 (Vol 2b STATE_BASE_ADDRESS). Memory object
  * control is left 0. */
+/* 0, or the instruction base and its upper bound every batch takes
+ * (v9x_intel_hsw_set_instruction_base). */
+static v9x_u32 v9x_hsw_instruction_base;
+static v9x_u32 v9x_hsw_instruction_bound;
+
+void v9x_intel_hsw_set_instruction_base(v9x_u32 base, v9x_u32 bound)
+{
+    v9x_hsw_instruction_base = base;
+    v9x_hsw_instruction_bound = bound;
+}
+
 v9x_status v9x_intel_hsw_state_base_address(struct v9x_hsw_batch *batch,
                                             v9x_u32 general,
                                             v9x_u32 surface,
@@ -338,11 +377,18 @@ v9x_status v9x_intel_hsw_state_base_address(struct v9x_hsw_batch *batch,
     if ((all & 0xffful) != 0ul) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    payload[0] = general | 1ul;
-    payload[1] = surface | 1ul;
-    payload[2] = dynamic | 1ul;
-    payload[3] = indirect | 1ul;
-    payload[4] = instruction | 1ul;
+    /* The instruction base the HAL set for every batch (its kernels are
+     * reserve offsets), in place of the caller's. */
+    if (v9x_hsw_instruction_base != 0ul) {
+        instruction = v9x_hsw_instruction_base;
+        instruction_bound = v9x_hsw_instruction_bound;
+    }
+    /* Each base's MOCS at 11:8 (0 unless measuring, V9X_HSW_MOCS_STATE_L3). */
+    payload[0] = general | (v9x_hsw_mocs_state << 8) | 1ul;
+    payload[1] = surface | (v9x_hsw_mocs_state << 8) | 1ul;
+    payload[2] = dynamic | (v9x_hsw_mocs_state << 8) | 1ul;
+    payload[3] = indirect | (v9x_hsw_mocs_state << 8) | 1ul;
+    payload[4] = instruction | (v9x_hsw_mocs_state << 8) | 1ul;
     payload[5] = general_bound | 1ul;
     payload[6] = dynamic_bound | 1ul;
     payload[7] = indirect_bound | 1ul;
@@ -399,6 +445,17 @@ v9x_status v9x_intel_hsw_stage_disabled(struct v9x_hsw_batch *batch,
                                  (v9x_u32)v9x_hsw_commands[stage].total - 1ul);
 }
 
+/* A vertex kernel's binding table (pulled constants), before its
+ * 3DSTATE_VS; nothing when it has none. */
+static void v9x_hsw_vs_bindings(struct v9x_hsw_batch *batch,
+                                const struct v9x_hsw_vs_draw *vs)
+{
+    if (vs->binding_table != 0ul) {
+        (void)v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_VS,
+                                    &vs->binding_table, 1ul);
+    }
+}
+
 v9x_status v9x_intel_hsw_state_pointer(struct v9x_hsw_batch *batch,
                                        v9x_u16 command, v9x_u32 value)
 {
@@ -448,7 +505,8 @@ v9x_status v9x_intel_hsw_vertex_buffer(struct v9x_hsw_batch *batch,
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }
     at[0] = header;
-    at[1] = ((v9x_u32)index << 26) | 0x00004000ul | (v9x_u32)pitch;
+    at[1] = ((v9x_u32)index << 26) | (v9x_hsw_mocs_vb << 12) | 0x00004000ul |
+            (v9x_u32)pitch;
     at[2] = start;
     at[3] = end;
     at[4] = 0ul;
@@ -589,7 +647,7 @@ v9x_status v9x_intel_hsw_index_buffer(struct v9x_hsw_batch *batch,
     if (at == 0) {
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }
-    at[0] = header | V9X_HSW_INDEX_WORD;
+    at[0] = header | (v9x_hsw_mocs_vb << 12) | V9X_HSW_INDEX_WORD;
     at[1] = start;
     at[2] = end;
     return V9X_STATUS_OK;
@@ -659,14 +717,37 @@ v9x_status v9x_intel_hsw_surface_2d(v9x_u32 out[8], v9x_u16 format,
     out[1] = base;
     out[2] = ((v9x_u32)(height - 1u) << 16) | (v9x_u32)(width - 1u);
     out[3] = pitch - 1ul;
+    /* DW5 19:16 Surface Object Control State: the sampled surfaces' (0
+     * unless measuring); a target's is put in by surface_rt_mocs. */
+    out[5] = v9x_hsw_mocs_tex << 16;
+    /* Measuring only, scrambles every sampled surface: described as Y
+     * tiled where the base and pitch allow (V9X_HSW_TEX_TILE_Y). */
+    if (v9x_hsw_tex_tile_y && (base & 0xffful) == 0ul &&
+        (pitch & 0x7ful) == 0ul) {
+        out[0] |= (v9x_u32)0x00006000ul;
+    }
     /* Ivy Bridge has no channel selects: DW7 is its clear colours and min
      * LOD, all 0. */
     if (v9x_hsw_3d_is_ivb()) {
         return V9X_STATUS_OK;
     }
+    /* The one- and two-channel float formats read their missing green and
+     * blue as 1, as Direct3D 9 has them (R16F reads r, 1, 1, 1), where
+     * the sampler would give 0. Alpha is already 1. A render target
+     * ignores the selects. */
     out[7] = ((v9x_u32)V9X_HSW_SCS_RED << 25) |
-             ((v9x_u32)V9X_HSW_SCS_GREEN << 22) |
-             ((v9x_u32)V9X_HSW_SCS_BLUE << 19) |
+             ((v9x_u32)(format == V9X_HSW_FMT_R16_FLOAT ||
+                                format == V9X_HSW_FMT_R32_FLOAT
+                            ? V9X_HSW_SCS_ONE
+                            : V9X_HSW_SCS_GREEN)
+              << 22) |
+             ((v9x_u32)(format == V9X_HSW_FMT_R16_FLOAT ||
+                                format == V9X_HSW_FMT_R32_FLOAT ||
+                                format == V9X_HSW_FMT_R16G16_FLOAT ||
+                                format == V9X_HSW_FMT_R32G32_FLOAT
+                            ? V9X_HSW_SCS_ONE
+                            : V9X_HSW_SCS_BLUE)
+              << 19) |
              ((v9x_u32)V9X_HSW_SCS_ALPHA << 16);
     return V9X_STATUS_OK;
 }
@@ -1564,6 +1645,11 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
         payload[index] = 0ul;
     }
     payload[0] = (v9x_u32)depth_format << 12;
+    /* A draw in its own vertex format: the half pixel is the viewport
+     * transform's (struct v9x_hsw_fvf), DW1 bit 1. */
+    if (v9x_hsw_fvf_next != 0 && !v9x_hsw_fvf_next->object) {
+        payload[0] |= (v9x_u32)0x00000002ul;
+    }
     payload[1] = V9X_HSW_SF_CULL_NONE;
     if (cull == V9X_HSW_DRAW_CULL_CW) {
         payload[1] = V9X_HSW_SF_CULL_FRONT;
@@ -1572,6 +1658,183 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
     }
     v9x_hsw_sf_offset(payload, offset_constant, offset_scale);
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SF, payload, 6ul);
+}
+
+void v9x_intel_hsw_fvf_source(const struct v9x_hsw_fvf *fvf)
+{
+    v9x_hsw_fvf_next = fvf;
+}
+
+/* The TL attributes' elements (2 to 5) from the draw's own format: each
+ * field where the format has it, else the TL conversion's default. */
+static void v9x_hsw_fvf_elements(const struct v9x_hsw_fvf *fvf,
+                                 struct v9x_hsw_vertex_element *elements)
+{
+    v9x_u32 index;
+    v9x_u32 unit;
+
+    for (index = 2ul; index < 6ul; ++index) {
+        elements[index].buffer = 0u;
+        elements[index].offset = 0u;
+        elements[index].format = V9X_HSW_FMT_R32_FLOAT;
+        elements[index].component[0] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[1] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[2] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+    }
+    if (fvf->diffuse != V9X_HSW_FVF_ABSENT) {
+        elements[2].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[2].offset = fvf->diffuse;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[2].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    } else {
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[2].component[index] = V9X_HSW_VFCOMP_STORE_1_FP;
+        }
+    }
+    if (fvf->specular != V9X_HSW_FVF_ABSENT) {
+        elements[3].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[3].offset = fvf->specular;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[3].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+    for (unit = 0ul; unit < 2ul; ++unit) {
+        struct v9x_hsw_vertex_element *e = &elements[4ul + unit];
+
+        if (fvf->tex[unit] == V9X_HSW_FVF_ABSENT ||
+            fvf->tex_floats[unit] == 0u) {
+            continue;
+        }
+        e->offset = fvf->tex[unit];
+        e->component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+        if (fvf->tex_floats[unit] >= 2u) {
+            e->format = V9X_HSW_FMT_R32G32_FLOAT;
+            e->component[1] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+}
+
+/* The vertex stage's inputs (v9x_hsw_vs_elements' order) from the draw's
+ * own object-space format: position, diffuse, specular, the two
+ * coordinate pairs, then the normal when there is one. Returns the count. */
+static v9x_u32 v9x_hsw_fvf_vs_elements(const struct v9x_hsw_fvf *fvf,
+                                       struct v9x_hsw_vertex_element *elements)
+{
+    v9x_u32 index;
+    v9x_u32 unit;
+    v9x_u32 count;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        elements[index].buffer = 0u;
+        elements[index].offset = 0u;
+        elements[index].format = V9X_HSW_FMT_R32_FLOAT;
+        elements[index].component[0] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[1] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[2] = V9X_HSW_VFCOMP_STORE_0;
+        elements[index].component[3] = V9X_HSW_VFCOMP_STORE_0;
+    }
+    elements[0].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+    elements[0].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[1] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[2] = V9X_HSW_VFCOMP_STORE_SRC;
+    elements[0].component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+    for (index = 0ul; index < 4ul; ++index) {
+        elements[1].component[index] = V9X_HSW_VFCOMP_STORE_1_FP;
+    }
+    if (fvf->diffuse != V9X_HSW_FVF_ABSENT) {
+        elements[1].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[1].offset = fvf->diffuse;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[1].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+    if (fvf->specular != V9X_HSW_FVF_ABSENT) {
+        elements[2].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
+        elements[2].offset = fvf->specular;
+        for (index = 0ul; index < 4ul; ++index) {
+            elements[2].component[index] = V9X_HSW_VFCOMP_STORE_SRC;
+        }
+    }
+    /* A set of n floats as Direct3D extends it for its texture matrix:
+     * 1 after the last float, 0 past it - (u, 1, 0, 0), (u, v, 1, 0),
+     * (u, v, w, 1). An absent set is (0, 0, 0, 1). */
+    for (unit = 0ul; unit < 2ul; ++unit) {
+        struct v9x_hsw_vertex_element *e = &elements[3ul + unit];
+        v9x_u32 floats = fvf->tex_floats[unit];
+        v9x_u32 k;
+
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+        if (fvf->tex[unit] == V9X_HSW_FVF_ABSENT || floats == 0ul) {
+            continue;
+        }
+        if (floats > 4ul) {
+            floats = 4ul;
+        }
+        e->offset = fvf->tex[unit];
+        e->format = floats == 1ul ? V9X_HSW_FMT_R32_FLOAT
+                  : floats == 2ul ? V9X_HSW_FMT_R32G32_FLOAT
+                  : floats == 3ul ? V9X_HSW_FMT_R32G32B32_FLOAT
+                                  : V9X_HSW_FMT_R32G32B32A32_FLOAT;
+        for (k = 0ul; k < 4ul; ++k) {
+            e->component[k] = k < floats ? V9X_HSW_VFCOMP_STORE_SRC
+                            : k == floats ? V9X_HSW_VFCOMP_STORE_1_FP
+                                          : V9X_HSW_VFCOMP_STORE_0;
+        }
+    }
+    count = (v9x_u32)V9X_HSW_VS_INPUTS;
+    if (fvf->normal != V9X_HSW_FVF_ABSENT) {
+        elements[5].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+        elements[5].offset = fvf->normal;
+        elements[5].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+        elements[5].component[1] = V9X_HSW_VFCOMP_STORE_SRC;
+        elements[5].component[2] = V9X_HSW_VFCOMP_STORE_SRC;
+        ++count;
+    }
+    /* A wide kernel's sets 2 and 3, extended as sets 0 and 1 are. */
+    for (unit = 2ul; fvf->wide && unit < 4ul; ++unit) {
+        struct v9x_hsw_vertex_element *e = &elements[count++];
+        v9x_u32 floats = fvf->tex_floats[unit];
+        v9x_u32 k;
+
+        e->buffer = 0u;
+        e->offset = 0u;
+        e->format = V9X_HSW_FMT_R32_FLOAT;
+        e->component[0] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[1] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[2] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+        if (fvf->tex[unit] == V9X_HSW_FVF_ABSENT || floats == 0ul) {
+            continue;
+        }
+        if (floats > 4ul) {
+            floats = 4ul;
+        }
+        e->offset = fvf->tex[unit];
+        e->format = floats == 1ul ? V9X_HSW_FMT_R32_FLOAT
+                  : floats == 2ul ? V9X_HSW_FMT_R32G32_FLOAT
+                  : floats == 3ul ? V9X_HSW_FMT_R32G32B32_FLOAT
+                                  : V9X_HSW_FMT_R32G32B32A32_FLOAT;
+        for (k = 0ul; k < 4ul; ++k) {
+            e->component[k] = k < floats ? V9X_HSW_VFCOMP_STORE_SRC
+                            : k == floats ? V9X_HSW_VFCOMP_STORE_1_FP
+                                          : V9X_HSW_VFCOMP_STORE_0;
+        }
+    }
+    /* A point size, the last input (V9X_R3D_TNL_IN_PSIZE). */
+    if (fvf->points && fvf->psize != V9X_HSW_FVF_ABSENT) {
+        struct v9x_hsw_vertex_element *e = &elements[count++];
+
+        e->buffer = 0u;
+        e->offset = fvf->psize;
+        e->format = V9X_HSW_FMT_R32_FLOAT;
+        e->component[0] = V9X_HSW_VFCOMP_STORE_SRC;
+        e->component[1] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[2] = V9X_HSW_VFCOMP_STORE_0;
+        e->component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
+    }
+    return count;
 }
 
 /* DW1: Number of SF Output Attributes 27:22, Vertex URB Entry Read
@@ -1604,6 +1867,26 @@ v9x_status v9x_intel_hsw_sbe_constant(struct v9x_hsw_batch *batch,
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SBE, payload, 13ul);
 }
 
+/* SBE for a point list: DW10 Point Sprite Texture Coordinate Enable, one
+ * bit an attribute, the origin (DW1 bit 20) upper left, Direct3D's. */
+static v9x_status v9x_hsw_sbe_sprite(struct v9x_hsw_batch *batch,
+                                     v9x_u8 outputs, v9x_u8 read_length,
+                                     v9x_u32 constant_mask,
+                                     v9x_u32 sprite_mask)
+{
+    v9x_u32 payload[13];
+    v9x_u32 index;
+
+    for (index = 0ul; index < 13ul; ++index) {
+        payload[index] = 0ul;
+    }
+    payload[0] = ((v9x_u32)outputs << 22) | ((v9x_u32)read_length << 11) |
+                 ((v9x_u32)1u << 4);
+    payload[9] = sprite_mask;
+    payload[10] = constant_mask;
+    return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SBE, payload, 13ul);
+}
+
 /* kill: V9X_HSW_WM_KILL_PIXEL when the kernel can discard pixels, which
  * Vol 2b requires the WM to know of; 0 otherwise. */
 static v9x_status v9x_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric,
@@ -1619,6 +1902,65 @@ static v9x_status v9x_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric,
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_WM, payload, 2ul);
 }
 
+/*
+ * Kill Pixel for a draw: for a kernel's discard and the blend state's alpha
+ * test, and on Haswell for every draw with a depth buffer, so its depth
+ * test and write are made after the shader (2026-12-21). Made before it,
+ * the early test let surfaces drawn at nearly one depth win and lose
+ * pixels from frame to frame: a paused UT2003's held weapon flickered
+ * along its parts' edges, 20 pixels a frame at 102 PS threads, 110 at
+ * 204, 7 at 64 - a race that more threads in flight make more of. With
+ * every draw late, eight paused frames agreed on every weapon pixel;
+ * synchronous batches, unshared batches, a depth stall before every
+ * appended draw, and the HiZ raw stall optimisation off each left it.
+ * Final Reality's robot specks (v9x_hsw_depth_state_append) were the same
+ * kind. 3DMark 2001 SE 28990 and 28802 against 29184 (about -1 %). The
+ * PSD's single port dispatch (hsw_wa.c), which cured the HUD's and the
+ * foliage's specks, does not stand in for it: with it and the early test
+ * the weapon flickered again, 9 pixels a frame at 204 threads. Ivy Bridge
+ * is not measured and keeps the early test.
+ */
+static v9x_u32 v9x_hsw_wm_kill(const struct v9x_hsw_draw *draw, int kills)
+{
+    return kills || draw->alpha_test ||
+                   (draw->depth_buffer != 0ul && !v9x_hsw_3d_is_ivb())
+               ? V9X_HSW_WM_KILL_PIXEL : 0ul;
+}
+
+/*
+ * The depth-stencil state pointer of a draw appended to an open batch.
+ * When it changes the depth test or write the draw before made, the depth
+ * stall, depth cache flush and depth stall the workload sends before its
+ * depth buffer state come first: without them the two draws' depth tests
+ * disagreed. Final Reality's robots draw each triangle opaque with depth
+ * writes, then again adding a highlight with writes off and LESSEQUAL;
+ * the first was appended, and the second failed against it in specks and
+ * wedges that changed every frame (the M4800, 2026-12-20). Compared by
+ * what the state says (depth_key), not where it is: each change of any
+ * state writes a new block, and a stall for every such draw cost 3DMark
+ * 2000 3.5 %. The workload notes what it sent (v9x_hsw_depth_state_last;
+ * all ones when unknown).
+ */
+static v9x_u32 v9x_hsw_depth_state_last = 0xfffffffful;
+
+static void v9x_hsw_depth_state_append(struct v9x_hsw_batch *batch,
+                                       const struct v9x_hsw_draw *draw)
+{
+    v9x_u32 state = draw->depth_buffer != 0ul ? draw->depth_test
+                                              : V9X_HSW_INIT_DEPTH_STENCIL;
+    v9x_u32 key = draw->depth_buffer != 0ul ? draw->depth_key : 0ul;
+
+    if (key != v9x_hsw_depth_state_last && draw->depth_buffer != 0ul) {
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_STALL, 0ul, 0ul);
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_CACHE_FLUSH, 0ul,
+                                   0ul);
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_DEPTH_STALL, 0ul, 0ul);
+    }
+    v9x_hsw_depth_state_last = key;
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
+                                state | V9X_HSW_POINTER_MBO);
+}
+
 v9x_status v9x_intel_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric)
 {
     return v9x_hsw_wm(batch, barycentric, 0ul);
@@ -1630,6 +1972,9 @@ v9x_status v9x_intel_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric)
  * Dispatch Enable; DW5 Dispatch GRF Start Register for Constant/Setup
  * Data [0] 22:16. push: V9X_HSW_PS_PUSH_CONSTANTS (DW4 11) when CONSTANT_PS
  * supplies registers ahead of the setup data, else 0. */
+/* Set while v9x_intel_hsw_ps_simd8 emits a SIMD16 fixed-function PS. */
+static int v9x_hsw_ps_dispatch16;
+
 static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
                                    v9x_u32 kernel, v9x_u8 binding_entries,
                                    v9x_u8 samplers, v9x_u8 attributes,
@@ -1652,13 +1997,28 @@ static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
                            V9X_HSW_PS_MAX_THREADS_FIELD) << 24) |
                      V9X_HSW_PS_SIMD8;
     } else {
-        payload[3] = (V9X_HSW_PS_MAX_THREADS_FIELD << 23) |
+        /* V9X_HSW_PS_THREADS_204: GT2's 204 (Mesa's max_wm_threads). At
+         * 204, with the PSD dispatching on both ports, a paused UT2003
+         * frame changed in 2x2 subspans from one frame to the next - its
+         * HUD's layers, its foliage; 102 only made that rarer. The PSD's
+         * single port dispatch (hsw_wa.c) drew it clean at 204, where
+         * 102 and 204 then score alike in 3DMark 2001 SE (28553, 28502;
+         * 2026-12-21). */
+        payload[3] = ((v9x_hsw_ps_threads_204 ? 203ul :
+                                                V9X_HSW_PS_MAX_THREADS_FIELD)
+                      << 23) |
                      V9X_HSW_PS_SAMPLE_MASK_ONE | V9X_HSW_PS_SIMD8;
     }
     if (attributes != 0u) {
         payload[3] |= V9X_HSW_PS_ATTRIBUTE_ENABLE;
     }
     payload[3] |= push;
+    /* The fixed-function kernel built 16 wide: 16 Pixel Dispatch Enable
+     * (DW4 1) alone, set here rather than read back out of the batch,
+     * which is write-combining memory (2026-12-17). */
+    if (v9x_hsw_ps_dispatch16) {
+        payload[3] = (payload[3] & ~V9X_HSW_PS_SIMD8) | 0x2ul;
+    }
     payload[4] = (v9x_u32)grf_start << 16;
     payload[5] = 0ul;
     payload[6] = 0ul;
@@ -1670,8 +2030,20 @@ v9x_status v9x_intel_hsw_ps_simd8(struct v9x_hsw_batch *batch,
                                   v9x_u8 samplers, v9x_u8 attributes,
                                   v9x_u8 grf_start)
 {
-    return v9x_hsw_ps_simd8(batch, kernel, binding_entries, samplers,
-                            attributes, grf_start, 0ul);
+    v9x_status status;
+
+    if (!v9x_hsw_ps16 || v9x_hsw_3d_is_ivb()) {
+        return v9x_hsw_ps_simd8(batch, kernel, binding_entries, samplers,
+                                attributes, grf_start, 0ul);
+    }
+    /* The fixed-function kernel built 16 wide (hsw_eu.c): 16 Pixel
+     * Dispatch Enable (DW4 1) alone, so KSP0 is the SIMD16 kernel, and its
+     * setup data after the SIMD16 payload's four barycentric registers. */
+    v9x_hsw_ps_dispatch16 = 1;
+    status = v9x_hsw_ps_simd8(batch, kernel, binding_entries, samplers,
+                              attributes, (v9x_u8)(grf_start + 2u), 0ul);
+    v9x_hsw_ps_dispatch16 = 0;
+    return status;
 }
 
 v9x_status v9x_intel_hsw_draw_state(v9x_u32 *image, v9x_u32 dwords,
@@ -1898,6 +2270,7 @@ static void v9x_hsw_vs_segments(struct v9x_hsw_batch *batch,
                                     seg->sampler);
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
                                     seg->blend | V9X_HSW_POINTER_MBO);
+        v9x_hsw_depth_state_last = 0xfffffffful;  /* unknown: stall */
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                     (draw->depth_buffer != 0ul ?
                                          seg->depth_test :
@@ -1983,10 +2356,27 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
         if (draw->tl_uv1) {
             elements[5].offset = V9X_HSW_TL_VERTEX_BYTES;
         }
+        /* Or the draw's own vertices, as they lie. */
+        if (vs == 0 && v9x_hsw_fvf_next != 0) {
+            stride = v9x_hsw_fvf_next->stride;
+            v9x_hsw_fvf_elements(v9x_hsw_fvf_next, elements);
+        }
         if (vs != 0) {
             v9x_hsw_vs_elements(draw, elements);
             count = (v9x_u32)V9X_HSW_VS_INPUTS +
                     (vs->normals != 0ul ? 1ul : 0ul);
+            if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0 &&
+                v9x_hsw_fvf_next->element_count != 0u &&
+                v9x_hsw_fvf_next->element_count <= 16u) {
+                stride = v9x_hsw_fvf_next->stride;
+                count = v9x_hsw_fvf_next->element_count;
+                for (index = 0ul; index < count; ++index) {
+                    elements[index] = v9x_hsw_fvf_next->elements[index];
+                }
+            } else if (v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->object) {
+                stride = v9x_hsw_fvf_next->stride;
+                count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
+            }
         }
     } else if (wide) {
         /* sx sy sz rhw, w carrying rhw as the TL form's does, then six
@@ -2006,6 +2396,23 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             elements[index].component[3] = V9X_HSW_VFCOMP_STORE_1_FP;
         }
     }
+    /* The wide form through a wide vertex kernel: the draw's own
+     * object-space vertices in (v9x_intel_hsw_draw_workload_vs_ps). */
+    if (vs != 0 && wide && v9x_hsw_fvf_next != 0 &&
+        v9x_hsw_fvf_next->object && v9x_hsw_fvf_next->wide) {
+        stride = v9x_hsw_fvf_next->stride;
+        if (v9x_hsw_fvf_next->elements != 0 &&
+            v9x_hsw_fvf_next->element_count != 0u &&
+            v9x_hsw_fvf_next->element_count <= 16u) {
+            /* A vertex shader's own inputs (2026-12-19). */
+            count = v9x_hsw_fvf_next->element_count;
+            for (index = 0ul; index < count; ++index) {
+                elements[index] = v9x_hsw_fvf_next->elements[index];
+            }
+        } else {
+            count = v9x_hsw_fvf_vs_elements(v9x_hsw_fvf_next, elements);
+        }
+    }
 
     if (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) {
         /* The clear, then the scene under the depth test; a pointer change
@@ -2018,6 +2425,7 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
         v9x_intel_hsw_vertex_elements(batch, elements, (v9x_u8)count);
         v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST,
                                   V9X_HSW_DEPTH_CLEAR_VERTICES, 0ul);
+        v9x_hsw_depth_state_last = 0xfffffffful;  /* unknown: stall */
         v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                     draw->depth_test | V9X_HSW_POINTER_MBO);
         return v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST,
@@ -2033,6 +2441,15 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
                                     vs->normals +
                                         vertices * V9X_HSW_VS_NORMAL_BYTES -
                                         1ul);
+    } else if (vs != 0 && v9x_hsw_fvf_next != 0 &&
+               v9x_hsw_fvf_next->elements != 0 &&
+               v9x_hsw_fvf_next->stream1 != 0ul) {
+        /* A vertex shader's second stream (2026-12-20). */
+        v9x_intel_hsw_vertex_buffer(
+            batch, 1u, v9x_hsw_fvf_next->stream1_pitch,
+            v9x_hsw_fvf_next->stream1,
+            v9x_hsw_fvf_next->stream1 +
+                vertices * (v9x_u32)v9x_hsw_fvf_next->stream1_pitch - 1ul);
     }
     v9x_intel_hsw_vertex_elements(batch, elements, (v9x_u8)count);
     if (draw->indices != 0ul) {
@@ -2056,13 +2473,27 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
             ((draw->indices + last * 2ul + 0x3ful) & ~(v9x_u32)0x3ful) -
                 1ul);
         v9x_intel_hsw_3dprimitive_indexed(
-            batch, draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
+            batch,
+            vs != 0 && v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->points
+                ? V9X_HSW_PRIM_POINTLIST
+                : draw->strip == 2u ? V9X_HSW_PRIM_LINELIST
+                : draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
             draw->index_count, 0ul);
+        if (v9x_hsw_draw_twice && vs == 0) {
+            /* Measuring (V9X_HSW_DRAW_TWICE): the same primitive again. */
+            v9x_intel_hsw_3dprimitive_indexed(
+                batch,
+                draw->strip ? V9X_HSW_PRIM_TRISTRIP : V9X_HSW_PRIM_TRILIST,
+                draw->index_count, 0ul);
+        }
         if (vs != 0) {
             v9x_hsw_vs_segments(batch, draw, vs);
         }
         return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
                                      : V9X_STATUS_OK;
+    }
+    if (v9x_hsw_draw_twice && vs == 0) {
+        v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST, vertices, 0ul);
     }
     return v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_TRILIST, vertices,
                                      0ul);
@@ -2119,6 +2550,40 @@ static v9x_u32 v9x_hsw_omit;
 void v9x_intel_hsw_set_omit(v9x_u32 omit)
 {
     v9x_hsw_omit = omit;
+    v9x_hsw_mocs_depth = ((omit & V9X_HSW_MOCS_DEPTH_L3) != 0ul ? 1ul : 0ul) |
+                         ((omit & V9X_HSW_MOCS_DEPTH_LLC) != 0ul ? 4ul : 0ul);
+    v9x_hsw_mocs_tex = ((omit & V9X_HSW_MOCS_TEX_L3) != 0ul ? 1ul : 0ul) |
+                       ((omit & V9X_HSW_MOCS_TEX_LLC) != 0ul ? 4ul : 0ul);
+    v9x_hsw_mocs_vb = ((omit & V9X_HSW_MOCS_VB_L3) != 0ul ? 1ul : 0ul) |
+                      ((omit & V9X_HSW_MOCS_VB_LLC) != 0ul ? 4ul : 0ul);
+    v9x_hsw_mocs_state = ((omit & V9X_HSW_MOCS_STATE_L3) != 0ul ? 1ul : 0ul) |
+                         ((omit & V9X_HSW_MOCS_STATE_LLC) != 0ul ? 4ul : 0ul);
+    v9x_hsw_mocs_rt = ((omit & V9X_HSW_MOCS_RT_L3) != 0ul ? 1ul : 0ul) |
+                      ((omit & V9X_HSW_MOCS_RT_LLC) != 0ul ? 4ul : 0ul);
+    v9x_hsw_ps_threads_204 = (omit & V9X_HSW_PS_THREADS_204) != 0ul;
+    v9x_hsw_urb_entries = (omit & V9X_HSW_URB_512) != 0ul ? 512u :
+                          (omit & V9X_HSW_URB_256) != 0ul ? 256u : 0u;
+    v9x_hsw_rt_tile_x = (omit & V9X_HSW_RT_TILE_X) != 0ul;
+    v9x_hsw_draw_twice = (omit & V9X_HSW_DRAW_TWICE) != 0ul;
+    v9x_hsw_tex_tile_y = (omit & V9X_HSW_TEX_TILE_Y) != 0ul;
+    v9x_hsw_ps16 = (omit & V9X_HSW_PS_SIMD16) != 0ul && !v9x_hsw_3d_is_ivb();
+    v9x_intel_hsw_ps_set_simd16(v9x_hsw_ps16);
+}
+
+void v9x_intel_hsw_surface_rt_mocs(v9x_u32 out[8])
+{
+    if (out != 0) {
+        out[5] = (out[5] & ~((v9x_u32)0xful << 16)) | (v9x_hsw_mocs_rt << 16);
+        out[0] &= ~(v9x_u32)0x00006000ul;
+        /* Measuring only (V9X_HSW_RT_TILE_X): the target described as X
+         * tiled, where its pitch and base allow, though its memory is laid
+         * out linearly - the picture is scrambled, the GPU's cost is the
+         * tiled target's. DW0 Tiled Surface 14, Tile Walk 13 (0 = X). */
+        if (v9x_hsw_rt_tile_x && (out[3] & 0x1fful) == 0x1fful &&
+            (out[1] & 0xffful) == 0ul) {
+            out[0] |= (v9x_u32)0x4000ul;
+        }
+    }
 }
 
 /* The push-constant and URB allocations every batch makes, vue_rows the VS
@@ -2148,14 +2613,25 @@ static void v9x_hsw_allocate(struct v9x_hsw_batch *batch, v9x_u16 vue_rows)
         v9x_hsw_ivb_cs_stall_flush(batch);
         v9x_hsw_ivb_vs_flush(batch);
     }
-    v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_VS, V9X_HSW_INIT_URB_START,
-                      vue_rows, V9X_HSW_INIT_VS_ENTRIES);
-    /* 64 entries of up to two rows fill one 8 KB unit; the DirectX 9
-     * wide vertex's four rows (vue_rows 3) fill two, so HS, DS and GS
-     * start a unit later. */
     {
+        v9x_u16 entries = V9X_HSW_INIT_VS_ENTRIES;
+        /* 64 entries of up to two rows fill one 8 KB unit; the DirectX 9
+         * wide vertex's four rows (vue_rows 3) fill two, so HS, DS and GS
+         * start a unit later. */
         v9x_u8 next = (v9x_u8)(V9X_HSW_INIT_URB_NEXT +
                                (vue_rows > 1u ? 1u : 0u));
+
+        if (v9x_hsw_urb_entries != 0u) {
+            /* Measuring (V9X_HSW_URB_*): more VS entries, each of
+             * vue_rows + 1 64-byte rows, in whole 8 KB units. */
+            entries = v9x_hsw_urb_entries;
+            next = (v9x_u8)(V9X_HSW_INIT_URB_START +
+                            ((v9x_u32)entries * 64ul *
+                                 ((v9x_u32)vue_rows + 1ul) +
+                             8191ul) / 8192ul);
+        }
+        v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_VS, V9X_HSW_INIT_URB_START,
+                          vue_rows, entries);
 
         v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_HS, next, 0u, 0u);
         v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_DS, next, 0u, 0u);
@@ -2198,6 +2674,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     v9x_u32 sampler;
     v9x_u16 vue_rows;
     v9x_u8 depth_format;
+    v9x_u8 ucp;
     int shade;
     v9x_u32 omit;
     v9x_u32 invalidate;
@@ -2223,6 +2700,17 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                                                   V9X_HSW_INIT_SAMPLER;
     /* The wide vertex's eight slots are 32 dwords: two rows as well. */
     vue_rows = ps != 0 && ps->wide9 ? 3u : (shade || ps != 0 ? 1u : 0u);
+    /* With the vertex stage on, four rows (2026-12-19): a vertex
+     * shader's sixteen inputs fit, so its draws join any shared batch
+     * (as the DirectX 9 wide vertex's entries, measured on the 4570). */
+    if (vs != 0) {
+        vue_rows = 3u;
+    }
+    /* A vertex shader's user clip distances (v9x_hsw_fvf.clip). */
+    ucp = vs != 0 && v9x_hsw_fvf_next != 0 &&
+                  v9x_hsw_fvf_next->elements != 0 &&
+                  v9x_hsw_fvf_next->element_count != 0u
+              ? v9x_hsw_fvf_next->clip : (v9x_u8)0u;
     depth_format = draw != 0 && draw->depth_format != 0u ?
                        draw->depth_format : V9X_HSW_DEPTH_D32_FLOAT;
 
@@ -2271,7 +2759,8 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             /* Step 3: the stage on, then its push constants, which must
              * follow the VS allocation above and be preceded by the dummy
              * primitive (v9x_intel_hsw_constant_vs). */
-            v9x_intel_hsw_vs(batch, vs->kernel, V9X_HSW_VS_READ_LENGTH);
+            v9x_hsw_vs_bindings(batch, vs);
+            v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
             v9x_intel_hsw_constant_vs(batch, vs->constant_grfs,
                                       vs->constants);
             continue;
@@ -2288,8 +2777,9 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * offset 1, in 256-bit units, two attributes per unit. Setup data
          * follows r0, r1 and the SIMD8 barycentrics r2-r3. */
         if (vs != 0) {
-            /* Clip-space vertices: the clipper clips, SF transforms. */
-            v9x_intel_hsw_clip_vertex(batch, vs->provoking);
+            /* Clip-space vertices: the clipper clips, SF transforms;
+             * against a vertex shader's user clip distances too. */
+            v9x_intel_hsw_clip_vertex_ucp(batch, vs->provoking, ucp);
             v9x_intel_hsw_sf_vertex(
                 batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
                 draw->cull, vs->provoking, draw->depth_offset_constant,
@@ -2305,19 +2795,33 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                 draw->cull, draw->depth_offset_constant,
                 draw->depth_offset_scale);
         }
-        if (ps != 0) {
+        if (vs != 0 && v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->points) {
+            /* A point list through the vertex stage: its sprite's
+             * attributes replaced by the point's coordinates. */
+            v9x_hsw_sbe_sprite(batch,
+                               ps != 0 ? V9X_HSW_WIDE_ATTRIBUTES
+                                       : V9X_HSW_SHADE_ATTRIBUTES,
+                               ps != 0 ? 3u : 2u,
+                               ps == 0 ? (v9x_u32)draw->flat : 0ul,
+                               v9x_hsw_fvf_next->sprite);
+        } else if (ps != 0) {
             /* Six attributes, three 256-bit units after the header and
-             * position. */
+             * position (and the clip distances' unit). */
             if (ps->wide9) {
-                /* Eleven attributes, six 256-bit units. */
-                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES, 1u, 6u);
+                /* Eleven attributes, six 256-bit units, after the clip
+                 * distances' unit when there are some. */
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES,
+                                  ucp != 0u ? 2u : 1u, 6u);
             } else {
-                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES, 1u, 3u);
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES,
+                                  ucp != 0u ? 2u : 1u, 3u);
             }
         } else if (shade) {
-            /* Flat: diffuse and specular are attributes 0 and 1. */
-            v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES, 1u,
-                                       2u, (v9x_u32)draw->flat);
+            /* Flat: diffuse and specular are attributes 0 and 1, after the
+             * clip distances' unit where there is one. */
+            v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES,
+                                       ucp != 0u ? 2u : 1u, 2u,
+                                       (v9x_u32)draw->flat);
         } else {
             v9x_intel_hsw_sbe(batch, 1u, 1u, 1u);
         }
@@ -2329,8 +2833,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * alpha test alike (struct v9x_hsw_draw, alpha_test). */
         if (ps != 0) {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       (ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL
-                                                    : 0ul) |
+                       v9x_hsw_wm_kill(draw, ps->kill) |
                        (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
             /* The sampler count field is in groups of four. */
             v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
@@ -2339,7 +2842,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                              V9X_HSW_PS_PUSH_CONSTANTS);
         } else {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+                       v9x_hsw_wm_kill(draw, 0));
             v9x_intel_hsw_ps_simd8(batch, draw->kernel,
                                    shade ? V9X_HSW_SHADE_BINDING_ENTRIES : 1u,
                                    shade ? 1u : 0u, 1u,
@@ -2384,6 +2887,8 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                                                (v9x_u32)draw->width * 4ul -
                                                    1ul);
         depth[1] = draw->depth_buffer;
+        /* DW4 3:0 Depth Buffer Object Control State (0 unless measuring). */
+        depth[3] = v9x_hsw_mocs_depth;
         depth[2] = ((v9x_u32)(draw->height - 1u) << 18) |
                    ((v9x_u32)(draw->width - 1u) << 4);
         if (draw->stencil_buffer != 0ul && draw->stencil_write != 0u) {
@@ -2438,6 +2943,10 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     /* Bit 0 of these three is printed "MB0" in Vol 2b; Mesa writes 1. */
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
                                 blend | V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_last = draw != 0 && draw->depth_buffer != 0ul ?
+                                   (draw->depth_clear != 0ul ?
+                                        0xfffffffful : draw->depth_key) :
+                                   0ul;
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_DEPTH_STENCIL_PTRS,
                                 (draw != 0 && draw->depth_buffer != 0ul ?
                                      (draw->depth_clear != 0ul ?
@@ -2458,6 +2967,12 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
         } else {
             v9x_hsw_draw_vertices(batch, draw, vs);
         }
+    }
+    /* A batch left open for more draws (v9x_intel_hsw_draw_workload_open)
+     * ends later, in v9x_intel_hsw_draw_close. */
+    if (v9x_hsw_leave_open && draw != 0) {
+        return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                     : V9X_STATUS_OK;
     }
 
     /* Vol 2b's MI_BATCH_BUFFER_START note ends a 3D batch with the CC
@@ -2495,6 +3010,289 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     return status;
 }
 
+/*
+ * A batch that several draws share (2026-12-17). The first draw is the
+ * whole draw workload without its end; each further draw sends only the
+ * commands Mesa changes between draws - SF (cull, depth offset), WM (kill),
+ * PS (kernel), the five state pointers, its vertices and primitive - which
+ * nothing between them flushes, as the T&L segments' draws already do
+ * (v9x_hsw_vs_segments). The caller keeps every draw's other state the
+ * first's: the target, depth and stencil buffers, the drawing rectangle,
+ * the vertex layout and shading. The close is the draw batch's own end.
+ */
+v9x_status v9x_intel_hsw_draw_workload_open(struct v9x_hsw_batch *batch,
+                                            v9x_u32 state_base,
+                                            v9x_u32 state_bytes,
+                                            const struct v9x_hsw_draw *draw)
+{
+    v9x_status status;
+
+    if (draw == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_hsw_leave_open = 1;
+    status = v9x_hsw_workload(batch, state_base, state_bytes, draw, 0, 0,
+                              0ul, 0ul);
+    v9x_hsw_leave_open = 0;
+    return status;
+}
+
+v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
+                                     const struct v9x_hsw_draw *draw)
+{
+    int shade;
+    v9x_u8 depth_format;
+
+    if (batch == 0 || draw == 0 || v9x_hsw_3d_is_ivb()) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    shade = draw->attributes == V9X_HSW_SHADE_ATTRIBUTES;
+    depth_format = draw->depth_format != 0u ? draw->depth_format
+                                            : V9X_HSW_DEPTH_D32_FLOAT;
+    v9x_intel_hsw_sf_screen_cull(
+        batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
+        draw->cull, draw->depth_offset_constant, draw->depth_offset_scale);
+    v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+               v9x_hsw_wm_kill(draw, 0));
+    v9x_intel_hsw_ps_simd8(batch, draw->kernel,
+                           shade ? V9X_HSW_SHADE_BINDING_ENTRIES : 1u,
+                           shade ? 1u : 0u, 1u, V9X_HSW_DRAW_SETUP_GRF);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
+                                (draw->blend != 0ul ? draw->blend
+                                                    : V9X_HSW_INIT_BLEND) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                (draw->cc != 0ul ? draw->cc
+                                                 : V9X_HSW_INIT_CC) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_PS,
+                                draw->binding_table);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
+                                draw->sampler != 0ul ? draw->sampler
+                                                     : V9X_HSW_INIT_SAMPLER);
+    v9x_hsw_draw_vertices(batch, draw, 0);
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
+
+v9x_status v9x_intel_hsw_draw_workload_vs_ps(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps, v9x_u32 done_address,
+    v9x_u32 done_value)
+{
+    if (draw == 0 || vs == 0 || ps == 0 ||
+        vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        (ps->constants & 0x1ful) != 0ul || ps->constant_grfs == 0u ||
+        ps->constant_grfs > 64u || ps->stages > (ps->wide9 ? 16u : 4u) ||
+        draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                       : V9X_HSW_WIDE_ATTRIBUTES) ||
+        draw->tl_vertices ||
+        draw->tl_uv1 || (draw->kernel & 0x3ful) != 0ul ||
+        (draw->binding_table & 0x1ful) != 0ul || draw->width == 0u ||
+        draw->height == 0u || (draw->vertices & 3ul) != 0ul ||
+        state_bytes < V9X_HSW_DRAW_STATE_BYTES || draw->indices == 0ul ||
+        (draw->indices & 1ul) != 0ul ||
+        (draw->strip == 2u ? draw->index_count < 2ul ||
+                                 draw->index_count % 2ul != 0ul
+                           : draw->index_count < 3ul ||
+                                 draw->index_count % 3ul != 0ul) ||
+        (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||
+        draw->cull > V9X_HSW_DRAW_CULL_CCW || v9x_hsw_fvf_next == 0 ||
+        !v9x_hsw_fvf_next->wide || !v9x_hsw_fvf_next->object ||
+        /* The DirectX 9 form is a vertex shader's own inputs, and no
+         * points. */
+        (ps->wide9 && (v9x_hsw_fvf_next->elements == 0 ||
+                       v9x_hsw_fvf_next->points))) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (draw->scissor &&
+        (draw->scissor_x1 < draw->scissor_x0 ||
+         draw->scissor_y1 < draw->scissor_y0 ||
+         draw->scissor_x1 >= draw->width ||
+         draw->scissor_y1 >= draw->height)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    return v9x_hsw_workload(batch, state_base, state_bytes, draw, vs, ps,
+                            done_address, done_value);
+}
+
+v9x_status v9x_intel_hsw_draw_workload_vs_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs)
+{
+    v9x_status status;
+
+    if (vs == 0 || vs->segment_count != 0u) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_hsw_leave_open = 1;
+    status = v9x_intel_hsw_draw_workload_vs(batch, state_base, state_bytes,
+                                            draw, vs, 0ul, 0ul);
+    v9x_hsw_leave_open = 0;
+    return status;
+}
+
+v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
+                                        const struct v9x_hsw_draw *draw,
+                                        const struct v9x_hsw_vs_draw *vs)
+{
+    v9x_u8 depth_format;
+
+    if (batch == 0 || draw == 0 || vs == 0 || v9x_hsw_3d_is_ivb() ||
+        vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        draw->attributes != V9X_HSW_SHADE_ATTRIBUTES) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    depth_format = draw->depth_format != 0u ? draw->depth_format
+                                            : V9X_HSW_DEPTH_D32_FLOAT;
+    v9x_intel_hsw_sf_vertex(
+        batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
+        draw->cull, vs->provoking, draw->depth_offset_constant,
+        draw->depth_offset_scale);
+    v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+               v9x_hsw_wm_kill(draw, 0));
+    v9x_intel_hsw_ps_simd8(batch, draw->kernel, V9X_HSW_SHADE_BINDING_ENTRIES,
+                           1u, 1u, V9X_HSW_DRAW_SETUP_GRF);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
+                                (draw->blend != 0ul ? draw->blend
+                                                    : V9X_HSW_INIT_BLEND) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                (draw->cc != 0ul ? draw->cc
+                                                 : V9X_HSW_INIT_CC) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_PS,
+                                draw->binding_table);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
+                                draw->sampler != 0ul ? draw->sampler
+                                                     : V9X_HSW_INIT_SAMPLER);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_CC,
+                                vs->cc_viewport);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
+                                vs->sf_clip_viewport);
+    v9x_hsw_vs_bindings(batch, vs);
+    v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
+    v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
+    v9x_hsw_draw_vertices(batch, draw, vs);
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
+
+v9x_status v9x_intel_hsw_draw_workload_vs_ps_open(
+    struct v9x_hsw_batch *batch, v9x_u32 state_base, v9x_u32 state_bytes,
+    const struct v9x_hsw_draw *draw, const struct v9x_hsw_vs_draw *vs,
+    const struct v9x_hsw_ps11_draw *ps)
+{
+    v9x_status status;
+
+    v9x_hsw_leave_open = 1;
+    status = v9x_intel_hsw_draw_workload_vs_ps(batch, state_base,
+                                               state_bytes, draw, vs, ps,
+                                               0ul, 0ul);
+    v9x_hsw_leave_open = 0;
+    return status;
+}
+
+v9x_status v9x_intel_hsw_draw_append_vs_ps(
+    struct v9x_hsw_batch *batch, const struct v9x_hsw_draw *draw,
+    const struct v9x_hsw_vs_draw *vs, const struct v9x_hsw_ps11_draw *ps)
+{
+    v9x_u8 depth_format;
+
+    if (batch == 0 || draw == 0 || vs == 0 || ps == 0 ||
+        v9x_hsw_3d_is_ivb() || vs->segment_count != 0u ||
+        (vs->kernel & 0x3ful) != 0ul ||
+        (vs->sf_clip_viewport & 0x3ful) != 0ul ||
+        (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
+        (ps->constants & 0x1ful) != 0ul ||
+        ps->constant_grfs == 0u || ps->constant_grfs > 64u ||
+        ps->stages > (ps->wide9 ? 16u : 4u) ||
+        (draw->kernel & 0x3ful) != 0ul ||
+        (draw->binding_table & 0x1ful) != 0ul ||
+        draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                       : V9X_HSW_WIDE_ATTRIBUTES) ||
+        (ps->wide9 && (v9x_hsw_fvf_next == 0 ||
+                       v9x_hsw_fvf_next->elements == 0 ||
+                       v9x_hsw_fvf_next->clip != 0u)) ||
+        v9x_hsw_fvf_next == 0 || !v9x_hsw_fvf_next->wide ||
+        !v9x_hsw_fvf_next->object || v9x_hsw_fvf_next->points) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    depth_format = draw->depth_format != 0u ? draw->depth_format
+                                            : V9X_HSW_DEPTH_D32_FLOAT;
+    v9x_intel_hsw_sf_vertex(
+        batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
+        draw->cull, vs->provoking, draw->depth_offset_constant,
+        draw->depth_offset_scale);
+    v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+               v9x_hsw_wm_kill(draw, ps->kill) |
+               (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
+    v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
+                     (v9x_u8)((ps->stages + 3u) / 4u), 1u,
+                     V9X_HSW_DRAW_SETUP_GRF, V9X_HSW_PS_PUSH_CONSTANTS);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BLEND_PTRS,
+                                (draw->blend != 0ul ? draw->blend
+                                                    : V9X_HSW_INIT_BLEND) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_hsw_depth_state_append(batch, draw);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                (draw->cc != 0ul ? draw->cc
+                                                 : V9X_HSW_INIT_CC) |
+                                    V9X_HSW_POINTER_MBO);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_BINDING_TABLE_PTRS_PS,
+                                draw->binding_table);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
+                                draw->sampler != 0ul ? draw->sampler
+                                                     : V9X_HSW_INIT_SAMPLER);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_CC,
+                                vs->cc_viewport);
+    v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
+                                vs->sf_clip_viewport);
+    v9x_hsw_vs_bindings(batch, vs);
+    v9x_intel_hsw_vs(batch, vs->kernel,
+                     v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0
+                         ? v9x_hsw_vs_read_length() : (v9x_u8)4u);
+    v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
+    v9x_hsw_constant(batch, V9X_HSW_CMD_CONSTANT_PS, ps->constant_grfs,
+                     ps->constants);
+    v9x_hsw_draw_vertices(batch, draw, vs);
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
+
+v9x_status v9x_intel_hsw_draw_close(struct v9x_hsw_batch *batch, v9x_u32 cc,
+                                    v9x_u32 done_address,
+                                    v9x_u32 done_value)
+{
+    if (batch == 0 || (done_address & 7ul) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if ((v9x_hsw_omit & V9X_HSW_OMIT_RT2) == 0ul) {
+        v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_CC_PTRS,
+                                    (cc != 0ul ? cc : V9X_HSW_INIT_CC) |
+                                        V9X_HSW_POINTER_MBO);
+        v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_RT_CACHE_FLUSH |
+                                   V9X_HSW_PC_CS_STALL, 0ul, 0ul);
+    }
+    v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_CS_STALL |
+                               V9X_HSW_PC_STALL_AT_SCOREBOARD, 0ul, 0ul);
+    v9x_intel_hsw_pipe_control(batch, V9X_HSW_PC_CS_STALL |
+                               V9X_HSW_PC_WRITE_IMMEDIATE | V9X_HSW_PC_GGTT,
+                               done_address, done_value);
+    v9x_intel_hsw_mi_batch_buffer_end(batch);
+    if ((batch->used & 1ul) != 0ul) {
+        v9x_intel_hsw_mi_noop(batch);
+    }
+    return batch->overflow != 0u ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                 : V9X_STATUS_OK;
+}
 v9x_status v9x_intel_hsw_init_workload(struct v9x_hsw_batch *batch,
                                        v9x_u32 state_base,
                                        v9x_u32 state_bytes,
@@ -2561,7 +3359,7 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
 {
     if (draw == 0 || ps == 0 || (ps->constants & 0x1ful) != 0ul ||
         ps->constant_grfs == 0u || ps->constant_grfs > V9X_HSW_PS11_GRFS_MAX ||
-        ps->stages > (ps->wide9 ? 16u : 4u) || (ps->depth && !ps->wide9)) {
+        ps->stages > (ps->wide9 ? 16u : 4u)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* The application's vertices: a triangle topology, a stride the packet
@@ -2622,6 +3420,17 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
 #define V9X_IVB_VS_MAX_THREADS_SHIFT     25u
 #define V9X_HSW_VS_STATISTICS        ((v9x_u32)0x00000400ul)
 #define V9X_HSW_VS_ENABLE            ((v9x_u32)0x00000001ul)
+
+static v9x_u8 v9x_hsw_vs_read_length(void)
+{
+    const struct v9x_hsw_fvf *f = v9x_hsw_fvf_next;
+
+    if (f != 0 && f->elements != 0 && f->element_count != 0u) {
+        return (v9x_u8)((f->element_count + 1u) / 2u);
+    }
+    return f != 0 && (f->wide || (f->points && f->psize != V9X_HSW_FVF_ABSENT))
+               ? (v9x_u8)4u : V9X_HSW_VS_READ_LENGTH;
+}
 
 v9x_status v9x_intel_hsw_vs(struct v9x_hsw_batch *batch, v9x_u32 kernel,
                             v9x_u8 read_length)
@@ -2704,6 +3513,12 @@ static v9x_status v9x_hsw_constant(struct v9x_hsw_batch *batch,
 v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
                                      v9x_u8 provoking)
 {
+    return v9x_intel_hsw_clip_vertex_ucp(batch, provoking, 0u);
+}
+
+v9x_status v9x_intel_hsw_clip_vertex_ucp(struct v9x_hsw_batch *batch,
+                                         v9x_u8 provoking, v9x_u8 planes)
+{
     v9x_u32 payload[3];
 
     if (provoking > 2u) {
@@ -2714,8 +3529,8 @@ v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
      * vertex for lists at 5:4 and fans at 1:0. */
     payload[1] = V9X_HSW_CLIP_ENABLE | V9X_HSW_CLIP_API_D3D |
                  V9X_HSW_CLIP_TEST_XY | V9X_HSW_CLIP_TEST_Z |
-                 V9X_HSW_CLIP_TEST_GUARD | ((v9x_u32)provoking << 4) |
-                 (v9x_u32)provoking;
+                 V9X_HSW_CLIP_TEST_GUARD | ((v9x_u32)planes << 16) |
+                 ((v9x_u32)provoking << 4) | (v9x_u32)provoking;
     payload[2] = (V9X_HSW_CLIP_POINT_MIN << 17) |
                  (V9X_HSW_CLIP_POINT_MAX << 6) | V9X_HSW_CLIP_FORCE_ZERO_RTA;
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_CLIP, payload, 3ul);
@@ -2817,8 +3632,9 @@ v9x_status v9x_intel_hsw_draw_workload_vs(struct v9x_hsw_batch *batch,
      * whole triangles, word aligned, over at least one vertex. */
     if (draw->indices != 0ul &&
         (draw->vertex_count == 0ul || (draw->indices & 1ul) != 0ul ||
-         draw->index_count < 3ul ||
-         (!draw->strip && draw->index_count % 3ul != 0ul))) {
+         draw->index_count < (draw->strip == 2u ? 2ul : 3ul) ||
+         (draw->strip == 2u ? draw->index_count % 2ul != 0ul
+                            : !draw->strip && draw->index_count % 3ul != 0ul))) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Further draws (step 3b): indexed, a list, each aligned as the draw's

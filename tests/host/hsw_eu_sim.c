@@ -109,7 +109,35 @@ static v9x_u32 v9x_hsw_sim_source(struct v9x_hsw_sim *sim,
             value = (op->imm >> (4u * (c % 8u))) & 0xfu;
             return (value & 0x8u) != 0u ? (value | 0xfffffff0ul) : value;
         }
+        if (op->type == V9X_HSW_EU_TYPE_IMM_UV) {
+            return (op->imm >> (4u * (c % 8u))) & 0xfu;
+        }
         return op->imm;
+    }
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        v9x_s32 address;
+
+        /* VxH, a dword type: one address subregister a channel. */
+        if (inst->align16 || op->vstride != V9X_HSW_EU_VSTRIDE_VXH ||
+            op->width != V9X_HSW_EU_WIDTH_1 || size != 4u) {
+            sim->error = 1;
+            return 0u;
+        }
+        /* The immediate's register part and byte part apart, as the
+         * HD 4600 adds them (V9XTNLP's VsBoneCol3, 2026-12-19): a byte
+         * part that carries past the register's end wraps inside it. */
+        {
+            v9x_s32 base = (v9x_s32)(sim->a0[(op->subnr + c) & 7u] & 0xffffu);
+            v9x_s32 imm = (v9x_s32)op->imm;
+
+            address = ((base & ~31) + (imm & ~31)) | ((base + imm) & 31);
+        }
+        if (address < 0 || (address & 3) != 0 ||
+            address >= (v9x_s32)(V9X_HSW_SIM_GRFS * 32u)) {
+            sim->error = 1;
+            return 0u;
+        }
+        return *v9x_hsw_sim_element(sim, 0u, (v9x_u32)address / 4u);
     }
     if (op->file != V9X_HSW_EU_FILE_GRF) {
         return 0u;  /* null */
@@ -280,6 +308,37 @@ static void v9x_hsw_sim_sampler(struct v9x_hsw_sim *sim,
     v9x_u32 c;
     v9x_u32 k;
 
+    /* SIMD4x2 (descriptor 18:17 0), a vertex kernel's: each vertex's
+     * parameters in its half of the one message register, its answer
+     * in its half of one response register (rlen 1). */
+    if (((inst->desc >> 17) & 3u) == 0u) {
+        v9x_u32 h;
+
+        if (sim->sample == 0 || rlen != 1u || mlen != 1u ||
+            (v9x_u32)inst->dst.nr + 1u > V9X_HSW_SIM_GRFS) {
+            sim->error = 1;
+            return;
+        }
+        for (h = 0u; h < 2u; ++h) {
+            float coords[4];
+            float rgba[4];
+
+            if (!inst->mask_disable && ((sim->mask >> (4u * h)) & 0xfu) == 0u) {
+                continue;
+            }
+            for (k = 0u; k < 4u; ++k) {
+                coords[k] = v9x_hsw_sim_float(
+                    sim->grf[inst->src0.nr][4u * h + k]);
+            }
+            sim->sample_type = (inst->desc >> 12) & 0x1fu;
+            sim->sample(sim->sample_user, sampler, bti, 4u, coords, rgba);
+            for (k = 0u; k < 4u; ++k) {
+                sim->grf[inst->dst.nr][4u * h + k] = v9x_hsw_sim_bits(rgba[k]);
+            }
+        }
+        ++sim->samples;
+        return;
+    }
     /* Up to nine parameters: sample_d's u dudx dudy v dvdx dvdy r drdx
      * drdy (H5d). */
     if (sim->sample == 0 || rlen != 4u || mlen > 9u ||
@@ -340,6 +399,17 @@ static void v9x_hsw_sim_send(struct v9x_hsw_sim *sim,
                sizeof(sim->message[index]));
     }
     sim->message_length = mlen;
+    if (inst->sfid == V9X_HSW_SFID_URB) {
+        v9x_u32 at = ((inst->desc >> 3) & 0x7ffu) * 2u;
+
+        for (index = 1u; index < mlen && at + index - 1u < 32u; ++index) {
+            memcpy(sim->urb[at + index - 1u], sim->message[index],
+                   sizeof(sim->urb[0]));
+            if (at + index > sim->urb_slots) {
+                sim->urb_slots = at + index;
+            }
+        }
+    }
     if (inst->eot) {
         sim->ended = 1;
     }
@@ -434,6 +504,9 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_hsw_sim_mad(sim, inst);
         return;
     }
+    if (inst->opcode == V9X_HSW_EU_OP_NOP) {
+        return;
+    }
     if (channels > 16u) {
         sim->error = 1;
         return;
@@ -470,6 +543,13 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         case V9X_HSW_EU_OP_MOV:
             if (is_float) {
                 r = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
+            } else if (inst->src0.type == V9X_HSW_EU_TYPE_F &&
+                       inst->src0.file != V9X_HSW_EU_FILE_IMM) {
+                /* Float to integer: toward zero (the vertex shaders'
+                 * a0 addresses, whole numbers already). */
+                a = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
+                bits = (v9x_u32)(v9x_s32)a;
+                keep = 0;
             } else {
                 bits = v9x_hsw_sim_source(sim, inst, &inst->src0, c);
                 keep = 0;
@@ -586,6 +666,20 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_u32 *dst;
 
         if (!writes[c]) {
+            continue;
+        }
+        /* The address register: Align1, a word type. */
+        if (inst->dst.file == V9X_HSW_EU_FILE_ARF &&
+            inst->dst.nr == V9X_HSW_EU_ARF_A0) {
+            v9x_u32 sub = inst->dst.subnr / 2u +
+                          c * v9x_hsw_sim_hstride(inst->dst.hstride);
+
+            if (inst->align16 || v9x_hsw_sim_size(inst->dst.type) != 2u ||
+                sub >= 8u) {
+                sim->error = 1;
+                return;
+            }
+            sim->a0[sub] = results[c] & 0xfffful;
             continue;
         }
         /* A word destination (vPos's add): the low 16 bits into its

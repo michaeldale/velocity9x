@@ -54,6 +54,14 @@ typedef struct v9x_d3d_caps9_tail {
  */
 void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
 
+/* VS 2.0's caps for an engine that draws it (2026-12-21): vs_2_0's own
+ * limits, 12 temporaries, one level of calls and loops, no predication
+ * and no dynamic flow control; 65535 instructions executed. The caller
+ * sets VertexShaderVersion and MaxVertexShaderConst. */
+void v9x_d3d_caps9_vs20(V9X_D3D_CAPS9_TAIL *tail);
+/* vs_3_0's (2026-12-22, r3d_vs20.c). */
+void v9x_d3d_caps9_vs30(V9X_D3D_CAPS9_TAIL *tail);
+
 /* PS 2.0's caps for an engine that draws it (step 4d): D3DPSHADERCAPS2_0
  * at ps_2_0's own limits (12 temporaries, 96 instruction slots, no flow
  * control, no extended caps) and as many instructions executed. The

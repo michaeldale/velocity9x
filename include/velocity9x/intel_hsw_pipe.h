@@ -24,7 +24,25 @@
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/intel_hsw_eu.h"
 
-#define V9X_HSW_PIPE_SLOTS 2ul
+/*
+ * Sixteen slots, each a region of its own after the PS kernel cache, so up
+ * to fifteen batches can be queued (2026-12-17: eight, then sixteen once
+ * the frame's drains were gone and the CPU still waited on a full queue in
+ * 3DMark 2001 SE's GPU-bound tests; with one, the render engine was found
+ * idle at a quarter of the 4.8 M batch starts of a run). A power of two:
+ * the slot is the sequence's low bits.
+ */
+#define V9X_HSW_PIPE_SLOTS 16ul
+#define V9X_HSW_PIPE_EXTRA_OFF          ((v9x_u32)0x00050000ul)
+/* Each of slots 2-7: a state area of 20 KB, a 12 KB batch and 64 KB of
+ * vertices, so several draws can share one batch (d3d_hsw.c, the open
+ * batch), then the slot's T&L data. */
+#define V9X_HSW_PIPE_EXTRA_REGION       ((v9x_u32)0x00020000ul)
+#define V9X_HSW_PIPE_EXTRA_BATCH        ((v9x_u32)0x00005000ul)
+#define V9X_HSW_PIPE_EXTRA_BATCH_BYTES  ((v9x_u32)0x00003000ul)
+#define V9X_HSW_PIPE_EXTRA_VERTEX       ((v9x_u32)0x00008000ul)
+#define V9X_HSW_PIPE_EXTRA_VERTEX_AREA  ((v9x_u32)0x00010000ul)
+#define V9X_HSW_PIPE_EXTRA_TNL          ((v9x_u32)0x00018000ul)
 
 /*
  * Each slot's share of the reserve, as reserve offsets. The per-draw state
@@ -34,7 +52,7 @@
  */
 #define V9X_HSW_PIPE_STATE_BLOCK_BYTES  ((v9x_u32)0x00002000ul)
 #define V9X_HSW_PIPE_BATCH_BYTES        ((v9x_u32)0x00000800ul)
-#define V9X_HSW_PIPE_VERTEX_BYTES       ((v9x_u32)0x00007000ul)
+#define V9X_HSW_PIPE_VERTEX_BYTES       ((v9x_u32)0x00010000ul)
 
 struct v9x_hsw_pipe_slot {
     v9x_u32 index;
@@ -44,8 +62,10 @@ struct v9x_hsw_pipe_slot {
     /* Bytes from state_off to the end of the state area, kernels included:
      * the state size the workload is given. */
     v9x_u32 state_span;
-    /* The kernel area, as an offset from state_off: a kernel in kernel
-     * slot k is at kernel_base + k * V9X_INTEL_HSW_KERNEL_SLOT. */
+    /* The kernel area, as an offset from the reserve's start, which every
+     * batch names as its instruction base (2026-12-17; it was the slot's
+     * state base): a kernel in kernel slot k is at kernel_base + k *
+     * V9X_INTEL_HSW_KERNEL_SLOT. */
     v9x_u32 kernel_base;
     v9x_u32 batch_off;
     v9x_u32 batch_bytes;
@@ -56,6 +76,11 @@ struct v9x_hsw_pipe_slot {
      * constants from tnl_off + V9X_HSW_PIPE_TNL_NORMAL_BYTES. */
     v9x_u32 tnl_off;
     v9x_u32 tnl_bytes;
+    /* 2026-12-17: the bytes from state_off, and from vertex_off, that
+     * draws sharing the slot's batch may use; a slot of the first two has
+     * room for one draw's, its state block and vertex_bytes. */
+    v9x_u32 state_area;
+    v9x_u32 vertex_area;
 };
 
 #define V9X_HSW_PIPE_TNL_BYTES        ((v9x_u32)0x00008000ul)
@@ -69,8 +94,9 @@ v9x_status v9x_intel_hsw_pipe_slot(v9x_u32 sequence,
 
 /*
  * Whether the next sequence, sent + 1, may write its slot: the sequence
- * that last used that slot, sent - 1, has been stored back. Equivalently,
- * at most one submission is outstanding. Wrapping 32-bit arithmetic; a
+ * that last used that slot, sent + 1 - V9X_HSW_PIPE_SLOTS, has been stored
+ * back. Equivalently, at most V9X_HSW_PIPE_SLOTS - 1 submissions are
+ * outstanding. Wrapping 32-bit arithmetic; a
  * `done` ahead of `sent`, which only a corrupted status page can produce,
  * is never free.
  */

@@ -311,6 +311,15 @@ static V9X_SETINFO_FN v9x_dd_set_info;
 static V9X_DDHALINFO v9x_dd_info16;
 static V9X_DDHAL_DDCALLBACKS v9x_dd_callbacks16;
 static V9X_DDHAL_DDSURFACECALLBACKS v9x_dd_surface_callbacks16;
+/* The FourCC codes DirectDraw may make in video memory: Haswell's DXT1, 3
+ * and 5 (BC1-3), which its DDI 7 texture list names too
+ * (v9x_d3d_ddi7_formats). DirectDraw 7 refuses a FourCC surface the
+ * driver does not list; Direct3D 8 makes its own through the HAL. */
+static DWORD v9x_dd_fourcc16[3] = {
+    0x31545844ul, /* DXT1 */
+    0x33545844ul, /* DXT3 */
+    0x35545844ul  /* DXT5 */
+};
 static V9X_DDHAL_DDPALETTECALLBACKS v9x_dd_palette_callbacks16;
 static V9X_VIDMEM v9x_dd_heap16[2];
 static V9X_DDHALMODEINFO v9x_dd_modes16[V9X_DD_MODE_COUNT];
@@ -1193,6 +1202,12 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
      * and the narrowing below nulls it without Direct3D. */
     v9x_dd_info16.lpDDExeBufCallbacks =
         &v9x_dd_shared->execute_buffer_callbacks;
+    /* Haswell's DXT FourCCs, for DirectDraw 7 (v9x_dd_fourcc16). */
+    if (v9x_dd_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
+        (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul) {
+        v9x_dd_info16.ddCaps.dwNumFourCCCodes = 3ul;
+        v9x_dd_info16.lpdwFourCC = &v9x_dd_fourcc16[0];
+    }
     v9x_dd_info16.vmiData.pvmList = &v9x_dd_heap16[0];
     v9x_dd_info16.lpModeInfo = &v9x_dd_modes16[0];
     v9x_dd_info16.hInstance =

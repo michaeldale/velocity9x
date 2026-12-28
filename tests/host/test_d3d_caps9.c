@@ -99,6 +99,35 @@ static void value_tests(void)
     CHECK(tail.MaxPixelShader30InstructionSlots == 0ul);
     CHECK(tail.DevCaps2 == 0x1ul && tail.NumSimultaneousRTs == 1ul);
 
+    /* VS 2.0 (2026-12-21): D3DVSHADERCAPS2_0 at vs_2_0's own limits - 12
+     * temporaries, static flow control one deep, nothing extended - and
+     * the pixel side untouched. */
+    memset(&tail, 0xee, sizeof(tail));
+    v9x_d3d_caps9_tail(&tail, 0ul);
+    v9x_d3d_caps9_vs20(&tail);
+    CHECK(tail.VS20Caps == 0ul && tail.VS20DynamicFlowControlDepth == 0ul);
+    CHECK(tail.VS20NumTemps == 12ul && tail.VS20StaticFlowControlDepth == 1ul);
+    CHECK(tail.MaxVShaderInstructionsExecuted == 65535ul);
+    CHECK(tail.MaxVertexShader30InstructionSlots == 0ul);
+    CHECK(tail.PS20NumTemps == 0ul && tail.PS20NumInstructionSlots == 0ul);
+
+    /* VS 3.0 (2026-12-22): the list the 9.0c runtime checks before it
+     * offers the HAL (its debug build's "Device supports VS3_0"
+     * messages): predication, 24 and 4 deep, 32 temporaries, 512 slots,
+     * point filtering for vertex textures, elements sharing an offset
+     * (40h) beside the stream offset, and the six declaration types. */
+    memset(&tail, 0xee, sizeof(tail));
+    v9x_d3d_caps9_tail(&tail, 0ul);
+    v9x_d3d_caps9_vs30(&tail);
+    CHECK(tail.VS20Caps == 1ul && tail.VS20DynamicFlowControlDepth == 24ul);
+    CHECK(tail.VS20NumTemps == 32ul && tail.VS20StaticFlowControlDepth == 4ul);
+    CHECK(tail.MaxVShaderInstructionsExecuted == 65535ul);
+    CHECK(tail.MaxVertexShader30InstructionSlots == 512ul);
+    CHECK(tail.VertexTextureFilterCaps == 0x01000100ul);
+    CHECK(tail.DevCaps2 == 0x41ul);
+    CHECK((tail.DeclTypes & 0x30ful) == 0x30ful);
+    CHECK(tail.PS20NumTemps == 0ul && tail.PS20NumInstructionSlots == 0ul);
+
     /* PS 3.0 (slice 5f7): ps_3_0's own limits, the PS 3.0 list's
      * (d3d9caps.h 299-312; Microsoft's "Reporting Capabilities for
      * Shader 3 Support"): every D3DPS20CAPS bit (1Fh), dynamic flow

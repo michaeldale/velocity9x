@@ -359,6 +359,7 @@ $sources = @(
     "src\chipsets\intel\hsw_eu.c",
     # Vertex kernels generated from a T&L key (hardware T&L, step 4).
     "src\chipsets\intel\hsw_vs.c",
+    "src\chipsets\intel\hsw_vs11.c",
     # Pipelined render submission's slots, sequences and kernel signatures.
     "src\chipsets\intel\hsw_pipe.c",
     # DirectX 9 vertices read from the runtime's layout, the engine arena.
@@ -434,6 +435,13 @@ $sources = @(
     # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.
     "src\display32\d3d\d3d_vbpool.c",
     "src\display32\d3d\d3d_vbres.c",
+    # T&L on the CPU for the draws the vertex kernels do not take, through
+    # the reference evaluator; pure and host-tested in
+    # tests\host\test_d3d_tnl.c.
+    "src\display32\r3d\r3d_tnl_ref.c",
+    "src\display32\r3d\r3d_vs11.c",
+    "src\display32\r3d\r3d_vs20.c",
+    "src\display32\d3d\d3d_tnl_cpu.c",
     # A temporary instrument, d3d_dp2_ring.h.
     "src\display32\d3d\d3d_dp2_ring.c",
     "src\display32\d3d\d3d_select.c",

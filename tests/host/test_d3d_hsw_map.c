@@ -286,6 +286,17 @@ static void test_target(void)
     CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB8888, 1ul, &format,
                              &disable));
     CHECK(format == V9X_HSW_FMT_B8G8R8A8_UNORM && disable == 0u);
+    /* The float targets, 16-21, as the float formats, nothing disabled. */
+    CHECK(v9x_d3d_hsw_target(16ul, 0ul, &format, &disable));
+    CHECK(format == 0x10eu && disable == 0u);
+    CHECK(v9x_d3d_hsw_target(18ul, 0ul, &format, &disable));
+    CHECK(format == 0x084u && disable == 0u);
+    CHECK(v9x_d3d_hsw_target(19ul, 0ul, &format, &disable));
+    CHECK(format == 0x0d8u);
+    CHECK(v9x_d3d_hsw_target(21ul, 1ul, &format, &disable));
+    CHECK(format == 0x000u && disable == 0u);
+    CHECK(!v9x_d3d_hsw_target(22ul, 0ul, &format, &disable));
+    CHECK(!v9x_d3d_hsw_target(15ul, 0ul, &format, &disable));
     format = 0x1234u;
     CHECK(!v9x_d3d_hsw_target(0ul, 0ul, &format, &disable));
     CHECK(!v9x_d3d_hsw_target(3ul, 0ul, &format, &disable));
@@ -425,6 +436,46 @@ static void test_luminance_format(void)
                                         0ul, 0ul, &format, &alpha, &bytes));
     CHECK(!v9x_d3d_hsw_luminance_format(0x40ul, 0ul, 16ul, 0xfffful,
                                         &format, &alpha, &bytes));
+    CHECK(format == 0x1234u && alpha == -1 && bytes == 7ul);
+}
+
+/* The six float formats by D3DFORMAT or FourCC (111-116) as R16_FLOAT
+ * 10Eh, R16G16_FLOAT D0h, R16G16B16A16_FLOAT 84h, R32_FLOAT D8h,
+ * R32G32_FLOAT 85h, R32G32B32A32_FLOAT 0, with their bytes and alpha only
+ * on the four-channel two; 110, 117 and an RGB format refused. */
+static void test_float_format(void)
+{
+    static const v9x_u16 want[6] = { 0x10eu, 0x0d0u, 0x084u,
+                                     0x0d8u, 0x085u, 0x000u };
+    static const v9x_u32 size[6] = { 2ul, 4ul, 8ul, 4ul, 8ul, 16ul };
+    static const int alpha_of[6] = { 0, 0, 1, 0, 0, 1 };
+    v9x_u16 format;
+    int alpha;
+    v9x_u32 bytes;
+    v9x_u32 i;
+
+    for (i = 0ul; i < 6ul; ++i) {
+        format = 0x1234u;
+        alpha = -1;
+        bytes = 0ul;
+        CHECK(v9x_d3d_hsw_float_format(V9X_D3D_HSW_DDPF_D3DFORMAT,
+                                       111ul + i, &format, &alpha, &bytes));
+        CHECK(format == want[i] && alpha == alpha_of[i] && bytes == size[i]);
+    }
+    format = 0x1234u;
+    CHECK(v9x_d3d_hsw_float_format(V9X_D3D_HSW_DDPF_FOURCC, 113ul, &format,
+                                   &alpha, &bytes));
+    CHECK(format == 0x084u);
+
+    format = 0x1234u;
+    alpha = -1;
+    bytes = 7ul;
+    CHECK(!v9x_d3d_hsw_float_format(V9X_D3D_HSW_DDPF_D3DFORMAT, 110ul,
+                                    &format, &alpha, &bytes));
+    CHECK(!v9x_d3d_hsw_float_format(V9X_D3D_HSW_DDPF_D3DFORMAT, 117ul,
+                                    &format, &alpha, &bytes));
+    CHECK(!v9x_d3d_hsw_float_format(0x40ul, 114ul, &format, &alpha,
+                                    &bytes));
     CHECK(format == 0x1234u && alpha == -1 && bytes == 7ul);
 }
 
@@ -836,6 +887,7 @@ unsigned int v9x_run_d3d_hsw_map_tests(void)
     test_texel_format();
     test_signed_format();
     test_luminance_format();
+    test_float_format();
     test_bc_format();
     test_unplaced();
     test_target();

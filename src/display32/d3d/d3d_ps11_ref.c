@@ -42,6 +42,7 @@ typedef struct v9x_ps11_ref {
     float pad[2];           /* the texm3x3 sequence's first two dots */
     v9x_u32 pads;           /* how many of them are in               */
     int killed;
+    float *depth;           /* texm3x2depth's result, when it runs    */
 } V9X_PS11_REF;
 
 /* A constant: the shader's def, else the application's; clamped. */
@@ -108,10 +109,11 @@ static void v9x_ps11_ref_arithmetic(const V9X_PS11_REF *ref,
 {
     v9x_u32 c;
 
-    if (inst->op == V9X_PS11_DP3) {
+    if (inst->op == V9X_PS11_DP3 || inst->op == V9X_PS11_DP4) {
         float sum = 0.0f;
+        v9x_u32 n = inst->op == V9X_PS11_DP4 ? 4ul : 3ul;
 
-        for (c = 0ul; c < 3ul; ++c) {
+        for (c = 0ul; c < n; ++c) {
             sum += v9x_ps11_ref_source(ref, &inst->src[0], c) *
                    v9x_ps11_ref_source(ref, &inst->src[1], c);
         }
@@ -136,6 +138,7 @@ static void v9x_ps11_ref_arithmetic(const V9X_PS11_REF *ref,
         case V9X_PS11_MAD: value = a * b + d; break;
         case V9X_PS11_LRP: value = a * b + (1.0f - a) * d; break;
         case V9X_PS11_CND: value = a > 0.5f ? b : d; break;
+        case V9X_PS11_CMP: value = a >= 0.0f ? b : d; break;
         default:           value = a; break;  /* MOV */
         }
         out[c] = v9x_ps11_ref_finish(inst, value);
@@ -271,11 +274,76 @@ static void v9x_ps11_ref_texture(V9X_PS11_REF *ref, const V9X_PS11_INST *inst)
         return;
     }
 
+    case V9X_PS11_TEXREG2AR:
+    case V9X_PS11_TEXREG2GB:
+    case V9X_PS11_TEXREG2RGB:
+    {
+        /* The lookup at the source's channels: a and r, g and b, or r
+         * and g; the third, b, for a cube. */
+        static const v9x_u8 from[3][3] = {
+            { 3u, 0u, 2u }, { 1u, 2u, 2u }, { 0u, 1u, 2u }
+        };
+        v9x_u32 which = inst->op == V9X_PS11_TEXREG2AR ? 0ul :
+                        inst->op == V9X_PS11_TEXREG2GB ? 1ul : 2ul;
+
+        for (c = 0ul; c < 3ul; ++c) {
+            coords[c] = v9x_ps11_ref_source(ref, &inst->src[0],
+                                            from[which][c]);
+        }
+        v9x_ps11_ref_lookup(ref, stage, 2ul, coords, t);
+        return;
+    }
+
+    case V9X_PS11_TEXDP3:
+    case V9X_PS11_TEXDP3TEX:
+    {
+        float d;
+
+        v9x_ps11_ref_vector(ref, &inst->src[0], n);
+        d = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+        if (inst->op == V9X_PS11_TEXDP3) {
+            for (c = 0ul; c < 4ul; ++c) {
+                t[c] = d;
+            }
+            return;
+        }
+        coords[0] = d;
+        coords[1] = 0.0f;
+        coords[2] = 0.0f;
+        v9x_ps11_ref_lookup(ref, stage, 2ul, coords, t);
+        return;
+    }
+
+    case V9X_PS11_TEXM3X2PAD:
     case V9X_PS11_TEXM3X3PAD:
         v9x_ps11_ref_vector(ref, &inst->src[0], n);
         ref->pad[ref->pads & 1ul] =
             tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
         ++ref->pads;
+        return;
+
+    case V9X_PS11_TEXM3X2DEPTH:
+    {
+        /* z / w, 1 where w is 0, as the DirectX 9 interpreter's
+         * (d3d_shader9_ref.c), then held to [0, 1], the range a depth
+         * buffer stores. */
+        float w;
+
+        v9x_ps11_ref_vector(ref, &inst->src[0], n);
+        w = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+        ref->pads = 0ul;
+        *ref->depth = v9x_ps11_ref_clamp(w == 0.0f ? 1.0f : ref->pad[0] / w,
+                                         0.0f, V9X_PS11_REF_ONE);
+        return;
+    }
+
+    case V9X_PS11_TEXM3X2TEX:
+        v9x_ps11_ref_vector(ref, &inst->src[0], n);
+        coords[0] = ref->pad[0];
+        coords[1] = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+        coords[2] = 0.0f;
+        ref->pads = 0ul;
+        v9x_ps11_ref_lookup(ref, stage, 2ul, coords, t);
         return;
 
     default:
@@ -289,6 +357,13 @@ static void v9x_ps11_ref_texture(V9X_PS11_REF *ref, const V9X_PS11_INST *inst)
         dots[1] = ref->pad[1];
         dots[2] = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
         ref->pads = 0ul;
+        if (inst->op == V9X_PS11_TEXM3X3) {
+            t[0] = dots[0];
+            t[1] = dots[1];
+            t[2] = dots[2];
+            t[3] = V9X_PS11_REF_ONE;
+            return;
+        }
         if (inst->op == V9X_PS11_TEXM3X3TEX) {
             v9x_ps11_ref_lookup(ref, stage, 3ul, dots, t);
             return;
@@ -323,10 +398,22 @@ int v9x_ps11_run(const V9X_PS11_PROGRAM *program, const V9X_PS11_ENV *env,
                  const V9X_PS11_PIXEL *pixel, v9x_ps11_sample_fn sample,
                  void *user, float out[4])
 {
+    float depth = 0.0f;
+
+    return v9x_ps11_run_depth(program, env, pixel, sample, user, out,
+                              &depth);
+}
+
+int v9x_ps11_run_depth(const V9X_PS11_PROGRAM *program,
+                       const V9X_PS11_ENV *env, const V9X_PS11_PIXEL *pixel,
+                       v9x_ps11_sample_fn sample, void *user, float out[4],
+                       float *depth)
+{
     V9X_PS11_REF ref;
     v9x_u32 i;
     v9x_u32 c;
 
+    ref.depth = depth;
     ref.program = program;
     ref.env = env;
     ref.pixel = pixel;

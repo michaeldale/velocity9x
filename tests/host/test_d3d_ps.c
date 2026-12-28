@@ -248,9 +248,13 @@ static void table_tests(void)
 #define TOP_MODULATE   4ul
 #define TOP_MODULATE2X 5ul
 #define TOP_ADD        7ul
+#define TOP_ADDSIGNED  8ul
 #define TOP_SUBTRACT   10ul
+#define TOP_ADDSMOOTH  11ul
 #define TOP_BLENDDIFFUSEALPHA 12ul
 #define TOP_BLENDTEXTUREALPHA 13ul
+#define TOP_BLENDCURRENTALPHA 16ul
+#define TOP_MODALPHA_ADDCOLOR 18ul
 #define TOP_BLENDFACTORALPHA 14ul
 #define TOP_BLENDCURRENTALPHA 16ul
 #define TOP_MODULATEALPHA_ADDCOLOR 18ul
@@ -490,14 +494,55 @@ static void fixed_tests(void)
     CHECK(ff_run(&s0, &s1, 1, 0, out) &&
           ff_is(out, 0.5f, 0.25f, 1.0f, 0.75f));
 
-    /* Not expressible here: a complemented argument, an op without a
-     * translation. */
+    /* DDI 7's wider set (2026-12-19), D3D's arithmetic on texel
+     * (0.25, 0.5, 0.75, 0.5) and diffuse (0.5, 0.25, 1, 0.75). A
+     * complemented argument: (1 - texel) diffuse. */
     ff_stage(&s0, TOP_MODULATE, TA_TEXTURE | TA_COMPLEMENT, TA_DIFFUSE,
              TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
-    CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.375f, 0.125f, 0.25f, 0.5f));
+    /* BLENDDIFFUSEALPHA: texel 0.75 + diffuse 0.25. */
+    ff_stage(&s0, TOP_BLENDDIFFUSEALPHA, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.3125f, 0.4375f, 0.8125f, 0.5f));
+    /* ADDSIGNED, colour and alpha: texel + diffuse - 0.5, saturated. */
+    ff_stage(&s0, TOP_ADDSIGNED, TA_TEXTURE, TA_DIFFUSE,
+             TOP_ADDSIGNED, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.25f, 0.25f, 1.0f, 0.75f));
+    /* SUBTRACT, clamped at zero. */
     ff_stage(&s0, TOP_SUBTRACT, TA_TEXTURE, TA_DIFFUSE,
              TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.0f, 0.25f, 0.0f, 0.5f));
+    /* ADDSMOOTH: texel + diffuse (1 - texel). */
+    ff_stage(&s0, TOP_ADDSMOOTH, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.625f, 0.625f, 1.0f, 0.5f));
+    /* MODULATEALPHA_ADDCOLOR: texel + texel alpha x diffuse. */
+    ff_stage(&s0, TOP_MODALPHA_ADDCOLOR, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.5f, 0.625f, 1.0f, 0.5f));
+    /* ... which is a colour op only. */
+    ff_stage(&s0, TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE,
+             TOP_MODALPHA_ADDCOLOR, TA_TEXTURE, TA_DIFFUSE);
     CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
+    /* Both arguments complemented leave ADDSIGNED's half nowhere. */
+    ff_stage(&s0, TOP_ADDSIGNED, TA_TEXTURE | TA_COMPLEMENT,
+             TA_DIFFUSE | TA_COMPLEMENT, TOP_SELECT1, TA_TEXTURE,
+             TA_DIFFUSE);
+    CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
+    /* BLENDCURRENTALPHA on stage 1: its texel (0.5, 0.125, 0.375) and
+     * stage 0's, half each by stage 0's alpha. */
+    ff_stage(&s0, TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&s1, TOP_BLENDCURRENTALPHA, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT2, TA_TEXTURE, TA_CURRENT);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.375f, 0.3125f, 0.5625f, 0.5f));
 }
 
 /* Stage 0's texel a (du, dv) pair; stage 1's its own coordinates, so a
@@ -792,6 +837,62 @@ static int ff3_run(const V9X_D3D_STATE_STAGE three[3], v9x_u32 factor,
  * over CURRENT in colour and alpha, stage 2 that times the vertex colour.
  * The unit pair has no op for it, so it needs the stages' program.
  */
+/* DDI 8's fourth blend stage (2026-12-19): every stage's texel is
+ * (0.5, 0.5, 0.5, 1) under ff4_sample; stage 0 the texel, stages 1 to 3
+ * each times their own, so four stages give 0.0625 in colour and three
+ * 0.125. */
+static void ff4_sample(void *user, v9x_u32 stage, v9x_u32 count,
+                       const float *coords, float rgba[4])
+{
+    (void)user;
+    (void)count;
+    (void)coords;
+    rgba[0] = rgba[1] = rgba[2] = 0.5f;
+    rgba[3] = 1.0f;
+    (void)stage;
+}
+
+static void fixed_four_tests(void)
+{
+    V9X_D3D_STATE_STAGE four[4];
+    V9X_D3D_PS_STAGE stages[V9X_D3D_PS_STAGES];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    V9X_PS11_PROGRAM program;
+    V9X_PS11_ENV env;
+    V9X_PS11_PIXEL pixel;
+    float none[8][4];
+    float out[4];
+    v9x_u32 dwords;
+    v9x_u32 where;
+    v9x_u32 s;
+
+    for (s = 0ul; s < V9X_D3D_PS_STAGES; ++s) {
+        v9x_d3d_ps_stage_reset(&stages[s], s);
+    }
+    ff_stage(&four[0], TOP_SELECT1, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT1, TA_TEXTURE, TA_CURRENT);
+    for (s = 1ul; s < 4ul; ++s) {
+        ff_stage(&four[s], TOP_MODULATE, TA_TEXTURE, TA_CURRENT,
+                 TOP_SELECT1, TA_CURRENT, TA_CURRENT);
+    }
+    dwords = v9x_d3d_ps_fixed(four, 4ul, 0, tokens);
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK);
+    memset(none, 0, sizeof(none));
+    v9x_d3d_ps_env(none, stages, 0ul, &env);
+    env.unbound = 0ul;
+    v9x_d3d_ps_fixed_env(&program, stages, 0ul, &env);
+    memset(&pixel, 0, sizeof(pixel));
+    CHECK(v9x_ps11_run(&program, &env, &pixel, ff4_sample, 0, out) &&
+          ff_is(out, 0.0625f, 0.0625f, 0.0625f, 1.0f));
+    /* Three stages of the same still the same program's first three. */
+    dwords = v9x_d3d_ps_fixed(four, 3ul, 0, tokens);
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK &&
+          v9x_ps11_run(&program, &env, &pixel, ff4_sample, 0, out) &&
+          ff_is(out, 0.125f, 0.125f, 0.125f, 1.0f));
+}
+
 static void fixed_blend_factor_tests(void)
 {
     V9X_D3D_STATE_STAGE three[3];
@@ -811,6 +912,21 @@ static void fixed_blend_factor_tests(void)
     /* Factor alpha 0: stage 0's (0.25, 0.5, 0.75, 0.5), times it. */
     CHECK(ff3_run(three, 0x00fffffful, out) &&
           ff_is(out, 0.125f, 0.25f, 0.75f, 0.25f));
+
+    /* A texture on stage 2 only (V9XD32 T18 Stage2, 2026-12-19): stage 0
+     * the vertex colour, stage 1 passing it on, stage 2 its texel at
+     * (0, 0), (0, 0, 0.5), in colour, the vertex alpha kept; then that
+     * texel times the vertex colour (0.5, 0.5, 1). */
+    ff_stage(&three[0], TOP_SELECT1, TA_DIFFUSE, TA_CURRENT,
+             TOP_SELECT1, TA_DIFFUSE, TA_CURRENT);
+    ff_stage(&three[1], TOP_SELECT1, TA_CURRENT, TA_CURRENT,
+             TOP_SELECT1, TA_CURRENT, TA_CURRENT);
+    ff_stage(&three[2], TOP_SELECT1, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT1, TA_CURRENT, TA_CURRENT);
+    CHECK(ff3_run(three, 0ul, out) && ff_is(out, 0.0f, 0.0f, 0.5f, 0.5f));
+    three[2].color_op = TOP_MODULATE;
+    CHECK(ff3_run(three, 0ul, out) && ff_is(out, 0.0f, 0.0f, 0.5f, 0.5f));
+    fixed_four_tests();
 }
 
 /*
@@ -941,8 +1057,13 @@ static void fixed_multiply_add_tests(void)
     three[1].alpha_arg0 = TA_TFACTOR;
     CHECK(ff3_run(three, 0xff000000ul, out) &&
           ff_is(out, 0.25f, 0.125f, 0.0f, 1.0f));
-    /* An Arg0 with a modifier has no translation: refused whole. */
+    /* Arg0 1 - CURRENT, (0.75, 0.5, 0.25): modifiers are the program's
+     * too (v9x_d3d_psf_arg). */
     three[1].color_arg0 = TA_CURRENT | TA_COMPLEMENT;
+    CHECK(ff3_run(three, 0xff000000ul, out) &&
+          ff_is(out, 1.0f, 0.625f, 0.25f, 1.0f));
+    /* An argument with an unknown bit has no translation: refused whole. */
+    three[1].color_arg0 = TA_CURRENT | 0x40ul;
     CHECK(v9x_d3d_ps_fixed(three, 3ul, 0, tokens) == 0ul);
 }
 

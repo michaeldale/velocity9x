@@ -1843,6 +1843,9 @@ DWORD v9x_scanout_displayed_offset(void)
 
 int v9x_scanout_flip_queued(void)
 {
+    if (v9x_hsw_scanout_active()) {
+        return v9x_hsw_flip_queues();
+    }
     if (v9x_r128_scanout_active()) {
         return v9x_r128_flip_queues();
     }

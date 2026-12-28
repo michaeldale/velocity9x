@@ -720,6 +720,18 @@ const V9X_HW16_DEVICE *v9x_hw16_active_device(void)
     return v9x_hw16.devices[v9x_pci_match];
 }
 
+/* What v9x_gdi_accel_configure settled on. One copy: the intel-gma family
+ * writes the keys a second time, and its _TEXT is at its budget. */
+static void v9x_write_engine_keys(void)
+{
+    v9x_write_hardware_info("GdiAcceleration", v9x_gdi_accel_state_text());
+    v9x_write_hardware_info("EngineCaps", v9x_gdi_accel_engine_caps_text());
+#ifdef V9X_HW_CURSOR
+    /* The Gen3 hardware cursor, configured with GDI acceleration. */
+    v9x_write_hardware_info("HwCursor", v9x_cursor_state_text());
+#endif
+}
+
 static void v9x_publish_hardware_diagnostics(void)
 {
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
@@ -748,12 +760,7 @@ static void v9x_publish_hardware_diagnostics(void)
      * that key expecting the manifest's own words. A second key says the same
      * thing without either half having to know about the other.
      */
-    v9x_write_hardware_info("GdiAcceleration", v9x_gdi_accel_state_text());
-    v9x_write_hardware_info("EngineCaps", v9x_gdi_accel_engine_caps_text());
-#ifdef V9X_HW_CURSOR
-    /* The Gen3 hardware cursor, configured with GDI acceleration. */
-    v9x_write_hardware_info("HwCursor", v9x_cursor_state_text());
-#endif
+    v9x_write_engine_keys();
     /*
      * The same split, for the same reason. Direct3D= is the chip module's
      * manifest word for what the silicon has ("hardware-s3d" on the ViRGE,
@@ -1939,9 +1946,7 @@ static WORD v9x_build_pdevice(LPVOID device_info,
      * The keys are written again so V9XHW.INI says what this boot runs.
      */
     v9x_gdi_accel_configure();
-    v9x_write_hardware_info("GdiAcceleration", v9x_gdi_accel_state_text());
-    v9x_write_hardware_info("EngineCaps", v9x_gdi_accel_engine_caps_text());
-    v9x_write_hardware_info("HwCursor", v9x_cursor_state_text());
+    v9x_write_engine_keys();
 #endif
     /* A live ReEnable owns a DIBENGINE BeginAccessRect exclusion until the
      * rebuilt PDEVICE has been finalized below. Calling DIBENGINE's SetInfo

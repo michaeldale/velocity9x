@@ -161,11 +161,18 @@
  * and so must V9XHSWMM's HSW_RCS_RING_BELOW (hsw_mmio_probe.asm), the
  * reserve less V9X_INTEL_HSW_RCS_RING_OFF; check-tree.ps1 holds all three.
  */
-#define V9X_INTEL_HSW_RESERVE_BYTES  ((v9x_u32)0x00050000ul)
-#define V9X_INTEL_HSW_RESERVE_PAGES  ((v9x_u32)80ul)
+/* 2368 KB since 2026-12-17 (docs\decisions\2026-12-17-hd4600m-tiled-render-
+ * targets.md): sixteen draw slots after the PS kernel cache, each a state
+ * area, batch, vertex and T&L area (intel_hsw_pipe.h), so up to fifteen
+ * batches can be queued where one could, each holding several draws. */
+#define V9X_INTEL_HSW_RESERVE_BYTES  ((v9x_u32)0x00250000ul)
+#define V9X_INTEL_HSW_RESERVE_PAGES  ((v9x_u32)592ul)
 #define V9X_INTEL_HSW_VS_KERNEL_OFF   ((v9x_u32)0x00020000ul)
 #define V9X_INTEL_HSW_VS_KERNEL_SLOT  ((v9x_u32)0x00002000ul)
-#define V9X_INTEL_HSW_VS_KERNEL_SLOTS ((v9x_u32)8ul)
+/* 2026-12-22: sixteen, to 40000h: the T&L area at 30000h below is
+ * unused since the pipelined slots took their own (intel_hsw_pipe.h), and
+ * a vs_3_0 written out with both sides of its ifs builds large. */
+#define V9X_INTEL_HSW_VS_KERNEL_SLOTS ((v9x_u32)16ul)
 #define V9X_INTEL_HSW_TNL_OFF         ((v9x_u32)0x00030000ul)
 #define V9X_INTEL_HSW_TNL_BYTES       ((v9x_u32)0x00010000ul)
 #define V9X_INTEL_HSW_PS11_KERNEL_OFF   ((v9x_u32)0x00040000ul)

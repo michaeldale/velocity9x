@@ -748,7 +748,6 @@ static void v9x_hsw_vsg_lighting(struct v9x_hsw_vsg *g, v9x_u32 faces,
                                  const v9x_u8 *out0, const v9x_u8 *out1)
 {
     const V9X_R3D_TNL_KEY *key = g->key;
-    v9x_u8 n = (v9x_u8)(g->temp + V9X_HSW_VSG_T_NORMAL);
     v9x_u8 view = (v9x_u8)(g->temp + V9X_HSW_VSG_T_VIEW);
     v9x_u8 half = (v9x_u8)(g->temp + V9X_HSW_VSG_T_HALF);
     v9x_u8 scratch = (v9x_u8)(g->temp + V9X_HSW_VSG_T_SCRATCH);
@@ -758,19 +757,7 @@ static void v9x_hsw_vsg_lighting(struct v9x_hsw_vsg *g, v9x_u32 faces,
     v9x_u32 i;
     int factored;
 
-    /* The eye normal; a key without normals lights a zero one, which gets
-     * ambient and emissive only, as the reference does. */
-    if ((key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
-        v9x_hsw_vsg_transform(g, n, V9X_R3D_TNL_VEC4_NORMAL, 3ul,
-                              v9x_hsw_vsg_input(g, V9X_HSW_VSG_IN_NORMAL,
-                                                V9X_HSW_VSG_XYZW),
-                              V9X_HSW_EU_OP_DP3);
-        if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
-            v9x_hsw_vsg_normalize(g, n, scratch);
-        }
-    } else {
-        v9x_hsw_vsg_mov(g, n, V9X_HSW_VSG_M_XYZW, zero, 0u);
-    }
+    /* The eye normal is in T_NORMAL already (v9x_hsw_vsg_eye_normal). */
 
     /* Toward the viewer: from the vertex to the eye, or the constant. */
     v = v9x_hsw_vsg_reg(view, V9X_HSW_VSG_XYZW);
@@ -845,6 +832,127 @@ static void v9x_hsw_vsg_lighting(struct v9x_hsw_vsg *g, v9x_u32 faces,
     }
 }
 
+/* The eye normal into T_NORMAL; a key without normals has a zero one,
+ * which lighting gives ambient and emissive only, as the reference does. */
+static void v9x_hsw_vsg_eye_normal(struct v9x_hsw_vsg *g)
+{
+    const V9X_R3D_TNL_KEY *key = g->key;
+    v9x_u8 n = (v9x_u8)(g->temp + V9X_HSW_VSG_T_NORMAL);
+
+    if ((key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
+        v9x_hsw_vsg_transform(g, n, V9X_R3D_TNL_VEC4_NORMAL, 3ul,
+                              v9x_hsw_vsg_input(g, V9X_HSW_VSG_IN_NORMAL,
+                                                V9X_HSW_VSG_XYZW),
+                              V9X_HSW_EU_OP_DP3);
+        if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
+            v9x_hsw_vsg_normalize(g, n,
+                                  (v9x_u8)(g->temp + V9X_HSW_VSG_T_SCRATCH));
+        }
+    } else {
+        v9x_hsw_vsg_mov(g, n, V9X_HSW_VSG_M_XYZW,
+                        v9x_hsw_vsg_imm(V9X_HSW_VSG_ZERO), 0u);
+    }
+}
+
+/*
+ * Set `unit`'s coordinates into out: the vertex's or generated, through
+ * the set's matrix when the key says so, then divided. A generated set is
+ * built in scratch + 2 with w 1; the reflection's E in scratch + 1, its
+ * dot product in scratch.
+ */
+static void v9x_hsw_vsg_texture(struct v9x_hsw_vsg *g, v9x_u32 unit,
+                                v9x_u32 input, v9x_u8 out)
+{
+    const V9X_R3D_TNL_KEY *key = g->key;
+    v9x_u32 gen = V9X_R3D_TNL_GEN(key->texture_gen, unit);
+    v9x_u32 divide = V9X_R3D_TNL_DIVIDE(key->texture_divide, unit);
+    v9x_u8 s = (v9x_u8)(g->temp + V9X_HSW_VSG_T_SCRATCH);
+    v9x_u8 e = (v9x_u8)(s + 1u);
+    v9x_u8 gv = (v9x_u8)(s + 2u);
+    V9X_HSW_VSG_OP n = v9x_hsw_vsg_temp(g, V9X_HSW_VSG_T_NORMAL,
+                                        V9X_HSW_VSG_XYZW);
+    V9X_HSW_VSG_OP in;
+
+    if (gen == V9X_R3D_TNL_GEN_NONE) {
+        in = v9x_hsw_vsg_input(g, input, V9X_HSW_VSG_XYZW);
+    } else {
+        if (gen == V9X_R3D_TNL_GEN_NORMAL) {
+            v9x_hsw_vsg_mov(g, gv, V9X_HSW_VSG_M_XYZ, n, 0u);
+        } else if (gen == V9X_R3D_TNL_GEN_POSITION) {
+            v9x_hsw_vsg_mov(g, gv, V9X_HSW_VSG_M_XYZ,
+                            v9x_hsw_vsg_temp(g, V9X_HSW_VSG_T_EYE,
+                                             V9X_HSW_VSG_XYZW),
+                            0u);
+        } else {
+            V9X_HSW_VSG_OP ev;
+
+            /* R = 2 (E.N) N - E. */
+            if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
+                v9x_hsw_vsg_mov(g, e, V9X_HSW_VSG_M_XYZW,
+                                v9x_hsw_vsg_neg(v9x_hsw_vsg_temp(
+                                    g, V9X_HSW_VSG_T_EYE, V9X_HSW_VSG_XYZW)),
+                                0u);
+                v9x_hsw_vsg_normalize(g, e, s);
+                ev = v9x_hsw_vsg_reg(e, V9X_HSW_VSG_XYZW);
+            } else {
+                ev = v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_VIEWER,
+                                       V9X_HSW_VSG_XYZW);
+            }
+            v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_DP3, s, V9X_HSW_VSG_M_XYZW, ev,
+                           n, 0u);
+            v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, s, V9X_HSW_VSG_M_XYZW,
+                           v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                           v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW), 0u);
+            v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, gv, V9X_HSW_VSG_M_XYZ, n,
+                           v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW), 0u);
+            v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, gv, V9X_HSW_VSG_M_XYZ,
+                           v9x_hsw_vsg_reg(gv, V9X_HSW_VSG_XYZW),
+                           v9x_hsw_vsg_neg(ev), 0u);
+        }
+        v9x_hsw_vsg_mov(g, gv, V9X_HSW_VSG_M_W,
+                        v9x_hsw_vsg_imm(V9X_HSW_VSG_ONE), 0u);
+        in = v9x_hsw_vsg_reg(gv, V9X_HSW_VSG_XYZW);
+    }
+
+    /* A wide key's sets 2 and 3 are named whatever the count says. */
+    if ((unit >= 2ul || unit < key->texture_count) &&
+        (key->texture_matrix & (1ul << unit)) != 0ul) {
+        v9x_hsw_vsg_transform(g, out, V9X_R3D_TNL_VEC4_TEXTURE(unit), 4ul,
+                              in, V9X_HSW_EU_OP_DP4);
+    } else {
+        v9x_hsw_vsg_mov(g, out, V9X_HSW_VSG_M_XYZW, in, 0u);
+    }
+    if (divide != 0ul) {
+        /* 1 / q into s, every channel; then the components below q. */
+        v9x_hsw_vsg_math(g, V9X_HSW_EU_MATH_INV, s,
+                         v9x_hsw_vsg_reg(out, (v9x_u8)(divide * 0x55u)),
+                         v9x_hsw_vsg_null());
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, out,
+                       (v9x_u8)((1u << divide) - 1u),
+                       v9x_hsw_vsg_reg(out, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW), 0u);
+    }
+}
+
+/* Whether a key generates a set by `gen` in any of its sets. */
+static int v9x_hsw_vsg_generates(const V9X_R3D_TNL_KEY *key, v9x_u32 gen)
+{
+    v9x_u32 unit;
+
+    for (unit = 0ul; unit < key->texture_count; ++unit) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, unit) == gen) {
+            return 1;
+        }
+    }
+    for (unit = 2ul; (key->flags & V9X_R3D_TNL_WIDE) != 0ul && unit < 4ul;
+         ++unit) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, unit) == gen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The fog factor into colour 1's alpha (each face's). */
 static void v9x_hsw_vsg_fog(struct v9x_hsw_vsg *g, v9x_u32 faces,
                             const v9x_u8 *out1)
@@ -905,6 +1013,112 @@ static void v9x_hsw_vsg_fog(struct v9x_hsw_vsg *g, v9x_u32 faces,
     }
 }
 
+/* sel.cond dst src0 src1: the larger (GE) or smaller (L). */
+static void v9x_hsw_vsg_pick(struct v9x_hsw_vsg *g, v9x_u8 cond, v9x_u8 dst,
+                             V9X_HSW_VSG_OP src0, V9X_HSW_VSG_OP src1)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    v9x_hsw_vsg_inst(&inst, V9X_HSW_EU_OP_SEL, dst, V9X_HSW_VSG_M_XYZW);
+    inst.cond_mod = cond;
+    inst.src0 = src0;
+    inst.src1 = src1;
+    v9x_hsw_vsg_emit(g, &inst);
+}
+
+/*
+ * The point width into the VUE header's fourth dword (V9X_R3D_TNL_POINT_
+ * SIZE, 2026-12-18): the vertex's size or the block's, attenuated under
+ * POINT_SCALE as Direct3D's POINTSCALEENABLE (r3d_tnl.h), then clamped -
+ * the CPU path's formula (d3d_tnl_cpu.c). A denominator not above zero is
+ * raised to TINY, a huge width the clamp brings to the maximum, where the
+ * CPU path takes the maximum outright.
+ */
+static void v9x_hsw_vsg_point(struct v9x_hsw_vsg *g)
+{
+    const V9X_R3D_TNL_KEY *key = g->key;
+    v9x_u8 s = (v9x_u8)(g->temp + V9X_HSW_VSG_T_SCRATCH);
+    v9x_u8 d = (v9x_u8)(s + 1u);
+    v9x_u8 q = (v9x_u8)(s + 2u);
+    v9x_u8 t = (v9x_u8)(s + 3u);
+
+    if ((key->inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul) {
+        v9x_u32 at = (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
+                         ? V9X_HSW_VSG_IN_NORMAL + 1u : V9X_HSW_VSG_IN_NORMAL;
+
+        if ((key->flags & V9X_R3D_TNL_WIDE) != 0ul) {
+            at += V9X_HSW_VSK_INPUTS_WIDE;
+        }
+        v9x_hsw_vsg_mov(g, s, V9X_HSW_VSG_M_XYZW,
+                        v9x_hsw_vsg_input(g, at, V9X_HSW_VSG_XXXX), 0u);
+    } else {
+        v9x_hsw_vsg_mov(g, s, V9X_HSW_VSG_M_XYZW,
+                        v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT,
+                                          V9X_HSW_VSG_XXXX),
+                        0u);
+    }
+    if ((key->flags & V9X_R3D_TNL_POINT_SCALE) != 0ul) {
+        V9X_HSW_VSG_OP eye = v9x_hsw_vsg_temp(g, V9X_HSW_VSG_T_EYE,
+                                              V9X_HSW_VSG_XYZW);
+
+        /* d = De^2, q = A + B De + C De^2 */
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_DP3, d, V9X_HSW_VSG_M_XYZW, eye, eye,
+                       0u);
+        v9x_hsw_vsg_math(g, V9X_HSW_EU_MATH_SQRT, t,
+                         v9x_hsw_vsg_reg(d, V9X_HSW_VSG_XYZW),
+                         v9x_hsw_vsg_null());
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, q, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(t, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT_SCALE,
+                                         V9X_HSW_VSG_YYYY),
+                       0u);
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, q, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(q, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT_SCALE,
+                                         V9X_HSW_VSG_XXXX),
+                       0u);
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, t, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(d, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT_SCALE,
+                                         V9X_HSW_VSG_ZZZZ),
+                       0u);
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, q, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(q, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_reg(t, V9X_HSW_VSG_XYZW), 0u);
+        v9x_hsw_vsg_max(g, q, v9x_hsw_vsg_reg(q, V9X_HSW_VSG_XYZW),
+                        V9X_HSW_VSG_TINY);
+        v9x_hsw_vsg_math(g, V9X_HSW_EU_MATH_RSQ, q,
+                         v9x_hsw_vsg_reg(q, V9X_HSW_VSG_XYZW),
+                         v9x_hsw_vsg_null());
+        /* size * sqrt(1 / q) * viewport height */
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, s, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_reg(q, V9X_HSW_VSG_XYZW), 0u);
+        v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_MUL, s, V9X_HSW_VSG_M_XYZW,
+                       v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                       v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT,
+                                         V9X_HSW_VSG_WWWW),
+                       0u);
+    }
+    v9x_hsw_vsg_pick(g, V9X_HSW_EU_COND_GE, s,
+                     v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                     v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT,
+                                       V9X_HSW_VSG_YYYY));
+    v9x_hsw_vsg_pick(g, V9X_HSW_EU_COND_L, s,
+                     v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                     v9x_hsw_vsg_const(g, V9X_R3D_TNL_VEC4_POINT,
+                                       V9X_HSW_VSG_ZZZZ));
+    /* Half an eighth more (2026-12-19): the width is taken in eighths of a
+     * pixel, the fraction below cut off, so a fractional width came out
+     * narrow - V9XTNLP's Sprites lit 2176 pixels to the runtime's 2216;
+     * rounded to the nearest eighth, 2224. */
+    v9x_hsw_vsg_op(g, V9X_HSW_EU_OP_ADD, s, V9X_HSW_VSG_M_XYZW,
+                   v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XYZW),
+                   v9x_hsw_vsg_imm(0x3d800000ul), 0u);
+    v9x_hsw_vsg_mov(g, V9X_HSW_VSG_VUE_HEADER, V9X_HSW_VSG_M_W,
+                    v9x_hsw_vsg_reg(s, V9X_HSW_VSG_XXXX), 0u);
+}
+
 static void v9x_hsw_vsg_kernel(struct v9x_hsw_vsg *g, v9x_u8 outputs)
 {
     const V9X_R3D_TNL_KEY *key = g->key;
@@ -947,6 +1161,10 @@ static void v9x_hsw_vsg_kernel(struct v9x_hsw_vsg *g, v9x_u8 outputs)
         }
     }
     if (key->fog_mode != V9X_R3D_TNL_FOG_NONE ||
+        (key->flags & V9X_R3D_TNL_POINT_SCALE) != 0ul ||
+        v9x_hsw_vsg_generates(key, V9X_R3D_TNL_GEN_POSITION) ||
+        (v9x_hsw_vsg_generates(key, V9X_R3D_TNL_GEN_REFLECTION) &&
+         (key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) ||
         (lit && (positional ||
                  (key->flags & (V9X_R3D_TNL_LOCAL_VIEWER |
                                 V9X_R3D_TNL_SPECULAR)) ==
@@ -958,20 +1176,27 @@ static void v9x_hsw_vsg_kernel(struct v9x_hsw_vsg *g, v9x_u8 outputs)
                               V9X_HSW_EU_OP_DP4);
     }
 
-    /* Texture coordinates, through their matrix when the key says so. */
-    for (unit = 0ul; unit < V9X_R3D_TNL_MAX_TEXTURES; ++unit) {
-        V9X_HSW_VSG_OP in = v9x_hsw_vsg_input(g,
-                                              V9X_HSW_VSG_IN_TEXTURE0 + unit,
-                                              V9X_HSW_VSG_XYZW);
+    /* The eye normal, for lighting and the sets generated from it. */
+    if (lit || v9x_hsw_vsg_generates(key, V9X_R3D_TNL_GEN_NORMAL) ||
+        v9x_hsw_vsg_generates(key, V9X_R3D_TNL_GEN_REFLECTION)) {
+        v9x_hsw_vsg_eye_normal(g);
+    }
 
-        if (unit < key->texture_count &&
-            (key->texture_matrix & (1ul << unit)) != 0ul) {
-            v9x_hsw_vsg_transform(g, (v9x_u8)(tex0 + unit),
-                                  V9X_R3D_TNL_VEC4_TEXTURE(unit), 4ul, in,
-                                  V9X_HSW_EU_OP_DP4);
-        } else {
-            v9x_hsw_vsg_mov(g, (v9x_u8)(tex0 + unit), V9X_HSW_VSG_M_XYZW, in,
-                            0u);
+    /* Texture coordinates (v9x_hsw_vsg_texture). */
+    for (unit = 0ul; unit < V9X_R3D_TNL_MAX_TEXTURES; ++unit) {
+        v9x_hsw_vsg_texture(g, unit, V9X_HSW_VSG_IN_TEXTURE0 + unit,
+                            (v9x_u8)(tex0 + unit));
+    }
+    /* A wide key's sets 2 and 3: the vertex's inputs after the normal's
+     * when there is one, generated or through their matrices as the key
+     * says (2026-12-19). */
+    if ((key->flags & V9X_R3D_TNL_WIDE) != 0ul) {
+        v9x_u32 at = (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
+                         ? V9X_HSW_VSG_IN_NORMAL + 1u : V9X_HSW_VSG_IN_NORMAL;
+
+        for (unit = 2ul; unit < 4ul; ++unit) {
+            v9x_hsw_vsg_texture(g, unit, at + unit - 2ul,
+                                (v9x_u8)(tex0 + unit));
         }
     }
 
@@ -987,6 +1212,9 @@ static void v9x_hsw_vsg_kernel(struct v9x_hsw_vsg *g, v9x_u8 outputs)
     }
     if (key->fog_mode != V9X_R3D_TNL_FOG_NONE) {
         v9x_hsw_vsg_fog(g, faces, out1);
+    }
+    if ((key->flags & V9X_R3D_TNL_POINT_SIZE) != 0ul) {
+        v9x_hsw_vsg_point(g);
     }
     v9x_hsw_vsg_end(g, outputs);
 }
@@ -1030,6 +1258,13 @@ v9x_status v9x_intel_hsw_vs_kernel_build(const V9X_R3D_TNL_KEY *key,
         ? V9X_HSW_VSK_INPUTS_NORMAL : V9X_HSW_VSK_INPUTS;
     outputs = (key->flags & V9X_R3D_TNL_TWO_SIDED) != 0ul
         ? V9X_HSW_VSK_OUTPUTS_TWO_SIDED : V9X_HSW_VSK_OUTPUTS;
+    if ((key->flags & V9X_R3D_TNL_WIDE) != 0ul) {
+        inputs = (v9x_u8)(inputs + V9X_HSW_VSK_INPUTS_WIDE);
+        outputs = V9X_HSW_VSK_OUTPUTS_WIDE;
+    }
+    if ((key->inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul) {
+        inputs = (v9x_u8)(inputs + V9X_HSW_VSK_INPUTS_PSIZE);
+    }
 
     /* Measure with the most constants, which leaves the temporaries
      * highest; then build with the count measured. */

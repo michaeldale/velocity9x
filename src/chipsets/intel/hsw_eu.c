@@ -66,6 +66,12 @@ static int v9x_hsw_eu_file_ok(v9x_u8 file, int gen6)
  * byte. */
 static int v9x_hsw_eu_reg_ok(const struct v9x_hsw_eu_operand *op)
 {
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        v9x_s32 imm = (v9x_s32)op->imm;
+
+        return op->subnr < 8u && imm >= -512l && imm <= 511l &&
+               op->type <= 7u && op->mod <= 3u;
+    }
     if (op->file == V9X_HSW_EU_FILE_GRF && op->nr >= V9X_HSW_EU_GRF_COUNT) {
         return 0;
     }
@@ -125,6 +131,15 @@ static v9x_u32 v9x_hsw_eu_src_bits(const struct v9x_hsw_eu_operand *op,
 
     dw = ((v9x_u32)(op->vstride & 0xfu)) << 21;
     dw |= ((v9x_u32)(op->mod & 3u)) << 13;
+    if (op->file == V9X_HSW_EU_FILE_GRF_IND) {
+        /* AddrMode, AddrSubRegNum 12:10, AddrImm 9:0 (Align1). */
+        dw |= 1ul << 15;
+        dw |= ((v9x_u32)(op->subnr & 7u)) << 10;
+        dw |= op->imm & 0x3fful;
+        dw |= ((v9x_u32)(op->width & 7u)) << 18;
+        dw |= ((v9x_u32)(op->hstride & 3u)) << 16;
+        return dw;
+    }
     dw |= ((v9x_u32)op->nr) << 5;
     if (align16) {
         dw |= ((v9x_u32)(op->chan >> 4)) << 16;
@@ -223,8 +238,15 @@ static v9x_status v9x_hsw_eu_encode_for(const struct v9x_hsw_eu_inst *inst,
         !v9x_hsw_eu_reg_ok(&inst->dst)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    if (sources >= 1u && (!v9x_hsw_eu_file_ok(inst->src0.file, gen6) ||
-                          !v9x_hsw_eu_reg_ok(&inst->src0))) {
+    if (sources >= 1u && inst->src0.file == V9X_HSW_EU_FILE_GRF_IND) {
+        /* Indirect: an Align1 src0 of a one- or two-source operation. */
+        if (gen6 || inst->align16 || inst->opcode == V9X_HSW_EU_OP_SEND ||
+            !v9x_hsw_eu_reg_ok(&inst->src0)) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    } else if (sources >= 1u &&
+               (!v9x_hsw_eu_file_ok(inst->src0.file, gen6) ||
+                !v9x_hsw_eu_reg_ok(&inst->src0))) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Gen6's MRF is write-only and a send's payload: a destination of
@@ -448,6 +470,17 @@ v9x_status v9x_intel_hsw_eu_decode(const v9x_u32 in[4],
     inst->flag_subreg = (v9x_u8)((in[2] >> 25) & 1ul);
     if (inst->src0.file == V9X_HSW_EU_FILE_IMM) {
         inst->src0.imm = in[3];
+    } else if (!inst->align16 && inst->src0.file == V9X_HSW_EU_FILE_GRF &&
+               ((in[2] >> 15) & 1ul) != 0ul) {
+        v9x_u32 imm = in[2] & 0x3fful;
+
+        inst->src0.file = V9X_HSW_EU_FILE_GRF_IND;
+        inst->src0.vstride = (v9x_u8)((in[2] >> 21) & 0xful);
+        inst->src0.width = (v9x_u8)((in[2] >> 18) & 7ul);
+        inst->src0.hstride = (v9x_u8)((in[2] >> 16) & 3ul);
+        inst->src0.mod = (v9x_u8)((in[2] >> 13) & 3ul);
+        inst->src0.subnr = (v9x_u8)((in[2] >> 10) & 7ul);
+        inst->src0.imm = (imm & 0x200ul) != 0ul ? (imm | 0xfffffc00ul) : imm;
     } else {
         v9x_hsw_eu_src_decode(in[2], inst->align16, &inst->src0);
     }
@@ -605,6 +638,34 @@ static v9x_status v9x_hsw_ps_rt_write(v9x_u32 out[4])
     return v9x_intel_hsw_eu_encode(&inst, out);
 }
 
+/* send(16) null g112 RT write: eight payload registers (R, G, B, A, two
+ * each for slots 15:0, Vol 7 "Color Payload: SIMD16 Single Source"), no
+ * header, no response, SIMD16 single source, last render target, EOT. */
+static v9x_status v9x_hsw_ps_rt_write16(v9x_u32 out[4])
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 function;
+    v9x_u32 desc;
+
+    if (v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD16, 0u,
+                                     &function) != V9X_STATUS_OK ||
+        v9x_intel_hsw_eu_send_desc((v9x_u8)(2u * V9X_HSW_PS_COMPONENTS), 0u,
+                                   0u, function, &desc) != V9X_STATUS_OK) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_hsw_ps_zero(&inst);
+    inst.opcode = V9X_HSW_EU_OP_SEND;
+    inst.exec_size = V9X_HSW_EU_EXEC_16;
+    inst.sfid = V9X_HSW_SFID_DP_RC;
+    inst.eot = 1u;
+    inst.desc = desc;
+    inst.dst.file = V9X_HSW_EU_FILE_ARF; /* null */
+    inst.dst.type = V9X_HSW_EU_TYPE_UD;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    v9x_hsw_ps_grf(&inst.src0, V9X_HSW_PS_PAYLOAD_GRF, V9X_HSW_EU_TYPE_UD);
+    return v9x_intel_hsw_eu_encode(&inst, out);
+}
+
 v9x_status v9x_intel_hsw_ps_kernel_constant(v9x_u32 *out, v9x_u32 capacity,
                                             const v9x_u32 rgba[4],
                                             v9x_u32 *used)
@@ -712,11 +773,83 @@ struct v9x_hsw_psg {
     v9x_u32 used;
     int failed;
     int gen6;   /* Sandy Bridge: sends from MRFs (intel_hsw_eu.h) */
+    int simd16; /* Haswell's 16-pixel dispatch (v9x_intel_hsw_ps_set_simd16) */
 };
+
+/*
+ * 16-pixel dispatch (2026-12-17). The generator is written in SIMD8 terms;
+ * for SIMD16 every instruction runs 16 wide and each register it names
+ * becomes the pair its value takes, by this map of the SIMD8 one above:
+ * the setup data two registers later (the SIMD16 payload's barycentrics
+ * are r2-r5), every per-pixel value at twice its offset in its block. The
+ * barycentric source, r2, stays: PLN 16 wide reads r2-r5 itself.
+ */
+static int v9x_hsw_ps16;
+
+void v9x_intel_hsw_ps_set_simd16(int on)
+{
+    v9x_hsw_ps16 = on ? 1 : 0;
+}
+
+int v9x_intel_hsw_ps_simd16_on(void)
+{
+    return v9x_hsw_ps16;
+}
+
+static v9x_u8 v9x_hsw_ps16_reg(v9x_u8 nr)
+{
+    if (nr >= 4u && nr <= 11u) {
+        return (v9x_u8)(nr + 2u);
+    }
+    if (nr >= 20u && nr <= 23u) {
+        return (v9x_u8)(20u + 2u * (nr - 20u));
+    }
+    if (nr >= 24u && nr <= 26u) {
+        return (v9x_u8)(28u + 2u * (nr - 24u));
+    }
+    if (nr == 27u) {
+        return 34u;
+    }
+    if (nr >= 28u && nr <= 29u) {
+        return (v9x_u8)(36u + 2u * (nr - 28u));
+    }
+    if (nr >= 30u && nr <= 31u) {
+        return (v9x_u8)(40u + 2u * (nr - 30u));
+    }
+    if (nr >= 32u && nr <= 35u) {
+        return (v9x_u8)(44u + 2u * (nr - 32u));
+    }
+    if (nr >= 36u && nr <= 39u) {
+        return (v9x_u8)(52u + 2u * (nr - 36u));
+    }
+    if (nr >= 40u && nr <= 42u) {
+        return (v9x_u8)(60u + 2u * (nr - 40u));
+    }
+    if (nr >= 112u && nr <= 115u) {
+        return (v9x_u8)(112u + 2u * (nr - 112u));
+    }
+    return nr;
+}
 
 static void v9x_hsw_psg_emit(struct v9x_hsw_psg *g,
                              const struct v9x_hsw_eu_inst *inst)
 {
+    struct v9x_hsw_eu_inst wide;
+
+    if (g->simd16) {
+        wide = *inst;
+        wide.exec_size = V9X_HSW_EU_EXEC_16;
+        if (wide.dst.file == V9X_HSW_EU_FILE_GRF) {
+            wide.dst.nr = v9x_hsw_ps16_reg(wide.dst.nr);
+        }
+        if (wide.src0.file == V9X_HSW_EU_FILE_GRF) {
+            wide.src0.nr = v9x_hsw_ps16_reg(wide.src0.nr);
+        }
+        if (wide.src1.file == V9X_HSW_EU_FILE_GRF) {
+            wide.src1.nr = v9x_hsw_ps16_reg(wide.src1.nr);
+        }
+        inst = &wide;
+    }
     if (g->failed || g->capacity - g->used < 4ul ||
         v9x_hsw_eu_encode_for(inst, g->out + g->used, g->gen6) !=
             V9X_STATUS_OK) {
@@ -808,12 +941,17 @@ static void v9x_hsw_psg_sample(struct v9x_hsw_psg *g, v9x_u8 dst,
         status = v9x_intel_snb_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8, 0u,
                                              sampler, bti, &function);
     } else {
-        status = v9x_intel_hsw_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8, 0u,
-                                             sampler, bti, &function);
+        /* SIMD16: u and v two registers each, four channels of two. */
+        status = v9x_intel_hsw_eu_sampler_fc(
+            g->simd16 ? V9X_HSW_SAMPLER_SIMD16 : V9X_HSW_SAMPLER_SIMD8, 0u,
+            sampler, bti, &function);
     }
     if (status != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(2u, V9X_HSW_PS_COMPONENTS, 0u, function,
-                                   &desc) != V9X_STATUS_OK) {
+        v9x_intel_hsw_eu_send_desc(
+            (v9x_u8)(g->simd16 ? 4u : 2u),
+            (v9x_u8)(g->simd16 ? 2u * V9X_HSW_PS_COMPONENTS
+                               : V9X_HSW_PS_COMPONENTS),
+            0u, function, &desc) != V9X_STATUS_OK) {
         g->failed = 1;
         return;
     }
@@ -969,6 +1107,19 @@ static void v9x_hsw_psg_rt_write_keyed(struct v9x_hsw_psg *g, int by_mask)
     v9x_u32 desc;
     v9x_u8 k;
 
+    if (g->simd16) {
+        /* v9x_hsw_ps_rt_write16 under (+f0.0), its sixteen bits the
+         * 16-wide compare's. Ivy Bridge, whose kill goes by the mask, has
+         * no 16-wide kernels (v9x_intel_hsw_set_omit). */
+        if (by_mask || g->failed || g->capacity - g->used < 4ul ||
+            v9x_hsw_ps_rt_write16(g->out + g->used) != V9X_STATUS_OK) {
+            g->failed = 1;
+            return;
+        }
+        g->out[g->used] |= (v9x_u32)0x00010000ul; /* predicate control */
+        g->used += 4ul;
+        return;
+    }
     if (by_mask) {
         v9x_hsw_psg_kill_mask(g);
         for (k = 0u; k < 2u; ++k) {
@@ -1140,6 +1291,7 @@ static v9x_status v9x_hsw_ps_kernel_build_for(
     g.used = 0ul;
     g.failed = 0;
     g.gen6 = gen6;
+    g.simd16 = !gen6 && v9x_hsw_ps16;
     textured = desc->stage0 != V9X_HSW_PS_DIFFUSE;
     if (desc->color_key != 0ul && !textured) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1288,7 +1440,8 @@ static v9x_status v9x_hsw_ps_kernel_build_for(
         return V9X_STATUS_OK;
     }
     if (g.failed || g.capacity - g.used < 4ul ||
-        v9x_hsw_ps_rt_write(g.out + g.used) != V9X_STATUS_OK) {
+        (g.simd16 ? v9x_hsw_ps_rt_write16(g.out + g.used)
+                  : v9x_hsw_ps_rt_write(g.out + g.used)) != V9X_STATUS_OK) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     *used = g.used + 4ul;
@@ -1372,6 +1525,7 @@ v9x_status v9x_intel_hsw_vs_kernel_position(v9x_u32 *out, v9x_u32 capacity,
     }
     g.out = out;
     g.capacity = capacity;
+    g.simd16 = 0;
     g.used = 0ul;
     g.failed = 0;
 

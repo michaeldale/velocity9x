@@ -33,6 +33,7 @@
 /* d3d_internal.h's draw_shader9_fetch takes one; defined after the ops. */
 struct v9x_d3d_fetch9;
 struct v9x_d3d_vs9;
+#include "velocity9x/r3d_vs11.h"
 
 #define V9X_D3D_CONTEXT_COUNT 16u
 /* Live texture handles across every context. 256 was too few: 3DMark 99's
@@ -265,6 +266,16 @@ typedef struct v9x_d3d_context {
      * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
     DWORD depth_bias;
     DWORD slope_bias;
+    /* DirectX 7's and 8's D3DRENDERSTATE_ZBIAS, 0-16 (2026-12-19): drawn
+     * as a DEPTHBIAS of -zbias / 65536 when DEPTHBIAS is 0. */
+    DWORD zbias;
+    /* ZENABLE's D3DZB_USEW (2026-12-20): a pre-transformed vertex's depth
+     * made from its rhw, 1 - rhw * w_near, where w_near is WINFO's
+     * dvWNear (float bits; 1.0 until one comes). The ordering by w, and
+     * planar in screen space, so the engine's interpolation is exact; sz
+     * is not read, which a W-buffered program need not fill. */
+    DWORD w_buffer;
+    DWORD w_near;
     DWORD stage_lod_bias;
     DWORD stage1_lod_bias;
     /* Slice 5f3: stage 0's ADDRESSU and ADDRESSV apart (0 until stated:
@@ -347,10 +358,19 @@ typedef struct v9x_d3d_context {
     DWORD stage2_alpha_op;
     DWORD stage2_alpha_arg1;
     DWORD stage2_alpha_arg2;
-    /* D3DTSS_COLORARG0 and ALPHAARG0 of stages 0 to 2, raw: read only by
+    /* D3DTSS_COLORARG0 and ALPHAARG0 of the four stages, raw: read only by
      * the stages' pixel program, for MULTIPLYADD (v9x_d3d_ps_fixed).
      * ContextCreate sets CURRENT, Direct3D's default. */
-    DWORD stage_arg0[3][2];
+    DWORD stage_arg0[4][2];
+    /* Stage 3's, for the stages' own program only (DDI 8's fourth blend
+     * stage, 2026-12-19); the units never draw it. ContextCreate sets
+     * DISABLE. */
+    DWORD stage3_color_op;
+    DWORD stage3_color_arg1;
+    DWORD stage3_color_arg2;
+    DWORD stage3_alpha_op;
+    DWORD stage3_alpha_arg1;
+    DWORD stage3_alpha_arg2;
     /* DDI 7 (docs\plans\hardware-tnl.md step 5): set when the context was
      * made for a DDI 7 driver object, which names its surfaces by
      * CreateSurfaceEx handle within dd_local, the DirectDraw local object
@@ -401,6 +421,14 @@ typedef struct v9x_d3d_context {
     float ddi8_ps_const[8][4];
     V9X_D3D_PS_STAGE ddi8_ps_stage[4];
     DWORD ddi8_ps_triangles;
+    /* DDI 7's stages drawn through their own ps.1.1 program (2026-12-19,
+     * v9x_d3d_ddi7_fixed): a count of state changes, and the program as
+     * last decided at count fixed_seen (null: the stages draw as they
+     * are). */
+    DWORD fixed_serial;
+    DWORD fixed_seen;
+    DWORD fixed_generation;
+    const void *fixed_shader;
     /* DDI 9 (step 1 of docs\plans\directx9c-shader-model-3.md): set, beside
      * ddi8, when the context was made for an object whose runtime is
      * DirectX 9. Then SETSTREAMSOURCE2's byte offset into stream 0 (0 after
@@ -441,6 +469,13 @@ typedef struct v9x_d3d_context {
 #define V9X_D3D_TARGET_FORMAT_RGB565   1ul
 #define V9X_D3D_TARGET_FORMAT_XRGB1555 2ul
 #define V9X_D3D_TARGET_FORMAT_XRGB8888 5ul
+/* The float targets, V9X_R3D_FORMAT_R16F to _A32B32G32R32F (16-21), in
+ * D3DFORMAT order (111-116). */
+#define V9X_D3D_TARGET_FORMAT_R16F          16ul
+#define V9X_D3D_TARGET_FORMAT_A32B32G32R32F 21ul
+#define V9X_D3D_TARGET_IS_FLOAT(f) \
+    ((f) >= V9X_D3D_TARGET_FORMAT_R16F && \
+     (f) <= V9X_D3D_TARGET_FORMAT_A32B32G32R32F)
 
 /*
  * A texture handle is the address of one of these, and it is valid for the
@@ -807,6 +842,21 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD flip_waits_itself;
     /*
+     * Nonzero when the engine samples Direct3D 9's float textures, R16F,
+     * G16R16F, A16B16G16R16F, R32F, G32R32F and A32B32G32R32F (111-116),
+     * and they are published as textures. Channels a format lacks read 1,
+     * as Direct3D 9 has them. Appended 2026-12-26; an initialiser that
+     * stops short leaves it zero.
+     */
+    DWORD float_textures;
+    /*
+     * Nonzero when the engine draws into those six formats as offscreen
+     * render targets (V9X_D3D_TARGET_FORMAT_R16F up), clears included,
+     * and they are published as such (D3DFORMAT_OP_OFFSCREEN_RENDERTARGET).
+     * Appended 2026-12-27.
+     */
+    DWORD float_targets;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns
@@ -882,6 +932,88 @@ typedef struct v9x_d3d_engine_limits {
  * clipped by the core. The engine returns non-zero when every triangle was
  * emitted, zero on the first it could not; the core does not ask which.
  */
+/*
+ * Pre-transformed vertices in the application's own format, for
+ * draw_indexed_fvf: vertex 0 at `vertices`, `stride` bytes apart, sx sy sz
+ * rhw first; the diffuse and specular D3DCOLORs and the coordinates stage
+ * 0 and stage 1 sample (one or two floats each) at byte offsets, or
+ * V9X_D3D_FVF_NONE for the TL conversion's defaults.
+ */
+#define V9X_D3D_FVF_NONE 0xfffffffful
+
+typedef struct v9x_d3d_fvf_source {
+    const BYTE *vertices;
+    DWORD stride;
+    DWORD diffuse;
+    DWORD specular;
+    DWORD tex[2];
+    DWORD tex_floats[2];
+    /* The indices' smallest and largest, when the core knows them
+     * (index_low V9X_D3D_FVF_NONE when it does not). */
+    DWORD index_low;
+    DWORD index_high;
+    /* Object-space vertices only (draw_tnl_fvf): the normal's offset, or
+     * V9X_D3D_FVF_NONE; and the T&L constants' serial, the same while the
+     * key and constants are the same ones (0: never assume so). */
+    DWORD normal;
+    DWORD constants_serial;
+    /* Pre-transformed vertices only (draw_indexed_fvf): for a stage whose
+     * D3DTTFF_PROJECTED divides its coordinates, the byte offset of the
+     * dividing component (the count's last) in the vertex, else
+     * V9X_D3D_FVF_NONE. The engine divides u and v by it per vertex, as
+     * v9x_dp2_fvf_project does, while it copies (APPENDED 2026-12-18). */
+    DWORD project[2];
+    /* Object-space vertices only (draw_tnl_fvf): null, or the vertices
+     * the draw names in the order the indices count them, each the
+     * index of one at `vertices` - index_high + 1 of them, index_low 0.
+     * The engine copies them so, where the core copied them once more
+     * into a staging area of its own (APPENDED 2026-12-18). */
+    const v9x_u16 *gather;
+    /* draw_shader_tnl only: sets 2 and 3, as tex and tex_floats are
+     * (APPENDED 2026-12-18). */
+    DWORD tex23[2];
+    DWORD tex23_floats[2];
+    /* A point list (draw_tnl_fvf, 2026-12-18): `points` 1, its indices
+     * one a point; the vertex's size at `psize` (V9X_D3D_FVF_NONE: the
+     * key's constant); `sprite` 1 under POINTSPRITEENABLE. 0 otherwise. */
+    DWORD points;
+    DWORD psize;
+    DWORD sprite;
+} V9X_D3D_FVF_SOURCE;
+
+/*
+ * A draw through a DirectX 8 vertex shader (draw_vs11): the program and
+ * an id that changes whenever the program does (its table entry's age),
+ * c0-c95, and what the fixed-function stages read - stage s the
+ * program's oT(texture_from[s]), colour 1's alpha oFog under vertex fog.
+ */
+typedef struct v9x_d3d_vs11_draw {
+    const V9X_VS11_PROGRAM *program;
+    DWORD id;
+    const float (*constants)[4];
+    v9x_u8 texture_from[8];     /* 4-7: draw_vs11_shader9's alone */
+    v9x_u8 fog;
+    /* A point list (2026-12-20): each point the width oPts.x, or
+     * point[0] where the program does not write it, clamped to point[1]
+     * and point[2] (float bits, read only with points). */
+    v9x_u8 points;
+    /* User clip planes (2026-12-20): bit k plane k, its (a, b, c, d) in
+     * clip space as float bits in plane[k]; 0 for none. */
+    v9x_u8 clip;
+    /* The indices are pairs, a line list (2026-12-22); 0 triangles. */
+    v9x_u8 lines;
+    /* One past the highest constant set or defined, for a program that
+     * indexes them (v9x_hsw_vs11_options.reach); 0 unknown. */
+    v9x_u16 reach;
+    DWORD point[3];
+    DWORD plane[6][4];
+    /* Stream 1 where the declaration reads it (2026-12-20): its memory,
+     * stride1 bytes a vertex, numbered as stream 0's, the draw's vertex
+     * numbers all inside it; null otherwise. */
+    const v9x_u8 *stream1;
+    DWORD stride1;
+} V9X_D3D_VS11_DRAW;
+
 typedef struct v9x_d3d_engine_ops {
     const V9X_D3D_ENGINE_LIMITS *limits;
 
@@ -1182,6 +1314,114 @@ typedef struct v9x_d3d_engine_ops {
      * always can.
      */
     int (*indexed_available)(void);
+    /*
+     * A surface about to be reached by something other than the engine's
+     * draws - a Blt, a flip, a CPU clear - APPENDED 2026-12-17 under the
+     * same rule: an engine that draws a target into a copy of its own
+     * layout (Haswell's tiled targets) puts the surface's pixels back in
+     * it first, and with `write` forgets its copy, which the access is
+     * about to make stale. A null surface is every surface, with every copy
+     * dropped: GDI is about to own the screen. Null for an engine that
+     * draws targets where they are, which the positional initialisers get
+     * by omission.
+     */
+    void (*surface_access)(const V9X_DD_SURFACE_LCL *surface, int write);
+
+    /*
+     * An indexed triangle list of pre-transformed vertices fetched as they
+     * lie, in the application's format, APPENDED 2026-12-18 under the same
+     * rule: no conversion to the TL vertex and no compaction. index_count
+     * 16-bit indices into `source`, which the core has checked lie inside
+     * the call's vertices; the draw as draw_indexed's, with texcoords1
+     * non-null (and never read) for two stages. -1 when the engine
+     * declines, having drawn nothing: the core then converts as before.
+     * Null for an engine without it, which the positional initialisers get
+     * by omission.
+     */
+    int (*draw_indexed_fvf)(const V9X_R3D_DRAW *draw,
+                            const V9X_D3D_FVF_SOURCE *source,
+                            const v9x_u16 *indices, DWORD index_count,
+                            DWORD cull_mode);
+
+    /*
+     * An indexed list of object-space vertices the engine transforms and
+     * lights, fetched as they lie in the application's format, APPENDED
+     * 2026-12-18 under the same rule: draw_tnl's draw and T&L request
+     * (tnl->indices and index_count; vertex_count and normals unused),
+     * the vertices in `source`. -1 when the engine declines, having drawn
+     * nothing: the core then gathers the triangles as before. Null for an
+     * engine without it.
+     */
+    int (*draw_tnl_fvf)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                        const V9X_D3D_FVF_SOURCE *source);
+
+    /*
+     * An indexed list of object-space vertices under a PS 1.x shader,
+     * APPENDED 2026-12-18: the vertex stage transforms and lights them
+     * under tnl's key - which carries V9X_R3D_TNL_WIDE, sets 2 and 3 from
+     * source->tex23 as they lie - and the shader's kernel draws them, as
+     * draw_shader draws pre-transformed ones. 1 drawn; -1 declined, nothing
+     * drawn; 0 failed after the engine was written. Null for an engine
+     * without it: the core transforms such draws on the CPU.
+     */
+    int (*draw_shader_tnl)(const V9X_R3D_DRAW *draw,
+                           const V9X_R3D_SHADER *shader,
+                           const V9X_R3D_TNL *tnl,
+                           const V9X_D3D_FVF_SOURCE *source);
+    /*
+     * A static vertex buffer's life (2026-12-18), from the execute-buffer
+     * callbacks: V9X_D3D_VB_LOCK when the application locks it (its
+     * memory, DirectDraw's, at `base` for `bytes`; lpDD its object), and
+     * V9X_D3D_VB_DESTROY when it goes. An engine that keeps buffers it
+     * reads in place copies one after each lock instead of every draw.
+     * Null for an engine without.
+     */
+    void (*vertex_buffer)(DWORD event, DWORD base, DWORD bytes, DWORD lpDD,
+                          DWORD flags);
+    /*
+     * Whether [start, start + bytes) lies in a vertex buffer the engine
+     * holds on the GPU, brought up to date now: 1 with that buffer's
+     * memory (base, size), so the core gathers a batch from that buffer
+     * alone, as wide as its indices reach, nothing copied. 0 otherwise.
+     */
+    int (*vertex_resident)(DWORD start, DWORD bytes, DWORD *base,
+                           DWORD *size);
+    /*
+     * An indexed triangle list of stream 0's vertices through a DirectX 8
+     * vertex shader (2026-12-19): the program's kernel on the vertex
+     * stage, its inputs fetched by its declaration, the fixed-function
+     * stages drawing what it writes - or, with shader, that PS 1.x
+     * program as draw_shader_tnl draws. tnl gives the viewport, depth range,
+     * cull and indices (key and constants unused); source stream 0. 1
+     * drawn; -1 declined, nothing drawn (the core runs the shader on the
+     * CPU); 0 failed after the engine was written. Null for an engine
+     * without.
+     */
+    int (*draw_vs11)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                     const V9X_D3D_FVF_SOURCE *source,
+                     const struct v9x_d3d_vs11_draw *vs,
+                     const V9X_R3D_SHADER *shader);
+    /*
+     * Nonzero when the engine's PS 1.x kernels run the instructions a
+     * program marks `extended` (velocity9x/ps11.h: texreg2ar, texreg2gb,
+     * texm3x2pad and tex, and 1.2's and 1.3's dp4, cmp, texreg2rgb,
+     * texdp3, texdp3tex and texm3x3), APPENDED 2026-12-20: such a program
+     * is kept only then, and DirectX 8 is told PixelShaderVersion 1.3.
+     * Zero for an engine without, which the positional initialisers get by
+     * omission.
+     */
+    DWORD ps11_extended;
+    /*
+     * draw_vs11 under a DirectX 9 pixel shader (draw_shader9's record: PS
+     * 1.2-1.4 and 2.0), APPENDED 2026-12-21: triangles only, colour 1's
+     * alpha the program's own and the fog factor apart. As draw_vs11
+     * answers: 1 drawn, -1 declined with nothing drawn, 0 failed. Null for
+     * an engine without; the core then runs the program on the CPU.
+     */
+    int (*draw_vs11_shader9)(const V9X_R3D_DRAW *draw, const V9X_R3D_TNL *tnl,
+                             const V9X_D3D_FVF_SOURCE *source,
+                             const struct v9x_d3d_vs11_draw *vs,
+                             const V9X_R3D_SHADER9 *shader);
 } V9X_D3D_ENGINE_OPS;
 
 /*
@@ -1311,6 +1551,17 @@ typedef struct v9x_d3d_fetch9 {
     DWORD index_offset;
     DWORD index_32;
 } V9X_D3D_FETCH9;
+/* Set by draw_vs11 and draw_vs11_shader9 as they decline (-1) or fail
+ * (0), for V9XPS.LOG's vs-why (2026-12-22): draw_vs11_shader9's 1 the
+ * declaration's elements, 2 the size, 3 the target or a texture, 4 the
+ * vertex kernel, 5 the pixel kernel, 6 no slot, 50-53 its arguments and
+ * 80 up its failures; and each return of d3d_hsw.c's draw_tnl_fvf (10
+ * up, failures 60 up), draw_vs11 (30 up) and draw_shader_tnl (40 up), in
+ * the order they stand. */
+extern DWORD v9x_d3d_vs_decline;
+
+#define V9X_D3D_VB_LOCK    1ul
+#define V9X_D3D_VB_DESTROY 2ul
 
 /* The engine for the chip this HAL was handed, or null when it has none. */
 const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);
@@ -1362,6 +1613,9 @@ DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 #define V9X_D3D_PLACE_ALLOC  4ul    /* the heap had no room        */
 #define V9X_D3D_PLACE_BOUNDS 5ul    /* the block is outside VRAM   */
 
+/* Look DirectDraw's allocator entries up now, if they have not been: 1 when
+ * they are known. */
+int v9x_d3d_place_prepare(void);
 DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
                           DWORD pitch, DWORD rows, const v9x_u32 *offsets,
                           DWORD *base_out);
@@ -1478,5 +1732,9 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_svga;
  */
 V9X_DD_SURFACE_LCL *v9x_d3d_context_texture_surface(
     const V9X_D3D_CONTEXT *context);
+
+/* DrawPrimitives2 calls so far: the runtime's vertex buffers do not
+ * change inside one (v9x_d3d_hsw_vcopy). */
+extern DWORD v9x_d3d_dp2_serial;
 
 #endif

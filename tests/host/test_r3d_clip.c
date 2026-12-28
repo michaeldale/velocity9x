@@ -1094,6 +1094,18 @@ static void test_depth_clip(void)
                 result[k].sx <= 48.0f + 0.001f);
     }
 
+    /* A vertex behind the eye (rhw below zero): not inside, and dropped
+     * whole, its z in range or not; a zero rhw is left alone. */
+    triangle[0].sz = 0.5f;
+    triangle[1].sz = 0.5f;
+    triangle[2].sz = 0.5f;
+    triangle[1].rhw = -1.0f;
+    CLCHECK(!v9x_r3d_depth_inside(triangle, 3ul));
+    CLCHECK(v9x_r3d_clip_depth(triangle, result) < 0);
+    triangle[1].rhw = 0.0f;
+    CLCHECK(v9x_r3d_depth_inside(triangle, 3ul));
+    triangle[1].rhw = 1.0f;
+
     /* Wholly behind the near plane, or past the far one: nothing. */
     triangle[0].sz = -0.1f;
     triangle[1].sz = -0.2f;

@@ -288,6 +288,14 @@ typedef struct v9x_dp2_draw {
     v9x_u32 index_bytes;         /* 2 or 4                              */
 } V9X_DP2_DRAW;
 
+/* Set by v9x_dp2_draw only while its indexed_list sink runs, null
+ * otherwise: the address of the 16-bit list handed over, when the draw's
+ * one validation pass found its smallest and largest index, so the sink
+ * need not scan it again. */
+extern const v9x_u8 *v9x_dp2_range_of;
+extern v9x_u32 v9x_dp2_range_low;
+extern v9x_u32 v9x_dp2_range_high;
+
 v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
                      V9X_DP2_RESULT *result);
 

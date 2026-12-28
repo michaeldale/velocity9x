@@ -95,6 +95,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\snb_3d.c',
         # Haswell vertex kernels generated from a T&L key.
         'src\chipsets\intel\hsw_vs.c',
+        # Haswell vertex kernels from Direct3D 8 vertex shaders.
+        'src\chipsets\intel\hsw_vs11.c',
         # Haswell pixel shader 1.0/1.1 kernels.
         'src\chipsets\intel\hsw_ps11.c',
         # Haswell pixel shader 2.0 kernels (Haswell PS 2.0/3.0 step H2).
@@ -375,9 +377,13 @@ function Get-V9xHostSourceNames {
         'src\display32\r3d\r3d_clear.c',
         'src\display32\r3d\r3d_validate.c',
         # Fixed-function T&L: the key rule, and the reference evaluator
-        # (host only; docs\plans\hardware-tnl.md, step 2).
+        # (docs\plans\hardware-tnl.md, step 2; in the HAL too since
+        # 2026-12-18, for d3d_tnl_cpu.c).
         'src\display32\r3d\r3d_tnl.c',
         'src\display32\r3d\r3d_tnl_ref.c',
+        # Direct3D 8 vertex shaders 1.x: parser and interpreter.
+        'src\display32\r3d\r3d_vs11.c',
+        'src\display32\r3d\r3d_vs20.c',
         'src\opengl\gl_state.c',
         'src\opengl\gl_matrix.c',
         'src\opengl\gl_prim.c',
@@ -468,6 +474,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_svga_ps.c',
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
+        'src\display32\d3d\d3d_tnl_cpu.c',
         'tests\host\test_d3d_tnl.c',
         # Hardware vertex processing's chip-neutral front end.
         'src\display32\d3d\d3d_vp.c',
@@ -619,6 +626,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_intel_hsw_eu.c',
         'tests\host\hsw_eu_sim.c',
         'tests\host\test_intel_hsw_vs.c',
+        'tests\host\test_intel_hsw_vs11.c',
         'tests\host\test_intel_hsw_ps11.c',
         'tests\host\test_intel_hsw_ps20.c',
         'tests\host\test_intel_hsw_3d.c',

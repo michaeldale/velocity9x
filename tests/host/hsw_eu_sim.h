@@ -12,6 +12,9 @@
  * Supported: MOV, OR, ADD, MUL, FRC, DP3, DP4, SEL (by predicate or condition),
  * CMP into the flags, MATH INV/RSQ/SQRT/EXP/LOG/POW/SIN/COS, and a URB SEND, which
  * is captured; EOT ends the run. Anything else stops the run as an error.
+ * A MOV from a float into an integer register converts toward zero. The
+ * address register a0 may be written (Align1, word type) and a source read
+ * through it, VxH: channel n from the byte a0.(subnr + n) + imm.
  *
  * For the pixel kernels (src\chipsets\intel\hsw_ps11.c), Align1 SIMD8 as
  * well: PLN against the barycentrics in the register pair src1 names; a
@@ -39,6 +42,10 @@ struct v9x_hsw_sim {
     v9x_u32 flag[4];            /* f0.0, f0.1, f1.0, f1.1: 16 bits each */
     v9x_u32 message[16][8];     /* the URB write's payload, header first */
     v9x_u32 message_length;
+    /* The VUE the URB writes built, a 128-bit slot of each vertex a row,
+     * as their global offsets (13:3, in pairs of slots) place them. */
+    v9x_u32 urb[32][8];
+    v9x_u32 urb_slots;
     v9x_u32 executed;
     int ended;                  /* an EOT send ran */
     int error;                  /* an instruction outside the subset */
@@ -60,6 +67,9 @@ struct v9x_hsw_sim {
         v9x_u32 cont;           /* loop: the channels that continued     */
     } frame[32];
     v9x_u32 jumps;              /* jumps taken, for the tests            */
+    /* The address register's eight 16-bit subregisters (the vertex
+     * shaders' c[a0.x + n], V9X_HSW_EU_FILE_GRF_IND). */
+    v9x_u32 a0[8];
 };
 
 /* Run from the first word until EOT, an error, or `dwords` run out.

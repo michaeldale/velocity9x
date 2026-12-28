@@ -181,6 +181,25 @@ int v9x_d3d_hsw_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
                                  v9x_u32 *bytes);
 
 /*
+ * A Direct3D 9 float texture by its D3DFORMAT (under DDPF_D3DFORMAT or
+ * DDPF_FOURCC): R16F (111) R16_FLOAT, G16R16F (112) R16G16_FLOAT,
+ * A16B16G16R16F (113) R16G16B16A16_FLOAT, R32F (114) R32_FLOAT, G32R32F
+ * (115) R32G32_FLOAT, A32B32G32R32F (116) R32G32B32A32_FLOAT (Vol 2a
+ * SURFACE_FORMAT; channels from the lowest address, as Direct3D's), with
+ * 2, 4, 8, 4, 8 and 16 bytes; alpha only for the two four-channel ones.
+ * Every one filters on Gen7.5 (Mesa's isl format table). The channels
+ * Direct3D 9 reads as 1 where a format lacks them are surface_2d's
+ * channel selects. 0 for any other format, nothing written.
+ */
+#define V9X_D3D_HSW_D3DFMT_R16F          111ul
+#define V9X_D3D_HSW_D3DFMT_A32B32G32R32F 116ul
+/* (v9x_d3d_hsw_target also maps V9X_R3D_FORMAT_R16F to _A32B32G32R32F,
+ * 16-21, to these formats as render targets, nothing write-disabled.) */
+int v9x_d3d_hsw_float_format(v9x_u32 flags, v9x_u32 fourcc,
+                             v9x_u16 *format, int *has_alpha,
+                             v9x_u32 *bytes);
+
+/*
  * A DXT texture's pixel format (flags, FourCC) as the BC format the
  * sampler reads, and its block's bytes: DXT1 BC1 (8), DXT3 BC2 (16), DXT5
  * BC3 (16), named by FourCC or by D3DFORMAT, whose value is the same code.

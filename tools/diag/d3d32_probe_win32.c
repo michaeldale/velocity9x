@@ -293,6 +293,8 @@ typedef struct d32_object { void **vtbl; } D32_OBJECT;
 #define D3DPBLENDCAPS_SRCCOLOR 0x00000004ul
 #define D3DPCMPCAPS_GREATER 0x00000010ul
 #define D3DPRASTERCAPS_FOGVERTEX 0x00000080ul
+#define D3DPRASTERCAPS_WBUFFER 0x00040000ul
+#define D3DZB_USEW 2ul
 #define D3DPTEXTURECAPS_TRANSPARENCY 0x00000008ul
 #define D3DPTFILTERCAPS_MIPNEAREST 0x00000004ul
 #define D3DPTBLENDCAPS_DECALALPHA 0x00000004ul
@@ -1776,6 +1778,32 @@ static void d32_t20_draw(D32_OBJECT *ddraw, D32_OBJECT *device,
     }
     d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, 0ul);
     d32_state(device, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_DECAL);
+
+    /* The W-buffer (2026-12-20), where the device publishes one: at
+     * (320, 300), green at w 2 with sz 0.9, then red at w 4 with sz 0.1,
+     * LESS. Ordered by w, green stays; by z, red would cover it. The
+     * depth test is off for T20 (ZENABLE 0 before it), and so it is left. */
+    if ((d32_tri_raster_caps & D3DPRASTERCAPS_WBUFFER) != 0ul) {
+        d32_state(device, D3DRENDERSTATE_ZENABLE, D3DZB_USEW);
+        for (index = 0ul; index < 2ul; ++index) {
+            DWORD colour = index == 0ul ? 0xff00ff00ul : 0xffff0000ul;
+            DWORD k;
+
+            d32_vertex(&v[0], 320.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[1], 352.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[2], 320.0f, 332.0f, 0.5f, colour);
+            d32_vertex(&v[3], 352.0f, 300.0f, 0.5f, colour);
+            d32_vertex(&v[4], 352.0f, 332.0f, 0.5f, colour);
+            d32_vertex(&v[5], 320.0f, 332.0f, 0.5f, colour);
+            for (k = 0ul; k < 6ul; ++k) {
+                v[k].sz = index == 0ul ? 0.9f : 0.1f;
+                v[k].rhw = index == 0ul ? 0.5f : 0.25f;
+            }
+            d32_hx(index == 0ul ? "T20WNearHr" : "T20WFarHr",
+                   (DWORD)d32_draw(device, v, 6ul));
+        }
+        d32_state(device, D3DRENDERSTATE_ZENABLE, 0ul);
+    }
 }
 
 /* One judged point: published, and 1 when within 8 of rgb. */
@@ -1814,6 +1842,7 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     ok |= d32_t20_point(desc, "AlphaRed", 324ul, 108ul, 0x00800000ul) << 13;
     ok |= d32_t20_point(desc, "AlphaHoleG", 300ul, 132ul, 0x00404040ul) << 14;
     ok |= d32_t20_point(desc, "AlphaGreen", 324ul, 132ul, 0x00008000ul) << 15;
+    ok |= d32_t20_point(desc, "WBuffer", 336ul, 316ul, 0x0000ff00ul) << 16;
     d32_hx("T20Ok", ok);
 
     /* Only the parts the device advertises count: fog bits 0-1, ADD 2-3,
@@ -1834,6 +1863,9 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     if ((d32_tri_alpha_cmp_caps & D3DPCMPCAPS_GREATER) != 0ul &&
         (d32_tri_dest_blend_caps & D3DPBLENDCAPS_SRCCOLOR) != 0ul) {
         expected |= 0xf000ul;
+    }
+    if ((d32_tri_raster_caps & D3DPRASTERCAPS_WBUFFER) != 0ul) {
+        expected |= 0x10000ul;
     }
     d32_hx("T20Expected", expected);
 
@@ -2728,6 +2760,28 @@ static DWORD d32_two_stage_volume(D32_OBJECT *device3, D32_OBJECT *back)
     return failures;
 }
 
+typedef HRESULT (WINAPI *d32_enum_formats7_fn)(
+    D32_OBJECT *, HRESULT (WINAPI *)(DWORD *, void *), void *);
+static DWORD d32_t16_formats;
+
+/* One DDPIXELFORMAT: dwSize, dwFlags, dwFourCC, bit count, four masks. */
+static HRESULT WINAPI d32_t16_format(DWORD *pf, void *context)
+{
+    char key[32];
+
+    (void)context;
+    wsprintfA(key, "T16Fmt%luFlags", d32_t16_formats);
+    d32_hx(key, pf[1]);
+    wsprintfA(key, "T16Fmt%luFourCC", d32_t16_formats);
+    d32_hx(key, pf[2]);
+    wsprintfA(key, "T16Fmt%luBits", d32_t16_formats);
+    d32_hx(key, pf[3]);
+    wsprintfA(key, "T16Fmt%luMasks", d32_t16_formats);
+    d32_hx(key, (pf[4] & 0xfffful) | (pf[6] << 16));
+    ++d32_t16_formats;
+    return 1; /* D3DENUMRET_OK */
+}
+
 /*
  * T16, a DirectX 7 device (IDirectDraw7, IDirect3D7, IDirect3DDevice7;
  * slots from ddraw.h and d3d.h's declaration order) on an off-screen
@@ -2751,6 +2805,7 @@ static DWORD d32_two_stage_volume(D32_OBJECT *device3, D32_OBJECT *back)
 #define D32_DDSCL_NORMAL 0x00000008ul
 #define D3D7_CREATE_DEVICE 4
 #define D3DDEV7_GET_CAPS 3
+#define D3DDEV7_ENUM_TEXTURE_FORMATS 4
 #define D3DDEV7_BEGIN_SCENE 5
 #define D3DDEV7_END_SCENE 6
 #define D3DDEV7_CLEAR 10
@@ -2839,6 +2894,60 @@ static void d32_render_state7(D32_OBJECT *device, DWORD state, DWORD value)
         device, state, value);
 }
 
+/* A side x side DXT1 texture in video memory, every block solid green
+ * (565 07E0 as both colours, every index 0); null where DirectDraw makes
+ * none (an engine that lists no FourCC codes). */
+static D32_OBJECT *d32_dxt7(D32_OBJECT *ddraw7, DWORD side)
+{
+    DWORD bd[D32_DESC2_DWORDS];
+    DWORD ld[D32_DESC2_DWORDS];
+    D32_OBJECT *surface = 0;
+    DWORD row;
+    HRESULT hr;
+
+    d32_zero(bd, sizeof(bd));
+    bd[0] = sizeof(bd);
+    bd[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    bd[2] = side;
+    bd[3] = side;
+    bd[D32_DESC2_FORMAT] = 32ul;
+    bd[D32_DESC2_FORMAT + 1] = 0x00000004ul;
+    bd[D32_DESC2_FORMAT + 2] = 0x31545844ul;
+    bd[D32_DESC2_CAPS] = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY;
+    hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+        ddraw7, bd, &surface, 0);
+    d32_hx("T16DxtCreateHr", (DWORD)hr);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d32_zero(ld, sizeof(ld));
+    ld[0] = sizeof(ld);
+    hr = ((d32_lock_fn)surface->vtbl[DDS_LOCK])(
+        surface, 0, (D32_SURFACE_DESC *)(void *)ld, 1ul, 0);
+    d32_hx("T16DxtLockHr", (DWORD)hr);
+    d32_hx("T16DxtPitch", ld[4]);
+    if (hr != 0 || ld[9] == 0ul) {
+        ((d32_release_fn)surface->vtbl[COM_RELEASE])(surface);
+        return 0;
+    }
+    /* The level's blocks back to back, as DDSD_LINEARSIZE has them (the
+     * union's dwLinearSize, their bytes): colour0 and colour1 in the
+     * first DWORD, the indices in the second. Written at lPitch a row,
+     * an 8 x 8's second row fell past its 32 bytes (2026-12-19). */
+    d32_hx("T16DxtFlags", ld[1]);
+    d32_hx("T16DxtLinear", ld[5]);
+    d32_hx("T16DxtLinearOk",
+           ld[4] == (side / 4ul) * (side / 4ul) * 8ul ? 1ul : 0ul);
+    for (row = 0ul; row < (side / 4ul) * (side / 4ul); ++row) {
+        DWORD *block = (DWORD *)((BYTE *)ld[9] + row * 8ul);
+
+        block[0] = 0x07e007e0ul;
+        block[1] = 0ul;
+    }
+    ((d32_unlock_fn)surface->vtbl[DDS_UNLOCK])(surface, 0);
+    return surface;
+}
+
 /* T6's quadrants in an 8x8 1555 texture, made through IDirectDraw7 with
  * the texture manager's caps when `managed`. */
 static D32_OBJECT *d32_texture7(D32_OBJECT *ddraw7, int managed)
@@ -2910,6 +3019,7 @@ static DWORD d32_dx7(D32_OBJECT *ddraw, D32_OBJECT *back)
     D32_OBJECT *back7 = 0;
     D32_OBJECT *device7 = 0;
     D32_OBJECT *texture = 0;
+    D32_OBJECT *dxt = 0;
     D32_SURFACE_DESC desc;
     DWORD desc2[D32_DESC2_DWORDS];
     d32_create_ex_fn create_ex;
@@ -2985,6 +3095,40 @@ static DWORD d32_dx7(D32_OBJECT *ddraw, D32_OBJECT *back)
            (caps[0] & D32_D3DDEVCAPS_DRAWPRIMITIVES2EX) != 0ul);
     d32_hx("T16HwTransformAndLight",
            (caps[0] & D32_D3DDEVCAPS_HWTRANSFORMANDLIGHT) != 0ul);
+    /* The formats the DX7 device enumerates, bump and FourCC ones
+     * included (DDI 7's bump formats, 2026-12-19). */
+    d32_t16_formats = 0ul;
+    hr = ((d32_enum_formats7_fn)device7->vtbl[D3DDEV7_ENUM_TEXTURE_FORMATS])(
+        device7, d32_t16_format, 0);
+    d32_hx("T16EnumFormatsHr", (DWORD)hr);
+    d32_hx("T16FormatCount", d32_t16_formats);
+    d32_hx("T16TextureOpCaps", caps[45]);
+    d32_hx("T16Stages", caps[46]);
+    d32_hx("T16TextureCaps", caps[15 + 8]);
+    /* A V8U8 texture in video memory, as 3DMark 2000's environment
+     * bump test makes one (BUMPDUDV, 16 bits, du ff, dv ff00). */
+    {
+        DWORD bd[D32_DESC2_DWORDS];
+        D32_OBJECT *bump = 0;
+
+        d32_zero(bd, sizeof(bd));
+        bd[0] = sizeof(bd);
+        bd[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        bd[2] = 64ul;
+        bd[3] = 64ul;
+        bd[D32_DESC2_FORMAT] = 32ul;
+        bd[D32_DESC2_FORMAT + 1] = 0x00080000ul;
+        bd[D32_DESC2_FORMAT + 3] = 16ul;
+        bd[D32_DESC2_FORMAT + 4] = 0x000000fful;
+        bd[D32_DESC2_FORMAT + 5] = 0x0000ff00ul;
+        bd[D32_DESC2_CAPS] = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY;
+        hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+            ddraw7, bd, &bump, 0);
+        d32_hx("T16BumpCreateHr", (DWORD)hr);
+        if (hr == 0 && bump != 0) {
+            ((d32_release_fn)bump->vtbl[COM_RELEASE])(bump);
+        }
+    }
 
     /* b. */
     hr = ((d32_clear7_fn)device7->vtbl[D3DDEV7_CLEAR])(
@@ -3038,6 +3182,43 @@ static DWORD d32_dx7(D32_OBJECT *ddraw, D32_OBJECT *back)
         ((d32_scene_fn)device7->vtbl[D3DDEV7_END_SCENE])(device7);
     }
     d32_hx("T16TexturedHr", (DWORD)hr);
+    /* c2. A DXT1 texture, solid green, over 240-304 by 120-184. */
+    {
+        /* 64, 16 and 8 texels a side, at x 240, 320 and 400. */
+        static const DWORD sides[3] = { 64ul, 16ul, 8ul };
+        DWORD n;
+
+        for (n = 0ul; n < 3ul; ++n) {
+            D32_OBJECT *one = d32_dxt7(ddraw7, sides[n]);
+
+            if (one == 0) {
+                continue;
+            }
+            ((d32_set_texture_fn)device7->vtbl[D3DDEV7_SET_TEXTURE])(
+                device7, 0ul, one);
+            for (i = 0ul; i < 6ul; ++i) {
+                tl[i].sx = 240.0f + (float)(long)(n * 80ul) +
+                           corners[i][0] * 64.0f;
+                tl[i].sy = 120.0f + corners[i][1] * 64.0f;
+            }
+            hr = ((d32_scene_fn)device7->vtbl[D3DDEV7_BEGIN_SCENE])(
+                device7);
+            if (hr == 0) {
+                hr = ((d32_draw7_fn)device7->vtbl[D3DDEV7_DRAW_PRIMITIVE])(
+                    device7, D3DPT_TRIANGLELIST, D32_FVF_TLVERTEX, tl, 6ul,
+                    0ul);
+                ((d32_scene_fn)device7->vtbl[D3DDEV7_END_SCENE])(device7);
+            }
+            d32_hx("T16DxtDrawHr", (DWORD)hr);
+            if (dxt == 0) {
+                dxt = one;
+            } else {
+                ((d32_set_texture_fn)device7->vtbl[D3DDEV7_SET_TEXTURE])(
+                    device7, 0ul, 0);
+                ((d32_release_fn)one->vtbl[COM_RELEASE])(one);
+            }
+        }
+    }
 
     /* d. */
     ((d32_set_texture_fn)device7->vtbl[D3DDEV7_SET_TEXTURE])(device7, 0ul,
@@ -3100,6 +3281,17 @@ static DWORD d32_dx7(D32_OBJECT *ddraw, D32_OBJECT *back)
     i = d32_pixel(&desc, 192ul, 144ul);
     d32_hx("T16UntransformedPixel", i);
     failures += d32_near(i, 0x00ffff00ul, 16ul) ? 0ul : 1ul;
+    if (dxt != 0) {
+        DWORD n;
+        char key[24];
+
+        for (n = 0ul; n < 3ul; ++n) {
+            i = d32_pixel(&desc, 272ul + n * 80ul, 152ul);
+            wsprintfA(key, "T16DxtPixel%lu", n);
+            d32_hx(key, i);
+            failures += d32_near(i, 0x0000ff00ul, 16ul) ? 0ul : 1ul;
+        }
+    }
     i = d32_pixel(&desc, 400ul, 400ul);
     d32_hx("T16ClearPixel", i);
     failures += d32_near(i, 0x00000040ul, 16ul) ? 0ul : 1ul;
@@ -3107,6 +3299,9 @@ static DWORD d32_dx7(D32_OBJECT *ddraw, D32_OBJECT *back)
     d32_line("T16Result", failures == 0ul ? "PASS" : "FAIL");
 
 release:
+    if (dxt != 0) {
+        ((d32_release_fn)dxt->vtbl[COM_RELEASE])(dxt);
+    }
     if (texture != 0) {
         ((d32_release_fn)texture->vtbl[COM_RELEASE])(texture);
     }
@@ -3577,8 +3772,107 @@ static DWORD d32_t18_y(DWORD q)
     return 80ul + 160ul * (q / 4ul);
 }
 
+/*
+ * Scenes 4 and 6's stages (2026-12-19): stage 0 the lit diffuse, stage 1
+ * passing it on, stage 2 `texture` - three stages, so the stages' own
+ * program draws them. Scene 4 takes the texel at the vertex's set 0;
+ * scene 6 (`generated`) modulates by it at the eye-space reflection
+ * vector through stage 2's matrix, (0.5 R + 0.45), which the T&L device
+ * generates and transforms on the vertex stage (V9X_R3D_TNL_WIDE).
+ */
+typedef HRESULT (WINAPI *d32_validate7_fn)(D32_OBJECT *, DWORD *);
+#define D32_T18_TSS_TEXTURETRANSFORMFLAGS 24ul
+#define D32_T18_TS_TEXTURE2 18ul
+#define D32_T18_TCI_REFLECTION 0x00030000ul
+
+static void d32_t18_stages(D32_OBJECT *device, D32_OBJECT *texture,
+                           int generated)
+{
+    static const float matrix[16] = {
+        0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.45f, 0.45f, 0.0f, 1.0f
+    };
+    d32_stage_state_fn stage =
+        (d32_stage_state_fn)device->vtbl[D3DDEV7_SET_TEXTURE_STAGE_STATE];
+    float copy[16];
+    DWORD i;
+
+    for (i = 0ul; i < 16ul; ++i) {
+        copy[i] = matrix[i];
+    }
+    stage(device, 0ul, D32_TSS_COLOROP, D32_TOP_SELECTARG1);
+    stage(device, 0ul, D32_TSS_COLORARG1, 0ul);         /* DIFFUSE */
+    stage(device, 0ul, D32_TSS_ALPHAOP, D32_TOP_SELECTARG1);
+    stage(device, 0ul, D32_TSS_ALPHAARG1, 0ul);
+    stage(device, 1ul, D32_TSS_COLOROP, D32_TOP_SELECTARG1);
+    stage(device, 1ul, D32_TSS_COLORARG1, D32_TA_CURRENT);
+    stage(device, 1ul, D32_TSS_ALPHAOP, D32_TOP_SELECTARG1);
+    stage(device, 1ul, D32_TSS_ALPHAARG1, D32_TA_CURRENT);
+    ((d32_set_texture_fn)device->vtbl[D3DDEV7_SET_TEXTURE])(device, 2ul,
+                                                            texture);
+    stage(device, 2ul, D32_TSS_COLOROP,
+          generated ? D32_TOP_MODULATE : D32_TOP_SELECTARG1);
+    stage(device, 2ul, D32_TSS_COLORARG1, D32_TA_TEXTURE);
+    stage(device, 2ul, D32_TSS_COLORARG2, D32_TA_CURRENT);
+    stage(device, 2ul, D32_TSS_ALPHAOP, D32_TOP_SELECTARG1);
+    stage(device, 2ul, D32_TSS_ALPHAARG1, D32_TA_CURRENT);
+    stage(device, 2ul, D32_TSS_MAGFILTER, D32_TFG_POINT);
+    stage(device, 2ul, D32_TSS_MINFILTER, D32_TFG_POINT);
+    stage(device, 2ul, D32_TSS_TEXCOORDINDEX,
+          generated ? D32_T18_TCI_REFLECTION : 0ul);
+    stage(device, 2ul, D32_T18_TSS_TEXTURETRANSFORMFLAGS,
+          generated ? 2ul : 0ul);
+    ((d32_transform7_fn)device->vtbl[D3DDEV7_SET_TRANSFORM])(
+        device, D32_T18_TS_TEXTURE2, copy);
+    {
+        DWORD passes = 0ul;
+        HRESULT hr = ((d32_validate7_fn)device->vtbl[38])(device, &passes);
+
+        d32_hx("T18Stage2ValidateHr", (DWORD)hr);
+        d32_hx("T18Stage2Passes", passes);
+    }
+}
+
+/* Scene 6: scene 5's lookup on stage 0 alone, the same reflection through
+ * stage 0's matrix - the two-set path's generation, for scene 5's to be
+ * read against. */
+static void d32_t18_stage0(D32_OBJECT *device, D32_OBJECT *texture)
+{
+    static const float matrix[16] = {
+        0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.45f, 0.45f, 0.0f, 1.0f
+    };
+    d32_stage_state_fn stage =
+        (d32_stage_state_fn)device->vtbl[D3DDEV7_SET_TEXTURE_STAGE_STATE];
+    float copy[16];
+    DWORD i;
+
+    for (i = 0ul; i < 16ul; ++i) {
+        copy[i] = matrix[i];
+    }
+    for (i = 1ul; i < 3ul; ++i) {
+        stage(device, i, D32_TSS_COLOROP, D32_TOP_DISABLE);
+        stage(device, i, D32_TSS_ALPHAOP, D32_TOP_DISABLE);
+        ((d32_set_texture_fn)device->vtbl[D3DDEV7_SET_TEXTURE])(device, i, 0);
+    }
+    ((d32_set_texture_fn)device->vtbl[D3DDEV7_SET_TEXTURE])(device, 0ul,
+                                                            texture);
+    stage(device, 0ul, D32_TSS_COLOROP, D32_TOP_MODULATE);
+    stage(device, 0ul, D32_TSS_COLORARG1, D32_TA_TEXTURE);
+    stage(device, 0ul, D32_TSS_COLORARG2, 0ul);         /* DIFFUSE */
+    stage(device, 0ul, D32_TSS_ALPHAOP, D32_TOP_SELECTARG1);
+    stage(device, 0ul, D32_TSS_ALPHAARG1, 0ul);
+    stage(device, 0ul, D32_TSS_MAGFILTER, D32_TFG_POINT);
+    stage(device, 0ul, D32_TSS_MINFILTER, D32_TFG_POINT);
+    stage(device, 0ul, D32_TSS_TEXCOORDINDEX, D32_T18_TCI_REFLECTION);
+    stage(device, 0ul, D32_T18_TSS_TEXTURETRANSFORMFLAGS, 2ul);
+    ((d32_transform7_fn)device->vtbl[D3DDEV7_SET_TRANSFORM])(
+        device, 16ul, copy);                            /* TEXTURE0 */
+}
+
 /* One scene's state and quads on a device. */
-static HRESULT d32_t18_scene(D32_OBJECT *device, DWORD scene)
+static HRESULT d32_t18_scene(D32_OBJECT *device, DWORD scene,
+                             D32_OBJECT *texture)
 {
     static const float normals[D32_T18_QUADS][3] = {
         { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.6f, -0.8f }, { 0.6f, 0.0f, -0.8f },
@@ -3703,12 +3997,37 @@ static HRESULT d32_t18_scene(D32_OBJECT *device, DWORD scene)
                        ((0xfful - q * 0x11ul) << 8) | (0x40ul + q * 0x0cul);
         }
     }
+    if (scene == 4ul || scene == 6ul) {
+        d32_t18_stages(device, texture, scene == 6ul);
+    } else if (scene == 5ul) {
+        d32_t18_stage0(device, texture);
+    }
     hr = ((d32_scene_fn)device->vtbl[D3DDEV7_BEGIN_SCENE])(device);
     if (hr == 0) {
         /* The same 28-byte vertices for both formats: without DIFFUSE the
          * colour is past the stride's end, so they are drawn as two
          * formats of two strides. */
-        if (scene == 3ul) {
+        if (scene >= 4ul) {
+            /* Position, normal and one set: quad q at the centre of
+             * quadrant q % 4, for scene 4's stage 2 to read as it is. */
+            static float set[D32_T18_QUADS * 6ul * 8ul];
+
+            for (i = 0ul; i < D32_T18_QUADS * 6ul; ++i) {
+                DWORD k = (i / 6ul) % 4ul;
+
+                set[i * 8ul] = v[i].x;
+                set[i * 8ul + 1ul] = v[i].y;
+                set[i * 8ul + 2ul] = v[i].z;
+                set[i * 8ul + 3ul] = v[i].nx;
+                set[i * 8ul + 4ul] = v[i].ny;
+                set[i * 8ul + 5ul] = v[i].nz;
+                set[i * 8ul + 6ul] = (k & 1ul) != 0ul ? 0.75f : 0.25f;
+                set[i * 8ul + 7ul] = (k & 2ul) != 0ul ? 0.75f : 0.25f;
+            }
+            hr = ((d32_draw7_fn)device->vtbl[D3DDEV7_DRAW_PRIMITIVE])(
+                device, D3DPT_TRIANGLELIST, 0x112ul, set,
+                D32_T18_QUADS * 6ul, 0ul);
+        } else if (scene == 3ul) {
             hr = ((d32_draw7_fn)device->vtbl[D3DDEV7_DRAW_PRIMITIVE])(
                 device, D3DPT_TRIANGLELIST, D32_FVF_XYZ_NORMAL_DIFFUSE, v,
                 D32_T18_QUADS * 6ul, 0ul);
@@ -3750,7 +4069,11 @@ static DWORD d32_t18_channel_difference(DWORD a, DWORD b)
 
 static DWORD d32_tnl(void)
 {
-    static const char *const names[4] = { "", "Dir", "Pos", "ColourFog" };
+    static const char *const names[7] = { "", "Dir", "Pos", "ColourFog",
+                                          "Stage2", "Stage0Gen",
+                                          "Stage2Gen" };
+    D32_OBJECT *texture = 0;
+    DWORD stage0[D32_T18_QUADS];
     D32_OBJECT *ddraw7 = 0;
     D32_OBJECT *d3d7 = 0;
     D32_OBJECT *target[2] = { 0, 0 };
@@ -3813,12 +4136,15 @@ static DWORD d32_tnl(void)
     ((d32_caps7_fn)device[1]->vtbl[D3DDEV7_GET_CAPS])(device[1], caps);
     d32_hx("T18TnlDevCaps", caps[0]);
 
-    for (scene = 1ul; scene <= 3ul; ++scene) {
+    /* Scene 4's texture: T6's quadrants, in video memory. */
+    texture = d32_texture7(ddraw7, 0);
+    d32_hx("T18TextureMade", texture != 0 ? 1ul : 0ul);
+    for (scene = 1ul; scene <= (texture != 0 ? 6ul : 3ul); ++scene) {
         for (d = 0ul; d < 2ul; ++d) {
             ((d32_clear7_fn)device[d]->vtbl[D3DDEV7_CLEAR])(
                 device[d], 0ul, 0, D32_D3DCLEAR_TARGET, 0xff000000ul, 1.0f,
                 0ul);
-            hr = d32_t18_scene(device[d], scene);
+            hr = d32_t18_scene(device[d], scene, texture);
             wsprintfA(key, "T18%s%sHr", names[scene],
                       d == 0ul ? "Hal" : "Tnl");
             d32_hx(key, (DWORD)hr);
@@ -3844,6 +4170,20 @@ static DWORD d32_tnl(void)
             }
             ((d32_unlock7_fn)target[d]->vtbl[DDS_UNLOCK])(target[d], 0);
         }
+        /*
+         * Scene 6's reference is scene 5's: the same lookup on stage 0.
+         * The runtime's own vertex processing moves a set generated for
+         * stage 2 to its output set 1 and draws it without stage 2's
+         * matrix (the M4800, 2026-12-19), so the HAL device is no
+         * reference for it there; on stage 0 it is.
+         */
+        for (q = 0ul; q < D32_T18_QUADS; ++q) {
+            if (scene == 5ul) {
+                stage0[q] = pixels[0][q];
+            } else if (scene == 6ul) {
+                pixels[0][q] = stage0[q];
+            }
+        }
         for (q = 0ul; q < D32_T18_QUADS; ++q) {
             DWORD diff = d32_t18_channel_difference(pixels[0][q],
                                                     pixels[1][q]);
@@ -3867,11 +4207,16 @@ static DWORD d32_tnl(void)
 release:
     for (d = 0ul; d < 2ul; ++d) {
         if (device[d] != 0) {
+            ((d32_set_texture_fn)device[d]->vtbl[D3DDEV7_SET_TEXTURE])(
+                device[d], 2ul, 0);
             ((d32_release_fn)device[d]->vtbl[COM_RELEASE])(device[d]);
         }
         if (target[d] != 0) {
             ((d32_release_fn)target[d]->vtbl[COM_RELEASE])(target[d]);
         }
+    }
+    if (texture != 0) {
+        ((d32_release_fn)texture->vtbl[COM_RELEASE])(texture);
     }
     if (d3d7 != 0) {
         ((d32_release_fn)d3d7->vtbl[COM_RELEASE])(d3d7);

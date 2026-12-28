@@ -51,14 +51,31 @@
 #define V9X_R3D_TNL_LOCAL_VIEWER 0x00000004ul /* H from the vertex, not a constant */
 #define V9X_R3D_TNL_NORMALIZE    0x00000008ul /* renormalise the eye normal */
 #define V9X_R3D_TNL_TWO_SIDED    0x00000010ul /* OpenGL: back colours too */
-#define V9X_R3D_TNL_FLAGS_ALL    0x0000001Ful
+/* Direct3D under a pixel shader: four coordinate sets out - the six
+ * attributes a PS 1.x kernel reads (diffuse, specular, t0-t3;
+ * intel_hsw_3d.h's wide form). Sets 2 and 3 are the vertex's, or
+ * generated and put through their matrices as sets 0 and 1 are
+ * (texture_gen and texture_matrix name them whatever texture_count
+ * says, 2026-12-19); never divided. */
+#define V9X_R3D_TNL_WIDE         0x00000020ul
+/* Direct3D's sized points (2026-12-18): the kernel writes each vertex's
+ * point width, in pixels, to its VUE header - the vertex's own size when
+ * the input carries one (V9X_R3D_TNL_IN_PSIZE), else the block's point
+ * size; with POINT_SCALE attenuated by the eye distance De as Direct3D's
+ * POINTSCALEENABLE, viewport height * size * sqrt(1 / (A + B De + C De^2));
+ * then clamped to the block's bounds. */
+#define V9X_R3D_TNL_POINT_SIZE   0x00000040ul
+#define V9X_R3D_TNL_POINT_SCALE  0x00000080ul
+#define V9X_R3D_TNL_FLAGS_ALL    0x000000FFul
 
 /* inputs: which attributes the vertex carries besides the position. An
  * absent colour reads the constant block's default for it. */
 #define V9X_R3D_TNL_IN_NORMAL    0x00000001ul
 #define V9X_R3D_TNL_IN_COLOR0    0x00000002ul
 #define V9X_R3D_TNL_IN_COLOR1    0x00000004ul
-#define V9X_R3D_TNL_IN_ALL       0x00000007ul
+/* A point size, one float, the input after all the others. */
+#define V9X_R3D_TNL_IN_PSIZE     0x00000008ul
+#define V9X_R3D_TNL_IN_ALL       0x0000000Ful
 
 /* light_types: two bits per light, light i at bits 2i+1:2i. The values are
  * Direct3D's D3DLIGHTTYPE (dt:779-781), so the D3D front end copies them. */
@@ -89,6 +106,37 @@
 #define V9X_R3D_TNL_FOG_DEPTH    0ul /* |eye z| */
 #define V9X_R3D_TNL_FOG_RANGE    1ul /* |eye position| */
 
+/*
+ * texture_gen: four bits per set, set u at bits 4u+3:4u - where its
+ * coordinates come from. The values are Direct3D's D3DTSS_TCI_* high
+ * word: the vertex's own set, the eye-space normal, the eye-space
+ * position, or the eye-space reflection vector R = 2 (E.N) N - E, E the
+ * unit vector from the vertex toward the eye (the viewer constant when the
+ * key has no local viewer). A generated set is (x, y, z, 1).
+ */
+#define V9X_R3D_TNL_GEN_NONE       0ul
+#define V9X_R3D_TNL_GEN_NORMAL     1ul
+#define V9X_R3D_TNL_GEN_POSITION   2ul
+#define V9X_R3D_TNL_GEN_REFLECTION 3ul
+#define V9X_R3D_TNL_GEN(gen, u)    (((gen) >> ((u) * 4u)) & 0xful)
+
+/*
+ * texture_divide: four bits per set, as texture_gen. 0 leaves the set as
+ * it is; c (1 to 3) divides components 0 to c - 1 by component c after
+ * the matrix - Direct3D's D3DTTFF_PROJECTED over a count of c + 1.
+ */
+#define V9X_R3D_TNL_DIVIDE(divide, u) (((divide) >> ((u) * 4u)) & 0xful)
+
+/*
+ * blend: Direct3D's vertex blending, the number of weights each vertex
+ * carries (0, none, to 3); weights + 1 world matrices are blended, the last
+ * weighted by one minus the others (D3DVBF_1WEIGHTS..3WEIGHTS). The
+ * vertex's weights arrive in the input after the normal; the matrices are
+ * the block's model_view and blend_model_view, the normal rows likewise,
+ * and the clip position is the blended eye position through projection.
+ */
+#define V9X_R3D_TNL_BLEND_MAX 3u
+
 typedef struct v9x_r3d_tnl_key {
     v9x_u32 model;            /* V9X_R3D_TNL_MODEL_* */
     v9x_u32 flags;            /* V9X_R3D_TNL_* flags */
@@ -100,7 +148,10 @@ typedef struct v9x_r3d_tnl_key {
     v9x_u32 material_sources; /* two bits per term */
     v9x_u32 fog_mode;         /* V9X_R3D_TNL_FOG_NONE .. EXP2 */
     v9x_u32 fog_distance;     /* V9X_R3D_TNL_FOG_DEPTH or RANGE */
-    v9x_u32 reserved[6];      /* zero */
+    v9x_u32 texture_gen;      /* four bits per set */
+    v9x_u32 texture_divide;   /* four bits per set */
+    v9x_u32 blend;            /* weights a vertex carries, 0 .. 3 */
+    v9x_u32 reserved[3];      /* zero */
 } V9X_R3D_TNL_KEY;
 
 /*
@@ -163,6 +214,13 @@ typedef struct v9x_r3d_tnl_constants {
     V9X_R3D_TNL_LIGHT light[V9X_R3D_TNL_MAX_LIGHTS];
     float fog[4];
     float default_color[2][4];
+    /* Sized points (V9X_R3D_TNL_POINT_SIZE): size, minimum, maximum,
+     * viewport height; A, B, C, 0 of the attenuation. */
+    float point[4];
+    float point_scale[4];
+    /* A wide key's sets 2 and 3 matrices (V9X_R3D_TNL_WIDE), last so
+     * the block's earlier offsets stay as they were. */
+    float texture23[2][4][4];
 } V9X_R3D_TNL_CONSTANTS;
 
 /*
@@ -175,14 +233,17 @@ typedef struct v9x_r3d_tnl_constants {
 #define V9X_R3D_TNL_VEC4_MVP           0u
 #define V9X_R3D_TNL_VEC4_MODEL_VIEW    4u
 #define V9X_R3D_TNL_VEC4_NORMAL        8u
-#define V9X_R3D_TNL_VEC4_TEXTURE(u)    (11u + 4u * (u))
+#define V9X_R3D_TNL_VEC4_TEXTURE(u)    \
+    ((u) < 2u ? 11u + 4u * (u) : 92u + 4u * ((u) - 2u))
 #define V9X_R3D_TNL_VEC4_SCENE_AMBIENT 19u
 #define V9X_R3D_TNL_VEC4_VIEWER        20u
 #define V9X_R3D_TNL_VEC4_MATERIAL(f)   (21u + 5u * (f))
 #define V9X_R3D_TNL_VEC4_LIGHT(i)      (31u + 7u * (i))
 #define V9X_R3D_TNL_VEC4_FOG           87u
 #define V9X_R3D_TNL_VEC4_DEFAULT(c)    (88u + (c))
-#define V9X_R3D_TNL_VEC4S              90u
+#define V9X_R3D_TNL_VEC4_POINT         90u
+#define V9X_R3D_TNL_VEC4_POINT_SCALE   91u
+#define V9X_R3D_TNL_VEC4S              100u
 
 #define V9X_R3D_TNL_MF_AMBIENT  0u
 #define V9X_R3D_TNL_MF_DIFFUSE  1u

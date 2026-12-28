@@ -70,11 +70,16 @@
 #define V9X_GEN7_GTTMMADR_MASK 0xffc00000ul
 #define V9X_GEN7_GTT_OFFSET    0x00200000ul
 #define V9X_GEN7_MAPPED        0x04000000ul
+/* The mobile HD 4600 (0416, the M4800): 64 MiB stolen, so its pool would
+ * follow at GMADR 64 MiB and the HAL's mapping is asked to reach 128 MiB
+ * (2026-12-22). */
+#define V9X_GEN7_MAPPED_MOBILE 0x08000000ul
 #define V9X_GEN7_GMS_UNIT      0x02000000ul
 
 static int v9x_is_gen7(DWORD id)
 {
     return id == 0x04128086ul || id == 0x041e8086ul ||
+           id == 0x04168086ul ||
            id == 0x01628086ul || id == 0x01668086ul;
 }
 
@@ -390,6 +395,7 @@ void WINAPI V9xGen3PoolEntry(void)
     memory.dwLength = sizeof(memory);
     GlobalMemoryStatus(&memory);
     v9x_key("Report", "Ggc", ggc);
+    v9x_key("Report", "Subsystem", v9x_config_read(V9X_IGD_CONFIG, 0x2cul));
     v9x_key("Report", "Bsm", bsm);
     v9x_key("Report", "Bar3", bar3);
     v9x_key("Report", "Bar2",
@@ -401,7 +407,10 @@ void WINAPI V9xGen3PoolEntry(void)
                                : v9x_stolen_bytes(ggc);
     layout.aperture_bytes = V9X_G3PL_APERTURE;
     layout.gtt_entries = V9X_G3PL_GTT_ENTRIES;
-    layout.mapped_bytes = gen7 ? V9X_GEN7_MAPPED : V9X_G3PL_MAPPED;
+    layout.mapped_bytes =
+        !gen7 ? V9X_G3PL_MAPPED
+        : v9x_config_read(V9X_IGD_CONFIG, V9X_CFG_ID) == 0x04168086ul
+            ? V9X_GEN7_MAPPED_MOBILE : V9X_GEN7_MAPPED;
     layout.ram_bytes = memory.dwTotalPhys;
     layout.excluded_count = 0u;
     reason = v9x_i9xx_pool_size(&layout, &plan);

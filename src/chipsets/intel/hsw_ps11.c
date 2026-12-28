@@ -1,5 +1,5 @@
 /*
- * Gen7.5 kernels for pixel shaders 1.0 and 1.1; intel_hsw_ps11.h says what
+ * Gen7.5 kernels for pixel shaders 1.0 to 1.3; intel_hsw_ps11.h says what
  * they expect and write. Every rule of the shader is the reference
  * interpreter's (src\display32\d3d\d3d_ps11_ref.c), and
  * tests\host\test_intel_hsw_ps11.c holds each kernel to it in the host EU
@@ -16,6 +16,7 @@
  *   g100-g102 the texm3x3 dot products
  *   g103      the fog factor
  *   g112-g115 the colour written
+ *   g116      the depth written, after texm3x2depth (Gen7 and 7.5)
  */
 #include "velocity9x/intel_hsw_eu.h"
 #include "velocity9x/intel_hsw_ps11.h"
@@ -36,6 +37,7 @@
 #define V9X_HSW_PS11_G_FOG     ((v9x_u8)103u)
 #define V9X_HSW_PS11_G_HEADER  ((v9x_u8)110u)  /* Ivy Bridge: g0, g1 before G_OUT */
 #define V9X_HSW_PS11_G_OUT     ((v9x_u8)112u)
+#define V9X_HSW_PS11_G_DEPTH   ((v9x_u8)116u)
 #define V9X_HSW_PS11_G_BARY    ((v9x_u8)2u)
 
 /* The flags: f0.0 for texkill, f0.1 for cnd. */
@@ -250,11 +252,18 @@ static void v9x_hsw_ps11_inv(V9X_HSW_PS11_GEN *g, v9x_u8 dst,
     v9x_hsw_ps11_emit(g, &inst);
 }
 
-/* cmp.cond f0.<flag> null a b. */
+/* cmp.cond f0.<flag> null a b. An immediate a (cmp's source a def
+ * constant) is moved into a register first: only the second source may
+ * be one. */
 static void v9x_hsw_ps11_cmp(V9X_HSW_PS11_GEN *g, v9x_u8 cond, v9x_u8 flag,
                              V9X_HSW_PS11_OP a, V9X_HSW_PS11_OP b)
 {
     struct v9x_hsw_eu_inst inst;
+
+    if (a.file == V9X_HSW_EU_FILE_IMM) {
+        v9x_hsw_ps11_mov(g, V9X_HSW_PS11_G_HOLD, a, 0u);
+        a = v9x_hsw_ps11_reg(V9X_HSW_PS11_G_HOLD);
+    }
 
     v9x_hsw_ps11_inst(&inst, V9X_HSW_EU_OP_CMP, 0u);
     inst.dst = v9x_hsw_ps11_null();
@@ -599,8 +608,10 @@ static void v9x_hsw_ps11_arithmetic(V9X_HSW_PS11_GEN *g,
     v9x_u8 base = (v9x_u8)(V9X_HSW_PS11_G_RESULT + 4ul * set);
     v9x_u32 c;
 
-    if (inst->op == V9X_PS11_DP3) {
-        for (c = 0ul; c < 3ul; ++c) {
+    if (inst->op == V9X_PS11_DP3 || inst->op == V9X_PS11_DP4) {
+        v9x_u32 n = inst->op == V9X_PS11_DP4 ? 4ul : 3ul;
+
+        for (c = 0ul; c < n; ++c) {
             V9X_HSW_PS11_OP a = v9x_hsw_ps11_source(g, &inst->src[0], c, 0ul);
             V9X_HSW_PS11_OP b = v9x_hsw_ps11_source(g, &inst->src[1], c, 1ul);
 
@@ -662,6 +673,11 @@ static void v9x_hsw_ps11_arithmetic(V9X_HSW_PS11_GEN *g,
                              v9x_hsw_ps11_imm(0.5f));
             v9x_hsw_ps11_pick(g, V9X_HSW_PS11_FLAG_CND, res, b, d);
             break;
+        case V9X_PS11_CMP:
+            v9x_hsw_ps11_cmp(g, V9X_HSW_EU_COND_GE, V9X_HSW_PS11_FLAG_CND, a,
+                             v9x_hsw_ps11_imm(0.0f));
+            v9x_hsw_ps11_pick(g, V9X_HSW_PS11_FLAG_CND, res, b, d);
+            break;
         default:
             v9x_hsw_ps11_mov(g, res, a, 0u);
             break;
@@ -720,6 +736,18 @@ static void v9x_hsw_ps11_lookup3(V9X_HSW_PS11_GEN *g, v9x_u32 stage)
         v9x_hsw_ps11_cube(g);
     }
     v9x_hsw_ps11_sample(g, stage, 3u);
+}
+
+/* A two-coordinate lookup from the payload's u and v, as the
+ * interpreter's: on a cube, three, the payload's third (which the caller
+ * set) with them. */
+static void v9x_hsw_ps11_lookup2(V9X_HSW_PS11_GEN *g, v9x_u32 stage)
+{
+    if (v9x_hsw_ps11_is_cube(g, stage)) {
+        v9x_hsw_ps11_lookup3(g, stage);
+        return;
+    }
+    v9x_hsw_ps11_sample(g, stage, 2u);
 }
 
 static void v9x_hsw_ps11_texture(V9X_HSW_PS11_GEN *g,
@@ -823,9 +851,84 @@ static void v9x_hsw_ps11_texture(V9X_HSW_PS11_GEN *g,
         return;
     }
 
+    case V9X_PS11_TEXREG2AR:
+    case V9X_PS11_TEXREG2GB:
+    case V9X_PS11_TEXREG2RGB:
+    {
+        /* At the source's a and r, g and b, or r and g; b third. */
+        static const v9x_u8 from[3][3] = {
+            { 3u, 0u, 2u }, { 1u, 2u, 2u }, { 0u, 1u, 2u }
+        };
+        v9x_u32 which = inst->op == V9X_PS11_TEXREG2AR ? 0ul :
+                        inst->op == V9X_PS11_TEXREG2GB ? 1ul : 2ul;
+
+        for (k = 0u; k < 3u; ++k) {
+            v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + k),
+                             v9x_hsw_ps11_source(g, &inst->src[0],
+                                                 from[which][k], k),
+                             0u);
+        }
+        v9x_hsw_ps11_lookup2(g, stage);
+        return;
+    }
+
+    case V9X_PS11_TEXDP3:
+    case V9X_PS11_TEXDP3TEX:
+        v9x_hsw_ps11_row(g, inst, 0ul);
+        if (inst->op == V9X_PS11_TEXDP3) {
+            for (k = 0u; k < 4u; ++k) {
+                v9x_hsw_ps11_mov(g, (v9x_u8)(t + k),
+                                 v9x_hsw_ps11_reg(V9X_HSW_PS11_G_DOT), 0u);
+            }
+            return;
+        }
+        v9x_hsw_ps11_mov(g, V9X_HSW_PS11_G_PAYLOAD,
+                         v9x_hsw_ps11_reg(V9X_HSW_PS11_G_DOT), 0u);
+        v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + 1u),
+                         v9x_hsw_ps11_imm(0.0f), 0u);
+        v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + 2u),
+                         v9x_hsw_ps11_imm(0.0f), 0u);
+        v9x_hsw_ps11_lookup2(g, stage);
+        return;
+
+    case V9X_PS11_TEXM3X2PAD:
     case V9X_PS11_TEXM3X3PAD:
         v9x_hsw_ps11_row(g, inst, *pads);
         ++*pads;
+        return;
+
+    case V9X_PS11_TEXM3X2DEPTH:
+        /* pad / row, 1 where the row is 0 (the interpreter's rule),
+         * saturated: the depth the write carries after the colour. */
+        v9x_hsw_ps11_row(g, inst, 1ul);
+        *pads = 0ul;
+        v9x_hsw_ps11_inv(g, V9X_HSW_PS11_G_WORK,
+                         v9x_hsw_ps11_reg((v9x_u8)(V9X_HSW_PS11_G_DOT + 1u)));
+        v9x_hsw_ps11_mul(g, V9X_HSW_PS11_G_DEPTH,
+                         v9x_hsw_ps11_reg(V9X_HSW_PS11_G_DOT),
+                         v9x_hsw_ps11_reg(V9X_HSW_PS11_G_WORK));
+        v9x_hsw_ps11_cmp(g, V9X_HSW_EU_COND_Z, V9X_HSW_PS11_FLAG_CND,
+                         v9x_hsw_ps11_reg((v9x_u8)(V9X_HSW_PS11_G_DOT + 1u)),
+                         v9x_hsw_ps11_imm(0.0f));
+        v9x_hsw_ps11_pick(g, V9X_HSW_PS11_FLAG_CND, V9X_HSW_PS11_G_DEPTH,
+                          v9x_hsw_ps11_imm(1.0f),
+                          v9x_hsw_ps11_reg(V9X_HSW_PS11_G_DEPTH));
+        v9x_hsw_ps11_mov(g, V9X_HSW_PS11_G_DEPTH,
+                         v9x_hsw_ps11_reg(V9X_HSW_PS11_G_DEPTH), 1u);
+        return;
+
+    case V9X_PS11_TEXM3X2TEX:
+        v9x_hsw_ps11_row(g, inst, 1ul);
+        *pads = 0ul;
+        for (k = 0u; k < 2u; ++k) {
+            v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + k),
+                             v9x_hsw_ps11_reg(
+                                 (v9x_u8)(V9X_HSW_PS11_G_DOT + k)),
+                             0u);
+        }
+        v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + 2u),
+                         v9x_hsw_ps11_imm(0.0f), 0u);
+        v9x_hsw_ps11_lookup2(g, stage);
         return;
 
     default:
@@ -834,6 +937,16 @@ static void v9x_hsw_ps11_texture(V9X_HSW_PS11_GEN *g,
 
         v9x_hsw_ps11_row(g, inst, 2ul);
         *pads = 0ul;
+        if (inst->op == V9X_PS11_TEXM3X3) {
+            for (k = 0u; k < 3u; ++k) {
+                v9x_hsw_ps11_mov(g, (v9x_u8)(t + k),
+                                 v9x_hsw_ps11_reg(
+                                     (v9x_u8)(V9X_HSW_PS11_G_DOT + k)),
+                                 0u);
+            }
+            v9x_hsw_ps11_mov(g, (v9x_u8)(t + 3u), v9x_hsw_ps11_imm(1.0f), 0u);
+            return;
+        }
         if (inst->op == V9X_PS11_TEXM3X3TEX) {
             for (k = 0u; k < 3u; ++k) {
                 v9x_hsw_ps11_mov(g, (v9x_u8)(V9X_HSW_PS11_G_PAYLOAD + k),
@@ -901,7 +1014,11 @@ static void v9x_hsw_ps11_texture(V9X_HSW_PS11_GEN *g,
  * Ivy Bridge draws a predicated EOT write whole (the HD 2500 drew all 335
  * of V9XD32 T19 Kill's killed pixels, M-KCC008 boot 65), so it kills as
  * Gen6 does, its header in g110-g111 ahead of the colours
- * (v9x_ivb_ps11_header). */
+ * (v9x_ivb_ps11_header). A shader with texm3x2depth sends one register
+ * more, its depth in g116 after the colour: the SIMD8 write's R, G, B, A,
+ * then source depth (hsw_ps20.c's write), the WM told the shader computes
+ * depth (V9X_HSW_WM_COMPUTED_DEPTH). Not on Gen6, whose kernel is refused
+ * for it. */
 static void v9x_hsw_ps11_write(V9X_HSW_PS11_GEN *g, int kill)
 {
     struct v9x_hsw_eu_inst inst;
@@ -909,6 +1026,7 @@ static void v9x_hsw_ps11_write(V9X_HSW_PS11_GEN *g, int kill)
     v9x_u32 desc;
     v9x_status status;
     int header = (g->gen6 || g->ivb) && kill;
+    v9x_u8 depth = g->program->depth != 0ul ? 1u : 0u;
 
     status = g->gen6 ?
         v9x_intel_snb_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
@@ -916,8 +1034,8 @@ static void v9x_hsw_ps11_write(V9X_HSW_PS11_GEN *g, int kill)
         v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
                                      &function);
     if (status != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(header ? 6u : 4u, 0u, header ? 1u : 0u,
-                                   function, &desc) !=
+        v9x_intel_hsw_eu_send_desc((v9x_u8)((header ? 6u : 4u) + depth), 0u,
+                                   header ? 1u : 0u, function, &desc) !=
             V9X_STATUS_OK) {
         g->failed = 1;
         return;
@@ -995,6 +1113,7 @@ static v9x_status v9x_hsw_ps11_build_for(v9x_u32 *out, v9x_u32 capacity,
     v9x_u32 c;
 
     if (out == 0 || program == 0 || desc == 0 || used == 0 ||
+        (gen6 && program->depth != 0ul) ||
         desc->const_grf <= V9X_HSW_PS11_G_BARY + 1u ||
         (v9x_u32)desc->const_grf + V9X_HSW_PS11_CONST_GRFS >
             (v9x_u32)desc->setup_grf ||

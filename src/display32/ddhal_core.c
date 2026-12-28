@@ -1089,6 +1089,80 @@ void v9x_present_trace(DWORD kind, DWORD context, DWORD offset)
     ++v9x_hal->d3d_diagnostics.present_trace_count;
 }
 
+/*
+ * The pages the last accepted flips of one process put on screen, newest
+ * first, for v9x_present_next_page. Started over for another process and
+ * for every new primary chain.
+ */
+#define V9X_FLIP_HISTORY 8u
+
+static DWORD v9x_flip_history[V9X_FLIP_HISTORY];
+static DWORD v9x_flip_history_count;
+static DWORD v9x_flip_history_pid;
+
+void v9x_present_history_reset(void)
+{
+    v9x_flip_history_count = 0ul;
+}
+
+static void v9x_flip_history_note(DWORD offset)
+{
+    DWORD pid = GetCurrentProcessId();
+    unsigned int index;
+
+    if (pid != v9x_flip_history_pid) {
+        v9x_flip_history_pid = pid;
+        v9x_flip_history_count = 0ul;
+    }
+    for (index = V9X_FLIP_HISTORY - 1u; index > 0u; --index) {
+        v9x_flip_history[index] = v9x_flip_history[index - 1u];
+    }
+    v9x_flip_history[0] = offset;
+    if (v9x_flip_history_count < V9X_FLIP_HISTORY) {
+        ++v9x_flip_history_count;
+    }
+}
+
+/*
+ * The page the next flip of this process's chain will put on screen, from
+ * the order the last flips went round it: a chain of n pages shows them in
+ * a fixed cycle, so the next is the one shown n - 1 flips ago. Found only
+ * once two whole cycles of distinct pages repeat; 0 before that, or when
+ * the flips follow no cycle of 2 to 4 pages.
+ */
+int v9x_present_next_page(DWORD *offset)
+{
+    unsigned int period;
+
+    if (offset == 0 || v9x_flip_history_pid != GetCurrentProcessId()) {
+        return 0;
+    }
+    for (period = 2u; period <= 4u; ++period) {
+        unsigned int i;
+        unsigned int j;
+        int cycle = 1;
+
+        if (v9x_flip_history_count < (DWORD)(2u * period)) {
+            break;
+        }
+        for (i = 0u; i < period && cycle; ++i) {
+            if (v9x_flip_history[i] != v9x_flip_history[i + period]) {
+                cycle = 0;
+            }
+            for (j = i + 1u; j < period && cycle; ++j) {
+                if (v9x_flip_history[i] == v9x_flip_history[j]) {
+                    cycle = 0;
+                }
+            }
+        }
+        if (cycle) {
+            *offset = v9x_flip_history[period - 1u];
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Add a cycle delta to a low/high dword pair in the diagnostics. */
 static void v9x_time_add(DWORD *pair, DWORD delta)
 {
@@ -1489,6 +1563,9 @@ static void v9x_frame_grab_flip(DWORD offset)
     ++d->frame_grab_written;
     d->frame_grab_sequence[index] = v9x_present_seq;
     d->frame_grab_offset[index] = offset;
+    /* Haswell's vsync-off present: the copy target is what the display
+     * was given. */
+    offset = v9x_hsw_scanout_grab_offset(offset);
     if (v9x_frame_grab_plan(offset, v9x_hal->fb.width, v9x_hal->fb.height,
                             v9x_hal->fb.pitch, v9x_hal->fb.bits_per_pixel,
                             v9x_hal->fb.vram_bytes, pf->dwRBitMask,
@@ -1501,6 +1578,9 @@ static void v9x_frame_grab_flip(DWORD offset)
         d->frame_grab_status = V9X_D3D_IMAGE_WRITE_FAILED;
         return;
     }
+    /* A Haswell page presented from its tiled shadow: its rows brought up,
+     * so the grab is the frame the display was given. */
+    v9x_d3d_hsw_shadow_present(offset);
     status = v9x_frame_grab_write(&plan, index);
     d->frame_grab_status = status;
     v9x_d3d_frame_grab_depth(index);
@@ -1829,6 +1909,9 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
         v9x_draw_note_flip(&v9x_present_draw_note);
         v9x_present_trace(V9X_PRESENT_TRACE_FLIP_ACCEPTED, 0xfffffffful,
                           offset);
+        if (!logo) {
+            v9x_flip_history_note(offset);
+        }
         /* Counted at acceptance, not per attempt: a flip refused for its
          * window is retried, and would be counted once per retry. */
         if (novsync != application_novsync) {
@@ -2031,6 +2114,7 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     /* Every DirectDraw program creates a surface: the first one starts
      * the process watch in it (ddhal_watch.c). */
     v9x_watch_note();
+    ++v9x_surface_generation;
     v9x_trace_enter(V9X_TRACE_CREATESURFACE,
                     data != 0 ? data->dwSCnt : 0ul);
     v9x_win16_sample(V9X_WIN16_SITE_CREATESURFACE);
@@ -2051,10 +2135,14 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     return handled;
 }
 
+/* (ddhal_internal.h) */
+DWORD v9x_surface_generation;
+
 DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_DESTROYSURFACE,
                     data != 0 ? data->lpDDSurface : 0ul);
+    ++v9x_surface_generation;
     v9x_win16_sample(V9X_WIN16_SITE_DESTROYSURFACE);
     V9X_DP2_RING_EVENT(V9X_DP2R_DESTROY_SURFACE, data != 0 ? data->lpDDSurface : 0ul, 0ul);
     /* Before the surface goes: a pending DrawPrimitives2 triangle may draw
@@ -2141,6 +2229,7 @@ DWORD __stdcall V9xHalAddAttachedSurface(
 {
     v9x_trace_enter(V9X_TRACE_ADDATTACHEDSURFACE,
                     data != 0 ? data->lpSurfAttached : 0ul);
+    ++v9x_surface_generation;
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
     }
@@ -2215,6 +2304,8 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
     v9x_trace_enter(V9X_TRACE_FLIPTOGDI, data->dwToGDI);
     v9x_d3d_dp2_flush_pending();
     if (data->dwToGDI != 0ul) {
+        /* GDI's again: every page as its own pixels, no copies kept. */
+        v9x_d3d_surface_access(0, 1);
         if (v9x_engine_status_validated() && !v9x_wait_idle(1)) {
             data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
             v9x_trace_exit(V9X_TRACE_FLIPTOGDI, data->ddRVal);
@@ -2258,6 +2349,7 @@ DWORD __stdcall V9xHalSetExclusiveMode(
     v9x_trace_enter(V9X_TRACE_SETEXCLUSIVE, data->dwEnterExcl);
     v9x_d3d_dp2_flush_pending();
     if (data->dwEnterExcl == 0ul) {
+        v9x_d3d_surface_access(0, 1);
         if (v9x_engine_status_validated() && !v9x_wait_idle(1)) {
             data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
             v9x_trace_exit(V9X_TRACE_SETEXCLUSIVE, data->ddRVal);
@@ -2404,6 +2496,78 @@ DWORD __stdcall V9xHalUnlock(V9X_DDHAL_UNLOCKDATA *data)
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
+void v9x_d3d_exebuf_note(const char *tag, const V9X_DD_SURFACE_LCL *lcl,
+                         DWORD a, DWORD b);
+void v9x_d3d_exebuf_event(DWORD event, const V9X_DD_SURFACE_LCL *lcl,
+                          DWORD lpDD, DWORD flags);
+int v9x_d3d_exebuf_claimed(void);
+/*
+ * Execute buffers in the driver's own system memory (2026-12-18). Declined,
+ * DirectDraw made them in video memory - the write-combined aperture -
+ * once the driver advertised vertex buffers (HWVERTEXBUFFER), and every CPU
+ * read of a vertex or a command crawled: 3DMark 2001 SE fell from 18966 to
+ * 1732. Moving them by their caps made the runtime refuse the buffer. So
+ * the driver allocates each one itself, from a heap in the shared arena
+ * (HEAP_SHARED, Windows 9x's 0x04000000, as DirectDraw's own system-memory
+ * surfaces are), marks it in dwReserved1, and frees it at destruction;
+ * lpVidMemHeap stays null, so DirectDraw never frees it. The engine keeps
+ * GPU copies of the static vertex buffers (ops->vertex_buffer).
+ */
+#define V9X_EXEBUF_HEAP_SHARED 0x04000000ul
+#define V9X_EXEBUF_MAGIC       0x56394542ul
+
+static HANDLE v9x_exebuf_heap;
+
+static int v9x_exebuf_ours(const V9X_DD_SURFACE_LCL *lcl)
+{
+    return lcl != 0 && lcl->lpGbl != 0 && lcl->lpGbl->fpVidMem != 0ul &&
+           lcl->lpGbl->dwReserved1 ==
+               (lcl->lpGbl->fpVidMem ^ V9X_EXEBUF_MAGIC);
+}
+
+static void v9x_exebuf_free(V9X_DD_SURFACE_LCL *lcl)
+{
+    if (!v9x_exebuf_ours(lcl)) {
+        return;
+    }
+    (void)HeapFree(v9x_exebuf_heap, 0ul, (LPVOID)lcl->lpGbl->fpVidMem);
+    lcl->lpGbl->fpVidMem = 0ul;
+    lcl->lpGbl->dwReserved1 = 0ul;
+}
+
+/* Every buffer of the list in the heap, or none of them. */
+static int v9x_exebuf_alloc(V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    DWORD index;
+
+    if (list == 0 || data->dwSCnt == 0ul) {
+        return 0;
+    }
+    if (v9x_exebuf_heap == 0) {
+        v9x_exebuf_heap = HeapCreate(V9X_EXEBUF_HEAP_SHARED, 0x10000ul, 0ul);
+        if (v9x_exebuf_heap == 0) {
+            return 0;
+        }
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        V9X_DD_SURFACE_LCL *lcl = list[index];
+        LPVOID memory;
+
+        if (lcl == 0 || lcl->lpGbl == 0 || lcl->lpGbl->lPitch <= 0l ||
+            (memory = HeapAlloc(v9x_exebuf_heap, 0ul,
+                                (DWORD)lcl->lpGbl->lPitch)) == 0) {
+            while (index-- != 0ul) {
+                v9x_exebuf_free(list[index]);
+            }
+            return 0;
+        }
+        lcl->lpGbl->fpVidMem = (DWORD)memory;
+        lcl->lpGbl->dwReserved1 = (DWORD)memory ^ V9X_EXEBUF_MAGIC;
+    }
+    return 1;
+}
+
 DWORD __stdcall V9xExeBufCanCreate(V9X_DDHAL_CANCREATESURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_EXEBUF_CANCREATE,
@@ -2423,6 +2587,30 @@ DWORD __stdcall V9xExeBufCreate(V9X_DDHAL_CREATESURFACEDATA *data)
 
     v9x_trace_enter(V9X_TRACE_EXEBUF_CREATE,
                     data != 0 ? data->dwSCnt : 0ul);
+    /* An engine with resident buffers places them itself (d3d_vbres.c);
+     * one that keeps GPU copies of static buffers has them in the shared
+     * heap below. */
+    if (data != 0 && !v9x_d3d_vbres_claimed() && v9x_d3d_exebuf_claimed() &&
+        v9x_exebuf_alloc(data)) {
+        v9x_d3d_exebuf_note("exc+",
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0],
+                            data->dwSCnt,
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                ->lpGbl->fpVidMem);
+        data->ddRVal = V9X_DD_OK;
+        v9x_trace_exit(V9X_TRACE_EXEBUF_CREATE, V9X_DD_OK);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    if (data != 0 && data->lplpSList != 0 && data->dwSCnt != 0ul) {
+        v9x_d3d_exebuf_note("exc",
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0],
+                            data->dwSCnt,
+                            ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                    ->lpGbl != 0
+                                ? ((V9X_DD_SURFACE_LCL **)data->lplpSList)[0]
+                                      ->lpGbl->fpVidMem
+                                : 0ul);
+    }
     if (data != 0) {
         handled = v9x_d3d_vbres_create(data);
     }
@@ -2434,8 +2622,23 @@ DWORD __stdcall V9xExeBufCreate(V9X_DDHAL_CREATESURFACEDATA *data)
 DWORD __stdcall V9xExeBufDestroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
     v9x_trace_enter(V9X_TRACE_EXEBUF_DESTROY, 0ul);
+    if (data != 0) {
+        v9x_d3d_exebuf_note("exd",
+                            (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+                            0ul, 0ul);
+        v9x_d3d_exebuf_event(2ul /* V9X_D3D_VB_DESTROY */,
+                             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+                             data->lpDD, 0ul);
+    }
     v9x_d3d_dp2_flush_pending();
     v9x_d3d_dp2_forget_probes();
+    if (data != 0 &&
+        v9x_exebuf_ours((const V9X_DD_SURFACE_LCL *)data->lpDDSurface)) {
+        v9x_exebuf_free((V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        data->ddRVal = V9X_DD_OK;
+        v9x_trace_exit(V9X_TRACE_EXEBUF_DESTROY, V9X_DD_OK);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     if (data != 0) {
         v9x_d3d_vbres_destroy(data);
         data->ddRVal = V9X_DD_OK;
@@ -2450,6 +2653,15 @@ DWORD __stdcall V9xExeBufLock(V9X_DDHAL_LOCKDATA *data)
 
     v9x_trace_enter(V9X_TRACE_EXEBUF_LOCK,
                     data != 0 ? data->dwFlags : 0ul);
+    if (data != 0) {
+        v9x_d3d_exebuf_note("exl", data->lpDDSurface, data->dwFlags,
+                            data->bHasRect != 0ul
+                                ? ((DWORD)data->rArea[0] & 0xfffful) |
+                                      ((DWORD)data->rArea[2] << 16)
+                                : 0xfffffffful);
+        v9x_d3d_exebuf_event(1ul /* V9X_D3D_VB_LOCK */, data->lpDDSurface,
+                             data->lpDD, data->dwFlags);
+    }
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
         handled = v9x_d3d_vbres_lock(data);
@@ -3415,6 +3627,12 @@ DWORD __stdcall V9xHalBlt(V9X_DDHAL_BLTDATA *data)
     if (data != 0) {
         v9x_d3d_color_key_touch(data->lpDDDestSurface);
         v9x_d3d_alpha_mask_touch(data->lpDDDestSurface);
+        /* A target an engine draws into a copy of its own layout: its
+         * pixels back before the blit reads or writes them. */
+        v9x_d3d_surface_access(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDSrcSurface, 0);
+        v9x_d3d_surface_access(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface, 1);
         v9x_d3d_surface_written(
             (const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface);
         /* The clipped-blit tail is read and counted, never acted on: the
@@ -3623,6 +3841,7 @@ DWORD __stdcall DriverInit(DWORD context)
     /* And the render interface's generation: every surface description an
      * ICD built before this point may name memory the new mode reuses. */
     v9x_d3d_render_new_session();
+    ++v9x_surface_generation;
     /* And the flip buffers the engine placed: the mode change rebuilt the
      * heap their blocks came from (d3d_place.c). */
     v9x_d3d_place_flip_forget();
@@ -3866,7 +4085,7 @@ DWORD __stdcall DriverInit(DWORD context)
      * factor of ten. dd16.c hands DDRAW16 the table; with no flags it
      * names no callback.
      */
-    if (v9x_d3d_vbres_claimed()) {
+    if (v9x_d3d_vbres_claimed() || v9x_d3d_exebuf_claimed()) {
         shared->info.ddCaps.ddsCaps |= V9X_DDSCAPS_EXECUTEBUFFER;
     } else {
         shared->execute_buffer_callbacks.dwFlags = 0ul;

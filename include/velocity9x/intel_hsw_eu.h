@@ -14,8 +14,8 @@
  *   - 3-source instructions (mad, lrp), which are Align16 only.
  *   - send, with the shared function ID in DW0 27:24 and the message
  *     descriptor plus EOT in DW3 (Vol 7 DW3 notes; Vol 2d MsgDescpt31).
- * Not covered: indirect addressing, compaction, flow control, flags beyond
- * f0.0/f0.1 selection.
+ * Not covered: compaction, flags beyond f0.0/f0.1 selection; indirect
+ * addressing only as below (V9X_HSW_EU_FILE_GRF_IND).
  *
  * The encodings are checked against the PRM's bit tables and by round
  * trip; none has executed on hardware.
@@ -84,6 +84,24 @@
 #define V9X_HSW_EU_FILE_ARF ((v9x_u8)0u)
 #define V9X_HSW_EU_FILE_GRF ((v9x_u8)1u)
 #define V9X_HSW_EU_FILE_IMM ((v9x_u8)3u)
+/*
+ * A GRF source by register-indirect addressing (AddrMode 1), for the vertex
+ * shaders' c[a0.x + n] (src\chipsets\intel\hsw_vs11.c): src0 only, Align1
+ * only. subnr names the address subregister a0.0-a0.7 the region starts
+ * from and imm the signed byte offset added to it (10 bits, -512 to 511);
+ * nr is not encoded. With vstride V9X_HSW_EU_VSTRIDE_VXH, width 1 and
+ * hstride 0, channel n reads the dword at a0.(subnr + n) + imm bytes from
+ * g0. The fields (src0 AddrMode 79, AddrSubRegNum 76:74, AddrImm 73:64)
+ * and VxH are recalled from Mesa's Gen7 brw_inst and brw_VxH_indirect, not
+ * read in the PRM here; the guest probe (V9XTNLP) is what checks them. On
+ * the HD 4600 the immediate's bytes inside a register do not carry into
+ * the register number (a0 at byte 16 of g27 plus 16 read g27 byte 0,
+ * VsBoneCol3, 2026-12-19): an immediate is safe as whole registers only.
+ */
+#define V9X_HSW_EU_FILE_GRF_IND ((v9x_u8)0x81u)
+/* The address register a0 as an ARF number; its eight 16-bit subregisters
+ * at byte subnr 2n. */
+#define V9X_HSW_EU_ARF_A0 ((v9x_u8)0x10u)
 
 /*
  * Register types, DW1 "Source Register Type Encoding" (identical for the
@@ -102,6 +120,8 @@
  * (110b, above): channel n reads element n % 8 (Mesa brw_imm_v; used for
  * the pixel offsets of vPos, H5c). */
 #define V9X_HSW_EU_TYPE_IMM_V  ((v9x_u8)6u)
+/* Its unsigned twin UV (100b): eight 4-bit values 0-15. */
+#define V9X_HSW_EU_TYPE_IMM_UV ((v9x_u8)4u)
 #define V9X_HSW_EU_TYPE_IMM_VF ((v9x_u8)5u)
 
 /* 3-source types, DW1 16:15 and 14:13. */
@@ -116,6 +136,9 @@
 #define V9X_HSW_EU_VSTRIDE_4 ((v9x_u8)3u)
 #define V9X_HSW_EU_VSTRIDE_8 ((v9x_u8)4u)
 #define V9X_HSW_EU_VSTRIDE_16 ((v9x_u8)5u)
+/* An indirect region's VxH: a row a channel, each from its own address
+ * subregister (V9X_HSW_EU_FILE_GRF_IND). */
+#define V9X_HSW_EU_VSTRIDE_VXH ((v9x_u8)0xfu)
 #define V9X_HSW_EU_WIDTH_1   ((v9x_u8)0u)
 #define V9X_HSW_EU_WIDTH_2   ((v9x_u8)1u)
 #define V9X_HSW_EU_WIDTH_4   ((v9x_u8)2u)
@@ -356,6 +379,10 @@ struct v9x_hsw_ps_desc {
 #define V9X_HSW_PS_KEY_888  ((v9x_u32)4ul)
 #define V9X_HSW_PS_KEY(layout, value) \
     (((v9x_u32)(layout) << 24) | (v9x_u32)(value))
+/* Haswell: the fixed-function kernels v9x_intel_hsw_ps_kernel_build makes
+ * from here on are SIMD16 ones (on) or SIMD8 (off, the default). */
+void v9x_intel_hsw_ps_set_simd16(int on);
+int v9x_intel_hsw_ps_simd16_on(void);
 
 v9x_status v9x_intel_hsw_ps_kernel_build(v9x_u32 *out, v9x_u32 capacity,
                                          const struct v9x_hsw_ps_desc *desc,

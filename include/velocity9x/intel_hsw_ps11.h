@@ -26,7 +26,9 @@
  *   binding table         entry 0 the render target, 1 + N stage N's
  *                         texture; sampler N for stage N
  *
- * It writes r0 to the render target (SIMD8 single source) and ends. A
+ * It writes r0 to the render target (SIMD8 single source) and ends, with
+ * the depth after it when the shader has texm3x2depth (Gen7 and 7.5; the
+ * draw tells the WM, struct v9x_hsw_ps11_draw's depth). A
  * shader with texkill writes only the pixels it keeps, by predicate.
  * With fog, r0 is clamped to [0, 1] and its colour blended towards the
  * fog colour by the specular alpha, (r0 - fog) f + fog: the factor the

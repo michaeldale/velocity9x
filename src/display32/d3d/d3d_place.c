@@ -58,6 +58,11 @@ static int v9x_d3d_place_vidmem_resolve(void)
             v9x_d3d_place_vidmem_free != 0) ? 1 : 0;
 }
 
+int v9x_d3d_place_prepare(void)
+{
+    return v9x_d3d_place_vidmem_resolve();
+}
+
 /*
  * The heaps. Heap 0 is stolen memory, [0, fb.vram_bytes) of the aperture.
  * Heap 1, when the engine has a texture pool (engine.pool_bytes, Gen3 on
@@ -204,6 +209,57 @@ int v9x_d3d_place_raw(DWORD lpDD, DWORD row_bytes, DWORD rows, DWORD align,
     *block_out = block;
     *offset_out = base;
     return 1;
+}
+
+/*
+ * A block of `bytes` from the texture pool (heap 1), for the driver's own
+ * use: the Haswell engine's copies of static vertex buffers (2026-12-18),
+ * which in stolen memory took the room the render-target shadows and the
+ * copy target need. 1 with the block and its offset from fb.linear_base;
+ * 0 when there is no pool or no room.
+ */
+int v9x_d3d_place_pool_raw(DWORD lpDD, DWORD bytes, DWORD *block_out,
+                           DWORD *offset_out)
+{
+    DWORD block;
+    DWORD rows = (bytes + 0xffful) / 0x1000ul;
+    DWORD start;
+    DWORD end;
+    DWORD base;
+
+    *block_out = 0ul;
+    *offset_out = 0ul;
+    if (v9x_hal == 0 || lpDD == 0ul || bytes == 0ul ||
+        v9x_hal->engine.pool_bytes == 0ul ||
+        (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
+        !v9x_d3d_place_vidmem_resolve()) {
+        return 0;
+    }
+    block = v9x_d3d_place_vidmem_alloc(lpDD, V9X_D3D_PLACE_HEAP_POOL,
+                                       0x1000ul, rows + 1ul);
+    if (block == 0ul) {
+        return 0;
+    }
+    v9x_d3d_place_region(V9X_D3D_PLACE_HEAP_POOL, &start, &end);
+    base = block >= v9x_hal->fb.linear_base
+               ? (block - v9x_hal->fb.linear_base + 0x3ful) & ~0x3ful
+               : 0ul;
+    if (block < v9x_hal->fb.linear_base || base < start || base > end ||
+        rows * 0x1000ul > end - base) {
+        v9x_d3d_place_vidmem_free(lpDD, V9X_D3D_PLACE_HEAP_POOL, block);
+        return 0;
+    }
+    *block_out = block;
+    *offset_out = base;
+    return 1;
+}
+
+void v9x_d3d_place_pool_raw_free(DWORD lpDD, DWORD block)
+{
+    if (lpDD == 0ul || block == 0ul || !v9x_d3d_place_vidmem_resolve()) {
+        return;
+    }
+    v9x_d3d_place_vidmem_free(lpDD, V9X_D3D_PLACE_HEAP_POOL, block);
 }
 
 void v9x_d3d_place_raw_free(DWORD lpDD, DWORD block)

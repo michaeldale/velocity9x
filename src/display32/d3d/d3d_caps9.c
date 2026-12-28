@@ -63,6 +63,50 @@ v9x_u32 v9x_d3d_caps9_misc_ps20(v9x_u32 misc)
     return misc | V9X_D3DPMISCCAPS_FOGINFVF;
 }
 
+void v9x_d3d_caps9_vs20(V9X_D3D_CAPS9_TAIL *tail)
+{
+    tail->VS20Caps = 0ul;
+    tail->VS20DynamicFlowControlDepth = 0ul;
+    tail->VS20NumTemps = 12ul;
+    tail->VS20StaticFlowControlDepth = 1ul;
+    tail->MaxVShaderInstructionsExecuted = 65535ul;
+}
+
+/*
+ * vs_3_0's limits (um\d3dhal.h; Microsoft Learn's vs_3_0 page), the VS
+ * 3.0 list's least, as r3d_vs20.c writes the program out: predication
+ * (D3DVS20CAPS_PREDICATION 1), if/else 24 deep (its 24 masks), loops 4,
+ * 32 temporaries, 512 slots; and the rest of Microsoft Learn's
+ * "Reporting Capabilities for Shader 3 Support" for the vertex side,
+ * which a 9.0c runtime refuses the HAL without (GetDeviceCaps
+ * NOTAVAILABLE, measured 2026-12-22): vertex elements sharing an offset
+ * (D3DDEVCAPS2_VERTEXELEMENTSCANSHARESTREAMOFFSET 40h), point filtering
+ * for vertex textures (no format is offered for one, so texldl reads
+ * 0), and the declaration types UBYTE4, UBYTE4N, SHORT2N, SHORT4N,
+ * USHORT2N, USHORT4N and FLOAT16_2/4 (r3d_vs11.c fetches them).
+ */
+#define V9X_D3D_CAPS9_VS30_CAPS          0x00000001ul
+#define V9X_D3D_CAPS9_VS30_DYNAMIC_DEPTH 24ul
+#define V9X_D3D_CAPS9_VS30_STATIC_DEPTH  4ul
+#define V9X_D3D_CAPS9_VS30_TEMPS         32ul
+#define V9X_D3D_CAPS9_VS30_SLOTS         512ul
+#define V9X_D3D_CAPS9_VS30_DEVCAPS2      0x00000040ul
+#define V9X_D3D_CAPS9_VS30_DECLTYPES     0x0000033ful
+#define V9X_D3D_CAPS9_VS30_VTX_FILTER    0x01000100ul
+
+void v9x_d3d_caps9_vs30(V9X_D3D_CAPS9_TAIL *tail)
+{
+    tail->VS20Caps = V9X_D3D_CAPS9_VS30_CAPS;
+    tail->VS20DynamicFlowControlDepth = V9X_D3D_CAPS9_VS30_DYNAMIC_DEPTH;
+    tail->VS20NumTemps = V9X_D3D_CAPS9_VS30_TEMPS;
+    tail->VS20StaticFlowControlDepth = V9X_D3D_CAPS9_VS30_STATIC_DEPTH;
+    tail->MaxVShaderInstructionsExecuted = 65535ul;
+    tail->MaxVertexShader30InstructionSlots = V9X_D3D_CAPS9_VS30_SLOTS;
+    tail->VertexTextureFilterCaps = V9X_D3D_CAPS9_VS30_VTX_FILTER;
+    tail->DevCaps2 |= V9X_D3D_CAPS9_VS30_DEVCAPS2;
+    tail->DeclTypes |= V9X_D3D_CAPS9_VS30_DECLTYPES;
+}
+
 void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail)
 {
     tail->PS20Caps = 0ul;

@@ -376,6 +376,10 @@ unsigned int v9x_run_intel_hsw_eu_tests(void);
  * the host EU model (hsw_eu_sim.c) against the reference evaluator. */
 unsigned int v9x_run_intel_hsw_vs_tests(void);
 
+/* tests\host\test_intel_hsw_vs11.c: Direct3D 8 vertex shaders, the
+ * interpreter by hand and the kernels against it in the host EU model. */
+unsigned int v9x_run_intel_hsw_vs11_tests(void);
+
 /* tests\host\test_intel_hsw_ps11.c: pixel shader 1.x kernels in the host
  * EU model against the reference interpreter. */
 unsigned int v9x_run_intel_hsw_ps11_tests(void);
@@ -1851,6 +1855,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_tests();
     failures += v9x_run_intel_hsw_eu_tests();
     failures += v9x_run_intel_hsw_vs_tests();
+    failures += v9x_run_intel_hsw_vs11_tests();
     failures += v9x_run_intel_hsw_ps11_tests();
     failures += v9x_run_intel_hsw_ps20_tests();
     failures += v9x_run_intel_hsw_3d_tests();

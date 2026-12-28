@@ -534,6 +534,28 @@ static void test_color_key_generator(void)
     CHECK(v9x_key_keeps(out + 12, 16.0f / 255.0f, 32.0f / 255.0f,
                         49.0f / 255.0f) == 1);
 
+    /* Sixteen wide, as Haswell's kernels run (V9X_HSW_TUNED_HASWELL): the
+     * three differences in register pairs of their own, clear of the
+     * texel's g44-g51, and the plain 16-wide write under (+f0.0). */
+    desc.color_key = 0ul;
+    v9x_intel_hsw_ps_set_simd16(1);
+    CHECK(v9x_intel_hsw_ps_kernel_build(plain, 256ul, &desc, &plain_used) ==
+          V9X_STATUS_OK && plain_used == 32ul);
+    desc.color_key = V9X_HSW_PS_KEY(V9X_HSW_PS_KEY_565, 0x07e0ul);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK && used == 56ul);
+    v9x_intel_hsw_ps_set_simd16(0);
+    for (i = 0ul; i < 3ul; ++i) {
+        CHECK(v9x_intel_hsw_eu_decode(out + 12ul + 4ul * i, &back) ==
+                  V9X_STATUS_OK &&
+              back.opcode == V9X_HSW_EU_OP_ADD &&
+              back.exec_size == V9X_HSW_EU_EXEC_16 &&
+              back.dst.nr == 60ul + 2ul * i &&
+              back.src0.nr == 44ul + 2ul * i);
+    }
+    CHECK(out[52] == (plain[28] | 0x00010000ul) && out[53] == plain[29] &&
+          out[54] == plain[30] && out[55] == plain[31]);
+
     /* No such layout, and a key with no texture to test. */
     desc.color_key = V9X_HSW_PS_KEY(5ul, 0ul);
     CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==

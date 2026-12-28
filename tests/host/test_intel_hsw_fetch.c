@@ -289,10 +289,13 @@ static void test_arena(void)
     CHECK(heap == 0x01c00000ul);
     CHECK(v9x_intel_hsw_arena_slot(0x02000000ul, heap, 0ul, &offset,
                                    &bytes) == V9X_TRUE);
-    CHECK(offset == 0x03c00000ul && bytes == 0x00200000ul);
+    /* The arena's 4 MiB shared by the draw slots. */
+    CHECK(offset == 0x03c00000ul &&
+          bytes == 0x00400000ul / V9X_HSW_PIPE_SLOTS);
     CHECK(v9x_intel_hsw_arena_slot(0x02000000ul, heap, 1ul, &offset,
                                    &bytes) == V9X_TRUE);
-    CHECK(offset == 0x03e00000ul && bytes == 0x00200000ul);
+    CHECK(offset == 0x03c00000ul + 0x00400000ul / V9X_HSW_PIPE_SLOTS &&
+          bytes == 0x00400000ul / V9X_HSW_PIPE_SLOTS);
     CHECK(v9x_intel_hsw_arena_slot(0x02000000ul, heap, V9X_HSW_PIPE_SLOTS,
                                    &offset, &bytes) == V9X_FALSE);
 

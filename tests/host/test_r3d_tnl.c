@@ -120,10 +120,24 @@ static void test_key_check(void)
 
     /* Unknown bits. */
     tnl_key(&key, V9X_R3D_TNL_MODEL_D3D7);
-    key.flags = 0x20ul;
+    key.flags = 0x100ul;
     TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
     tnl_key(&key, V9X_R3D_TNL_MODEL_D3D7);
-    key.inputs = 0x8ul;
+    key.inputs = 0x10ul;
+    TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
+
+    /* Sized points: Direct3D's, and the scale and the vertex's size only
+     * with the size. */
+    tnl_key(&key, V9X_R3D_TNL_MODEL_D3D7);
+    key.flags = V9X_R3D_TNL_POINT_SIZE | V9X_R3D_TNL_POINT_SCALE;
+    key.inputs |= V9X_R3D_TNL_IN_PSIZE;
+    TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_OK);
+    key.flags = V9X_R3D_TNL_POINT_SCALE;
+    TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
+    key.flags = 0ul;
+    TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
+    tnl_key(&key, V9X_R3D_TNL_MODEL_GL11);
+    key.flags = V9X_R3D_TNL_POINT_SIZE;
     TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
 
     /* Texture sets: the count, and no matrix bit past it. */
@@ -179,7 +193,7 @@ static void test_key_check(void)
 
     /* Reserved words. */
     tnl_key(&key, V9X_R3D_TNL_MODEL_D3D7);
-    key.reserved[5] = 1ul;
+    key.reserved[2] = 1ul;
     TCHECK(v9x_r3d_tnl_key_check(&key) == V9X_STATUS_INVALID_ARGUMENT);
 }
 

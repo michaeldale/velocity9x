@@ -2233,6 +2233,9 @@ static void test_ff_stages(void)
     V9X_D3D_STATE_STAGE st[V9X_D3D_PS_FIXED_STAGES];
 
     memset(st, 0, sizeof(st));
+    /* Stage 3, where the program has one, disabled throughout. */
+    ff_stage(&st[V9X_D3D_PS_FIXED_STAGES - 1u], 1ul, 2ul, 1ul, 1ul, 2ul,
+             1ul);
     /* The common case: texture times diffuse, specular added. */
     ff_stage(&st[0], 4ul, 2ul, 0ul, 4ul, 2ul, 0ul);
     ff_stage(&st[1], 1ul, 2ul, 1ul, 1ul, 2ul, 1ul);

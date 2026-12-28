@@ -62,6 +62,24 @@ static void test_state(void)
     CHECK(surface[3] == 0x000009fful);
     /* Identity channel selects, not the all-zero SCS_ZERO default. */
     CHECK(surface[7] == 0x09770000ul);
+    /* The float formats Direct3D 9 reads missing channels of as 1: green
+     * and blue ONE for R16F and R32F, blue ONE for the two-channel ones;
+     * the four-channel ones identity. */
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16_FLOAT, 0ul, 4u,
+                                   4u, 8ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x084f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R32_FLOAT, 0ul, 4u,
+                                   4u, 16ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x084f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16G16_FLOAT, 0ul,
+                                   4u, 4u, 16ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x094f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R32G32_FLOAT, 0ul,
+                                   4u, 4u, 32ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x094f0000ul);
+    CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_R16G16B16A16_FLOAT,
+                                   0ul, 4u, 4u, 32ul) == V9X_STATUS_OK);
+    CHECK(surface[7] == 0x09770000ul);
     CHECK(v9x_intel_hsw_surface_2d(surface, V9X_HSW_FMT_B5G6R5_UNORM,
                                    0ul, 0u, 480u, 1280ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
@@ -1305,6 +1323,61 @@ static void test_phase_f2_tl(void)
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
+    draw.attributes = V9X_HSW_SHADE_ATTRIBUTES;
+    /* The application's own format (struct v9x_hsw_fvf): a 28-byte vertex,
+     * diffuse at 16, no specular, stage 0's pair at 20, nothing for stage
+     * 1. Pitch 1Ch; diffuse B8G8R8A8 (0C0h) at 16; the absent specular
+     * R32_FLOAT (0D8h) stored 0, 0, 0, 1.0 (22230000h); the pair R32G32
+     * (085h) at 20 (02850014h); the absent pair 0, 0, 0, 1.0. 3DSTATE_SF
+     * turns the viewport transform on (DW1 bit 1), and off again once the
+     * format is cleared. */
+    {
+        struct v9x_hsw_fvf fvf;
+
+        fvf.stride = 28u;
+        fvf.elements = 0;
+        fvf.element_count = 0u;
+        fvf.diffuse = 16u;
+        fvf.specular = V9X_HSW_FVF_ABSENT;
+        fvf.tex[0] = 20u;
+        fvf.tex[1] = V9X_HSW_FVF_ABSENT;
+        fvf.tex_floats[0] = 2u;
+        fvf.tex_floats[1] = 0u;
+        fvf.object = 0u;
+        fvf.wide = 0u;
+        fvf.points = 0u;
+        fvf.psize = V9X_HSW_FVF_ABSENT;
+        fvf.sprite = 0u;
+        fvf.normal = V9X_HSW_FVF_ABSENT;
+        v9x_intel_hsw_fvf_source(&fvf);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul,
+                                          &draw, 0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        v9x_intel_hsw_fvf_source(0);
+        CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x7809000bul);
+        CHECK(at < batch.used && dw[at + 3ul] == 0x02000000ul &&
+              dw[at + 5ul] == 0x02c00010ul && dw[at + 6ul] == 0x11110000ul &&
+              dw[at + 7ul] == 0x02d80000ul && dw[at + 8ul] == 0x22230000ul &&
+              dw[at + 9ul] == 0x02850014ul && dw[at + 10ul] == 0x11230000ul &&
+              dw[at + 11ul] == 0x02d80000ul &&
+              dw[at + 12ul] == 0x22230000ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x0000401cul &&
+              dw[at + 3ul] == 0x01812000ul + 12ul * 28ul - 1ul);
+        at = v9x_find_command(dw, batch.used, 0x78130005ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 2ul) != 0ul);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul,
+                                          &draw, 0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x78130005ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 2ul) == 0ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x00004020ul);
+    }
 }
 
 /*
@@ -1587,6 +1660,7 @@ static void v9x_vs_test_draw(struct v9x_hsw_draw *draw,
     vs->segments = 0;
     vs->segment_count = 0u;
     vs->normals = 0ul;
+    vs->binding_table = 0ul;
 }
 
 /* The first index of the n-th RANDOM primitive with a non-zero count, or
@@ -1856,6 +1930,27 @@ static void test_vs_workload(void)
           V9X_STATUS_OK);
     CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) == V9X_STATUS_OK);
 
+    /* No binding table for a kernel that pulls nothing; one before
+     * 3DSTATE_VS for a kernel that pulls (2026-12-22). */
+    CHECK(v9x_find_command(dw, batch.used, 0x78260000ul) >= batch.used);
+    {
+        struct v9x_hsw_batch pulled;
+        struct v9x_hsw_vs_draw pvs = vs;
+        static v9x_u32 pdw[512];
+        v9x_u32 bt;
+
+        pvs.binding_table = V9X_HSW_SHADE_VS_PULL_TABLE;
+        v9x_intel_hsw_batch_init(&pulled, pdw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs(&pulled, 0x01804000ul,
+                                             0xc000ul, &draw, &pvs,
+                                             0x01801020ul, 7ul) ==
+              V9X_STATUS_OK);
+        CHECK(v9x_intel_hsw_3d_check(pdw, pulled.used, &check) ==
+              V9X_STATUS_OK);
+        bt = v9x_find_command(pdw, pulled.used, 0x78260000ul);
+        CHECK(bt < pulled.used && pdw[bt + 1ul] == 0x1f40ul &&
+              v9x_find_command(pdw, pulled.used, 0x78100004ul) > bt);
+    }
     at = v9x_find_command(dw, batch.used, 0x78100004ul);
     CHECK(at < batch.used && dw[at + 1ul] == 0x1b40ul &&
           dw[at + 4ul] == 0x00101800ul && dw[at + 5ul] == 0x8b800401ul);
@@ -1875,10 +1970,10 @@ static void test_vs_workload(void)
     CHECK(at < batch.used && dw[at + 1ul] == 0x1540ul);
     at = v9x_find_command(dw, batch.used, 0x78230000ul);
     CHECK(at < batch.used && dw[at + 1ul] == 0x1580ul);
-    /* URB_VS: two 64-byte rows (field 1) hold the five inputs and the six
-     * outputs. */
+    /* URB_VS: four 64-byte rows (field 3), as every batch with the vertex
+     * stage on has since 2026-12-19: a vertex shader's sixteen inputs. */
     at = v9x_find_command(dw, batch.used, 0x78300000ul);
-    CHECK(at < batch.used && ((dw[at + 1ul] >> 16) & 0x1fful) == 1ul);
+    CHECK(at < batch.used && ((dw[at + 1ul] >> 16) & 0x1fful) == 3ul);
     /* Five elements, two dwords each: DW0 length 9; the first is the
      * position, every component stored from the source (STORE_SRC 1 at
      * 30:28, 26:24, 22:20, 18:16 of its second dword). */
@@ -2086,9 +2181,25 @@ static void test_phase_f2b_depth_only(void)
      * (25), as a kernel's discard does: without it the depth test and
      * write may run before the test, and a discarded pixel still writes
      * depth (Minecraft's tall grass on the HD 2500, 2026-12-04). */
+    /* Haswell makes the depth test after the shader for every draw with a
+     * depth buffer (v9x_hsw_wm_kill): the colour draw has one. Without
+     * one, and without an alpha test, the bit stays clear. */
     colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
     CHECK(colour_at < colour_batch.used &&
-          (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
+          (colour[colour_at + 1ul] & 0x02000000ul) != 0ul);
+    {
+        v9x_u32 saved_depth = draw.depth_buffer;
+
+        draw.depth_buffer = 0ul;
+        v9x_intel_hsw_batch_init(&colour_batch, colour, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload(&colour_batch, 0x01824000ul,
+                                          0x2000ul, &draw, 0x01821028ul,
+                                          9ul) == V9X_STATUS_OK);
+        colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
+        CHECK(colour_at < colour_batch.used &&
+              (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
+        draw.depth_buffer = saved_depth;
+    }
     draw.alpha_test = 1u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
@@ -2469,6 +2580,60 @@ static void test_ps11_workload(void)
         ps.wide9 = 1u;
         ps.fetch = 0;
         draw.vertex_count = 0ul;
+    }
+    /* The same under a vertex shader (2026-12-21): its own elements and
+     * stride, SBE's eleven attributes in six units, the VS on. */
+    {
+        struct v9x_hsw_vertex_element el[2];
+        struct v9x_hsw_fvf fvf;
+        struct v9x_hsw_vs_draw vs;
+        struct v9x_hsw_draw vd = draw;
+
+        memset(&fvf, 0, sizeof(fvf));
+        memset(&vs, 0, sizeof(vs));
+        memset(el, 0, sizeof(el));
+        el[0].format = V9X_HSW_FMT_R32G32B32_FLOAT;
+        el[1].format = V9X_HSW_FMT_R32G32_FLOAT;
+        el[1].offset = 12u;
+        fvf.stride = 20u;
+        fvf.object = 1u;
+        fvf.wide = 1u;
+        fvf.elements = el;
+        fvf.element_count = 2u;
+        vs.kernel = 0x8000ul;
+        vs.constants = 0x01829000ul;
+        vs.constant_grfs = 4u;
+        vs.sf_clip_viewport = 0x1cc0ul;
+        vs.cc_viewport = 0x1d00ul;
+        vd.vertex_count = 4ul;
+        vd.indices = 0x01826000ul;
+        vd.index_count = 6ul;
+        v9x_intel_hsw_fvf_source(&fvf);
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs_ps(
+                  &batch, 0x01824000ul, 0x2000ul, &vd, &vs, &ps,
+                  0x01821028ul, 0xc0de0041ul) == V9X_STATUS_OK);
+        CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x781f000cul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x02c03010ul);
+        at = v9x_find_command(dw, batch.used, 0x78100004ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x8000ul &&
+              (dw[at + 5ul] & 1ul) == 1ul);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && (dw[at + 1ul] & 0xffful) == 20ul);
+        at = v9x_find_command(dw, batch.used, 0x78090003ul);
+        CHECK(at < batch.used);
+        /* User clip distances: the attributes read from the unit after
+         * theirs (offset 2). */
+        fvf.clip = 1u;
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_vs_ps(
+                  &batch, 0x01824000ul, 0x2000ul, &vd, &vs, &ps,
+                  0x01821028ul, 0xc0de0041ul) == V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x781f000cul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x02c03020ul);
+        v9x_intel_hsw_fvf_source(0);
     }
     /* More than sixteen samplers and the wrong attribute count are
      * refused. */

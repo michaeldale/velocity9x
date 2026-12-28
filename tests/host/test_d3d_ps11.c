@@ -52,6 +52,12 @@ static unsigned int failures;
 #define OP_TEXREG2AR    69ul
 #define OP_TEXM3X3PAD   73ul
 #define OP_TEXM3X3VSPEC 77ul
+#define OP_DP4          9ul
+#define OP_TEXM3X2PAD   71ul
+#define OP_TEXM3X2TEX   72ul
+#define OP_TEXM3X2DEPTH 84ul
+#define OP_TEXM3X3TEX   74ul
+#define OP_TEXM3X3      86ul
 
 static v9x_u32 words[96];
 static v9x_u32 used;
@@ -241,15 +247,102 @@ static void refusals(void)
     static const v9x_u32 truncated[] = {
         OP_MUL, DST(R, 0, ALL, 0, 0), SRC(V, 0, XYZW, 0)
     };
+    static const v9x_u32 dp4[] = {
+        OP_DP4, DST(R, 0, ALL, 0, 0), SRC(V, 0, XYZW, 0), SRC(V, 1, XYZW, 0)
+    };
+    static const v9x_u32 m3x2[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X2PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X2TEX, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 2, XYZW, 0)
+    };
+    static const v9x_u32 m3x2depth[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X2PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X2DEPTH, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 0, XYZW, 0)
+    };
+    /* The same reading texm3x2depth's register after it. */
+    static const v9x_u32 m3x2depth_read[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X2PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X2DEPTH, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 2, XYZW, 0)
+    };
+    /* A texm3x2 pad closed by texm3x3's last row, and texm3x3's two pads
+     * by texm3x2's. */
+    static const v9x_u32 m3x2_m3x3[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X2PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X3TEX, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 2, XYZW, 0)
+    };
+    static const v9x_u32 m3x3_m3x2[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X3PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X3PAD, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X2TEX, DST(T, 3, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 3, XYZW, 0)
+    };
+    static const v9x_u32 m3x3[] = {
+        OP_TEX, DST(T, 0, ALL, 0, 0),
+        OP_TEXM3X3PAD, DST(T, 1, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X3PAD, DST(T, 2, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_TEXM3X3, DST(T, 3, ALL, 0, 0), SRC(T, 0, XYZW, 0),
+        OP_MOV, DST(R, 0, ALL, 0, 0), SRC(T, 3, XYZW, 0)
+    };
+    V9X_PS11_PROGRAM p;
+    v9x_u32 where;
     v9x_u32 nine[27];
     v9x_u32 i;
 
     CHECK(refused(VER(1ul, 1ul), movv0, 3ul, 1) == V9X_PS11_OK);
-    CHECK(refused(VER(1ul, 2ul), movv0, 3ul, 1) == V9X_PS11_VERSION);
+    CHECK(refused(VER(1ul, 2ul), movv0, 3ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 3ul), movv0, 3ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 4ul), movv0, 3ul, 1) == V9X_PS11_VERSION);
     CHECK(refused(0xfffe0101ul, movv0, 3ul, 1) == V9X_PS11_VERSION);
     CHECK(refused(VER(1ul, 1ul), movv0, 3ul, 0) == V9X_PS11_MALFORMED);
     CHECK(refused(VER(1ul, 1ul), truncated, 3ul, 0) == V9X_PS11_MALFORMED);
-    CHECK(refused(VER(1ul, 1ul), reg2ar, 5ul, 1) == V9X_PS11_UNSUPPORTED);
+    /* Since 2026-12-20: 1.1's texreg2ar and texm3x2, 1.2's and 1.3's
+     * instructions, marked extended; texm3x2depth only in 1.3, its
+     * register not read after it; 1.2's not in 1.1; dp3 to alpha alone
+     * from 1.2. */
+    CHECK(refused(VER(1ul, 1ul), reg2ar, 5ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 1ul), m3x2, 11ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 3ul), m3x2depth, 11ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 2ul), m3x2depth, 11ul, 1) == V9X_PS11_INVALID);
+    CHECK(refused(VER(1ul, 3ul), m3x2depth_read, 11ul, 1) ==
+          V9X_PS11_INVALID);
+    used = 0ul;
+    put(VER(1ul, 3ul));
+    for (i = 0ul; i < 11ul; ++i) {
+        put(m3x2depth[i]);
+    }
+    put(END);
+    CHECK(parse(&p, &where) == V9X_PS11_OK && p.extended == 1ul &&
+          p.depth == 1ul && p.samples == 1ul && p.coords == 7ul);
+    CHECK(refused(VER(1ul, 1ul), m3x2_m3x3, 11ul, 1) == V9X_PS11_INVALID);
+    CHECK(refused(VER(1ul, 1ul), m3x3_m3x2, 14ul, 1) == V9X_PS11_INVALID);
+    CHECK(refused(VER(1ul, 1ul), m3x3, 14ul, 1) == V9X_PS11_INVALID);
+    CHECK(refused(VER(1ul, 2ul), m3x3, 14ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 1ul), dp4, 4ul, 1) == V9X_PS11_INVALID);
+    CHECK(refused(VER(1ul, 2ul), dp4, 4ul, 1) == V9X_PS11_OK);
+    CHECK(refused(VER(1ul, 2ul), dp3_alpha, 4ul, 1) == V9X_PS11_OK);
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    for (i = 0ul; i < 5ul; ++i) {
+        put(reg2ar[i]);
+    }
+    put(END);
+    CHECK(parse(&p, &where) == V9X_PS11_OK && p.extended == 1ul &&
+          p.samples == 3ul && p.coords == 1ul);
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    for (i = 0ul; i < 3ul; ++i) {
+        put(movv0[i]);
+    }
+    put(END);
+    CHECK(parse(&p, &where) == V9X_PS11_OK && p.extended == 0ul);
     CHECK(refused(VER(1ul, 1ul), late_tex, 5ul, 1) == V9X_PS11_INVALID);
     CHECK(refused(VER(1ul, 1ul), r2, 3ul, 1) == V9X_PS11_INVALID);
     CHECK(refused(VER(1ul, 1ul), c8, 3ul, 1) == V9X_PS11_INVALID);
