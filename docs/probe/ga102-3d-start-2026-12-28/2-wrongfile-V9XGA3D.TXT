@@ -1,0 +1,2 @@
+WrongFile=sig.bin
+Result=no-files

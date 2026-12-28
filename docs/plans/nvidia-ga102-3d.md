@@ -9,8 +9,10 @@ the same day: 2D fills and 3D clears byte-exact
 ([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)), and so did
 Step 3: our shaders, a texture and a Z buffer, no wrong pixel
 ([record](../decisions/2026-12-28-ga102-3d-triangle-probe.md)). Nothing has
-been drawn on the screen. Michael chose Step 4 on 2026-12-28; it is
-written and passes on the host, and has not run on the card.
+been drawn on the screen. Michael chose Step 4 on 2026-12-28; the
+installed driver started the engine the same day
+([record](../decisions/2026-12-28-ga102-3d-start-in-driver.md)). A
+full-screen DOS box and the week of normal use are still to come.
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue
