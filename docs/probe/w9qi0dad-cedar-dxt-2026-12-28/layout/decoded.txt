@@ -1,0 +1,382 @@
+V9XEG3D-bc1-128x32.INI: BC1 mode 2 nd 0 128x32 pitch 128 level 0 of 0 mip 0 at 0,0 face -1
+  128 of 128 blocks found
+      0     8    20    28    40    48    60    68   200   208   220   228   240   248   260   268
+     10    18    30    38    50    58    70    78   210   218   230   238   250   258   270   278
+     80    88    a0    a8    c0    c8    e0    e8   280   288   2a0   2a8   2c0   2c8   2e0   2e8
+     90    98    b0    b8    d0    d8    f0    f8   290   298   2b0   2b8   2d0   2d8   2f0   2f8
+    100   108   120   128   140   148   160   168   300   308   320   328   340   348   360   368
+    110   118   130   138   150   158   170   178   310   318   330   338   350   358   370   378
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8   380   388   3a0   3a8   3c0   3c8   3e0   3e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8   390   398   3b0   3b8   3d0   3d8   3f0   3f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 0
+V9XEG3D-bc1-128x32r.INI: BC1 mode 2 nd 0 128x32 pitch 128 level 0 of 0 mip 0 at 64,0 face -1
+  128 of 128 blocks found
+    400   408   420   428   440   448   460   468   600   608   620   628   640   648   660   668
+    410   418   430   438   450   458   470   478   610   618   630   638   650   658   670   678
+    480   488   4a0   4a8   4c0   4c8   4e0   4e8   680   688   6a0   6a8   6c0   6c8   6e0   6e8
+    490   498   4b0   4b8   4d0   4d8   4f0   4f8   690   698   6b0   6b8   6d0   6d8   6f0   6f8
+    500   508   520   528   540   548   560   568   700   708   720   728   740   748   760   768
+    510   518   530   538   550   558   570   578   710   718   730   738   750   758   770   778
+    580   588   5a0   5a8   5c0   5c8   5e0   5e8   780   788   7a0   7a8   7c0   7c8   7e0   7e8
+    590   598   5b0   5b8   5d0   5d8   5f0   5f8   790   798   7b0   7b8   7d0   7d8   7f0   7f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 0
+V9XEG3D-bc1-8x8.INI: BC1 mode 2 nd 0 8x8 pitch 32 level 0 of 0 mip 0 at 0,0 face -1
+  4 of 4 blocks found
+      0     8
+     10    18
+  1D thin, display: 0 wrong at 1 tiles a row, level start 0
+V9XEG3D-bc1-lina.INI: BC1 mode 1 nd 0 64x64 pitch 64 level 0 of 0 mip 0 at 0,0 face -1
+  0 of 192 blocks found
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+      -     -     -     -     -     -     -     -     -     -     -     -     -     -     -     -
+V9XEG3D-bc1-nd.INI: BC1 mode 2 nd 1 64x64 pitch 64 level 0 of 0 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0     8    20    28    40    48    60    68   200   208   220   228   240   248   260   268
+     10    18    30    38    50    58    70    78   210   218   230   238   250   258   270   278
+     80    88    a0    a8    c0    c8    e0    e8   280   288   2a0   2a8   2c0   2c8   2e0   2e8
+     90    98    b0    b8    d0    d8    f0    f8   290   298   2b0   2b8   2d0   2d8   2f0   2f8
+    100   108   120   128   140   148   160   168   300   308   320   328   340   348   360   368
+    110   118   130   138   150   158   170   178   310   318   330   338   350   358   370   378
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8   380   388   3a0   3a8   3c0   3c8   3e0   3e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8   390   398   3b0   3b8   3d0   3d8   3f0   3f8
+    400   408   420   428   440   448   460   468   600   608   620   628   640   648   660   668
+    410   418   430   438   450   458   470   478   610   618   630   638   650   658   670   678
+    480   488   4a0   4a8   4c0   4c8   4e0   4e8   680   688   6a0   6a8   6c0   6c8   6e0   6e8
+    490   498   4b0   4b8   4d0   4d8   4f0   4f8   690   698   6b0   6b8   6d0   6d8   6f0   6f8
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-bc1.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 0 of 0 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0     8    20    28    40    48    60    68   200   208   220   228   240   248   260   268
+     10    18    30    38    50    58    70    78   210   218   230   238   250   258   270   278
+     80    88    a0    a8    c0    c8    e0    e8   280   288   2a0   2a8   2c0   2c8   2e0   2e8
+     90    98    b0    b8    d0    d8    f0    f8   290   298   2b0   2b8   2d0   2d8   2f0   2f8
+    100   108   120   128   140   148   160   168   300   308   320   328   340   348   360   368
+    110   118   130   138   150   158   170   178   310   318   330   338   350   358   370   378
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8   380   388   3a0   3a8   3c0   3c8   3e0   3e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8   390   398   3b0   3b8   3d0   3d8   3f0   3f8
+    400   408   420   428   440   448   460   468   600   608   620   628   640   648   660   668
+    410   418   430   438   450   458   470   478   610   618   630   638   650   658   670   678
+    480   488   4a0   4a8   4c0   4c8   4e0   4e8   680   688   6a0   6a8   6c0   6c8   6e0   6e8
+    490   498   4b0   4b8   4d0   4d8   4f0   4f8   690   698   6b0   6b8   6d0   6d8   6f0   6f8
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-bc2.INI: BC2 mode 2 nd 0 64x64 pitch 64 level 0 of 0 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0    20    40    60    80    a0    c0    e0   400   420   440   460   480   4a0   4c0   4e0
+     10    30    50    70    90    b0    d0    f0   410   430   450   470   490   4b0   4d0   4f0
+    100   120   140   160   180   1a0   1c0   1e0   500   520   540   560   580   5a0   5c0   5e0
+    110   130   150   170   190   1b0   1d0   1f0   510   530   550   570   590   5b0   5d0   5f0
+    200   220   240   260   280   2a0   2c0   2e0   600   620   640   660   680   6a0   6c0   6e0
+    210   230   250   270   290   2b0   2d0   2f0   610   630   650   670   690   6b0   6d0   6f0
+    300   320   340   360   380   3a0   3c0   3e0   700   720   740   760   780   7a0   7c0   7e0
+    310   330   350   370   390   3b0   3d0   3f0   710   730   750   770   790   7b0   7d0   7f0
+    800   820   840   860   880   8a0   8c0   8e0   c00   c20   c40   c60   c80   ca0   cc0   ce0
+    810   830   850   870   890   8b0   8d0   8f0   c10   c30   c50   c70   c90   cb0   cd0   cf0
+    900   920   940   960   980   9a0   9c0   9e0   d00   d20   d40   d60   d80   da0   dc0   de0
+    910   930   950   970   990   9b0   9d0   9f0   d10   d30   d50   d70   d90   db0   dd0   df0
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-bc3.INI: BC3 mode 2 nd 0 64x64 pitch 64 level 0 of 0 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0    20    40    60    80    a0    c0    e0   400   420   440   460   480   4a0   4c0   4e0
+     10    30    50    70    90    b0    d0    f0   410   430   450   470   490   4b0   4d0   4f0
+    100   120   140   160   180   1a0   1c0   1e0   500   520   540   560   580   5a0   5c0   5e0
+    110   130   150   170   190   1b0   1d0   1f0   510   530   550   570   590   5b0   5d0   5f0
+    200   220   240   260   280   2a0   2c0   2e0   600   620   640   660   680   6a0   6c0   6e0
+    210   230   250   270   290   2b0   2d0   2f0   610   630   650   670   690   6b0   6d0   6f0
+    300   320   340   360   380   3a0   3c0   3e0   700   720   740   760   780   7a0   7c0   7e0
+    310   330   350   370   390   3b0   3d0   3f0   710   730   750   770   790   7b0   7d0   7f0
+    800   820   840   860   880   8a0   8c0   8e0   c00   c20   c40   c60   c80   ca0   cc0   ce0
+    810   830   850   870   890   8b0   8d0   8f0   c10   c30   c50   c70   c90   cb0   cd0   cf0
+    900   920   940   960   980   9a0   9c0   9e0   d00   d20   d40   d60   d80   da0   dc0   de0
+    910   930   950   970   990   9b0   9d0   9f0   d10   d30   d50   d70   d90   db0   dd0   df0
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-bc3cube-l1-f5.INI: BC3 mode 2 nd 0 32x32 pitch 32 level 1 of 5 mip 1800 at 0,0 face 5
+  16 of 16 blocks found
+   2c00  2c20  2c40  2c60
+   2c10  2c30  2c50  2c70
+   2d00  2d20  2d40  2d60
+   2d10  2d30  2d50  2d70
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2c00
+V9XEG3D-bc3cube-l2-f1.INI: BC3 mode 2 nd 0 32x32 pitch 32 level 2 of 5 mip 1800 at 0,0 face 1
+  4 of 4 blocks found
+   3c00  3c20
+   3c10  3c30
+  1D thin, display: 0 wrong at 1 tiles a row, level start 3c00
+V9XEG3D-bc3m128-l1.INI: BC3 mode 2 nd 0 128x128 pitch 128 level 1 of 7 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0    20    40    60    80    a0    c0    e0   400   420   440   460   480   4a0   4c0   4e0
+     10    30    50    70    90    b0    d0    f0   410   430   450   470   490   4b0   4d0   4f0
+    100   120   140   160   180   1a0   1c0   1e0   500   520   540   560   580   5a0   5c0   5e0
+    110   130   150   170   190   1b0   1d0   1f0   510   530   550   570   590   5b0   5d0   5f0
+    200   220   240   260   280   2a0   2c0   2e0   600   620   640   660   680   6a0   6c0   6e0
+    210   230   250   270   290   2b0   2d0   2f0   610   630   650   670   690   6b0   6d0   6f0
+    300   320   340   360   380   3a0   3c0   3e0   700   720   740   760   780   7a0   7c0   7e0
+    310   330   350   370   390   3b0   3d0   3f0   710   730   750   770   790   7b0   7d0   7f0
+    800   820   840   860   880   8a0   8c0   8e0   c00   c20   c40   c60   c80   ca0   cc0   ce0
+    810   830   850   870   890   8b0   8d0   8f0   c10   c30   c50   c70   c90   cb0   cd0   cf0
+    900   920   940   960   980   9a0   9c0   9e0   d00   d20   d40   d60   d80   da0   dc0   de0
+    910   930   950   970   990   9b0   9d0   9f0   d10   d30   d50   d70   d90   db0   dd0   df0
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-bc3m64-l1.INI: BC3 mode 2 nd 0 64x64 pitch 64 level 1 of 6 mip 2000 at 0,0 face -1
+  64 of 64 blocks found
+   2000  2020  2040  2060  2080  20a0  20c0  20e0
+   2010  2030  2050  2070  2090  20b0  20d0  20f0
+   2100  2120  2140  2160  2180  21a0  21c0  21e0
+   2110  2130  2150  2170  2190  21b0  21d0  21f0
+   2200  2220  2240  2260  2280  22a0  22c0  22e0
+   2210  2230  2250  2270  2290  22b0  22d0  22f0
+   2300  2320  2340  2360  2380  23a0  23c0  23e0
+   2310  2330  2350  2370  2390  23b0  23d0  23f0
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2000
+V9XEG3D-bc3m64-l2.INI: BC3 mode 2 nd 0 64x64 pitch 64 level 2 of 6 mip 2000 at 0,0 face -1
+  16 of 16 blocks found
+   2400  2420  2440  2460
+   2410  2430  2450  2470
+   2500  2520  2540  2560
+   2510  2530  2550  2570
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2400
+V9XEG3D-bc3m64-l3.INI: BC3 mode 2 nd 0 64x64 pitch 64 level 3 of 6 mip 2000 at 0,0 face -1
+  4 of 4 blocks found
+   2800  2820
+   2810  2830
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2800
+V9XEG3D-cube1-f0.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 0 mip 0 at 0,0 face 0
+  64 of 64 blocks found
+      0     8    20    28    40    48    60    68
+     10    18    30    38    50    58    70    78
+     80    88    a0    a8    c0    c8    e0    e8
+     90    98    b0    b8    d0    d8    f0    f8
+    100   108   120   128   140   148   160   168
+    110   118   130   138   150   158   170   178
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 0
+V9XEG3D-cube1-f1.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 0 mip 0 at 0,0 face 1
+  64 of 64 blocks found
+    200   208   220   228   240   248   260   268
+    210   218   230   238   250   258   270   278
+    280   288   2a0   2a8   2c0   2c8   2e0   2e8
+    290   298   2b0   2b8   2d0   2d8   2f0   2f8
+    300   308   320   328   340   348   360   368
+    310   318   330   338   350   358   370   378
+    380   388   3a0   3a8   3c0   3c8   3e0   3e8
+    390   398   3b0   3b8   3d0   3d8   3f0   3f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 200
+V9XEG3D-cube1-f5.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 0 mip 0 at 0,0 face 5
+  64 of 64 blocks found
+    a00   a08   a20   a28   a40   a48   a60   a68
+    a10   a18   a30   a38   a50   a58   a70   a78
+    a80   a88   aa0   aa8   ac0   ac8   ae0   ae8
+    a90   a98   ab0   ab8   ad0   ad8   af0   af8
+    b00   b08   b20   b28   b40   b48   b60   b68
+    b10   b18   b30   b38   b50   b58   b70   b78
+    b80   b88   ba0   ba8   bc0   bc8   be0   be8
+    b90   b98   bb0   bb8   bd0   bd8   bf0   bf8
+  1D thin, display: 0 wrong at 1 tiles a row, level start a00
+V9XEG3D-cubem-l0-f0.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 5 mip 1800 at 0,0 face 0
+  64 of 64 blocks found
+      0     8    20    28    40    48    60    68
+     10    18    30    38    50    58    70    78
+     80    88    a0    a8    c0    c8    e0    e8
+     90    98    b0    b8    d0    d8    f0    f8
+    100   108   120   128   140   148   160   168
+    110   118   130   138   150   158   170   178
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 0
+V9XEG3D-cubem-l0-f3.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 5 mip 1800 at 0,0 face 3
+  64 of 64 blocks found
+    600   608   620   628   640   648   660   668
+    610   618   630   638   650   658   670   678
+    680   688   6a0   6a8   6c0   6c8   6e0   6e8
+    690   698   6b0   6b8   6d0   6d8   6f0   6f8
+    700   708   720   728   740   748   760   768
+    710   718   730   738   750   758   770   778
+    780   788   7a0   7a8   7c0   7c8   7e0   7e8
+    790   798   7b0   7b8   7d0   7d8   7f0   7f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 600
+V9XEG3D-cubem-l0-f5.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 0 of 5 mip 1800 at 0,0 face 5
+  64 of 64 blocks found
+    a00   a08   a20   a28   a40   a48   a60   a68
+    a10   a18   a30   a38   a50   a58   a70   a78
+    a80   a88   aa0   aa8   ac0   ac8   ae0   ae8
+    a90   a98   ab0   ab8   ad0   ad8   af0   af8
+    b00   b08   b20   b28   b40   b48   b60   b68
+    b10   b18   b30   b38   b50   b58   b70   b78
+    b80   b88   ba0   ba8   bc0   bc8   be0   be8
+    b90   b98   bb0   bb8   bd0   bd8   bf0   bf8
+  1D thin, display: 0 wrong at 1 tiles a row, level start a00
+V9XEG3D-cubem-l1-f0.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 1 of 5 mip 1800 at 0,0 face 0
+  16 of 16 blocks found
+   1800  1808  1820  1828
+   1810  1818  1830  1838
+   1880  1888  18a0  18a8
+   1890  1898  18b0  18b8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1800
+V9XEG3D-cubem-l1-f3.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 1 of 5 mip 1800 at 0,0 face 3
+  16 of 16 blocks found
+   1e00  1e08  1e20  1e28
+   1e10  1e18  1e30  1e38
+   1e80  1e88  1ea0  1ea8
+   1e90  1e98  1eb0  1eb8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1e00
+V9XEG3D-cubem-l1-f5.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 1 of 5 mip 1800 at 0,0 face 5
+  16 of 16 blocks found
+   2200  2208  2220  2228
+   2210  2218  2230  2238
+   2280  2288  22a0  22a8
+   2290  2298  22b0  22b8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2200
+V9XEG3D-cubem-l2-f0.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 2 of 5 mip 1800 at 0,0 face 0
+  4 of 4 blocks found
+   2800  2808
+   2810  2818
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2800
+V9XEG3D-cubem-l2-f3.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 2 of 5 mip 1800 at 0,0 face 3
+  4 of 4 blocks found
+   2e00  2e08
+   2e10  2e18
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2e00
+V9XEG3D-cubem-l2-f5.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 2 of 5 mip 1800 at 0,0 face 5
+  4 of 4 blocks found
+   3200  3208
+   3210  3218
+  1D thin, display: 0 wrong at 1 tiles a row, level start 3200
+V9XEG3D-cubem-l3-f0.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 3 of 5 mip 1800 at 0,0 face 0
+  1 of 1 blocks found
+   3800
+  1D thin, display: 0 wrong at 1 tiles a row, level start 3800
+V9XEG3D-cubem-l3-f3.INI: BC1 mode 2 nd 0 32x32 pitch 32 level 3 of 5 mip 1800 at 0,0 face 3
+  1 of 1 blocks found
+   3e00
+  1D thin, display: 0 wrong at 1 tiles a row, level start 3e00
+V9XEG3D-m128-l1.INI: BC1 mode 2 nd 0 128x128 pitch 128 level 1 of 7 mip 0 at 0,0 face -1
+  192 of 192 blocks found
+      0     8    20    28    40    48    60    68   200   208   220   228   240   248   260   268
+     10    18    30    38    50    58    70    78   210   218   230   238   250   258   270   278
+     80    88    a0    a8    c0    c8    e0    e8   280   288   2a0   2a8   2c0   2c8   2e0   2e8
+     90    98    b0    b8    d0    d8    f0    f8   290   298   2b0   2b8   2d0   2d8   2f0   2f8
+    100   108   120   128   140   148   160   168   300   308   320   328   340   348   360   368
+    110   118   130   138   150   158   170   178   310   318   330   338   350   358   370   378
+    180   188   1a0   1a8   1c0   1c8   1e0   1e8   380   388   3a0   3a8   3c0   3c8   3e0   3e8
+    190   198   1b0   1b8   1d0   1d8   1f0   1f8   390   398   3b0   3b8   3d0   3d8   3f0   3f8
+    400   408   420   428   440   448   460   468   600   608   620   628   640   648   660   668
+    410   418   430   438   450   458   470   478   610   618   630   638   650   658   670   678
+    480   488   4a0   4a8   4c0   4c8   4e0   4e8   680   688   6a0   6a8   6c0   6c8   6e0   6e8
+    490   498   4b0   4b8   4d0   4d8   4f0   4f8   690   698   6b0   6b8   6d0   6d8   6f0   6f8
+  1D thin, display: 0 wrong at 2 tiles a row, level start 0
+V9XEG3D-m16x64-l1.INI: BC1 mode 2 nd 0 16x64 pitch 32 level 1 of 6 mip 2000 at 0,0 face -1
+  16 of 16 blocks found
+   2000  2008
+   2010  2018
+   2080  2088
+   2090  2098
+   2100  2108
+   2110  2118
+   2180  2188
+   2190  2198
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2000
+V9XEG3D-m16x64-l2.INI: BC1 mode 2 nd 0 16x64 pitch 32 level 2 of 6 mip 2000 at 0,0 face -1
+  4 of 4 blocks found
+   2200
+   2210
+   2280
+   2290
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2200
+V9XEG3D-m16x64-l3.INI: BC1 mode 2 nd 0 16x64 pitch 32 level 3 of 6 mip 2000 at 0,0 face -1
+  2 of 2 blocks found
+   2400
+   2410
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2400
+V9XEG3D-m16x64-l4.INI: BC1 mode 2 nd 0 16x64 pitch 32 level 4 of 6 mip 2000 at 0,0 face -1
+  1 of 1 blocks found
+   2600
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2600
+V9XEG3D-m256x64-l1.INI: BC1 mode 2 nd 0 256x64 pitch 256 level 1 of 8 mip 1000 at 0,0 face -1
+  128 of 128 blocks found
+   1000  1008  1020  1028  1040  1048  1060  1068  1200  1208  1220  1228  1240  1248  1260  1268
+   1010  1018  1030  1038  1050  1058  1070  1078  1210  1218  1230  1238  1250  1258  1270  1278
+   1080  1088  10a0  10a8  10c0  10c8  10e0  10e8  1280  1288  12a0  12a8  12c0  12c8  12e0  12e8
+   1090  1098  10b0  10b8  10d0  10d8  10f0  10f8  1290  1298  12b0  12b8  12d0  12d8  12f0  12f8
+   1100  1108  1120  1128  1140  1148  1160  1168  1300  1308  1320  1328  1340  1348  1360  1368
+   1110  1118  1130  1138  1150  1158  1170  1178  1310  1318  1330  1338  1350  1358  1370  1378
+   1180  1188  11a0  11a8  11c0  11c8  11e0  11e8  1380  1388  13a0  13a8  13c0  13c8  13e0  13e8
+   1190  1198  11b0  11b8  11d0  11d8  11f0  11f8  1390  1398  13b0  13b8  13d0  13d8  13f0  13f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1000
+V9XEG3D-m256x64-l2.INI: BC1 mode 2 nd 0 256x64 pitch 256 level 2 of 8 mip 1000 at 0,0 face -1
+  64 of 64 blocks found
+   1800  1808  1820  1828  1840  1848  1860  1868  1a00  1a08  1a20  1a28  1a40  1a48  1a60  1a68
+   1810  1818  1830  1838  1850  1858  1870  1878  1a10  1a18  1a30  1a38  1a50  1a58  1a70  1a78
+   1880  1888  18a0  18a8  18c0  18c8  18e0  18e8  1a80  1a88  1aa0  1aa8  1ac0  1ac8  1ae0  1ae8
+   1890  1898  18b0  18b8  18d0  18d8  18f0  18f8  1a90  1a98  1ab0  1ab8  1ad0  1ad8  1af0  1af8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1800
+V9XEG3D-m256x64-l3.INI: BC1 mode 2 nd 0 256x64 pitch 256 level 3 of 8 mip 1000 at 0,0 face -1
+  16 of 16 blocks found
+   1c00  1c08  1c20  1c28  1c40  1c48  1c60  1c68
+   1c10  1c18  1c30  1c38  1c50  1c58  1c70  1c78
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1c00
+V9XEG3D-m256x64-l4.INI: BC1 mode 2 nd 0 256x64 pitch 256 level 4 of 8 mip 1000 at 0,0 face -1
+  4 of 4 blocks found
+   1e00  1e08  1e20  1e28
+  1D thin, display: 0 wrong at 1 tiles a row, level start 1e00
+V9XEG3D-m64-l1.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 1 of 6 mip 2000 at 0,0 face -1
+  64 of 64 blocks found
+   2000  2008  2020  2028  2040  2048  2060  2068
+   2010  2018  2030  2038  2050  2058  2070  2078
+   2080  2088  20a0  20a8  20c0  20c8  20e0  20e8
+   2090  2098  20b0  20b8  20d0  20d8  20f0  20f8
+   2100  2108  2120  2128  2140  2148  2160  2168
+   2110  2118  2130  2138  2150  2158  2170  2178
+   2180  2188  21a0  21a8  21c0  21c8  21e0  21e8
+   2190  2198  21b0  21b8  21d0  21d8  21f0  21f8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2000
+V9XEG3D-m64-l2.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 2 of 6 mip 2000 at 0,0 face -1
+  16 of 16 blocks found
+   2200  2208  2220  2228
+   2210  2218  2230  2238
+   2280  2288  22a0  22a8
+   2290  2298  22b0  22b8
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2200
+V9XEG3D-m64-l3.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 3 of 6 mip 2000 at 0,0 face -1
+  4 of 4 blocks found
+   2400  2408
+   2410  2418
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2400
+V9XEG3D-m64-l4.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 4 of 6 mip 2000 at 0,0 face -1
+  1 of 1 blocks found
+   2600
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2600
+V9XEG3D-m64-l5.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 5 of 6 mip 2000 at 0,0 face -1
+  1 of 1 blocks found
+   2800
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2800
+V9XEG3D-m64-l6.INI: BC1 mode 2 nd 0 64x64 pitch 64 level 6 of 6 mip 2000 at 0,0 face -1
+  1 of 1 blocks found
+   2a00
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2a00
+V9XEG3D-m64x16-l1.INI: BC1 mode 2 nd 0 64x16 pitch 64 level 1 of 6 mip 2000 at 0,0 face -1
+  16 of 16 blocks found
+   2000  2008  2020  2028  2040  2048  2060  2068
+   2010  2018  2030  2038  2050  2058  2070  2078
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2000
+V9XEG3D-m64x16-l2.INI: BC1 mode 2 nd 0 64x16 pitch 64 level 2 of 6 mip 2000 at 0,0 face -1
+  4 of 4 blocks found
+   2200  2208  2220  2228
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2200
+V9XEG3D-m64x16-l3.INI: BC1 mode 2 nd 0 64x16 pitch 64 level 3 of 6 mip 2000 at 0,0 face -1
+  2 of 2 blocks found
+   2400  2408
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2400
+V9XEG3D-m64x16-l4.INI: BC1 mode 2 nd 0 64x16 pitch 64 level 4 of 6 mip 2000 at 0,0 face -1
+  1 of 1 blocks found
+   2600
+  1D thin, display: 0 wrong at 1 tiles a row, level start 2600

@@ -502,6 +502,19 @@ static void test_texture(void)
     CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
           V9X_D3D_EG_REFUSE_TEXTURE_FILTER);
 
+    /* DXT: rows of whole tiles, 32 texels. */
+    base_texture(&draw, &texture);
+    texture.format = V9X_EG_FORMAT_BC3;
+    texture.pitch_texels = 64ul;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_NONE &&
+          state.texture_format == V9X_EG_FORMAT_BC3 &&
+          state.texture_pitch == 64ul);
+    texture.width = 16ul;
+    texture.pitch_texels = 16ul;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_SHAPE);
+
     /* Shape and format. */
     base_texture(&draw, &texture);
     texture.pitch_texels = 60ul;
@@ -579,6 +592,12 @@ static void test_color_key(void)
     CHECK(lit.key[0] == 0ul && lit.key[1] == 0x3f008081ul &&
           lit.key[2] == 0ul);
     CHECK(lit.key_tolerance == v9x_eg_unorm_float_bits(1ul, 510ul));
+
+    /* A DXT texture has no texel value to compare. */
+    texture.format = V9X_EG_FORMAT_BC1;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_COLOR_KEY);
+    texture.format = V9X_EG_COLOR_8_8_8_8;
 
     /* COLORKEYENABLE off: the key is ignored. */
     draw.color_key_enable = 0ul;

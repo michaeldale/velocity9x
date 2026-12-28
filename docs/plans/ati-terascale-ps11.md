@@ -1,6 +1,6 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **steps 1 to 6 done**. Step 1, the
+Date: 2026-12-23. Status: **steps 1 to 7 done**. Step 1, the
 encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
 has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
 ([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
@@ -13,7 +13,9 @@ Step 5 opened DirectX 8 pixel shaders on the HD 5450, signed bump formats
 included ([record](../decisions/2026-12-28-terascale-ps11-step5-ddi8.md)).
 Step 6 added cube maps with their levels
 ([record](../decisions/2026-12-28-terascale-ps11-step6-cubes.md)).
-Step 7 is next: DXT.
+Step 7 added DXT textures
+([record](../decisions/2026-12-28-terascale-ps11-step7-dxt.md)).
+Step 8 is next: real programs.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -152,6 +154,8 @@ four levels of all six faces.
 **7. DXT.** The layout is measured by probe first: on GCN a linear
 compressed texture did not sample by the documented rule and 1D tiles did.
 *Gate:* T19 Dxt1 and Dxt3 pass; DXT mip chains, including non-square ones.
+Passed on the HD 5450 on 2026-12-28, DXT5 and DXT cubes included. 1D tiles
+again, but with another order of blocks inside a tile than GCN's.
 
 **8. Real programs.** 3DMark 2001 SE's Nature, with frame grabs, and one
 DirectX 8 game. The score is recorded, not compared.

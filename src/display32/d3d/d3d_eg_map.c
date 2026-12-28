@@ -486,6 +486,10 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
     /* A source colour key, when enabled and the texture has one: the PS
      * kills texels that match it. */
     if (textured && draw->color_key_enable != 0ul && texture->has_key) {
+        /* A key is a texel value; a DXT block has none to compare. */
+        if (V9X_EG_FORMAT_IS_BC(texture->format)) {
+            return V9X_D3D_EG_REFUSE_COLOR_KEY;
+        }
         v9x_d3d_eg_key(texture->format, texture->key, lit);
         state->kill = 1ul;
     }

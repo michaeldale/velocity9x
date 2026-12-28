@@ -551,6 +551,8 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_TEX_WIDTH_SHIFT          18
 #define EG_TEX_ARRAY_MODE_SHIFT     28
 #define EG_TEX_SWIZZLE_XYZW         ((0ul << 16) | (1ul << 19) | (2ul << 22) | (3ul << 25))
+/* DST_SEL Z Y X W: red, the third byte in memory, into x. */
+#define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
 /* DST_SEL_W 5: the constant 1 (SQ_SEL_1). */
 #define EG_TEX_SWIZZLE_XYZ1         ((0ul << 16) | (1ul << 19) | (2ul << 22) | (5ul << 25))
 #define EG_TEX_VALID_TEXTURE        0x80000000ul /* TYPE(2) << 30 */
@@ -858,11 +860,81 @@ static v9x_u32 v9x_eg_3d_texel_bytes(v9x_u32 format)
     return format == V9X_EG_COLOR_8_8_8_8 ? 4ul : 0ul;
 }
 
+/* Bytes a 4 x 4 block of a DXT format takes. */
+static v9x_u32 v9x_eg_3d_block_bytes(v9x_u32 format)
+{
+    return format == V9X_EG_FORMAT_BC1 ? 8ul : 16ul;
+}
+
+static v9x_u32 v9x_eg_3d_bc_pitch(v9x_u32 width)
+{
+    return (width + V9X_EG_BC_TILE_TEXELS - 1ul) &
+           ~(V9X_EG_BC_TILE_TEXELS - 1ul);
+}
+
+/* Bytes of one DXT level, or one face of it: whole tiles both ways. */
+static v9x_u32 v9x_eg_3d_bc_level_bytes(v9x_u32 format, v9x_u32 width,
+                                        v9x_u32 height)
+{
+    return (v9x_eg_3d_bc_pitch(width) / 4ul) *
+           (v9x_eg_3d_bc_pitch(height) / 4ul) * v9x_eg_3d_block_bytes(format);
+}
+
+v9x_u32 v9x_eg_3d_bc_block_offset(v9x_u32 block_bytes, v9x_u32 pitch_blocks,
+                                  v9x_u32 bx, v9x_u32 by)
+{
+    v9x_u32 tile = (by / V9X_EG_BC_TILE_BLOCKS) *
+                       (pitch_blocks / V9X_EG_BC_TILE_BLOCKS) +
+                   bx / V9X_EG_BC_TILE_BLOCKS;
+    v9x_u32 x = bx % V9X_EG_BC_TILE_BLOCKS;
+    v9x_u32 y = by % V9X_EG_BC_TILE_BLOCKS;
+    v9x_u32 inside = ((x >> 1) << 2) | ((y >> 1) << 4);
+
+    if (block_bytes == 8ul) {
+        inside |= (x & 1ul) | ((y & 1ul) << 1);
+    } else {
+        inside |= (y & 1ul) | ((x & 1ul) << 1);
+    }
+    return (tile * V9X_EG_BC_TILE_BLOCKS * V9X_EG_BC_TILE_BLOCKS + inside) *
+           block_bytes;
+}
+
+void v9x_eg_3d_bc_copy(v9x_u32 *tiled, v9x_u32 *linear, v9x_u32 linear_pitch,
+                       v9x_u32 block_bytes, v9x_u32 pitch_blocks, v9x_u32 bx,
+                       v9x_u32 by, v9x_u32 across, v9x_u32 down,
+                       v9x_u32 to_tiled)
+{
+    v9x_u32 x;
+    v9x_u32 y;
+    v9x_u32 n;
+
+    /* Dwords, since the tiles are uncached and a read there is slow. */
+    for (y = 0ul; y < down; ++y) {
+        for (x = 0ul; x < across; ++x) {
+            v9x_u32 *t = tiled + v9x_eg_3d_bc_block_offset(
+                block_bytes, pitch_blocks, bx + x, by + y) / 4ul;
+            v9x_u32 *l = (v9x_u32 *)((v9x_u8 *)linear + y * linear_pitch +
+                                     x * block_bytes);
+
+            for (n = 0ul; n < block_bytes / 4ul; ++n) {
+                if (to_tiled != 0ul) {
+                    t[n] = l[n];
+                } else {
+                    l[n] = t[n];
+                }
+            }
+        }
+    }
+}
+
 v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width)
 {
     v9x_u32 bytes = v9x_eg_3d_texel_bytes(format);
     v9x_u32 row;
 
+    if (V9X_EG_FORMAT_IS_BC(format)) {
+        return v9x_eg_3d_bc_pitch(width);
+    }
     if (bytes == 0ul) {
         return 0ul;
     }
@@ -883,10 +955,39 @@ static v9x_u32 v9x_eg_3d_mip_palign(v9x_u32 row_bytes, v9x_u32 bytes)
     return palign > EG_MIP_PITCH_MIN ? palign : EG_MIP_PITCH_MIN;
 }
 
+/* v9x_eg_3d_mip_layout for a DXT format. */
+static int v9x_eg_3d_bc_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
+                               v9x_u32 levels, v9x_u32 *offsets,
+                               v9x_u32 *pitches, v9x_u32 *total_bytes)
+{
+    v9x_u32 longest = width > height ? width : height;
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+
+    if (width == 0ul || height == 0ul || (width & (width - 1ul)) != 0ul ||
+        (height & (height - 1ul)) != 0ul || levels == 0ul ||
+        levels > V9X_EG_MIP_LEVELS_MAX || (longest >> (levels - 1ul)) == 0ul) {
+        return 0;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        offsets[level] = offset;
+        pitches[level] = v9x_eg_3d_bc_pitch(width);
+        offset += v9x_eg_3d_bc_level_bytes(format, width, height);
+        width = width > 1ul ? width >> 1 : 1ul;
+        height = height > 1ul ? height >> 1 : 1ul;
+    }
+    *total_bytes = offset;
+    return 1;
+}
+
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
                          v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes)
 {
+    if (V9X_EG_FORMAT_IS_BC(format)) {
+        return v9x_eg_3d_bc_layout(format, width, height, levels, offsets,
+                                   pitches, total_bytes);
+    }
     return v9x_eg_3d_mip_layout_rows(EG_MIP_PITCH_BYTES, format, width,
                                      height, levels, offsets, pitches,
                                      total_bytes);
@@ -949,7 +1050,9 @@ int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
         return 0;
     }
     for (level = 0ul; level < levels; ++level) {
-        slices[level] = pitches[level] * bytes * edge;
+        slices[level] = V9X_EG_FORMAT_IS_BC(format) ?
+                        v9x_eg_3d_bc_level_bytes(format, edge, edge) :
+                        pitches[level] * bytes * edge;
         offsets[level] = offset;
         offset += slices[level] * slots;
         edge = edge > 1ul ? edge >> 1 : 1ul;
@@ -961,6 +1064,36 @@ int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
 static int v9x_eg_3d_aligned(v9x_u32 gpu)
 {
     return (gpu & EG_ALIGN_256) == 0ul;
+}
+
+/* A texture's array mode and whether its pitch is one that mode takes:
+ * DXT 1D tiled, one level linear general, a chain or a cube (aligned)
+ * linear aligned. */
+static v9x_u32 v9x_eg_3d_array_mode(v9x_u32 format, v9x_u32 aligned)
+{
+    if (V9X_EG_FORMAT_IS_BC(format)) {
+        return V9X_EG_ARRAY_1D_TILED_THIN1;
+    }
+    return aligned != 0ul ? V9X_EG_ARRAY_LINEAR_ALIGNED
+                          : V9X_EG_ARRAY_LINEAR_GENERAL;
+}
+
+static int v9x_eg_3d_pitch_valid(v9x_u32 format, v9x_u32 pitch,
+                                 v9x_u32 aligned)
+{
+    v9x_u32 bytes = v9x_eg_3d_texel_bytes(format);
+
+    if (V9X_EG_FORMAT_IS_BC(format)) {
+        return (pitch % V9X_EG_BC_TILE_TEXELS) == 0ul;
+    }
+    if (bytes == 0ul) {
+        return 0;
+    }
+    if (aligned != 0ul) {
+        return (pitch %
+                v9x_eg_3d_mip_palign(EG_MIP_PITCH_BYTES, bytes)) == 0ul;
+    }
+    return ((pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) == 0ul;
 }
 
 static int v9x_eg_3d_state_valid(const struct v9x_eg_3d_state *state)
@@ -1001,23 +1134,17 @@ static int v9x_eg_3d_state_valid(const struct v9x_eg_3d_state *state)
          state->texture_pitch < state->texture_width ||
          state->texture_levels == 0ul ||
          state->texture_levels > V9X_EG_MIP_LEVELS_MAX ||
-         (state->texture_levels == 1ul &&
-          ((state->texture_pitch *
-            v9x_eg_3d_texel_bytes(state->texture_format)) %
-           V9X_EG_TEXTURE_ROW_ALIGN) != 0ul) ||
+         !v9x_eg_3d_pitch_valid(state->texture_format, state->texture_pitch,
+                                state->texture_levels > 1ul ? 1ul : 0ul) ||
          (state->texture_levels > 1ul &&
-          (!v9x_eg_3d_aligned(state->texture_mip_gpu) ||
-           v9x_eg_3d_texel_bytes(state->texture_format) == 0ul ||
-           (state->texture_pitch %
-            v9x_eg_3d_mip_palign(
-                EG_MIP_PITCH_BYTES,
-                v9x_eg_3d_texel_bytes(state->texture_format))) != 0ul)) ||
+          !v9x_eg_3d_aligned(state->texture_mip_gpu)) ||
          state->texture_width > EG_SCISSOR_MAX ||
          state->texture_height > EG_SCISSOR_MAX ||
          (state->texture_format != V9X_EG_COLOR_5_6_5 &&
           state->texture_format != V9X_EG_COLOR_1_5_5_5 &&
           state->texture_format != V9X_EG_COLOR_4_4_4_4 &&
-          state->texture_format != V9X_EG_COLOR_8_8_8_8))) {
+          state->texture_format != V9X_EG_COLOR_8_8_8_8 &&
+          !V9X_EG_FORMAT_IS_BC(state->texture_format)))) {
         return 0;
     }
     return state->vertex_stride != 0ul &&
@@ -1103,11 +1230,11 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
                        ((state->texture_width - 1ul) << EG_TEX_WIDTH_SHIFT));
         /* A chain is linear aligned, its levels where
          * v9x_eg_3d_mip_layout puts them; one level stays linear
-         * general, whose 64-byte rows were measured. */
+         * general, whose 64-byte rows were measured; DXT is 1D tiled. */
         v9x_eg_pm4_put(stream, (state->texture_height - 1ul) |
-                       ((state->texture_levels > 1ul ?
-                         V9X_EG_ARRAY_LINEAR_ALIGNED :
-                         V9X_EG_ARRAY_LINEAR_GENERAL) <<
+                       (v9x_eg_3d_array_mode(
+                            state->texture_format,
+                            state->texture_levels > 1ul ? 1ul : 0ul) <<
                         EG_TEX_ARRAY_MODE_SHIFT));
         v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
                                                  state->texture_gpu));
@@ -1119,8 +1246,11 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
          * W is the constant 1, so it is opaque, as Direct3D reads a
          * texture without alpha (V9XDDP's untagged texture blended away
          * under SRCALPHA, boot 21). An XRGB8888 texture's top byte is not
-         * alpha either. */
-        v9x_eg_pm4_put(stream, state->texture_format == V9X_EG_COLOR_5_6_5 ||
+         * alpha either. A DXT block decodes red into x, where these
+         * shaders have blue. */
+        v9x_eg_pm4_put(stream, V9X_EG_FORMAT_IS_BC(state->texture_format) ?
+                               EG_TEX_SWIZZLE_ZYXW :
+                               state->texture_format == V9X_EG_COLOR_5_6_5 ||
                                state->texture_opaque != 0ul ?
                                EG_TEX_SWIZZLE_XYZ1 : EG_TEX_SWIZZLE_XYZW);
         /* LAST_LEVEL, the chain's last; BASE_LEVEL 0. */
@@ -1241,8 +1371,6 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 #define EG_SEMANTICS_PER_ID         4ul
 #define EG_RESOURCE_DWORDS          8ul
 #define EG_SAMPLER_DWORDS           3ul
-/* DST_SEL Z Y X W: red, the third byte in memory, into x. */
-#define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
 /* WORD4 for signed texels: every FORMAT_COMP signed, NUM_FORMAT_ALL NORM
  * and SRF_MODE_ALL zero (ZERO_CLAMP_MINUS_ONE, so -128 is -1 as in
  * Direct3D; linux evergreend.h, SQ_TEX_RESOURCE_WORD4). An 8_8 has 0 for
@@ -1254,7 +1382,6 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
 {
     const struct v9x_eg_3d_texture *texture;
-    v9x_u32 bytes;
     v9x_u32 n;
 
     if (ps11->export_count == 0ul ||
@@ -1275,8 +1402,7 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
             continue;
         }
         texture = &ps11->texture[n];
-        bytes = v9x_eg_3d_texel_bytes(texture->format);
-        if (bytes == 0ul || !v9x_eg_3d_aligned(texture->gpu) ||
+        if (!v9x_eg_3d_aligned(texture->gpu) ||
             texture->width == 0ul || texture->height == 0ul ||
             texture->width > EG_SCISSOR_MAX ||
             texture->height > EG_SCISSOR_MAX ||
@@ -1290,14 +1416,11 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
         if (texture->cube != 0ul && texture->width != texture->height) {
             return 0;
         }
-        /* One level linear general, a chain or a cube linear aligned, as
-         * in v9x_eg_3d_state_valid. */
-        if (texture->levels == 1ul && texture->cube == 0ul ?
-            ((texture->pitch * bytes) % V9X_EG_TEXTURE_ROW_ALIGN) != 0ul :
-            ((texture->levels > 1ul &&
-              !v9x_eg_3d_aligned(texture->mip_gpu)) ||
-             (texture->pitch %
-              v9x_eg_3d_mip_palign(EG_MIP_PITCH_BYTES, bytes)) != 0ul)) {
+        if (!v9x_eg_3d_pitch_valid(texture->format, texture->pitch,
+                                   texture->levels > 1ul ||
+                                   texture->cube != 0ul ? 1ul : 0ul) ||
+            (texture->levels > 1ul &&
+             !v9x_eg_3d_aligned(texture->mip_gpu))) {
             return 0;
         }
     }
@@ -1371,10 +1494,10 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                         EG_TEX_PITCH_SHIFT) |
                        ((texture->width - 1ul) << EG_TEX_WIDTH_SHIFT));
         v9x_eg_pm4_put(stream, (texture->height - 1ul) |
-                       ((texture->levels > 1ul || texture->cube != 0ul ?
-                         V9X_EG_ARRAY_LINEAR_ALIGNED :
-                         V9X_EG_ARRAY_LINEAR_GENERAL) <<
-                        EG_TEX_ARRAY_MODE_SHIFT));
+                       (v9x_eg_3d_array_mode(
+                            texture->format,
+                            texture->levels > 1ul || texture->cube != 0ul ?
+                            1ul : 0ul) << EG_TEX_ARRAY_MODE_SHIFT));
         v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
                                                  texture->gpu));
         v9x_eg_pm4_put(stream, v9x_eg_3d_base256(state->gpu_high,
@@ -1385,6 +1508,8 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                EG_TEX_SIGNED |
                                (texture->format == V9X_EG_COLOR_8_8 ?
                                 EG_TEX_SWIZZLE_XY01 : EG_TEX_SWIZZLE_XYZW) :
+                               V9X_EG_FORMAT_IS_BC(texture->format) ?
+                               EG_TEX_SWIZZLE_XYZW :
                                texture->format == V9X_EG_COLOR_5_6_5 ||
                                texture->opaque != 0ul ?
                                EG_TEX_SWIZZLE_ZYX1 : EG_TEX_SWIZZLE_ZYXW);

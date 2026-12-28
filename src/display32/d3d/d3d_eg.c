@@ -43,6 +43,10 @@
 #define V9X_D3D_EG_VERTEX_DWORDS   (V9X_EG_D3D_STRIDE / 4ul)
 /* Levels of a 2048-texel chain, each placed; only level 0 is sampled. */
 #define V9X_D3D_EG_LEVELS_MAX      12ul
+/* The DXT FourCCs a surface carries ('DXT1', 'DXT3', 'DXT5'). */
+#define V9X_D3D_EG_FOURCC_DXT1     0x31545844ul
+#define V9X_D3D_EG_FOURCC_DXT3     0x33545844ul
+#define V9X_D3D_EG_FOURCC_DXT5     0x35545844ul
 
 /* A batch's stream: set_default_state (262), the state (under 160), what a
  * translated pixel shader adds with four textures (under 110), the draw
@@ -76,7 +80,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* centre_in_engine */
     2ul,            /* texture_stages: v9x_d3d_eg_draw_two */
     0ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
+    1ul,            /* dxt_textures: step 7 of docs\plans\ati-terascale-
+                     * ps11.md. Only DDI 8's format list offers them, so
+                     * only a chip that claims DDI 8 */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     /* batch_triangles: the core's runs as long as one call of
@@ -130,7 +136,8 @@ static int v9x_d3d_eg_trinity(void);
 
 /* RGB565, ARGB1555, ARGB4444, ARGB8888 and XRGB8888: the colour-buffer
  * format number the sampler takes, or UNKNOWN. Also Q8W8V8U8 and V8U8,
- * signed, which the core publishes where pixel shaders run. */
+ * signed, which the core publishes where pixel shaders run, and DXT1, DXT3
+ * and DXT5 (dxt_textures), whose bytes are a 4 x 4 block's. */
 static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
                                   DWORD *bytes_out, DWORD *has_alpha,
                                   DWORD *snorm)
@@ -150,6 +157,19 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
         v9x_u32 unused;
         v9x_u32 bytes;
 
+        if (!v9x_d3d_eg_trinity() &&
+            (format->dwFlags & V9X_DDPF_FOURCC) != 0ul &&
+            (format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1 ||
+             format->dwFourCC == V9X_D3D_EG_FOURCC_DXT3 ||
+             format->dwFourCC == V9X_D3D_EG_FOURCC_DXT5)) {
+            *bytes_out = format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1 ? 8ul
+                                                                    : 16ul;
+            *has_alpha = 1ul;
+            return format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1
+                       ? V9X_EG_FORMAT_BC1
+                       : format->dwFourCC == V9X_D3D_EG_FOURCC_DXT3
+                             ? V9X_EG_FORMAT_BC2 : V9X_EG_FORMAT_BC3;
+        }
         /* GCN's rule for what names the two (d3d_vi_map.h). */
         if (v9x_d3d_eg_trinity() ||
             !v9x_d3d_vi_signed_format(format->dwFlags, format->dwFourCC,
@@ -217,6 +237,15 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
         return V9X_EG_COLOR_8_8_8_8;
     }
     return V9X_D3D_EG_TEXTURE_UNKNOWN;
+}
+
+/* A placed level's lPitch from its pitch in texels, bytes being
+ * v9x_d3d_eg_format_of's: a DXT level's is a row of blocks. */
+static DWORD v9x_d3d_eg_row_bytes(DWORD format, DWORD bytes,
+                                  DWORD pitch_texels)
+{
+    return (V9X_EG_FORMAT_IS_BC(format) ? pitch_texels / 4ul
+                                        : pitch_texels) * bytes;
 }
 
 static int v9x_d3d_eg_texture_format(const V9X_DD_SURFACE_LCL *surface,
@@ -423,7 +452,9 @@ static void v9x_d3d_eg_resolve_chain(const V9X_DD_SURFACE_LCL *surface,
         }
         if (next == 0 || next->lpGbl == 0 ||
             v9x_surface_offset(next) != texture->offset + offsets[found] ||
-            (DWORD)next->lpGbl->lPitch != pitches[found] * bytes) {
+            (DWORD)next->lpGbl->lPitch !=
+                v9x_d3d_eg_row_bytes(texture->format, bytes,
+                                     pitches[found])) {
             if (next != 0) {
                 ++v9x_hal->d3d_diagnostics.mip_gap_shape;
             }
@@ -530,11 +561,21 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (texture->format == V9X_D3D_EG_TEXTURE_UNKNOWN) {
         return;
     }
+    /* A DXT surface DirectDraw placed (its heap named: the engine's
+     * placements leave lpVidMemHeap, dwBlockSizeX, null) is rows, not the
+     * tiles the sampler reads, and its lPitch a linear size. */
+    if (V9X_EG_FORMAT_IS_BC(texture->format) &&
+        surface->lpGbl->dwBlockSizeX != 0ul) {
+        texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+        return;
+    }
     texture->has_alpha = has_alpha;
     texture->snorm = snorm;
     texture->width = (DWORD)surface->lpGbl->wWidth;
     texture->height = (DWORD)surface->lpGbl->wHeight;
-    texture->pitch_texels = (DWORD)surface->lpGbl->lPitch / bytes;
+    texture->pitch_texels = (DWORD)surface->lpGbl->lPitch / bytes *
+                            (V9X_EG_FORMAT_IS_BC(texture->format) ? 4ul
+                                                                  : 1ul);
     texture->offset = offset;
     texture->levels = 1ul;
     texture->mip_offset = offset;
@@ -1463,7 +1504,8 @@ static DWORD v9x_d3d_eg_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
         }
         seen[face] |= 1ul << level;
         offsets[index] = level_offsets[level] + face * slices[level];
-        pitches[index] = level_pitches[level] * bytes;
+        pitches[index] = v9x_d3d_eg_row_bytes(format, bytes,
+                                              level_pitches[level]);
     }
     if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total, offsets,
                             pitches, &base) != 0ul) {
@@ -1485,7 +1527,8 @@ static DWORD v9x_d3d_eg_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
  * texture of a format this engine samples gets each level in a block of
  * its own, 256-aligned, its rows whole multiples of 64 bytes, which the
  * sampler needs (eg_3d.h, v9x_eg_3d_texture_pitch): V9XDDP's 16x16 1555
- * TexPhase texture at 32 bytes a row read every odd row wrong.
+ * TexPhase texture at 32 bytes a row read every odd row wrong. A DXT level
+ * is whole tiles both ways, which DirectDraw cannot size.
  */
 static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
 {
@@ -1586,8 +1629,11 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                 (DWORD)member->lpGbl->wHeight != height) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
-            pitches[level] = v9x_eg_3d_texture_pitch(format, width) * bytes;
-            rows[level] = height;
+            pitches[level] = v9x_d3d_eg_row_bytes(
+                format, bytes, v9x_eg_3d_texture_pitch(format, width));
+            rows[level] = V9X_EG_FORMAT_IS_BC(format) ?
+                          v9x_eg_3d_texture_pitch(format, height) / 4ul :
+                          height;
         }
         /* A chain in one block, where the sampler finds its levels from
          * the base and MIP_ADDRESS (eg_3d.h, v9x_eg_3d_mip_layout). */
@@ -1600,7 +1646,8 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
             for (level = 0ul; level < data->dwSCnt; ++level) {
-                pitches[level] *= bytes;
+                pitches[level] = v9x_d3d_eg_row_bytes(format, bytes,
+                                                      pitches[level]);
             }
             if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total,
                                     offsets, pitches, &base) != 0ul) {
@@ -1620,6 +1667,172 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/*
+ * DXT levels and the CPU, as GCN's (d3d_vi.c). Whatever writes a DXT
+ * surface - the Direct3D 8 runtime uploading a managed texture, or
+ * DirectDraw's own Blt - writes its rows of blocks back to back from the
+ * address Lock hands out, while the engine keeps the level in tiles
+ * (v9x_eg_3d_bc_block_offset). So Lock points the level, for the lock's
+ * length, at a packed copy in the locking process's memory, filled from the
+ * tiles; Unlock writes it back and points the level at its tiles again.
+ * Locks come and go under the Win16 lock, a few at a time. HAL statics are
+ * shared by every process; the copy is the locking process's own.
+ */
+#define V9X_D3D_EG_BC_LOCKS 8ul
+
+typedef struct v9x_d3d_eg_bc_lock {
+    const V9X_DD_SURFACE_LCL *surface;  /* null: the slot is free */
+    DWORD process;
+    DWORD tiled;
+    DWORD *linear;
+} V9X_D3D_EG_BC_LOCK;
+
+static V9X_D3D_EG_BC_LOCK v9x_d3d_eg_bc_locks[V9X_D3D_EG_BC_LOCKS];
+
+/* The slot surface is locked in, or null; for null, a free slot. */
+static V9X_D3D_EG_BC_LOCK *v9x_d3d_eg_bc_slot(
+    const V9X_DD_SURFACE_LCL *surface)
+{
+    DWORD n;
+
+    for (n = 0ul; n < V9X_D3D_EG_BC_LOCKS; ++n) {
+        if (v9x_d3d_eg_bc_locks[n].surface == surface) {
+            return &v9x_d3d_eg_bc_locks[n];
+        }
+    }
+    return 0;
+}
+
+/* An engine-placed DXT level: its blocks across and down, a block's bytes
+ * and its pitch in blocks; 0 for any other surface. */
+static int v9x_d3d_eg_bc_level(const V9X_DD_SURFACE_LCL *surface,
+                               DWORD *across, DWORD *down, DWORD *block,
+                               DWORD *pitch_blocks)
+{
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        surface->lpGbl->dwBlockSizeX != 0ul ||
+        surface->lpGbl->lPitch <= 0l) {
+        return 0;
+    }
+    format = v9x_d3d_eg_format_of(surface, block, &has_alpha, &snorm);
+    if (!V9X_EG_FORMAT_IS_BC(format)) {
+        return 0;
+    }
+    *across = ((DWORD)surface->lpGbl->wWidth + 3ul) / 4ul;
+    *down = ((DWORD)surface->lpGbl->wHeight + 3ul) / 4ul;
+    *pitch_blocks = (DWORD)surface->lpGbl->lPitch / *block;
+    return *across != 0ul && *down != 0ul && *across <= *pitch_blocks &&
+           (*pitch_blocks % V9X_EG_BC_TILE_BLOCKS) == 0ul;
+}
+
+static void v9x_d3d_eg_lock_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    V9X_D3D_EG_BC_LOCK *slot;
+    DWORD across;
+    DWORD down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    /* A level locked already points at its copy. */
+    if (!v9x_d3d_eg_bc_level(surface, &across, &down, &block,
+                             &pitch_blocks) ||
+        v9x_d3d_eg_bc_slot(surface) != 0) {
+        return;
+    }
+    slot = v9x_d3d_eg_bc_slot(0);
+    if (slot == 0) {
+        return;
+    }
+    slot->linear = (DWORD *)VirtualAlloc(0, across * down * block,
+                                         MEM_COMMIT | MEM_RESERVE,
+                                         PAGE_READWRITE);
+    if (slot->linear == 0) {
+        return;
+    }
+    v9x_eg_3d_bc_copy((v9x_u32 *)surface->lpGbl->fpVidMem,
+                      (v9x_u32 *)slot->linear, across * block, block,
+                      pitch_blocks, 0ul, 0ul, across, down, 0ul);
+    slot->surface = surface;
+    slot->process = GetCurrentProcessId();
+    slot->tiled = surface->lpGbl->fpVidMem;
+    surface->lpGbl->fpVidMem = (DWORD)slot->linear;
+}
+
+/* Points a locked DXT level back at its tiles, its copy written into them
+ * when write_back. */
+static void v9x_d3d_eg_bc_unlock(const V9X_DD_SURFACE_LCL *surface,
+                                 int write_back)
+{
+    V9X_D3D_EG_BC_LOCK *slot;
+    DWORD across;
+    DWORD down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    if (surface == 0 || surface->lpGbl == 0) {
+        return;
+    }
+    slot = v9x_d3d_eg_bc_slot(surface);
+    if (slot == 0) {
+        return;
+    }
+    surface->lpGbl->fpVidMem = slot->tiled;
+    /* The copy lives in the process that locked; from another one only
+     * the address can be put back. */
+    if (slot->process == GetCurrentProcessId()) {
+        if (write_back &&
+            v9x_d3d_eg_bc_level(surface, &across, &down, &block,
+                                &pitch_blocks)) {
+            v9x_eg_3d_bc_copy((v9x_u32 *)slot->tiled,
+                              (v9x_u32 *)slot->linear, across * block, block,
+                              pitch_blocks, 0ul, 0ul, across, down, 1ul);
+        }
+        (void)VirtualFree(slot->linear, 0ul, MEM_RELEASE);
+    }
+    slot->surface = 0;
+    slot->linear = 0;
+}
+
+static void v9x_d3d_eg_unlock_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    v9x_d3d_eg_bc_unlock(surface, 1);
+}
+
+/*
+ * The core's TEXBLT into an engine-placed DXT level, its blocks handed over
+ * as rows: each goes to its tile. A level locked at the time points at its
+ * copy, where rows are right, so it is left to the core.
+ */
+static int v9x_d3d_eg_texture_write_cells(const V9X_DD_SURFACE_LCL *surface,
+                                          DWORD x, DWORD y, const BYTE *from,
+                                          LONG from_pitch, DWORD cell_bytes,
+                                          DWORD across, DWORD down)
+{
+    DWORD level_across;
+    DWORD level_down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    if (from == 0 || from_pitch <= 0l ||
+        !v9x_d3d_eg_bc_level(surface, &level_across, &level_down, &block,
+                             &pitch_blocks) ||
+        block != cell_bytes || x + across > level_across ||
+        y + down > level_down || v9x_d3d_eg_bc_slot(surface) != 0) {
+        return 0;
+    }
+    v9x_eg_3d_bc_copy((v9x_u32 *)surface->lpGbl->fpVidMem, (v9x_u32 *)from,
+                      (v9x_u32)from_pitch, block, pitch_blocks, x, y, across,
+                      down, 1ul);
+    return 1;
+}
+
 static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
     const V9X_DD_SURFACE_LCL *surface =
@@ -1627,6 +1840,9 @@ static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     V9X_D3D_EG_CUBE *cube;
     DWORD offset;
 
+    /* Destroyed while locked: a DXT level is pointed back at its tiles
+     * first, so the release below finds the block it placed. */
+    v9x_d3d_eg_bc_unlock(surface, 0);
     /* A cube's +X top frees the block; forget the cube that started there,
      * by the offset it had before the release. */
     offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
@@ -1653,9 +1869,14 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg = {
     0,                                  /* draw_indexed */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
-    0,                                  /* lock_surface */
-    0,                                  /* unlock_surface */
-    v9x_d3d_eg_draw_shader
+    v9x_d3d_eg_lock_surface,            /* DXT levels, tiled */
+    v9x_d3d_eg_unlock_surface,
+    v9x_d3d_eg_draw_shader,
+    0,                                  /* surface_written */
+    0ul,                                /* ddi9 */
+    0,                                  /* draw_shader9 */
+    0,                                  /* texture_level */
+    v9x_d3d_eg_texture_write_cells
 };
 
 /* Trinity's: one texture stage. */

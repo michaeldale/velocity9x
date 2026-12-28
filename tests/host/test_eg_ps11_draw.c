@@ -469,7 +469,7 @@ static void test_refusals(void)
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
     CHECK(v9x_eg_3d_build_ps11(&state, &good, &stream) == V9X_STATUS_OK);
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
-    for (n = 0ul; n < 15ul; ++n) {
+    for (n = 0ul; n < 17ul; ++n) {
         ps11 = good;
         switch (n) {
         case 0ul: ps11.input_count = 0ul; break;
@@ -479,7 +479,7 @@ static void test_refusals(void)
         case 4ul: ps11.constants_bytes = 0ul; break;
         case 5ul: ps11.texture[1].pitch = 8ul; break;
         case 6ul: ps11.texture[1].gpu = 0x80ul; break;
-        case 7ul: ps11.texture[1].format = 0x31ul; break;
+        case 7ul: ps11.texture[1].format = 0x34ul; break;
         case 8ul: ps11.export_count = 0ul; break;
         case 9ul: ps11.export_count = 7ul; break;
         /* An input past the exports there are. */
@@ -489,6 +489,14 @@ static void test_refusals(void)
         case 12ul: ps11.texture[1].format = V9X_EG_COLOR_8_8; break;
         case 13ul:
             ps11.texture[1].format = V9X_EG_COLOR_5_6_5;
+            ps11.texture[1].snorm = 1ul;
+            break;
+        /* A DXT texture's rows are whole tiles, 32 texels; none is
+         * signed. */
+        case 14ul: ps11.texture[1].format = V9X_EG_FORMAT_BC1; break;
+        case 15ul:
+            ps11.texture[1].format = V9X_EG_FORMAT_BC3;
+            ps11.texture[1].pitch = 32ul;
             ps11.texture[1].snorm = 1ul;
             break;
         /* A chain's rows are 64 texels. */
@@ -534,6 +542,28 @@ static void test_refusals(void)
     CHECK(read_packets(stream.count));
     CHECK(resource[8ul + 4ul] == 0x0b080055ul &&
           FIELD(resource[8ul + 7ul], 0, 6) == V9X_EG_COLOR_8_8);
+
+    /* DXT: 1D tiled at one level, in a chain and as a cube, red already
+     * in x. */
+    ps11 = good;
+    ps11.texture[1].format = V9X_EG_FORMAT_BC1;
+    ps11.texture[1].pitch = 32ul;
+    ps11.texture[1].gpu = 0x10000ul;
+    for (n = 0ul; n < 3ul; ++n) {
+        ps11.texture[1].levels = n == 0ul ? 1ul : 4ul;
+        ps11.texture[1].mip_gpu = n == 0ul ? 0ul : 0x10200ul;
+        ps11.texture[1].cube = n == 2ul ? 1ul : 0ul;
+        v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+        CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
+              V9X_STATUS_OK);
+        CHECK(read_packets(stream.count));
+        CHECK(FIELD(resource[8ul], 0, 3) == (n == 2ul ? 3ul : 1ul) &&
+              FIELD(resource[8ul], 6, 12) == 3ul &&
+              FIELD(resource[8ul + 1ul], 28, 4) == 2ul &&
+              resource[8ul + 3ul] == (n == 0ul ? 0x100ul : 0x102ul) &&
+              resource[8ul + 4ul] == 0x06880000ul &&
+              FIELD(resource[8ul + 7ul], 0, 6) == 0x31ul);
+    }
 
     /* A cube: DIM 3, linear aligned whether or not it has levels, one
      * cube deep, array slices 0 to 5. */

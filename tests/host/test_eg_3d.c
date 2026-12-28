@@ -869,8 +869,127 @@ static void test_cube(void)
     CHECK(pitches[0] == 128ul && slices[0] == 0x1000ul && total == 0x6000ul);
     CHECK(v9x_eg_3d_cube_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 5ul, offsets,
                                 slices, pitches, &total) == 0);
-    CHECK(v9x_eg_3d_cube_layout(0x31ul, 8ul, 1ul, offsets, slices, pitches,
+    CHECK(v9x_eg_3d_cube_layout(0x34ul, 8ul, 1ul, offsets, slices, pitches,
                                 &total) == 0);
+}
+
+/* DXT: the offsets and block places are the ones V9XEG3D /bcmap read on
+ * the HD 5450 (docs\decisions\2026-12-28-terascale-ps11-step7-dxt.md). */
+static void test_bc(void)
+{
+    static const v9x_u32 bc1_row1[8] = {
+        0x10ul, 0x18ul, 0x30ul, 0x38ul, 0x50ul, 0x58ul, 0x70ul, 0x78ul };
+    static const v9x_u32 bc3_row3[8] = {
+        0x110ul, 0x130ul, 0x150ul, 0x170ul, 0x190ul, 0x1b0ul, 0x1d0ul,
+        0x1f0ul };
+    static v9x_u32 tiled[0x1000 / 4];
+    static v9x_u32 linear[0x1000 / 4];
+    static v9x_u32 back[0x1000 / 4];
+    struct v9x_eg_pm4 stream;
+    struct v9x_eg_3d_state state;
+    v9x_u32 offsets[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+    v9x_u32 at;
+
+    for (at = 0ul; at < 8ul; ++at) {
+        CHECK(v9x_eg_3d_bc_block_offset(8ul, 8ul, at, 1ul) == bc1_row1[at]);
+        CHECK(v9x_eg_3d_bc_block_offset(16ul, 8ul, at, 3ul) ==
+              bc3_row3[at]);
+    }
+    CHECK(v9x_eg_3d_bc_block_offset(8ul, 16ul, 15ul, 11ul) == 0x6f8ul);
+    CHECK(v9x_eg_3d_bc_block_offset(8ul, 16ul, 0ul, 8ul) == 0x400ul);
+    CHECK(v9x_eg_3d_bc_block_offset(16ul, 16ul, 15ul, 11ul) == 0xdf0ul);
+    CHECK(v9x_eg_3d_bc_block_offset(8ul, 32ul, 16ul, 0ul) == 0x400ul);
+
+    /* Levels, each whole tiles: 64x64 BC1 and BC3, 256x64, 16x64. */
+    CHECK(v9x_eg_3d_mip_layout(V9X_EG_FORMAT_BC1, 64ul, 64ul, 7ul, offsets,
+                               pitches, &total) == 1);
+    CHECK(offsets[1] == 0x800ul && offsets[2] == 0xa00ul &&
+          offsets[3] == 0xc00ul && offsets[6] == 0x1200ul &&
+          total == 0x1400ul && pitches[0] == 64ul && pitches[1] == 32ul &&
+          pitches[6] == 32ul);
+    CHECK(v9x_eg_3d_mip_layout(V9X_EG_FORMAT_BC3, 64ul, 64ul, 7ul, offsets,
+                               pitches, &total) == 1);
+    CHECK(offsets[1] == 0x1000ul && offsets[2] == 0x1400ul &&
+          offsets[3] == 0x1800ul);
+    CHECK(v9x_eg_3d_mip_layout(V9X_EG_FORMAT_BC1, 256ul, 64ul, 9ul, offsets,
+                               pitches, &total) == 1);
+    CHECK(offsets[2] - offsets[1] == 0x800ul &&
+          offsets[3] - offsets[1] == 0xc00ul &&
+          offsets[4] - offsets[1] == 0xe00ul);
+    CHECK(v9x_eg_3d_mip_layout(V9X_EG_FORMAT_BC1, 16ul, 64ul, 7ul, offsets,
+                               pitches, &total) == 1);
+    CHECK(offsets[1] == 0x400ul && offsets[2] == 0x600ul &&
+          pitches[0] == 32ul);
+    CHECK(v9x_eg_3d_texture_pitch(V9X_EG_FORMAT_BC2, 40ul) == 64ul &&
+          v9x_eg_3d_texture_pitch(V9X_EG_FORMAT_BC1, 1ul) == 32ul);
+    /* A chain whose sides are not powers of two was not measured. */
+    CHECK(v9x_eg_3d_mip_layout(V9X_EG_FORMAT_BC1, 48ul, 64ul, 2ul, offsets,
+                               pitches, &total) == 0);
+
+    /* Cubes: six face slots at one level, eight with levels. */
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_FORMAT_BC1, 32ul, 1ul, offsets,
+                                slices, pitches, &total) == 1);
+    CHECK(slices[0] == 0x200ul && total == 0xc00ul);
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_FORMAT_BC1, 32ul, 6ul, offsets,
+                                slices, pitches, &total) == 1);
+    CHECK(offsets[1] == 0x1000ul && offsets[2] == 0x2000ul &&
+          offsets[3] == 0x3000ul && slices[3] == 0x200ul);
+    CHECK(v9x_eg_3d_cube_layout(V9X_EG_FORMAT_BC3, 32ul, 6ul, offsets,
+                                slices, pitches, &total) == 1);
+    CHECK(slices[1] == 0x400ul && offsets[2] - offsets[1] == 0x2000ul);
+
+    /* Rows of blocks into the tiles and out again, whole and in part. */
+    for (at = 0ul; at < 0x400ul; ++at) {
+        linear[at] = 0x01000193ul * (at + 1ul);
+        back[at] = 0ul;
+        tiled[at] = 0ul;
+    }
+    v9x_eg_3d_bc_copy(tiled, linear, 128ul, 8ul, 16ul, 0ul, 0ul, 16ul, 16ul,
+                      1ul);
+    CHECK(tiled[0x10ul / 4ul] == linear[128ul / 4ul] &&
+          tiled[0x6f8ul / 4ul + 1ul] == linear[(11ul * 128ul + 15ul * 8ul) /
+                                               4ul + 1ul]);
+    v9x_eg_3d_bc_copy(tiled, back, 128ul, 8ul, 16ul, 0ul, 0ul, 16ul, 16ul,
+                      0ul);
+    CHECK(memcmp(back, linear, 0x800) == 0);
+    v9x_eg_3d_bc_copy(tiled, back, 16ul, 16ul, 8ul, 3ul, 5ul, 1ul, 2ul, 0ul);
+    CHECK(back[0] == tiled[v9x_eg_3d_bc_block_offset(16ul, 8ul, 3ul, 5ul) /
+                           4ul] &&
+          back[4] == tiled[v9x_eg_3d_bc_block_offset(16ul, 8ul, 3ul, 6ul) /
+                           4ul]);
+
+    /* The fixed function's texture: 1D tiled, one level or a chain, red
+     * decoded into x so exchanged with z to where memory order has it. */
+    fill_state(&state);
+    state.texture_format = V9X_EG_FORMAT_BC2;
+    state.texture_width = 16ul;
+    state.texture_height = 64ul;
+    state.texture_pitch = 32ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    for (at = 0ul; at < stream.count; ++at) {
+        if (buffer[at] == 0xc0086d00ul && buffer[at + 1ul] == 0ul) {
+            break;
+        }
+    }
+    CHECK(at < stream.count);
+    CHECK((buffer[at + 2ul] & 0xffful) == 0x0c1ul &&
+          (buffer[at + 3ul] >> 28) == V9X_EG_ARRAY_1D_TILED_THIN1 &&
+          buffer[at + 6ul] == 0x060a0000ul &&
+          (buffer[at + 9ul] & 0x3ful) == 0x32ul);
+    state.texture_levels = 7ul;
+    state.texture_mip_gpu = 0x00302000ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK((buffer[at + 3ul] >> 28) == V9X_EG_ARRAY_1D_TILED_THIN1 &&
+          buffer[at + 5ul] == 0x3020ul && buffer[at + 7ul] == 6ul);
+    /* Rows that are not whole tiles. */
+    state.texture_pitch = 16ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
 }
 
 static void test_draw(void)
@@ -907,6 +1026,7 @@ unsigned int v9x_run_eg_3d_tests(void)
     test_state_vertex_cache();
     test_mip();
     test_cube();
+    test_bc();
     test_draw();
     return failures;
 }

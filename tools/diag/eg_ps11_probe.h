@@ -43,6 +43,11 @@
 #include "velocity9x/ts_ps11.h"
 
 #define V9X_EGP_VARIANTS       7ul
+/* Not one of /ps11:N's: tex t0; mov r0, t0, for /bcmap, which nothing here
+ * judges. */
+#define V9X_EGP_BCMAP          7ul
+/* Stages whose texture is a cube, for v9x_egp_prepare: /bcface's. */
+static v9x_u32 v9x_egp_cubes;
 #define V9X_EGP_FOG_PROGRAM    5ul
 #define V9X_EGP_LARGEST        6ul
 #define V9X_EGP_LARGEST_MOVE   3ul          /* registers, 18 to 21 */
@@ -124,7 +129,7 @@ struct v9x_egp_program {
     v9x_u32 tokens[64];
 };
 
-static const struct v9x_egp_program v9x_egp_programs[V9X_EGP_VARIANTS] = {
+static const struct v9x_egp_program v9x_egp_programs[V9X_EGP_VARIANTS + 1ul] = {
     { "Arith", {
         V9X_PT_VER(1ul),
         V9X_PT_OP_DEF, V9X_PT_DST(V9X_PT_C, 1ul, 0xful, 0ul, 0ul),
@@ -212,6 +217,12 @@ static const struct v9x_egp_program v9x_egp_programs[V9X_EGP_VARIANTS] = {
         V9X_PT_BIG_LRP(0ul, 2ul, 0ul, 2ul), V9X_PT_BIG_LRP(1ul, 3ul, 1ul, 3ul),
         V9X_PT_BIG_LRP(0ul, 0ul, 0ul, 4ul), V9X_PT_BIG_LRP(1ul, 1ul, 1ul, 5ul),
         V9X_PT_BIG_LRP(0ul, 2ul, 0ul, 6ul), V9X_PT_BIG_LRP(1ul, 3ul, 1ul, 7ul),
+        V9X_PT_END } },
+    { "BcMap", {
+        V9X_PT_VER(1ul),
+        V9X_PT_OP_TEX, V9X_PT_TO_T(0ul),
+        V9X_PT_OP_MOV, V9X_PT_TO_R(0ul, 0xful),
+        V9X_PT_SRC_PLAIN(V9X_PT_T, 0ul),
         V9X_PT_END } }
 };
 
@@ -438,7 +449,7 @@ static v9x_u32 v9x_egp_prepare(v9x_u32 variant)
         return 0x100ul | where;
     }
     v9x_egp_make_env(variant, &v9x_egp_env);
-    desc.cube = 0ul;
+    desc.cube = v9x_egp_cubes;
     desc.projected = v9x_egp_env.projected;
     desc.unbound = 0ul;
     desc.fog = v9x_egp_fogged(variant) ? 1ul : 0ul;
