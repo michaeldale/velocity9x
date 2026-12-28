@@ -78,6 +78,11 @@ hook, and the core also gives it to OpenGL's shader draws, so those four
 could now take translated programs through the OpenGL driver. None of them
 has run it, and neither has OpenGL on this card. Trinity has neither.
 
+**Corrected the same day, step 8:** this was wrong about the HD 7570. It uses
+Cedar's own engine hook, so it has claimed DDI 8 since step 5's build. The
+others claim it since step 8
+([record](2026-12-28-terascale-ps11-step8-real-programs.md)).
+
 ## What it does not show
 
 - Refused draws during the probes: V9XD32 2 and V9XDDP 2 for a texture

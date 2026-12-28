@@ -93,6 +93,11 @@ but DXT is offered only in DDI 8's format list, and those chips do not claim
 DDI 8. Trinity refuses the formats. The block order has been measured on
 Cedar alone.
 
+**Corrected the same day, step 8:** this was wrong about the HD 7570. It uses
+Cedar's own engine hook, so it has claimed DDI 8 since step 5's build. The
+others claim it since step 8
+([record](2026-12-28-terascale-ps11-step8-real-programs.md)).
+
 ## What it does not show
 
 - Filtering inside DXT textures was not judged; every row samples points.

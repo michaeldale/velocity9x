@@ -55,7 +55,7 @@
 
 static v9x_u32 v9x_d3d_eg_stream[V9X_D3D_EG_STREAM_DWORDS];
 
-/* 16 and 32 bpp targets, Z16 1D-tiled, textures to 2048; the core clips
+/* 16 and 32 bpp targets, Z16 and Z24 1D-tiled, textures to 2048; the core clips
  * every triangle to the target (the guard band is not measured); pixel
  * centres at whole coordinates, which the PA is told (PIX_CENTER_HALF
  * clear), so the core moves nothing. */
@@ -74,15 +74,14 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* depth_fill_shift */
     1ul,            /* texture_units */
     0ul,            /* pixel_centre_half: the PA samples D3D's centres */
-    1ul,            /* depth_tiled: Z16 is 1D tiled */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
     65504ul,        /* target_pitch_max_xrgb8888 */
-    0ul,            /* depth32_bits: Z16 only for now */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
     0ul,            /* centre_in_engine */
     2ul,            /* texture_stages: v9x_d3d_eg_draw_two */
     0ul,            /* guard_band_ddi6 */
     1ul,            /* dxt_textures: step 7 of docs\plans\ati-terascale-
-                     * ps11.md. Only DDI 8's format list offers them, so
-                     * only a chip that claims DDI 8 */
+                     * ps11.md. Only DDI 8's format list offers them */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     /* batch_triangles: the core's runs as long as one call of
@@ -120,9 +119,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_trinity_limits = {
     0ul,            /* depth_fill_shift */
     1ul,            /* texture_units */
     0ul,            /* pixel_centre_half: the PA samples D3D's centres */
-    1ul,            /* depth_tiled: Z16 is 1D tiled */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
     65504ul,        /* target_pitch_max_xrgb8888 */
-    0ul,            /* depth32_bits: Z16 only for now */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
     0ul,            /* centre_in_engine */
     1ul,            /* texture_stages */
     0ul,            /* guard_band_ddi6 */
@@ -357,7 +356,12 @@ static void v9x_d3d_eg_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
+    /* Depth Z16, or Z24 in a 32-bit cell, at both target depths. Without the
+     * 32-bit one, Direct3D 8 had no depth format for an X8R8G8B8 back buffer
+     * and UT2004 stopped at its device setup, as on GCN before it
+     * (docs\decisions\2026-11-20-gcn-z24-depth.md). */
+    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
+        V9X_DDBD_16 | V9X_DDBD_32;
 
     /* RGB565, ARGB1555, ARGB4444, ARGB8888, then XRGB8888 below. */
     for (index = 0ul; index < 4ul; ++index) {
@@ -1396,7 +1400,7 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
 }
 
 /*
- * A rectangle of a Z16 at value, drawn on the CP (d3d_eg_map.h,
+ * A rectangle of a Z16 or Z24 at value, drawn on the CP (d3d_eg_map.h,
  * v9x_d3d_eg_depth_fill_draw): eng_eg.c's fill hands over every depth fill
  * short of the whole surface, which its DMA engine cannot write tiled.
  * The CP's batch waits for queued DMA work itself (eg_cp.c).
@@ -1408,10 +1412,10 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     V9X_R3D_VERTEX vertices[6];
     DWORD offset;
 
+    /* v9x_d3d_eg_depth_fill_draw refuses a cell that is not 2 or 4 bytes. */
     (void)wait;
     if (surface == 0 || rect == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l || !v9x_d3d_eg_ready() ||
-        v9x_d3d_depth_bytes_per_pixel(surface) != 2ul ||
         rect[0] < 0l || rect[1] < 0l) {
         return V9X_BLT_DECLINED;
     }
@@ -1420,6 +1424,7 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
         !v9x_d3d_eg_depth_fill_draw(offset, (DWORD)surface->lpGbl->lPitch,
                                     (DWORD)surface->lpGbl->wWidth,
                                     (DWORD)surface->lpGbl->wHeight,
+                                    v9x_d3d_depth_bytes_per_pixel(surface),
                                     (DWORD)rect[0], (DWORD)rect[1],
                                     (DWORD)rect[2], (DWORD)rect[3], value,
                                     surface, &draw, vertices)) {
@@ -1521,9 +1526,9 @@ static DWORD v9x_d3d_eg_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
 
 /*
  * Placement. An offscreen render target gets its pitch rounded to 8
- * pixels and 32 bytes, 256-aligned. A Z16 buffer gets its pitch rounded to 16 pixels,
- * the bind alignment and whole 8-pixel tiles, and its rows to 8, the DB's
- * 1D tile, 256-aligned. A video-memory
+ * pixels and 32 bytes, 256-aligned. A Z buffer gets its pitch rounded to 32
+ * bytes, the bind alignment and whole 8-pixel tiles, and its rows to 8, the
+ * DB's 1D tile, 256-aligned. A video-memory
  * texture of a format this engine samples gets each level in a block of
  * its own, 256-aligned, its rows whole multiples of 64 bytes, which the
  * sampler needs (eg_3d.h, v9x_eg_3d_texture_pitch): V9XDDP's 16x16 1555
@@ -1599,11 +1604,11 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                       1ul) & ~(v9x_d3d_eg_limits.target_pitch_align - 1ul);
         rows[0] = height;
     } else if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
-        if (data->dwSCnt != 1ul ||
-            v9x_d3d_depth_bytes_per_pixel(surface) != 2ul) {
+        bytes = v9x_d3d_depth_bytes_per_pixel(surface);
+        if (data->dwSCnt != 1ul || (bytes != 2ul && bytes != 4ul)) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[0] = (width * 2ul + V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul) &
+        pitches[0] = (width * bytes + V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul) &
                      ~(V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul);
         rows[0] = (height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);

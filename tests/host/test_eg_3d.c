@@ -643,6 +643,18 @@ static void test_state(void)
     CHECK(reg_value(buffer, stream.count, 0x2880cul) == 0x240ul);
     state.kill = 0ul;
 
+    /* 32-bit cells: FORMAT Z_24 in the same tile mode, the sizes in
+     * pixels and tiles unchanged. */
+    fill_state(&state);
+    state.depth_32 = 1ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    count = stream.count;
+    at = find_reg(buffer, count, 0x28040ul);
+    CHECK(at != count && buffer[at + 2ul] == 0x22ul &&
+          buffer[at + 8ul] == (79ul | (59ul << 11)) &&
+          buffer[at + 9ul] == 4799ul);
+
     /* GPU address 0 is memory like any other: on M-BXMFA8 the heap starts
      * there, and after a flip the back buffer is the surface at offset 0
      * (V9XD32 at 32 bpp, boot 14). Depth and texture are switched by their

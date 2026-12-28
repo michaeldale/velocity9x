@@ -377,14 +377,15 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
         }
     }
 
-    /* Depth, when enabled and bound: Z16 as d3d_eg.c places it, rows padded
-     * to the tile. Disabled, the DB has no buffer and neither tests nor
+    /* Depth, when enabled and bound: Z16 or Z24 as d3d_eg.c places it, rows
+     * padded to the tile. Disabled, the DB has no buffer and neither tests nor
      * writes, which is Direct3D's ZENABLE FALSE. */
     if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
         draw->depth.pitch != 0ul) {
-        if (depth_bytes != 2ul ||
-            (draw->depth.pitch % V9X_D3D_EG_DEPTH_PITCH_UNIT) != 0ul ||
-            draw->depth.pitch / 2ul < draw->target.width ||
+        if ((depth_bytes != 2ul && depth_bytes != 4ul) ||
+            (draw->depth.pitch %
+             (V9X_D3D_EG_DEPTH_TILE_PIXELS * depth_bytes)) != 0ul ||
+            draw->depth.pitch / depth_bytes < draw->target.width ||
             draw->depth.height < draw->target.height ||
             ((heap_gpu + draw->depth.offset) &
              (V9X_D3D_EG_SURFACE_ALIGN - 1ul)) != 0ul) {
@@ -395,7 +396,8 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
         }
         state->has_depth = 1ul;
         state->depth_gpu = heap_gpu + draw->depth.offset;
-        state->depth_pitch = draw->depth.pitch / 2ul;
+        state->depth_32 = depth_bytes == 4ul ? 1ul : 0ul;
+        state->depth_pitch = draw->depth.pitch / depth_bytes;
         state->depth_height =
             (draw->depth.height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
@@ -740,6 +742,7 @@ void v9x_d3d_eg_combine_program(v9x_u32 combine, V9X_PS11_PROGRAM *program)
 
 int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
                                v9x_u32 width, v9x_u32 height,
+                               v9x_u32 bytes_per_pixel,
                                v9x_u32 left, v9x_u32 top,
                                v9x_u32 right, v9x_u32 bottom,
                                v9x_u32 value, void *object,
@@ -749,7 +752,8 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
     v9x_u32 index;
     float z;
 
-    if (left >= right || top >= bottom || right > width || bottom > height) {
+    if (left >= right || top >= bottom || right > width || bottom > height ||
+        (bytes_per_pixel != 2ul && bytes_per_pixel != 4ul)) {
         return 0;
     }
     for (index = 0ul; index < sizeof(*draw); ++index) {
@@ -759,10 +763,12 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
     draw->target.pitch = pitch;
     draw->target.width = width;
     draw->target.height = height;
-    draw->target.format = V9X_R3D_FORMAT_RGB565;
+    draw->target.format = bytes_per_pixel == 4ul ? V9X_R3D_FORMAT_XRGB8888
+                                                 : V9X_R3D_FORMAT_RGB565;
     draw->target.object = object;
     draw->depth = draw->target;
-    draw->depth.format = V9X_R3D_DEPTH_Z16;
+    draw->depth.format = bytes_per_pixel == 4ul ? V9X_R3D_DEPTH_Z24X8
+                                                : V9X_R3D_DEPTH_Z16;
     draw->depth_enable = 1ul;
     draw->depth_write = 1ul;
     draw->depth_func = V9X_R3D_CMP_ALWAYS;
@@ -779,7 +785,9 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
 
     /* Computed in double, as d3d_hsw_map.c's fill does: the VS passes sz
      * through as Z (VTX_Z_FMT), so the far plane is exactly 1.0. */
-    z = (float)((double)(value & 0xfffful) / 65535.0);
+    z = bytes_per_pixel == 4ul
+            ? (float)((double)(value & 0x00fffffful) / 16777215.0)
+            : (float)((double)(value & 0xfffful) / 65535.0);
     for (index = 0ul; index < 6ul; ++index) {
         vertices[index].sz = z;
         vertices[index].rhw = 1.0f;

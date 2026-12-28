@@ -352,7 +352,7 @@ static void test_depth(void)
     CHECK(map(&draw, 0, 2ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);
     CHECK(state.depth_gpu == HEAP_GPU + 0x00100000ul &&
           state.depth_pitch == 640ul && state.depth_height == 480ul);
-    CHECK(state.depth_control == 0x36ul);
+    CHECK(state.depth_control == 0x36ul && state.depth_32 == 0ul);
     /* Writes off; NEVER is code 0. */
     draw.depth_write = 0ul;
     draw.depth_func = V9X_R3D_CMP_NEVER;
@@ -362,10 +362,22 @@ static void test_depth(void)
     draw.depth_enable = 0ul;
     CHECK(map(&draw, 0, 2ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);
     CHECK(state.has_depth == 0ul);
-    /* Refusals: 32-bit cells, a pitch off the tile, an offset off 256, a
+    /* Refusals: a Z16's pitch with 32-bit cells, which is half a row, a
+     * cell of neither size, a pitch off the tile, an offset off 256, a
      * function past ALWAYS. */
     draw.depth_enable = 1ul;
     draw.depth_func = V9X_R3D_CMP_LESS;
+    CHECK(map(&draw, 0, 4ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_DEPTH_SURFACE);
+    CHECK(map(&draw, 0, 3ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_DEPTH_SURFACE);
+    /* 32-bit cells at their own pitch: 24-bit depth, the pitch still in
+     * pixels. */
+    draw.depth.pitch = 2560ul;
+    CHECK(map(&draw, 0, 4ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);
+    CHECK(state.depth_32 == 1ul && state.depth_pitch == 640ul &&
+          state.depth_height == 480ul);
+    draw.depth.pitch = 2576ul;
     CHECK(map(&draw, 0, 4ul, &state, &vs, &ps) ==
           V9X_D3D_EG_REFUSE_DEPTH_SURFACE);
     draw.depth.pitch = 1288ul;
@@ -619,7 +631,7 @@ static void test_depth_fill(void)
      * of a 640x480 Z16 (pitch 1280, 256-aligned) to the far plane. The
      * draw writes no colour, tests ALWAYS with writes on, and is scissored
      * to the rectangle. */
-    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul,
+    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul, 2ul,
                                      100ul, 400ul, 164ul, 464ul, 0xfffful,
                                      &depth_object, &draw, v));
     CHECK(map(&draw, 0, 2ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);
@@ -639,16 +651,33 @@ static void test_depth_fill(void)
     }
 
     /* Half scale is 32767/65535, not 0.5. */
-    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul,
+    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul, 2ul,
                                      0ul, 0ul, 8ul, 8ul, 0x7ffful,
                                      &depth_object, &draw, v));
     CHECK(v[0].sz == (float)(32767.0 / 65535.0));
 
+    /* 32-bit cells: the value on the 24-bit scale, whatever the high byte
+     * holds, and the draw maps with a 32-bit depth buffer. */
+    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 2560ul, 640ul, 480ul,
+                                     4ul, 0ul, 0ul, 8ul, 8ul, 0xfffffffful,
+                                     &depth_object, &draw, v));
+    CHECK(v[0].sz == 1.0f);
+    CHECK(map(&draw, 0, 4ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);
+    CHECK(state.has_depth == 1ul && state.depth_32 == 1ul &&
+          state.depth_pitch == 640ul && state.target_pitch == 640ul);
+    CHECK(v9x_d3d_eg_depth_fill_draw(0x00100000ul, 2560ul, 640ul, 480ul,
+                                     4ul, 0ul, 0ul, 8ul, 8ul, 0x00400000ul,
+                                     &depth_object, &draw, v));
+    CHECK(v[0].sz == (float)(4194304.0 / 16777215.0));
+    CHECK(!v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1920ul, 640ul, 480ul,
+                                      3ul, 0ul, 0ul, 8ul, 8ul, 0ul,
+                                      &depth_object, &draw, v));
+
     /* Refused: an empty rectangle, one past the surface. */
-    CHECK(!v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul,
+    CHECK(!v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul, 2ul,
                                       10ul, 10ul, 10ul, 20ul, 0ul,
                                       &depth_object, &draw, v));
-    CHECK(!v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul,
+    CHECK(!v9x_d3d_eg_depth_fill_draw(0x00100000ul, 1280ul, 640ul, 480ul, 2ul,
                                       0ul, 0ul, 641ul, 20ul, 0ul,
                                       &depth_object, &draw, v));
 }

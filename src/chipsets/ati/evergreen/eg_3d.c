@@ -527,6 +527,7 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_CB_WRITE_RGB             0x00000007ul
 #define EG_DB_Z_INFO_DWORDS         8ul
 #define EG_DB_FORMAT_Z_16           1ul
+#define EG_DB_FORMAT_Z_24           2ul
 #define EG_PS_EXPORTS_COLOR         2ul
 #define EG_SPI_SEMANTIC_BITS        8ul          /* SEMANTIC_n per byte */
 #define EG_SPI_PS_INPUT_DEFAULT_1   0x00000100ul /* DEFAULT_VAL(1) */
@@ -1302,11 +1303,13 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
                             state->kill != 0ul ? EG_DB_SHADER_KILL
                                                : EG_DB_SHADER_DEFAULT);
 
-    /* The depth buffer: Z16 1D tiled, no stencil, the stencil bases on
-     * the Z base. Without one, DB_Z_INFO keeps the default state's
+    /* The depth buffer: Z16 or Z24 1D tiled, no stencil, the stencil bases
+     * on the Z base. Without one, DB_Z_INFO keeps the default state's
      * INVALID format and the test is off. */
     if (state->has_depth != 0ul) {
-        words[0] = EG_DB_FORMAT_Z_16 | (V9X_EG_ARRAY_1D_TILED_THIN1 << 4);
+        words[0] = (state->depth_32 != 0ul ? EG_DB_FORMAT_Z_24
+                                           : EG_DB_FORMAT_Z_16) |
+                   (V9X_EG_ARRAY_1D_TILED_THIN1 << 4);
         words[1] = 0ul;
         words[2] = v9x_eg_3d_base256(state->gpu_high, state->depth_gpu);
         words[3] = words[2];

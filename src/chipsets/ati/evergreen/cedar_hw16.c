@@ -134,8 +134,9 @@ static unsigned long v9x_cedar_map_reason;
 static unsigned long v9x_cedar_map_value;
 
 /* What each chip claims once both windows are mapped. DirectX 8 pixel
- * shaders (DDI 8) only where they were drawn on the chip: Cedar, step 5 of
- * docs\plans\ati-terascale-ps11.md. */
+ * shaders (DDI 8) on every chip with Cedar's VLIW5 shader core, measured on
+ * Cedar (docs\plans\ati-terascale-ps11.md); a chip that misbehaves loses the
+ * bit here. Not Trinity, whose core is VLIW4 and has no translator yet. */
 #define V9X_CEDAR_CLAIMED_CAPS  (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                  V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                  V9X_DD_ENGINE_CAP_FLIP | \
@@ -145,16 +146,19 @@ static unsigned long v9x_cedar_map_value;
                                   V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                   V9X_DD_ENGINE_CAP_FLIP | \
                                   V9X_DD_ENGINE_CAP_D3D | \
+                                  V9X_DD_ENGINE_CAP_D3D_DDI8 | \
                                   V9X_DD_ENGINE_CAP_EG_JUNIPER)
 #define V9X_REDWOOD_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                   V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                   V9X_DD_ENGINE_CAP_FLIP | \
                                   V9X_DD_ENGINE_CAP_D3D | \
+                                  V9X_DD_ENGINE_CAP_D3D_DDI8 | \
                                   V9X_DD_ENGINE_CAP_EG_REDWOOD)
 #define V9X_CAICOS_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                  V9X_DD_ENGINE_CAP_SCREEN_COPY | \
                                  V9X_DD_ENGINE_CAP_FLIP | \
                                  V9X_DD_ENGINE_CAP_D3D | \
+                                 V9X_DD_ENGINE_CAP_D3D_DDI8 | \
                                  V9X_DD_ENGINE_CAP_EG_CAICOS)
 #define V9X_TRINITY_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
                                   V9X_DD_ENGINE_CAP_SCREEN_COPY | \

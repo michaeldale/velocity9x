@@ -312,8 +312,10 @@ struct v9x_eg_3d_state {
     v9x_u32 scissor_right;
     v9x_u32 scissor_bottom;
     v9x_u32 has_depth;
-    v9x_u32 depth_gpu;           /* Z16, 1D tiled */
-    v9x_u32 depth_pitch;
+    v9x_u32 depth_gpu;           /* 1D tiled */
+    /* Nonzero: 24-bit depth in the low bits of 32-bit cells. Zero: Z16. */
+    v9x_u32 depth_32;
+    v9x_u32 depth_pitch;         /* pixels */
     v9x_u32 depth_height;        /* a multiple of 8 */
     v9x_u32 depth_control;       /* v9x_eg_3d_depth_control */
     v9x_u32 blend_control;       /* v9x_eg_3d_blend */

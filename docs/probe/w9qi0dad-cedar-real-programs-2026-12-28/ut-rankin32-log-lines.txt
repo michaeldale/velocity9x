@@ -1,0 +1,5 @@
+Error: Audio initialization failed.
+Log: Enter SetRes: 800x600 Fullscreen 1
+Log: Using back-buffer format 22(32-bit)
+Log: Using depth-buffer format 77(32-bit)
+Log: WARNING: Texture [DemoPlayerSkins.DemoSkeleton] is corrupted.

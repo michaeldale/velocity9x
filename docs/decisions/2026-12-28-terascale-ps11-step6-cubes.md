@@ -71,6 +71,11 @@ Cedar only. The HD 5570, 5770, 7470 and 7570 share the engine's limits
 table, so its cube entry now says "with DDI 8" (`V9X_D3D_CUBES_WITH_DDI8`),
 and those four stay without cubes until they claim DDI 8. None has run this.
 
+**Corrected the same day, step 8:** this was wrong about the HD 7570. It uses
+Cedar's own engine hook, so it has claimed DDI 8 since step 5's build. The
+others claim it since step 8
+([record](2026-12-28-terascale-ps11-step8-real-programs.md)).
+
 ## What it does not show
 
 - Filtering across a cube's edges was not measured.

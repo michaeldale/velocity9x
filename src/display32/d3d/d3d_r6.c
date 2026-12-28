@@ -630,7 +630,7 @@ int v9x_d3d_r6_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     if (offset == 0xfffffffful ||
         !v9x_d3d_eg_depth_fill_draw(offset, (DWORD)surface->lpGbl->lPitch,
                                     (DWORD)surface->lpGbl->wWidth,
-                                    (DWORD)surface->lpGbl->wHeight,
+                                    (DWORD)surface->lpGbl->wHeight, 2ul,
                                     (DWORD)rect[0], (DWORD)rect[1],
                                     (DWORD)rect[2], (DWORD)rect[3], value,
                                     surface, &draw, vertices)) {
