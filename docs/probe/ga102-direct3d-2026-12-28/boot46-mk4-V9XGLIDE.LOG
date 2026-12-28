@@ -1,0 +1,12 @@
+1 pid=FFF989ED t=104290 attach instance=016F0000 version=1.13.0 V9XGLIDE build=noboard-1 time=2026-12-28 12:17:51 uptime-ms=104290 exe=C:\PROGRAM FILES\MIDWAY\MK4\MORTAL KOMBAT 4.EXE
+2 pid=FFF989ED t=104462 device: boards=0 describe result=4
+3 pid=FFF989ED t=104462 grSstQueryBoards#1 config=007AA1B0 -> boards=0
+4 pid=FFF989ED t=104462 detach: process exiting=0
+5 pid=FFF989ED t=104462 census detach swaps=0
+6 pid=FFF989ED t=104462 census   draws: drawn=0 refused=0 culled=0 skipped-textured=0
+7 pid=FFF989ED t=104462 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+8 pid=FFF989ED t=104462 census   draws: surfaces-lost=0
+9 pid=FFF989ED t=104462 census   sources: calls=0 refills=0 new=0
+10 pid=FFF989ED t=104462 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+11 pid=FFF989ED t=104462 census   batch ends: full=0 texture=0 state=0
+12 pid=FFF989ED t=104462 census   grSstQueryBoards calls=1 lines=1

@@ -23603,7 +23603,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     DWORD index;
 
     if (ops == 0) {
-        return V9X_R3D_RESULT_NOT_READY;
+        /* UNSUPPORTED when no mode or retry could change the answer, so
+         * that Glide reports no board: Mortal Kombat 4 and Tarzan took the
+         * board it offered on the RTX 3080 and never tried Direct3D
+         * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
+        return v9x_d3d_engine() == &v9x_d3d_engine_ga102
+                   ? V9X_R3D_RESULT_UNSUPPORTED
+                   : V9X_R3D_RESULT_NOT_READY;
     }
     out->abi_version = V9X_R3D_ABI_VERSION;
     out->generation = v9x_r3d_generation;

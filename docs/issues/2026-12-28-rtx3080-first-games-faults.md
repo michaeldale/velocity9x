@@ -1,7 +1,7 @@
 # RTX 3080: faults in the first Direct3D games
 
-**Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 and 3
-reported only.** By the owner of M-Y594FB in the remote-help
+**Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
+(boot 46). 3 reported only.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -17,12 +17,11 @@ owner. FIFA 2000 plays on the same boot
    available. It conflicts with a previous mode". Neither made a Direct3D
    context. Both run in a window with software drawing, and show black full
    screen; that was so before this driver had Direct3D. Which capability or
-   mode they miss is not known.
+   mode they miss is not known. (Neither: see below.)
 3. **3DMark 99, "bump mapping, emboss, 1 pass"** is shown as unsupported and
    skipped, as the owner remembers its name. Which capability it asks for has
    not been looked up, so it may be right.
 
-Next, for 2: a trace of what the games ask DirectDraw before giving up.
 
 ## 1, looked at on boots 42 to 45
 
@@ -62,3 +61,46 @@ to show the glitches in it.
 running. The owner thinks the internet connection dropped, and restarted it.
 
 Next: the owner plays for longer and says whether any come back.
+
+## 2, traced and fixed on boots 45 and 46
+
+**The cause is our Glide, not Direct3D.** `V9XDDTR.EXE` (tools/diag) starts a
+game with its DirectDraw, Glide and registry calls logged. Mortal Kombat 4
+loads `glide2x.dll` before it looks for Direct3D. Ours answered one board. The
+game took it, `grSstWinOpen` failed, and no Direct3D call was ever made
+([log](../probe/ga102-direct3d-2026-12-28/boot45-mk4-V9XGLIDE.LOG)). The open
+must fail on this card: the render interface under Glide refuses the RTX 3080's
+engine until Step 6 of the plan.
+
+**Shown by hiding Glide.** Told there is no `glide2x.dll`, both games enumerate
+DirectDraw, set 640x480x16 and create a Direct3D device
+([log](../probe/ga102-direct3d-2026-12-28/boot45-mk4-noglide-V9XDDTR.LOG)).
+Ruled out by the same run: a missing texture format (they accept the five the
+engine offers), the saved setup, and the 32 bpp desktop.
+
+**Fix.** The render interface's describe answers UNSUPPORTED for this engine,
+where it said NOT_READY, and Glide 2 and 3 then report no board. NOT_READY
+still reports one, so a card in a mode it cannot draw is as before.
+
+**On the card, boot 46.** Mortal Kombat 4 started plainly, straight after the
+restart: `boards=0`, then its menu in Direct3D
+([log](../probe/ga102-direct3d-2026-12-28/boot46-mk4-V9XGLIDE.LOG)). A second
+run showed demo fights, films and menus for over a minute and closed normally
+([a fight](../probe/ga102-direct3d-2026-12-28/boot46-mk4-fight.png)). In the
+first run its window was gone after the title screen, about 25 s in, with no
+fault log. Not explained, and not seen again.
+
+**Tarzan needs one more step on this PC.** Its folder holds a `GLIDE2X.DLL` of
+its own (262,144 bytes, dgVoodoo by the owner's other files), which Windows
+loads instead of ours, and with it the window stays black. Sent to our Glide by
+`V9XDDTR.EXE /sysglide` it takes Direct3D: menu, film and the first level draw
+([the level](../probe/ga102-direct3d-2026-12-28/boot46-tarzan-level.png)). It
+has not been run without the logger and that file.
+
+**A card that does serve Glide** is unchanged: on the HD 4600 (4570, boot 639)
+the Glide probe with the new `GLIDE2X.DLL` finds a board, opens and draws 29 of
+29. Its driver was the older one. Glide 3 is built, not run.
+
+Seen by the way: `V9XD32.EXE /bpp16` faulted at exit twice on the 4570 (page
+fault, module unknown, 75d91f93) after its report said PASS, with the logger
+beside it and without. Not investigated.

@@ -149,11 +149,78 @@ static LPDIRECTDRAWSURFACE v9x_glide_make_depth(DWORD width, DWORD height)
     return 0;
 }
 
+static V9X_GLIDE_DDRAW_CREATE v9x_glide_ddraw_entry(void)
+{
+    if (v9x_glide_ddraw_module == 0) {
+        v9x_glide_ddraw_module = LoadLibraryA("DDRAW.DLL");
+    }
+    return v9x_glide_ddraw_module != 0
+        ? (V9X_GLIDE_DDRAW_CREATE)GetProcAddress(v9x_glide_ddraw_module,
+                                                 "DirectDrawCreate")
+        : 0;
+}
+
+static const V9X_R3D_INTERFACE *v9x_glide_hal_interface(void)
+{
+    V9X_R3D_ENTRY_FN entry;
+
+    if (v9x_glide_hal_module == 0) {
+        v9x_glide_hal_module = LoadLibraryA("V9XHAL.DLL");
+    }
+    entry = v9x_glide_hal_module != 0
+        ? (V9X_R3D_ENTRY_FN)GetProcAddress(v9x_glide_hal_module,
+                                           "V9xRenderInterface")
+        : 0;
+    return entry != 0 ? entry(V9X_R3D_ABI_VERSION, sizeof(V9X_R3D_INTERFACE))
+                      : 0;
+}
+
+/*
+ * A game that finds a board uses it and does not look for Direct3D, so a
+ * board whose open must fail is worse than none. Only UNSUPPORTED says so:
+ * NOT_READY may be the mode, or no DirectDraw since Windows started, when
+ * the driver knows no card yet. A DirectDraw object settles the second.
+ */
+v9x_u32 v9x_glide_device_boards(void)
+{
+    static v9x_u32 boards = 1ul;
+    static int asked;
+    const V9X_R3D_INTERFACE *interface32;
+    V9X_GLIDE_DDRAW_CREATE create;
+    LPDIRECTDRAW ddraw = 0;
+    V9X_R3D_ABI_DESCRIBE description;
+    v9x_u32 result;
+
+    if (asked) {
+        return boards;
+    }
+    asked = 1;
+    interface32 = v9x_glide_hal_interface();
+    if (interface32 == 0) {
+        return boards;
+    }
+    v9x_glide_zero(&description, sizeof(description));
+    description.struct_bytes = sizeof(description);
+    result = interface32->describe(&description);
+    if (result == V9X_R3D_RESULT_NOT_READY) {
+        create = v9x_glide_ddraw_entry();
+        if (create != 0 && create(0, &ddraw, 0) == DD_OK) {
+            v9x_glide_zero(&description, sizeof(description));
+            description.struct_bytes = sizeof(description);
+            result = interface32->describe(&description);
+            IDirectDraw_Release(ddraw);
+        }
+    }
+    boards = result == V9X_R3D_RESULT_UNSUPPORTED ? 0ul : 1ul;
+    v9x_glide_log3("device: boards=%lu describe result=%lu", boards, result,
+                   0ul);
+    return boards;
+}
+
 int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
                           v9x_u32 color_buffers, v9x_u32 aux_buffers)
 {
     V9X_GLIDE_DDRAW_CREATE create;
-    V9X_R3D_ENTRY_FN entry;
     DDSURFACEDESC desc;
     DDSURFACEDESC primary_desc;
     DDSCAPS caps;
@@ -170,13 +237,7 @@ int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
     v9x_glide_log3("device: window=%08lX ours=%lu", (DWORD)v9x_glide_window,
                    (DWORD)v9x_glide_window_ours, 0ul);
 
-    if (v9x_glide_ddraw_module == 0) {
-        v9x_glide_ddraw_module = LoadLibraryA("DDRAW.DLL");
-    }
-    create = v9x_glide_ddraw_module != 0
-        ? (V9X_GLIDE_DDRAW_CREATE)GetProcAddress(v9x_glide_ddraw_module,
-                                                 "DirectDrawCreate")
-        : 0;
+    create = v9x_glide_ddraw_entry();
     if (create == 0 || create(0, &v9x_glide_ddraw, 0) != DD_OK) {
         v9x_glide_log("device: DirectDrawCreate failed");
         v9x_glide_ddraw = 0;
@@ -248,15 +309,7 @@ int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
 
     /* After the mode set: SetDisplayMode runs DriverInit, which starts a
      * new generation, and the describe must be of that one. */
-    if (v9x_glide_hal_module == 0) {
-        v9x_glide_hal_module = LoadLibraryA("V9XHAL.DLL");
-    }
-    entry = v9x_glide_hal_module != 0
-        ? (V9X_R3D_ENTRY_FN)GetProcAddress(v9x_glide_hal_module,
-                                           "V9xRenderInterface")
-        : 0;
-    v9x_glide_interface = entry != 0
-        ? entry(V9X_R3D_ABI_VERSION, sizeof(V9X_R3D_INTERFACE)) : 0;
+    v9x_glide_interface = v9x_glide_hal_interface();
     if (v9x_glide_interface == 0) {
         v9x_glide_log("device: no render interface");
         v9x_glide_device_close();

@@ -183,6 +183,14 @@ v9x_u32 __stdcall grSstQueryHardware(v9x_u32 *config)
 {
     v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grSstQueryHardware);
 
+    if (v9x_glide_device_boards() == 0ul) {
+        if (config != 0) {
+            config[0] = 0ul;
+        }
+        v9x_glide_logf(V9X_GLIDE_IX_grSstQueryHardware, call,
+                       "config=%08lX -> no board", (v9x_u32)config);
+        return V9X_GLIDE_FALSE;
+    }
     if (config != 0) {
         config[0] = 1ul;
         config[1] = V9X_GLIDE_SSTTYPE_VOODOO;
@@ -210,13 +218,14 @@ v9x_u32 __stdcall grSstQueryHardware(v9x_u32 *config)
 v9x_u32 __stdcall grSstQueryBoards(v9x_u32 *config)
 {
     v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grSstQueryBoards);
+    v9x_u32 boards = v9x_glide_device_boards();
 
     if (config != 0) {
-        config[0] = 1ul;
+        config[0] = boards;
     }
     v9x_glide_logf(V9X_GLIDE_IX_grSstQueryBoards, call,
-                   "config=%08lX -> boards=1", (v9x_u32)config);
-    return V9X_GLIDE_TRUE;
+                   "config=%08lX -> boards=%lu", (v9x_u32)config, boards);
+    return boards != 0ul ? V9X_GLIDE_TRUE : V9X_GLIDE_FALSE;
 }
 
 void __stdcall grSstSelect(v9x_u32 which)

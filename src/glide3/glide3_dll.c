@@ -31,6 +31,7 @@
 #include "../glide/glide_api.h"
 #include "../glide/glide_state.h"
 #include "../glide/glide_texmem.h"
+#include "../glide/glide_surface.h"
 #include "../glide/glide_core.h"
 #include "glide3_layout.h"
 
@@ -216,7 +217,9 @@ v9x_u32 __stdcall grGet(v9x_u32 pname, v9x_u32 plength, v9x_u32 *params)
     case V9X_GR_MEMORY_FB:                values[0] = V9X_GLIDE3_MEMORY_FB; break;
     case V9X_GR_MEMORY_TMU:               values[0] = V9X_GLIDE3_MEMORY_TMU; break;
     case V9X_GR_MEMORY_UMA:               values[0] = 0ul; break;
-    case V9X_GR_NUM_BOARDS:               values[0] = 1ul; break;
+    case V9X_GR_NUM_BOARDS:
+        values[0] = v9x_glide_device_boards();
+        break;
     case V9X_GR_NUM_FB:                   values[0] = 1ul; break;
     case V9X_GR_NUM_SWAP_HISTORY_BUFFER:  values[0] = 0ul; break;
     case V9X_GR_NUM_TMU:                  values[0] = 1ul; break;

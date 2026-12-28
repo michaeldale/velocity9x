@@ -1,0 +1,30 @@
+1 pid=FFF9679D t=1444349 attach instance=01700000 version=1.13.0 V9XGLIDE build=10906b6e1-dirty time=2026-12-28 12:04:21 uptime-ms=1444349 exe=C:\PROGRAM FILES\MIDWAY\MK4\MORTAL KOMBAT 4.EXE
+2 pid=FFF9679D t=1444349 grSstQueryBoards#1 config=007AA1B0 -> boards=1
+3 pid=FFF9679D t=1444350 grGlideInit#1 
+4 pid=FFF9679D t=1444350 grSstQueryHardware#1 config=007AA1B0 -> voodoo fb=4MiB tmus=1 tmu0=2MiB
+5 pid=FFF9679D t=1444350 grSstSelect#1 sst=0
+6 pid=FFF9679D t=1444350 grTexCalcMemRequired#1 lodmin=0 lodmax=0 aspect=3 format=10 -> 131072
+7 pid=FFF9679D t=1444350 grTexMinAddress#1 tmu=0 -> 00000000
+8 pid=FFF9679D t=1444350 grTexMinAddress#2 tmu=0 -> 00000000
+9 pid=FFF9679D t=1444350 grTexMinAddress#3 tmu=0 -> 00000000
+10 pid=FFF9679D t=1444350 grTexMinAddress#4 tmu=0 -> 00000000
+11 pid=FFF9679D t=1444350 grTexMinAddress#5 tmu=0 -> 00000000
+12 pid=FFF9679D t=1444350 grTexMinAddress#6 tmu=0 -> 00000000
+13 pid=FFF9679D t=1444350 grTexMinAddress#7 tmu=0 -> 00000000
+14 pid=FFF9679D t=1444350 grTexMinAddress#8 tmu=0 -> 00000000
+15 pid=FFF9679D t=1444350 grTexMinAddress#9 tmu=0 -> 00000000
+16 pid=FFF9679D t=1444350 grTexMinAddress#10 tmu=0 -> 00000000
+17 pid=FFF9679D t=1444350 grTexMinAddress#11 tmu=0 -> 00000000
+18 pid=FFF9679D t=1444350 grTexMinAddress#12 tmu=0 -> 00000000
+19 pid=FFF9679D t=1444350 grTexMinAddress#13 tmu=0 -> 00000000
+20 pid=FFF9679D t=1444350 grTexMinAddress#14 tmu=0 -> 00000000
+21 pid=FFF9679D t=1444350 grTexMinAddress#15 tmu=0 -> 00000000
+22 pid=FFF9679D t=1444350 grTexMinAddress#16 tmu=0 -> 00000000
+23 pid=FFF9679D t=1444350 grTexMinAddress#17 tmu=0 -> 00000000
+24 pid=FFF9679D t=1444350 grTexMaxAddress#1 tmu=0 -> 00200000
+25 pid=FFF9679D t=1444351 device: window=000003EC ours=0
+26 pid=FFF9679D t=1444462 device: describe result=5 engine=0 generation=0
+27 pid=FFF9679D t=1444462 device: target formats=00000000 texture formats=00000000 hw max=0
+28 pid=FFF9679D t=1444765 device: closed
+29 pid=FFF9679D t=1444765 grSstWinOpen#1 hwnd=00000000 res=7 refresh=0 cformat=0 origin=0 colbuf=2 auxbuf=0 -> 0
+30 pid=FFF9679D t=1444765 stub first-call grDisableAllEffects

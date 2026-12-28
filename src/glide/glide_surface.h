@@ -28,6 +28,9 @@ void v9x_glide_log3(const char *format, v9x_u32 a, v9x_u32 b, v9x_u32 c);
  * active window, or one made for it. */
 int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
                           v9x_u32 color_buffers, v9x_u32 aux_buffers);
+/* Boards to report: 0 when the driver says the card's engine does not
+ * serve the render interface, else 1. Needs no open device. */
+v9x_u32 v9x_glide_device_boards(void);
 void v9x_glide_device_close(void);
 int v9x_glide_device_is_open(void);
 /* Whether the open device's colour buffers are 5:5:5 rather than 565. */
