@@ -1,6 +1,7 @@
 # DirectX 8: an indexed draw with a negative base vertex draws nothing on three chips
 
-Date: 2026-12-23. Status: open, cause unknown. Measured on three
+Date: 2026-12-23. Status: open, cause unknown; gone on the HD 5450 since it
+offers DirectX 8 pixel shaders (2026-12-28, last section). Measured on three
 remote-help machines, all on 1.10.0.
 
 Evidence:
@@ -44,3 +45,17 @@ not the reason.
 
 Take the DDI log of `DB3D8 /dx8 /only:Draw.IndexRange.NegativeBase.Fixed`
 on one of the three.
+
+## 2026-12-28: one chip, with and without pixel shaders
+
+The HD 5450 (W9QI0DAD) failed the same way on the driver before it had DDI 8:
+both probes black, `DrawFailures=0`. On the next build, which offers
+`PixelShaderVersion` 1.1, both read `29C6DE` and pass, through the fixed
+pipeline, a pixel shader and a vertex shader. Same card, same DB3D8 binary,
+16 bpp
+([files](../probe/w9qi0dad-cedar-ddi8-2026-12-28/),
+[record](../decisions/2026-12-28-terascale-ps11-step5-ddi8.md)).
+
+So the shader claim, or the path it opens, decides it, as the table above
+suggested. Which of the two, and where the draw was lost, is still not known:
+no DDI log was taken. The HD 7570, Voodoo5 and RIVA 128ZX were not rerun.

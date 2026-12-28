@@ -73,6 +73,10 @@
  * DirectX 9 set as each piece passes on the t630 (d3d_vi.c, docs\plans\
  * ati-carrizo-dx9-3dmark03.md). Mullins has V9X_D3D_SELECT_VI. */
 #define V9X_D3D_SELECT_VI_CARRIZO 27ul
+/* Trinity on the Evergreen engine: its own limits, one texture stage
+ * (d3d_eg.c, docs\plans\ati-terascale-ps11.md), named by its identity
+ * bit. */
+#define V9X_D3D_SELECT_EVERGREEN_TRINITY 28ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The

@@ -73,7 +73,8 @@ static DWORD v9x_dd_engine_type = V9X_DD_ENGINE_TYPE_NONE;
     ((1u << V9X_DD_ENGINE_TYPE_INTEL_GEN3) | \
      (1u << V9X_DD_ENGINE_TYPE_INTEL_GEN75) | \
      (1u << V9X_DD_ENGINE_TYPE_MGA) | \
-     (1u << V9X_DD_ENGINE_TYPE_ATI_VI))
+     (1u << V9X_DD_ENGINE_TYPE_ATI_VI) | \
+     (1u << V9X_DD_ENGINE_TYPE_ATI_EVERGREEN))
 
 void v9x_dd_d3d_configure(void)
 {
@@ -1105,8 +1106,9 @@ static void v9x_dd_refresh_info(void)
      * The depths a Z buffer may be made at, which DirectDraw checks before it
      * allocates one. DriverInit set DDBD_16 before the chip was known; a
      * 32-bit one is added here for an engine that holds it, Gen3's D24X8,
-     * Haswell's D24_UNORM_X8, the MGA-2164W's 32-bit Z and GCN's Z_24
-     * (depth32_bits in d3d_i9xx.c, d3d_hsw.c, d3d_mga.c and d3d_vi.c;
+     * Haswell's D24_UNORM_X8, the MGA-2164W's 32-bit Z, GCN's and Evergreen's
+     * Z_24 (depth32_bits in d3d_i9xx.c, d3d_hsw.c, d3d_mga.c, d3d_vi.c and
+     * d3d_eg.c;
      * docs\plans\32bpp-acceleration-and-3d.md). Of the MGA engine type
      * only the 2164W runs hardware Direct3D, which deep_z requires.
      */

@@ -73,7 +73,10 @@ if ($onLinux) {
         -Value "#define V9X_BUILD_ID `"$BuildId`""
     $buildIdArgument = "-fi=$buildIdHeader"
 }
-$sources = @($sourceNames | ForEach-Object { Join-Path $repoRoot $_ })
+# Relative to the output directory, where the compiler runs: with some 500
+# sources, full paths from a worktree pass Windows' 32,767-character limit.
+$sources = @($sourceNames | ForEach-Object {
+    Join-Path '..' (Join-Path '..' $_) })
 $arguments = @(
     $(if ($onLinux) { "-bt=linux" } else { "-bt=nt" }),
     "-zq",

@@ -41,6 +41,10 @@
  *             green 1, blue 0.5, alpha 1): Direct3D's default stage,
  *             with two interpolants, checked per pixel, +-2.
  *
+ * /ps11:N draws pixel shader 1.1 program N, 0 to 6, translated by
+ * ts_ps11.c, into a 64x48 target, 32 bpp or with /bpp16 565, and judges
+ * every pixel: eg_ps11_probe.h, step 3 of docs\plans\ati-terascale-ps11.md.
+ *
  * Call 1 is read-only: the CP's registers and every gpu_init register.
  * The run goes ahead only if the CP is halted, as POST leaves it. /readonly
  * stops there.
@@ -75,6 +79,7 @@
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/eg_3d.h"
+#include "eg_ps11_probe.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -232,6 +237,7 @@ static DWORD v9x_scissor_right = V9X_DRAW_WIDTH;
 static DWORD v9x_gb_addr_config = V9X_EG_CEDAR_GB_ADDR_CONFIG;
 static DWORD v9x_cb_attrib;
 #define V9X_SQ_TEX_DIM_2D           1ul
+#define V9X_SQ_TEX_DIM_CUBEMAP      3ul
 #define V9X_SQ_TEX_VALID_TEXTURE    0x2ul
 #define V9X_SQ_TEX_VALID_BUFFER     0x3ul
 /* Float bit patterns: the rectangle's corners, the depths and colours. */
@@ -310,6 +316,42 @@ static DWORD v9x_mip_level;
 #define V9X_FLOAT_16                0x41800000ul
 static DWORD v9x_specular;
 static DWORD v9x_mode = V9X_MODE_BLIT;
+/* /ps11:N, a translated pixel shader; /bpp16 a 565 target. */
+#define V9X_MODE_PS11               13ul
+static DWORD v9x_ps11_variant = 0xfffffffful;
+static DWORD v9x_ps11_bpp16;
+/*
+ * /bcmap:F, F 1, 3 or 5: a DXT texture (FMT_BC1 to BC3) sampled one texel a
+ * pixel over the whole 64x48 target, by /ps11's path. Its memory is
+ * VRAM_PATTERN's words, so every block is unlike every other, and every
+ * pixel is written to the report: scripts\decode-evergreen-bcmap.py finds
+ * the block each came from, whatever the layout. Step 7 of
+ * docs\plans\ati-terascale-ps11.md.
+ *
+ * All hex: /bcw: /bch: the texture, /bcpitch: its pitch, in texels;
+ * /bcmode: the array mode (2, 1D_TILED_THIN1); /bcnd: the resource's
+ * NON_DISP_TILING_ORDER; /bclevel: the level drawn, by its own scale, and
+ * /bclast: LAST_LEVEL; /bcmip: MIP_ADDRESS from the texture's start; /bcox:
+ * /bcoy: the first texel drawn. /bcface:N: the texture is a cube and face N
+ * (D3DCUBEMAP_FACES order) is drawn, set 0 its directions.
+ */
+#define V9X_MODE_BCMAP              14ul
+#define V9X_BC_OFFSET               0xc000ul
+#define V9X_BC_DWORDS               0x1000ul
+#define V9X_TEX_NON_DISP_TILING     0x00000020ul
+static DWORD v9x_bc_kind;
+static DWORD v9x_bc_mode;
+static DWORD v9x_bc_non_disp;
+static DWORD v9x_bc_width;
+static DWORD v9x_bc_height;
+static DWORD v9x_bc_pitch;
+static DWORD v9x_bc_level;
+static DWORD v9x_bc_last;
+static DWORD v9x_bc_mip;
+static DWORD v9x_bc_x;
+static DWORD v9x_bc_y;
+#define V9X_BC_NO_FACE              0xfffffffful
+static DWORD v9x_bc_face = V9X_BC_NO_FACE;
 /* PA_SU_VTX_CNTL's PIX_CENTER_HALF for the Direct3D draws; /centre0
  * clears it. */
 static DWORD v9x_centre_half = 1ul;
@@ -1029,6 +1071,111 @@ static void v9x_ring_draw_d3d(DWORD g)
     v9x_stage_end();
 }
 
+/* /bcmap's texture and sampler, over stage 0's: later packets win. */
+static void v9x_bc_resource(struct v9x_eg_pm4 *stream, DWORD g)
+{
+    DWORD base = g + V9X_BC_OFFSET;
+
+    v9x_eg_pm4_put(stream, 0xc0086d00ul);
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, (v9x_bc_face != V9X_BC_NO_FACE ?
+                            V9X_SQ_TEX_DIM_CUBEMAP : V9X_SQ_TEX_DIM_2D) |
+                   (v9x_bc_non_disp != 0ul ? V9X_TEX_NON_DISP_TILING : 0ul) |
+                   (((v9x_bc_pitch >> 3) - 1ul) << 6) |
+                   ((v9x_bc_width - 1ul) << 18));
+    v9x_eg_pm4_put(stream, (v9x_bc_height - 1ul) | (v9x_bc_mode << 28));
+    v9x_eg_pm4_put(stream, base >> 8);
+    v9x_eg_pm4_put(stream, (base + v9x_bc_mip) >> 8);
+    v9x_eg_pm4_put(stream, (0ul << 16) | (1ul << 19) | (2ul << 22) |
+                           (3ul << 25));
+    v9x_eg_pm4_put(stream, v9x_bc_last |
+                   (v9x_bc_face != V9X_BC_NO_FACE ? 5ul << 17 : 0ul));
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, (V9X_EG_FORMAT_BC1 + (v9x_bc_kind >> 1)) |
+                           (V9X_SQ_TEX_VALID_TEXTURE << 30));
+    v9x_eg_pm4_put(stream, 0xc0036e00ul);
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, 0x12ul | V9X_MIP_FILTER_POINT);
+    v9x_eg_pm4_put(stream, (v9x_bc_last * 256ul) << 12);
+    v9x_eg_pm4_put(stream, 0ul);
+}
+
+/* The direction to (s, t) of face v9x_bc_face, its major axis 1, as
+ * V9XD32's d32_t19_face_direction. */
+static void v9x_bc_direction(float s, float t, float *d)
+{
+    float sc = 2.0f * s - 1.0f;
+    float tc = 2.0f * t - 1.0f;
+    float sign = (v9x_bc_face & 1ul) != 0ul ? -1.0f : 1.0f;
+
+    if (v9x_bc_face < 2ul) {
+        d[0] = sign;
+        d[1] = -tc;
+        d[2] = -sign * sc;
+    } else if (v9x_bc_face < 4ul) {
+        d[0] = sc;
+        d[1] = sign;
+        d[2] = sign * tc;
+    } else {
+        d[0] = sign * sc;
+        d[1] = -tc;
+        d[2] = sign;
+    }
+}
+
+/* The rectangle over the whole target, coordinate set 0 one texel of the
+ * drawn level a pixel. */
+static void v9x_bc_vertices(void)
+{
+    DWORD wide = v9x_bc_width >> v9x_bc_level;
+    DWORD high = v9x_bc_height >> v9x_bc_level;
+    v9x_u32 *out;
+    float d[3];
+    DWORD n;
+    int right;
+    int bottom;
+
+    wide = wide != 0ul ? wide : 1ul;
+    high = high != 0ul ? high : 1ul;
+    for (n = 0ul; n < V9X_EGP_VERTEX_COUNT; ++n) {
+        out = v9x_egp_vertices + n * V9X_EGP_VERTEX_FLOATS;
+        right = n == 1ul || n == 3ul || n == 4ul;
+        bottom = n == 2ul || n == 4ul || n == 5ul;
+        out[0] = v9x_egp_bits(right ? (float)(long)V9X_EGP_PITCH : 0.0f);
+        out[1] = v9x_egp_bits(bottom ? (float)(long)V9X_EGP_HEIGHT : 0.0f);
+        /* Position, two colours, then set 0. */
+        d[0] = (float)(long)(v9x_bc_x + (right ? V9X_EGP_PITCH : 0ul)) /
+               (float)(long)wide;
+        d[1] = (float)(long)(v9x_bc_y + (bottom ? V9X_EGP_HEIGHT : 0ul)) /
+               (float)(long)high;
+        d[2] = 0.0f;
+        if (v9x_bc_face != V9X_BC_NO_FACE) {
+            v9x_bc_direction(d[0], d[1], d);
+        }
+        out[12] = v9x_egp_bits(d[0]);
+        out[13] = v9x_egp_bits(d[1]);
+        out[14] = v9x_egp_bits(d[2]);
+    }
+}
+
+static void v9x_ring_draw_ps11(DWORD g)
+{
+    struct v9x_eg_pm4 *stream = v9x_stage_begin();
+
+    if (v9x_egp_stream(g, v9x_ps11_bpp16, stream) != V9X_STATUS_OK) {
+        stream->overflow = 1ul;
+    }
+    if (v9x_mode == V9X_MODE_BCMAP) {
+        /* v9x_egp_stream ends with its draw: this is a second one, with
+         * the DXT texture in stage 0, over the whole target. */
+        v9x_bc_resource(stream, g);
+        v9x_eg_3d_draw(stream, V9X_EGP_VERTEX_COUNT);
+        v9x_eg_3d_flush(stream);
+    }
+    v9x_eg_3d_fence(stream, V9X_SCRATCH_DRAWN);
+    v9x_stage_end();
+}
+
 /* evergreen_gpu_init's writes for Cedar (eg_3d.c's table), from call 1's
  * reads where Linux reads first; GB_ADDR_CONFIG as /gbaddr: gives it. */
 static void v9x_gpu_init(void)
@@ -1266,12 +1413,54 @@ static void v9x_build_draw(void)
              V9X_FLOAT_0, V9X_FLOAT_0, V9X_FLOAT_1);
 }
 
+/* count dwords after those the request already carries, and the op that
+ * puts them in the window. */
+static void v9x_load(DWORD offset, const DWORD *words, DWORD count)
+{
+    DWORD first = v9x_request.data_count;
+    DWORD index;
+
+    /* Past the end the count still grows, and the entry refuses the run. */
+    for (index = 0ul; index < count && first + index < V9X_EGCP_DATA;
+         ++index) {
+        v9x_request.data[first + index] = words[index];
+    }
+    v9x_request.data_count = first + count;
+    v9x_op(V9X_OP_VRAM_DATA, offset, first, count);
+}
+
+/* /ps11's window: the target guarded, then everything the draw reads. */
+static void v9x_load_ps11(void)
+{
+    v9x_op(V9X_OP_VRAM_FILL, V9X_EGP_TARGET, V9X_EGP_READBACK_DWORDS,
+           V9X_EGP_GUARD);
+    v9x_load(V9X_EGP_VS, v9x_egp_vs, v9x_egp_vs_dwords);
+    v9x_load(V9X_EGP_PS, v9x_egp_ps, v9x_egp_ps_dwords);
+    v9x_load(V9X_EGP_TABLE, v9x_egp_table, V9X_TS_PS11_TABLE_DWORDS);
+    v9x_load(V9X_EGP_VERTICES, v9x_egp_vertices,
+             V9X_EGP_VERTEX_COUNT * V9X_EGP_VERTEX_FLOATS);
+    v9x_load(V9X_EGP_TEXTURES, v9x_egp_texels,
+             V9X_EGP_STAGES * V9X_EGP_TEXTURE_DWORDS);
+    if (v9x_mode == V9X_MODE_BCMAP) {
+        v9x_op(V9X_OP_VRAM_PATTERN, V9X_BC_OFFSET, V9X_BC_DWORDS,
+               V9X_SRC_SEED);
+    }
+}
+
+/* The draw goes through the pixel shader 1.1 path. */
+static int v9x_ps11_path(void)
+{
+    return v9x_mode == V9X_MODE_PS11 || v9x_mode == V9X_MODE_BCMAP;
+}
+
 static void v9x_build_run(DWORD g)
 {
     DWORD index;
     DWORD data;
 
-    v9x_build_draw();
+    if (!v9x_ps11_path()) {
+        v9x_build_draw();
+    }
 
     /* The ring: four submissions, each closed to 16 dwords. */
     v9x_ring_count = 0ul;
@@ -1282,7 +1471,9 @@ static void v9x_build_run(DWORD g)
     v9x_wptr_preamble = v9x_ring_close();
     v9x_set_config(V9X_EG_SCRATCH_REG0, V9X_SCRATCH_TEST);
     v9x_wptr_test = v9x_ring_close();
-    if (v9x_mode >= V9X_MODE_D3D_FIRST) {
+    if (v9x_ps11_path()) {
+        v9x_ring_draw_ps11(g);
+    } else if (v9x_mode >= V9X_MODE_D3D_FIRST) {
         v9x_ring_draw_d3d(g);
     } else {
         v9x_ring_draw(g);
@@ -1291,6 +1482,9 @@ static void v9x_build_run(DWORD g)
 
     /* The data area after the microcode: ring, VS, PS, vertices. */
     data = V9X_DATA_RING;
+    if (v9x_ring_count > V9X_RING_MAX) {
+        return;
+    }
     for (index = 0ul; index < v9x_ring_count; ++index) {
         v9x_request.data[data + index] = v9x_ring[index];
     }
@@ -1324,13 +1518,18 @@ static void v9x_build_run(DWORD g)
                V9X_MIP_SEED);
     }
     v9x_op(V9X_OP_VRAM_DATA, 0ul, V9X_DATA_RING, v9x_ring_count);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_VS_OFFSET, V9X_DATA_RING + v9x_ring_count,
-           v9x_vs_dwords);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_PS_OFFSET,
-           V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords, v9x_ps_dwords);
-    v9x_op(V9X_OP_VRAM_DATA, V9X_VB_OFFSET,
-           V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords + v9x_ps_dwords,
-           v9x_vertex_dwords);
+    if (v9x_ps11_path()) {
+        v9x_load_ps11();
+    } else {
+        v9x_op(V9X_OP_VRAM_DATA, V9X_VS_OFFSET,
+               V9X_DATA_RING + v9x_ring_count, v9x_vs_dwords);
+        v9x_op(V9X_OP_VRAM_DATA, V9X_PS_OFFSET,
+               V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords,
+               v9x_ps_dwords);
+        v9x_op(V9X_OP_VRAM_DATA, V9X_VB_OFFSET,
+               V9X_DATA_RING + v9x_ring_count + v9x_vs_dwords +
+                   v9x_ps_dwords, v9x_vertex_dwords);
+    }
 
     v9x_at_config_first = v9x_request.count;
     v9x_gpu_init();
@@ -1412,8 +1611,13 @@ static void v9x_build_run(DWORD g)
     v9x_at_after_me_cntl = v9x_read(V9X_EG_CP_ME_CNTL);
     v9x_at_after_grbm = v9x_read(V9X_EG_GRBM_STATUS);
     v9x_write(V9X_EG_HDP_MEM_FLUSH, 1ul);
-    v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_DST_OFFSET,
-                          V9X_READBACK_DWORDS, 0ul);
+    if (v9x_ps11_path()) {
+        v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_EGP_TARGET,
+                              V9X_EGP_READBACK_DWORDS, 0ul);
+    } else {
+        v9x_at_block = v9x_op(V9X_OP_VRAM_BLOCK, V9X_DST_OFFSET,
+                              V9X_READBACK_DWORDS, 0ul);
+    }
     v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
 
     v9x_key("Run", "RingDwords", v9x_ring_count);
@@ -2001,6 +2205,76 @@ static void v9x_verify_565(void)
     v9x_key("Result", "PixelAfter", got[pixel_dwords]);
 }
 
+static void v9x_number(const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_decimal(text, value);
+    v9x_text("Ps11", key, text);
+}
+
+static void v9x_verify_ps11(void)
+{
+    struct v9x_egp_verdict verdict;
+    const DWORD *got = v9x_result.block;
+    DWORD corner = V9X_EGP_Y0 * V9X_EGP_PITCH + V9X_EGP_X0;
+
+    v9x_egp_judge(v9x_ps11_variant, v9x_ps11_bpp16, got, &verdict);
+    v9x_number("Judged", verdict.judged);
+    v9x_number("Bad", verdict.bad);
+    v9x_number("Unjudged", verdict.unjudged);
+    v9x_number("Killed", verdict.killed);
+    v9x_number("OutsideBad", verdict.outside_bad);
+    v9x_number("WorstStep", verdict.worst_step);
+    v9x_key("Ps11", "Corner", v9x_ps11_bpp16 != 0ul ?
+            (DWORD)((const WORD *)got)[corner] : got[corner]);
+    if (verdict.bad != 0ul) {
+        v9x_number("FirstBadX", verdict.first_bad % V9X_EGP_PITCH);
+        v9x_number("FirstBadY", verdict.first_bad / V9X_EGP_PITCH);
+        v9x_key("Ps11", "FirstBadPixel", verdict.first_bad_pixel);
+        v9x_key("Ps11", "FirstBadExpected", verdict.first_bad_expected);
+    }
+    /* A target nothing was drawn on is all guard, and all of it bad but
+     * for Kill's killed part: judged pixels are what a pass needs. */
+    v9x_text("Result", "Draw", verdict.judged != 0ul && verdict.bad == 0ul &&
+             verdict.outside_bad == 0ul ? "PASS" : "FAIL");
+}
+
+/* /bcmap: every pixel, eight hex digits each, a key a row. */
+static void v9x_dump_bcmap(void)
+{
+    static char line[V9X_EGP_PITCH * 8ul + 1ul];
+    const DWORD *got = v9x_result.block;
+    char key[8];
+    DWORD row;
+    DWORD column;
+
+    v9x_key("BcMap", "Format", v9x_bc_kind);
+    v9x_key("BcMap", "Mode", v9x_bc_mode);
+    v9x_key("BcMap", "NonDisp", v9x_bc_non_disp);
+    v9x_key("BcMap", "Width", v9x_bc_width);
+    v9x_key("BcMap", "Height", v9x_bc_height);
+    v9x_key("BcMap", "Pitch", v9x_bc_pitch);
+    v9x_key("BcMap", "Level", v9x_bc_level);
+    v9x_key("BcMap", "Last", v9x_bc_last);
+    v9x_key("BcMap", "Mip", v9x_bc_mip);
+    v9x_key("BcMap", "X", v9x_bc_x);
+    v9x_key("BcMap", "Y", v9x_bc_y);
+    v9x_key("BcMap", "Face", v9x_bc_face);
+    v9x_key("BcMap", "Seed", V9X_SRC_SEED);
+    v9x_key("BcMap", "Dwords", V9X_BC_DWORDS);
+    for (row = 0ul; row < V9X_EGP_HEIGHT; ++row) {
+        for (column = 0ul; column < V9X_EGP_PITCH; ++column) {
+            v9x_hex(line + column * 8ul,
+                    got[row * V9X_EGP_PITCH + column], 8);
+        }
+        line[V9X_EGP_PITCH * 8ul] = '\0';
+        lstrcpyA(key, "Row");
+        v9x_decimal(key + 3, row);
+        v9x_text("BcMap", key, line);
+    }
+}
+
 /* The hex value after a switch such as "/cbmode:", or fallback when the
  * switch is absent. */
 static DWORD v9x_switch_hex(const char *switch_text, DWORD fallback)
@@ -2166,6 +2440,57 @@ void __stdcall V9xEvergreen3dEntry(void)
         v9x_mode = V9X_MODE_D3D_MIP;
         v9x_mip_level = v9x_switch_hex("/d3dmip:", 0ul);
     }
+    if (v9x_switch_given("/ps11:")) {
+        v9x_mode = V9X_MODE_PS11;
+        v9x_ps11_variant = v9x_switch_hex("/ps11:", V9X_EGP_VARIANTS);
+        v9x_ps11_bpp16 = v9x_switch_given("/bpp16") ? 1ul : 0ul;
+        v9x_number("Bpp", v9x_ps11_bpp16 != 0ul ? 16ul : 32ul);
+        index = v9x_ps11_variant >= V9X_EGP_VARIANTS ? 0xfffffffful :
+                v9x_egp_prepare(v9x_ps11_variant);
+        v9x_key("Ps11", "BuildStatus", index);
+        if (index != 0ul) {
+            CloseHandle(device);
+            v9x_finish("PS11-NOT-BUILT", 7u);
+        }
+        v9x_text("Ps11", "Program",
+                 v9x_egp_programs[v9x_ps11_variant].name);
+        v9x_number("Words", v9x_egp_ps_dwords);
+        v9x_number("Gprs", v9x_egp_list.gprs);
+        v9x_number("Clauses", v9x_egp_list.clause_count);
+        v9x_number("Kills", v9x_egp_list.kills);
+    }
+    if (v9x_switch_given("/bcmap:")) {
+        v9x_mode = V9X_MODE_BCMAP;
+        v9x_bc_kind = v9x_switch_hex("/bcmap:", 1ul);
+        v9x_bc_mode = v9x_switch_hex("/bcmode:", V9X_ARRAY_1D_TILED_THIN1);
+        v9x_bc_non_disp = v9x_switch_given("/bcnd") ? 1ul : 0ul;
+        v9x_bc_width = v9x_switch_hex("/bcw:", 64ul);
+        v9x_bc_height = v9x_switch_hex("/bch:", 64ul);
+        v9x_bc_pitch = v9x_switch_hex("/bcpitch:",
+                                      (v9x_bc_width + 31ul) & ~31ul);
+        v9x_bc_level = v9x_switch_hex("/bclevel:", 0ul);
+        v9x_bc_last = v9x_switch_hex("/bclast:", v9x_bc_level);
+        v9x_bc_mip = v9x_switch_hex("/bcmip:", 0ul);
+        v9x_bc_x = v9x_switch_hex("/bcox:", 0ul);
+        v9x_bc_y = v9x_switch_hex("/bcoy:", 0ul);
+        v9x_bc_face = v9x_switch_hex("/bcface:", V9X_BC_NO_FACE);
+        v9x_egp_cubes = v9x_bc_face != V9X_BC_NO_FACE ? 1ul : 0ul;
+        if ((v9x_bc_kind != 1ul && v9x_bc_kind != 3ul &&
+             v9x_bc_kind != 5ul) || v9x_bc_mode > 15ul ||
+            v9x_bc_width == 0ul || v9x_bc_width > 2048ul ||
+            v9x_bc_height == 0ul || v9x_bc_height > 2048ul ||
+            v9x_bc_pitch < 8ul || v9x_bc_pitch > 4096ul ||
+            v9x_bc_last > 15ul || v9x_bc_level > v9x_bc_last ||
+            (v9x_bc_face != V9X_BC_NO_FACE &&
+             (v9x_bc_face > 5ul || v9x_bc_width != v9x_bc_height)) ||
+            (v9x_bc_mip & 0xfful) != 0ul ||
+            v9x_bc_mip >= V9X_BC_DWORDS * 4ul ||
+            v9x_egp_prepare(V9X_EGP_BCMAP) != 0ul) {
+            CloseHandle(device);
+            v9x_finish("BCMAP-REFUSED", 8u);
+        }
+        v9x_bc_vertices();
+    }
     v9x_key("Run", "TexWidth", v9x_tex_width);
     v9x_key("Run", "TexPitch", v9x_tex_pitch);
     if (v9x_switch_given("/centre0")) {
@@ -2246,6 +2571,10 @@ void __stdcall V9xEvergreen3dEntry(void)
         v9x_verify_1555();
     } else if (v9x_mode == V9X_MODE_D3D_MIP) {
         v9x_verify_mip();
+    } else if (v9x_mode == V9X_MODE_PS11) {
+        v9x_verify_ps11();
+    } else if (v9x_mode == V9X_MODE_BCMAP) {
+        v9x_dump_bcmap();
     } else {
         v9x_verify_colour();
     }

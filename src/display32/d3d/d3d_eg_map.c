@@ -209,14 +209,13 @@ static v9x_u32 v9x_d3d_eg_alpha_ref(v9x_u32 ref)
     return converted.bits;
 }
 
-static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
-                                      const V9X_D3D_EG_TEXTURE *texture,
-                                      v9x_u32 heap_gpu,
-                                      struct v9x_eg_3d_state *state,
-                                      v9x_u32 *ps_slot)
+/* One unit's texture as the builder takes it, whatever is done with the
+ * texel. A signed one or a cube is the caller's to refuse. */
+static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
+                                   const V9X_D3D_EG_TEXTURE *texture,
+                                   v9x_u32 heap_gpu,
+                                   struct v9x_eg_3d_texture *unit)
 {
-    const V9X_R3D_TEXTURE *sampler = &draw->texture;
-    v9x_u32 shader_op;
     v9x_u32 mag;
     v9x_u32 min;
     v9x_u32 mip;
@@ -235,9 +234,6 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
          (V9X_D3D_EG_SURFACE_ALIGN - 1ul)) != 0ul) {
         return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
     }
-    if (!v9x_d3d_eg_op(sampler->op, &shader_op)) {
-        return V9X_D3D_EG_REFUSE_TEXTURE_OP;
-    }
     /* The cylindrical WRAPU/WRAPV states have no sampler function. */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
         !v9x_d3d_eg_address(sampler->address, &clamp)) {
@@ -250,21 +246,60 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     /* A chain is sampled across its levels under a mip filter; one level,
      * or a plain filter, reads level 0 alone. */
     if (texture->levels > 1ul && mip != V9X_EG_MIP_NONE) {
-        state->texture_levels = texture->levels;
-        state->texture_mip_gpu = heap_gpu + texture->mip_offset;
-        state->mip_filter = mip;
+        unit->levels = texture->levels;
+        unit->mip_gpu = heap_gpu + texture->mip_offset;
+        unit->mip_filter = mip;
     } else {
-        state->texture_levels = 1ul;
-        state->mip_filter = V9X_EG_MIP_NONE;
+        unit->levels = 1ul;
+        unit->mip_gpu = 0ul;
+        unit->mip_filter = V9X_EG_MIP_NONE;
+    }
+    unit->gpu = heap_gpu + texture->offset;
+    unit->width = texture->width;
+    unit->height = texture->height;
+    unit->pitch = texture->pitch_texels;
+    unit->format = texture->format;
+    unit->opaque = texture->has_alpha == 0ul ? 1ul : 0ul;
+    unit->snorm = texture->snorm;
+    unit->cube = texture->cube;
+    unit->sampler_word0 = v9x_eg_3d_sampler(mag, min, clamp, clamp);
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
+                                      const V9X_D3D_EG_TEXTURE *texture,
+                                      v9x_u32 heap_gpu,
+                                      struct v9x_eg_3d_state *state,
+                                      v9x_u32 *ps_slot)
+{
+    struct v9x_eg_3d_texture unit;
+    v9x_u32 shader_op;
+    v9x_u32 reason;
+
+    reason = v9x_d3d_eg_map_unit(&draw->texture, texture, heap_gpu, &unit);
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        return reason;
+    }
+    if (unit.snorm != 0ul) {
+        return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
+    }
+    if (unit.cube != 0ul) {
+        return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+    }
+    if (!v9x_d3d_eg_op(draw->texture.op, &shader_op)) {
+        return V9X_D3D_EG_REFUSE_TEXTURE_OP;
     }
     state->has_texture = 1ul;
-    state->texture_gpu = heap_gpu + texture->offset;
-    state->texture_width = texture->width;
-    state->texture_height = texture->height;
-    state->texture_pitch = texture->pitch_texels;
-    state->texture_format = texture->format;
-    state->texture_opaque = texture->has_alpha == 0ul ? 1ul : 0ul;
-    state->sampler_word0 = v9x_eg_3d_sampler(mag, min, clamp, clamp);
+    state->texture_gpu = unit.gpu;
+    state->texture_width = unit.width;
+    state->texture_height = unit.height;
+    state->texture_pitch = unit.pitch;
+    state->texture_format = unit.format;
+    state->texture_opaque = unit.opaque;
+    state->sampler_word0 = unit.sampler_word0;
+    state->texture_levels = unit.levels;
+    state->texture_mip_gpu = unit.mip_gpu;
+    state->mip_filter = unit.mip_filter;
     state->vs_gprs = 3ul;
     state->ps_gprs = 2ul;
     state->interpolants = 2ul;
@@ -272,14 +307,13 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     return V9X_D3D_EG_REFUSE_NONE;
 }
 
-v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
-                            const V9X_D3D_EG_TEXTURE *texture,
-                            v9x_u32 heap_gpu,
-                            v9x_u32 depth_bytes,
-                            struct v9x_eg_3d_state *state,
-                            v9x_u32 *vs_slot,
-                            v9x_u32 *ps_slot,
-                            V9X_D3D_EG_LIT *lit)
+/*
+ * The state cleared, then what every draw has whatever its shaders: the
+ * target, the scissor and write mask, depth, blend and the alpha test.
+ */
+static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
+                                     v9x_u32 heap_gpu, v9x_u32 depth_bytes,
+                                     struct v9x_eg_3d_state *state)
 {
     unsigned char *bytes = (unsigned char *)state;
     v9x_u32 bytes_per_pixel;
@@ -287,18 +321,9 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
     v9x_u32 code;
     v9x_u32 src;
     v9x_u32 dst;
-    v9x_u32 reason;
-    v9x_u32 textured;
 
     for (index = 0ul; index < sizeof(*state); ++index) {
         bytes[index] = 0u;
-    }
-    /* The render interface's explicit draws (OpenGL, Glide) are drawn with
-     * their scissor and write mask (below). Levels in CPU memory are not
-     * sampled, and there is one texture unit: the fallback draws those. */
-    if (draw->texture.levels != 0 || draw->texcoords1 != 0 ||
-        draw->texture1.object != 0) {
-        return V9X_D3D_EG_REFUSE_EXPLICIT;
     }
 
     /* The target: RGB565 or XRGB8888, linear general, its pitch a whole
@@ -352,14 +377,15 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
         }
     }
 
-    /* Depth, when enabled and bound: Z16 as d3d_eg.c places it, rows padded
-     * to the tile. Disabled, the DB has no buffer and neither tests nor
+    /* Depth, when enabled and bound: Z16 or Z24 as d3d_eg.c places it, rows
+     * padded to the tile. Disabled, the DB has no buffer and neither tests nor
      * writes, which is Direct3D's ZENABLE FALSE. */
     if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
         draw->depth.pitch != 0ul) {
-        if (depth_bytes != 2ul ||
-            (draw->depth.pitch % V9X_D3D_EG_DEPTH_PITCH_UNIT) != 0ul ||
-            draw->depth.pitch / 2ul < draw->target.width ||
+        if ((depth_bytes != 2ul && depth_bytes != 4ul) ||
+            (draw->depth.pitch %
+             (V9X_D3D_EG_DEPTH_TILE_PIXELS * depth_bytes)) != 0ul ||
+            draw->depth.pitch / depth_bytes < draw->target.width ||
             draw->depth.height < draw->target.height ||
             ((heap_gpu + draw->depth.offset) &
              (V9X_D3D_EG_SURFACE_ALIGN - 1ul)) != 0ul) {
@@ -370,7 +396,8 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
         }
         state->has_depth = 1ul;
         state->depth_gpu = heap_gpu + draw->depth.offset;
-        state->depth_pitch = draw->depth.pitch / 2ul;
+        state->depth_32 = depth_bytes == 4ul ? 1ul : 0ul;
+        state->depth_pitch = draw->depth.pitch / depth_bytes;
         state->depth_height =
             (draw->depth.height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
@@ -402,6 +429,34 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
      * Direct3D's. */
     state->perspective = 1ul;
     state->pixel_centre_half = 0ul;
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
+                            const V9X_D3D_EG_TEXTURE *texture,
+                            v9x_u32 heap_gpu,
+                            v9x_u32 depth_bytes,
+                            struct v9x_eg_3d_state *state,
+                            v9x_u32 *vs_slot,
+                            v9x_u32 *ps_slot,
+                            V9X_D3D_EG_LIT *lit)
+{
+    v9x_u32 reason;
+    v9x_u32 textured;
+
+    reason = v9x_d3d_eg_map_output(draw, heap_gpu, depth_bytes, state);
+    /* The render interface's explicit draws (OpenGL, Glide) are drawn with
+     * their scissor and write mask. Levels in CPU memory are not sampled,
+     * and a second unit is v9x_d3d_eg_map_two's: the fallback draws
+     * those. */
+    if (draw->texture.levels != 0 || draw->texcoords1 != 0 ||
+        draw->texture1.object != 0) {
+        return V9X_D3D_EG_REFUSE_EXPLICIT;
+    }
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        return reason;
+    }
+
     textured = draw->texture.object != 0 ? 1ul : 0ul;
     if (!textured) {
         state->vs_gprs = 2ul;
@@ -433,6 +488,10 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
     /* A source colour key, when enabled and the texture has one: the PS
      * kills texels that match it. */
     if (textured && draw->color_key_enable != 0ul && texture->has_key) {
+        /* A key is a texel value; a DXT block has none to compare. */
+        if (V9X_EG_FORMAT_IS_BC(texture->format)) {
+            return V9X_D3D_EG_REFUSE_COLOR_KEY;
+        }
         v9x_d3d_eg_key(texture->format, texture->key, lit);
         state->kill = 1ul;
     }
@@ -458,8 +517,232 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
     return V9X_D3D_EG_REFUSE_NONE;
 }
 
+/* One unit's ops as combine carries them; 0 for one not drawn here. */
+static int v9x_d3d_eg_combine_unit(const V9X_R3D_TEXTURE *sampler,
+                                   v9x_u32 unit, v9x_u32 *combine)
+{
+    if (sampler->color_op != V9X_R3D_ABI_COLOROP_REPLACE &&
+        sampler->color_op != V9X_R3D_ABI_COLOROP_MODULATE &&
+        sampler->color_op != V9X_R3D_ABI_COLOROP_DECALALPHA &&
+        sampler->color_op != V9X_R3D_COLOROP_ADD) {
+        return 0;
+    }
+    if (sampler->alpha_op != V9X_R3D_ABI_ALPHAOP_FRAGMENT &&
+        sampler->alpha_op != V9X_R3D_ABI_ALPHAOP_REPLACE &&
+        sampler->alpha_op != V9X_R3D_ABI_ALPHAOP_MODULATE) {
+        return 0;
+    }
+    *combine |= (sampler->color_op << V9X_D3D_EG_COMBINE_COLOR(unit)) |
+                (sampler->alpha_op << V9X_D3D_EG_COMBINE_ALPHA(unit));
+    return 1;
+}
+
+v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
+                           const V9X_D3D_EG_TEXTURE *texture,
+                           v9x_u32 heap_gpu, v9x_u32 depth_bytes,
+                           struct v9x_eg_3d_state *state,
+                           struct v9x_eg_3d_ps11 *ps11, v9x_u32 *combine)
+{
+    const V9X_R3D_TEXTURE *sampler;
+    v9x_u32 reason;
+    v9x_u32 unit;
+
+    reason = v9x_d3d_eg_map_output(draw, heap_gpu, depth_bytes, state);
+    if (draw->texcoords1 == 0 || draw->texture.object == 0 ||
+        draw->texture1.object == 0 || draw->texture.levels != 0 ||
+        draw->texture1.levels != 0) {
+        return V9X_D3D_EG_REFUSE_EXPLICIT;
+    }
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        return reason;
+    }
+    *combine = draw->specular_enable != 0ul ? V9X_D3D_EG_COMBINE_SPECULAR
+                                            : 0ul;
+    ps11->textures = 3ul;
+    for (unit = 0ul; unit < 2ul; ++unit) {
+        sampler = unit == 0ul ? &draw->texture : &draw->texture1;
+        reason = v9x_d3d_eg_map_unit(sampler, &texture[unit], heap_gpu,
+                                     &ps11->texture[unit]);
+        if (reason != V9X_D3D_EG_REFUSE_NONE) {
+            return reason;
+        }
+        if (ps11->texture[unit].snorm != 0ul) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
+        }
+        if (ps11->texture[unit].cube != 0ul) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+        }
+        if (!v9x_d3d_eg_combine_unit(sampler, unit, combine)) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_OP;
+        }
+        /* The combine programs have no kill. */
+        if (draw->color_key_enable != 0ul && texture[unit].has_key != 0ul) {
+            return V9X_D3D_EG_REFUSE_COLOR_KEY;
+        }
+    }
+    state->vs_gprs = V9X_EG_TWO_VS_GPRS;
+    state->vertex_stride = V9X_EG_TWO_STRIDE;
+    state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_TEXTURE *sampler,
+                              const V9X_D3D_EG_TEXTURE *texture,
+                              v9x_u32 bound, v9x_u32 heap_gpu,
+                              v9x_u32 depth_bytes,
+                              struct v9x_eg_3d_state *state,
+                              struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason;
+    v9x_u32 stage;
+    v9x_u32 u;
+    v9x_u32 v;
+
+    reason = v9x_d3d_eg_map_output(draw, heap_gpu, depth_bytes, state);
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        return reason;
+    }
+    ps11->textures = bound;
+    for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
+        if ((bound & (1ul << stage)) == 0ul) {
+            continue;
+        }
+        reason = v9x_d3d_eg_map_unit(&sampler[stage], &texture[stage],
+                                     heap_gpu, &ps11->texture[stage]);
+        if (reason != V9X_D3D_EG_REFUSE_NONE) {
+            return reason;
+        }
+        /* An axis whose own address is stated has that in place of the
+         * two axes' shared one. */
+        if ((sampler[stage].address_u != 0ul &&
+             !v9x_d3d_eg_address(sampler[stage].address_u, &u)) ||
+            (sampler[stage].address_v != 0ul &&
+             !v9x_d3d_eg_address(sampler[stage].address_v, &v))) {
+            return V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS;
+        }
+        if (sampler[stage].address_u != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x07ul) | u;
+        }
+        if (sampler[stage].address_v != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x38ul) | (v << 3);
+        }
+        /* The CUBE instruction's coordinates are a face's own: a filter at
+         * its edge takes the last texel, not the opposite edge's. */
+        if (texture[stage].cube != 0ul) {
+            ps11->texture[stage].sampler_word0 =
+                (ps11->texture[stage].sampler_word0 & ~0x3ful) |
+                V9X_EG_TEX_CLAMP_LAST_TEXEL |
+                (V9X_EG_TEX_CLAMP_LAST_TEXEL << 3);
+        }
+    }
+    state->vs_gprs = V9X_EG_WIDE_VS_GPRS;
+    state->vertex_stride = V9X_EG_WIDE_STRIDE;
+    state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+/* Swizzles, two bits an output channel. */
+#define V9X_D3D_EG_XYZW 0xe4u
+#define V9X_D3D_EG_WWWW 0xffu
+#define V9X_D3D_EG_RGB  0x7u
+#define V9X_D3D_EG_A    0x8u
+
+/* The program's next instruction, with no source yet. */
+static V9X_PS11_INST *v9x_d3d_eg_inst(V9X_PS11_PROGRAM *program, v9x_u8 op,
+                                      v9x_u8 file, v9x_u8 reg, v9x_u8 mask)
+{
+    V9X_PS11_INST *inst = &program->inst[program->count++];
+
+    inst->op = op;
+    inst->dst_file = file;
+    inst->dst_reg = reg;
+    inst->dst_mask = mask;
+    return inst;
+}
+
+static void v9x_d3d_eg_source(V9X_PS11_INST *inst, v9x_u8 file, v9x_u8 reg,
+                              v9x_u8 swizzle)
+{
+    V9X_PS11_SRC *source = &inst->src[inst->sources++];
+
+    source->file = file;
+    source->reg = reg;
+    source->swizzle = swizzle;
+}
+
+void v9x_d3d_eg_combine_program(v9x_u32 combine, V9X_PS11_PROGRAM *program)
+{
+    unsigned char *bytes = (unsigned char *)program;
+    V9X_PS11_INST *inst;
+    v9x_u32 index;
+    v9x_u32 op;
+    v9x_u8 unit;
+    v9x_u8 in;
+
+    for (index = 0ul; index < sizeof(*program); ++index) {
+        bytes[index] = 0u;
+    }
+    program->version = 0x0101ul;
+    program->samples = 3ul;
+    program->coords = 3ul;
+    program->inputs = (combine & V9X_D3D_EG_COMBINE_SPECULAR) != 0ul ? 3ul
+                                                                     : 1ul;
+    for (unit = 0u; unit < 2u; ++unit) {
+        (void)v9x_d3d_eg_inst(program, V9X_PS11_TEX, V9X_PS11_FILE_TEXTURE,
+                              unit, 0xfu);
+    }
+    for (unit = 0u; unit < 2u; ++unit) {
+        /* What the unit's texel is combined with: v0, then r0. */
+        in = unit == 0u ? V9X_PS11_FILE_INPUT : V9X_PS11_FILE_TEMP;
+        op = (combine >> V9X_D3D_EG_COMBINE_COLOR(unit)) & 0xful;
+        inst = v9x_d3d_eg_inst(
+            program, op == V9X_R3D_ABI_COLOROP_REPLACE ? V9X_PS11_MOV :
+                     op == V9X_R3D_ABI_COLOROP_MODULATE ? V9X_PS11_MUL :
+                     op == V9X_R3D_ABI_COLOROP_DECALALPHA ? V9X_PS11_LRP
+                                                          : V9X_PS11_ADD,
+            V9X_PS11_FILE_TEMP, 0u, V9X_D3D_EG_RGB);
+        if (op == V9X_R3D_ABI_COLOROP_DECALALPHA) {
+            v9x_d3d_eg_source(inst, V9X_PS11_FILE_TEXTURE, unit,
+                              V9X_D3D_EG_WWWW);
+        }
+        v9x_d3d_eg_source(inst, V9X_PS11_FILE_TEXTURE, unit,
+                          V9X_D3D_EG_XYZW);
+        if (op != V9X_R3D_ABI_COLOROP_REPLACE) {
+            v9x_d3d_eg_source(inst, in, 0u, V9X_D3D_EG_XYZW);
+        }
+        inst->saturate = op == V9X_R3D_COLOROP_ADD ? 1u : 0u;
+
+        op = (combine >> V9X_D3D_EG_COMBINE_ALPHA(unit)) & 0xful;
+        if (op == V9X_R3D_ABI_ALPHAOP_FRAGMENT && unit != 0u) {
+            continue;       /* r0's alpha as it is */
+        }
+        inst = v9x_d3d_eg_inst(
+            program, op == V9X_R3D_ABI_ALPHAOP_MODULATE ? V9X_PS11_MUL
+                                                        : V9X_PS11_MOV,
+            V9X_PS11_FILE_TEMP, 0u, V9X_D3D_EG_A);
+        if (op != V9X_R3D_ABI_ALPHAOP_FRAGMENT) {
+            v9x_d3d_eg_source(inst, V9X_PS11_FILE_TEXTURE, unit,
+                              V9X_D3D_EG_XYZW);
+        }
+        if (op != V9X_R3D_ABI_ALPHAOP_REPLACE) {
+            v9x_d3d_eg_source(inst, in, 0u, V9X_D3D_EG_XYZW);
+        }
+    }
+    if ((combine & V9X_D3D_EG_COMBINE_SPECULAR) != 0ul) {
+        inst = v9x_d3d_eg_inst(program, V9X_PS11_ADD, V9X_PS11_FILE_TEMP, 0u,
+                               V9X_D3D_EG_RGB);
+        v9x_d3d_eg_source(inst, V9X_PS11_FILE_TEMP, 0u, V9X_D3D_EG_XYZW);
+        v9x_d3d_eg_source(inst, V9X_PS11_FILE_INPUT, 1u, V9X_D3D_EG_XYZW);
+        inst->saturate = 1u;
+    }
+}
+
 int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
                                v9x_u32 width, v9x_u32 height,
+                               v9x_u32 bytes_per_pixel,
                                v9x_u32 left, v9x_u32 top,
                                v9x_u32 right, v9x_u32 bottom,
                                v9x_u32 value, void *object,
@@ -469,7 +752,8 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
     v9x_u32 index;
     float z;
 
-    if (left >= right || top >= bottom || right > width || bottom > height) {
+    if (left >= right || top >= bottom || right > width || bottom > height ||
+        (bytes_per_pixel != 2ul && bytes_per_pixel != 4ul)) {
         return 0;
     }
     for (index = 0ul; index < sizeof(*draw); ++index) {
@@ -479,10 +763,12 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
     draw->target.pitch = pitch;
     draw->target.width = width;
     draw->target.height = height;
-    draw->target.format = V9X_R3D_FORMAT_RGB565;
+    draw->target.format = bytes_per_pixel == 4ul ? V9X_R3D_FORMAT_XRGB8888
+                                                 : V9X_R3D_FORMAT_RGB565;
     draw->target.object = object;
     draw->depth = draw->target;
-    draw->depth.format = V9X_R3D_DEPTH_Z16;
+    draw->depth.format = bytes_per_pixel == 4ul ? V9X_R3D_DEPTH_Z24X8
+                                                : V9X_R3D_DEPTH_Z16;
     draw->depth_enable = 1ul;
     draw->depth_write = 1ul;
     draw->depth_func = V9X_R3D_CMP_ALWAYS;
@@ -499,7 +785,9 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
 
     /* Computed in double, as d3d_hsw_map.c's fill does: the VS passes sz
      * through as Z (VTX_Z_FMT), so the far plane is exactly 1.0. */
-    z = (float)((double)(value & 0xfffful) / 65535.0);
+    z = bytes_per_pixel == 4ul
+            ? (float)((double)(value & 0x00fffffful) / 16777215.0)
+            : (float)((double)(value & 0xfffful) / 65535.0);
     for (index = 0ul; index < 6ul; ++index) {
         vertices[index].sz = z;
         vertices[index].rhw = 1.0f;

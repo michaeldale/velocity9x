@@ -257,6 +257,9 @@ $sources = @(
     "src\chipsets\ati\evergreen\eg_cp_microcode.c",
     "src\chipsets\ati\evergreen\eg_3d.c",
     "src\chipsets\ati\evergreen\eg_shader.c",
+    # A DirectX 8 pixel shader as a TeraScale program, and the program two
+    # texture stages run (d3d_eg.c).
+    "src\chipsets\ati\terascale\ts_ps11.c",
     # Trinity's Cayman tables, streams and shader relocation.
     "src\chipsets\ati\cayman\cm_3d.c",
     "src\chipsets\ati\cayman\cm_shader.c",

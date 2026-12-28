@@ -1,6 +1,25 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **proposed, nothing built.**
+Date: 2026-12-23. Status: **steps 1 to 8 done, 9 to 11 parked**. Step 1, the
+encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
+has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
+([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
+matches the interpreter on the shared corpus and 4,000 random programs.
+Step 3 drew seven translated programs right on an HD 5450 on 2026-12-28
+([record](../decisions/2026-12-28-terascale-ps11-step3-first-draws.md)).
+Step 4 gave the HD 5450 two texture stages the same day
+([record](../decisions/2026-12-28-terascale-ps11-step4-two-stages.md)).
+Step 5 opened DirectX 8 pixel shaders on the HD 5450, signed bump formats
+included ([record](../decisions/2026-12-28-terascale-ps11-step5-ddi8.md)).
+Step 6 added cube maps with their levels
+([record](../decisions/2026-12-28-terascale-ps11-step6-cubes.md)).
+Step 7 added DXT textures
+([record](../decisions/2026-12-28-terascale-ps11-step7-dxt.md)).
+Step 8 ran 3DMark 2001 SE's Nature and the UT2004 demo, and added 24-bit
+depth, which the demo needs at 32 bpp
+([record](../decisions/2026-12-28-terascale-ps11-step8-real-programs.md)).
+Parked after step 8 on 2026-12-28, on Michael's word: steps 9 (Trinity), 10 and
+11 (R6xx, R7xx) are not started.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
@@ -83,8 +102,11 @@ way: `r6_shader.c` receives its inputs already in registers.
 
 ## Steps
 
-Each step ends with its gate. A chip offers DDI 8 only after that chip has
-passed step 5's gate.
+Each step ends with its gate. Every chip of group A offers DDI 8 since step 8:
+they share one shader core and one engine, and the HD 5450 passed. The plan
+first held each chip back until it had passed itself; that went against the
+project's rule that a fix goes to every chip of the same design (Michael,
+2026-12-28). A chip that misbehaves is taken out on its own.
 
 ### Group A
 
@@ -94,8 +116,7 @@ emitted words: clauses, groups, literals, write masks, scale, clamp and
 kill. It also **rejects** what the hardware does not allow: port conflicts,
 a missing end-of-group bit, a clause that is too long or misaligned. Pin the
 new words to a source other than ourselves: Mesa's field definitions and
-`r600_asm.c` are here; the AMD instruction set manual and LLVM's R600 test
-bytes are not, and have to be fetched.
+`r600_asm.c`, AMD's instruction set manual and LLVM's R600 definitions.
 *Gate:* `build-host.ps1`; the shaders already shipped run in the model and
 give the colours they give on the cards.
 
@@ -109,11 +130,15 @@ model, within the tolerance the GCN test uses.
 `/ps11:0-5`: the six programs V9XSICP ran on the Oland.
 *Gate:* every judged pixel in tolerance at 32 and 16 bpp, the CP idle
 afterwards. A failure here costs a probe run, not a broken desktop.
+Passed on the HD 5450 on 2026-12-28, with a seventh program of 21
+registers.
 
 **4. Two texture stages for fixed function.** A second texture resource and
 sampler, a vertex shader with the second coordinate, `texture_stages = 2`.
 *Gate:* V9XD32 T12 and T13 pass at both depths; no other V9XD32 verdict
 and no V9XDDP key changes.
+Passed on the HD 5450 on 2026-12-28. The combines are 1.1 programs through
+step 2's translator, in the cache step 5 uses.
 
 **5. `draw_shader` and DDI 8.** The wide vertex layout, the vertex shader
 with six outputs, four texture units, the shader cache, fog and alpha test
@@ -124,18 +149,25 @@ Also run dispbench's `Draw.IndexRange.NegativeBase`. It draws nothing on the
 HD 7570, and every chip that offers a shader version passes it
 ([issue](../issues/2026-12-23-dx8-negative-base-vertex-draws-nothing.md)).
 That DDI 8 will fix it is a guess.
+Passed on the HD 5450 on 2026-12-28, NegativeBase included.
 
-**6. Cube maps and signed bump formats.** Placement of a whole cube, the
-`CUBE` instruction and its reciprocal, signed formats in the format table.
-*Gate:* T19 Cube and Normal have no bad pixel at both depths.
+**6. Cube maps.** Placement of a whole cube, the `CUBE` instruction and its
+reciprocal. The signed formats were moved to step 5, because the core
+publishes them with the shader version; T19 Normal and Bem passed there.
+*Gate:* T19 Cube has no bad pixel at both depths.
+Passed on the HD 5450 on 2026-12-28, with a new row, CubeMips, that reads
+four levels of all six faces.
 
 **7. DXT.** The layout is measured by probe first: on GCN a linear
 compressed texture did not sample by the documented rule and 1D tiles did.
 *Gate:* T19 Dxt1 and Dxt3 pass; DXT mip chains, including non-square ones.
+Passed on the HD 5450 on 2026-12-28, DXT5 and DXT cubes included. 1D tiles
+again, but with another order of blocks inside a tile than GCN's.
 
 **8. Real programs.** 3DMark 2001 SE's Nature, with frame grabs, and one
 DirectX 8 game. The score is recorded, not compared.
 *Gate:* the frames are right by eye and the engine was never given up.
+Passed on the HD 5450 on 2026-12-28 with Nature and the UT2004 demo.
 
 ### Group B: Trinity
 
@@ -175,8 +207,8 @@ Steps 1 and 2 need no machine. For steps 3 to 7 the HD 5450 is preferred,
 because a hang on it does not need somebody else to press a button. If it is
 not available, the HD 7570 is the first chip instead of the second.
 
-A chip nobody can run gets the code but not the claim, unless a sibling with
-the same shader core has passed and Michael agrees.
+A chip nobody can run gets the claim with its siblings, and its record says
+that it was not run.
 
 ## Risks
 
@@ -189,8 +221,8 @@ the same shader core has passed and Michael agrees.
   budget on 2026-12-22. The claim should fold into the constant that already
   stamps Direct3D; check the size in step 5 before writing more there.
 - **Register and thread limits.** The configuration tables were taken for
-  shaders using three or four registers. Shader 1.1 needs roughly ten. Step 3
-  must include a program that uses the most registers.
+  shaders using three or four registers. Shader 1.1 needs up to 21 as step 2
+  translates it. Step 3 must include a program that uses the most registers.
 - **CPU cost.** The core transforms nothing here, but a wide vertex is 112
   bytes. That is the same cost the other back ends had at this stage.
 - **HD 5000 to HD 7000 regressions.** These rows work today. Steps 4 and 5

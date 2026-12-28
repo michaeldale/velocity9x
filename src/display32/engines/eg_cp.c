@@ -632,10 +632,12 @@ static int v9x_eg_cp_upload_shaders(void)
     v9x_u32 cayman[V9X_CM_SHADER_DWORDS_MAX];
     volatile DWORD *slot;
     DWORD count;
+    DWORD slots = v9x_eg_cp_trinity() ? V9X_EG_SLOT_COUNT_CAYMAN
+                                      : V9X_EG_SLOT_COUNT;
     DWORD which;
     DWORD index;
 
-    for (which = 0ul; which < V9X_EG_SLOT_COUNT; ++which) {
+    for (which = 0ul; which < slots; ++which) {
         if (which == V9X_EG_SLOT_VS) {
             count = v9x_eg_shader_d3d_vs(0ul, words);
         } else if (which == V9X_EG_SLOT_VS_TEXTURED) {
@@ -644,6 +646,10 @@ static int v9x_eg_cp_upload_shaders(void)
             count = v9x_eg_shader_d3d_vs_lit(0ul, words);
         } else if (which == V9X_EG_SLOT_VS_LIT_TEXTURED) {
             count = v9x_eg_shader_d3d_vs_lit(1ul, words);
+        } else if (which == V9X_EG_SLOT_VS_TWO) {
+            count = v9x_eg_shader_two_vs(words);
+        } else if (which == V9X_EG_SLOT_VS_WIDE) {
+            count = v9x_eg_shader_wide_vs(words);
         } else {
             count = v9x_eg_shader_d3d_ps(which - V9X_EG_SLOT_PS_FIRST, words);
         }
@@ -944,6 +950,19 @@ int v9x_eg_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
     *gpu = v9x_eg_cp_window_gpu + V9X_EG_WINDOW_VERTICES +
            v9x_eg_cp_vertex_at;
     v9x_eg_cp_vertex_at += rounded;
+    return 1;
+}
+
+int v9x_eg_cp_program_space(DWORD which, volatile DWORD **linear, DWORD *gpu)
+{
+    DWORD at = V9X_EG_WINDOW_PROGRAMS + which * V9X_EG_WINDOW_PROGRAM_BYTES;
+
+    if (which >= V9X_EG_WINDOW_PROGRAM_COUNT || !v9x_eg_cp_start() ||
+        !v9x_eg_cp_drain(1)) {
+        return 0;
+    }
+    *linear = v9x_eg_cp_window(at);
+    *gpu = v9x_eg_cp_window_gpu + at;
     return 1;
 }
 

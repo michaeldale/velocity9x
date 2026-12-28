@@ -22,7 +22,10 @@
  * Trinity (V9X_DD_ENGINE_CAP_EG_TRINITY) takes Cayman's set_default_state
  * (cm_3d.c) with CP_COHER_CNTL2 = 0 after it, and its lit PS relocated to
  * Cayman's control flow (cm_shader.c), as eg_cp.c relocates the slot
- * shaders; the batch state is Evergreen's, which V9XCM3D drew with.
+ * shaders; the batch state is Evergreen's, which V9XCM3D drew with. It has
+ * its own ops table, with one texture stage: a draw with two runs a
+ * translated pixel shader (velocity9x/ts_ps11.h), which nothing relocates
+ * for it yet (step 9 of docs\plans\ati-terascale-ps11.md).
  */
 #include "d3d_internal.h"
 #include "d3d_eg_map.h"
@@ -31,6 +34,8 @@
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/cm_3d.h"
 #include "velocity9x/cm_shader.h"
+#include "velocity9x/ts_ps11.h"
+#include "d3d_vi_map.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -38,14 +43,19 @@
 #define V9X_D3D_EG_VERTEX_DWORDS   (V9X_EG_D3D_STRIDE / 4ul)
 /* Levels of a 2048-texel chain, each placed; only level 0 is sampled. */
 #define V9X_D3D_EG_LEVELS_MAX      12ul
+/* The DXT FourCCs a surface carries ('DXT1', 'DXT3', 'DXT5'). */
+#define V9X_D3D_EG_FOURCC_DXT1     0x31545844ul
+#define V9X_D3D_EG_FOURCC_DXT3     0x33545844ul
+#define V9X_D3D_EG_FOURCC_DXT5     0x35545844ul
 
-/* A batch's stream: set_default_state (262), the state (under 160), the
- * draw (10), padding to 16; the cache flush goes out per group (eg_cp.c). */
-#define V9X_D3D_EG_STREAM_DWORDS 512ul
+/* A batch's stream: set_default_state (262), the state (under 160), what a
+ * translated pixel shader adds with four textures (under 110), the draw
+ * (10), padding to 16; the cache flush goes out per group (eg_cp.c). */
+#define V9X_D3D_EG_STREAM_DWORDS 640ul
 
 static v9x_u32 v9x_d3d_eg_stream[V9X_D3D_EG_STREAM_DWORDS];
 
-/* 16 and 32 bpp targets, Z16 1D-tiled, textures to 2048; the core clips
+/* 16 and 32 bpp targets, Z16 and Z24 1D-tiled, textures to 2048; the core clips
  * every triangle to the target (the guard band is not measured); pixel
  * centres at whole coordinates, which the PA is told (PIX_CENTER_HALF
  * clear), so the core moves nothing. */
@@ -64,13 +74,14 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* depth_fill_shift */
     1ul,            /* texture_units */
     0ul,            /* pixel_centre_half: the PA samples D3D's centres */
-    1ul,            /* depth_tiled: Z16 is 1D tiled */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
     65504ul,        /* target_pitch_max_xrgb8888 */
-    0ul,            /* depth32_bits: Z16 only for now */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
     0ul,            /* centre_in_engine */
-    1ul,            /* texture_stages */
+    2ul,            /* texture_stages: v9x_d3d_eg_draw_two */
     0ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
+    1ul,            /* dxt_textures: step 7 of docs\plans\ati-terascale-
+                     * ps11.md. Only DDI 8's format list offers them */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     /* batch_triangles: the core's runs as long as one call of
@@ -78,16 +89,61 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
      * It changed nothing measurable in 3DMark 2000 on Trinity: its calls
      * average 48 triangles, so each was one batch already (3.64 M before
      * and after, M-D7TFW4 boots 73 and 76). */
+    V9X_D3D_EG_CHUNK_TRIANGLES,
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    0ul,            /* color_input */
+    0ul,            /* specular_fog_program */
+    V9X_D3D_CUBES_WITH_DDI8 /* cube_textures_off: step 6 of docs\plans\
+                     * ati-terascale-ps11.md places them */
+};
+
+/* Trinity's: the same with one stage (the note at the top). */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_trinity_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    32ul,           /* target_pitch_align: 8 pixels at 32 bpp */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    2048ul,         /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_EG_SURFACE_ALIGN, /* texture_align */
+    1ul,            /* clip_in_core */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
+    0ul,            /* centre_in_engine */
+    1ul,            /* texture_stages */
+    0ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
     V9X_D3D_EG_CHUNK_TRIANGLES
 };
 
+static int v9x_d3d_eg_trinity(void);
+
 /* RGB565, ARGB1555, ARGB4444, ARGB8888 and XRGB8888: the colour-buffer
- * format number the sampler takes, or UNKNOWN. */
+ * format number the sampler takes, or UNKNOWN. Also Q8W8V8U8 and V8U8,
+ * signed, which the core publishes where pixel shaders run, and DXT1, DXT3
+ * and DXT5 (dxt_textures), whose bytes are a 4 x 4 block's. */
 static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
-                                  DWORD *bytes_out, DWORD *has_alpha)
+                                  DWORD *bytes_out, DWORD *has_alpha,
+                                  DWORD *snorm)
 {
     const V9X_DDPIXELFORMAT *format;
 
+    *snorm = 0ul;
     if (surface == 0 || surface->lpGbl == 0) {
         return V9X_D3D_EG_TEXTURE_UNKNOWN;
     }
@@ -97,7 +153,34 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
         format = &v9x_hal->info.vmiData.ddpfDisplay;
     }
     if ((format->dwFlags & V9X_DDPF_RGB) == 0ul) {
-        return V9X_D3D_EG_TEXTURE_UNKNOWN;
+        v9x_u32 unused;
+        v9x_u32 bytes;
+
+        if (!v9x_d3d_eg_trinity() &&
+            (format->dwFlags & V9X_DDPF_FOURCC) != 0ul &&
+            (format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1 ||
+             format->dwFourCC == V9X_D3D_EG_FOURCC_DXT3 ||
+             format->dwFourCC == V9X_D3D_EG_FOURCC_DXT5)) {
+            *bytes_out = format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1 ? 8ul
+                                                                    : 16ul;
+            *has_alpha = 1ul;
+            return format->dwFourCC == V9X_D3D_EG_FOURCC_DXT1
+                       ? V9X_EG_FORMAT_BC1
+                       : format->dwFourCC == V9X_D3D_EG_FOURCC_DXT3
+                             ? V9X_EG_FORMAT_BC2 : V9X_EG_FORMAT_BC3;
+        }
+        /* GCN's rule for what names the two (d3d_vi_map.h). */
+        if (v9x_d3d_eg_trinity() ||
+            !v9x_d3d_vi_signed_format(format->dwFlags, format->dwFourCC,
+                                      format->dwRGBBitCount,
+                                      format->dwRBitMask, format->dwGBitMask,
+                                      format->dwBBitMask, &unused, &bytes)) {
+            return V9X_D3D_EG_TEXTURE_UNKNOWN;
+        }
+        *bytes_out = bytes;
+        *has_alpha = bytes == 4ul ? 1ul : 0ul;
+        *snorm = 1ul;
+        return bytes == 4ul ? V9X_EG_COLOR_8_8_8_8 : V9X_EG_COLOR_8_8;
     }
     if (format->dwRGBBitCount == 16ul &&
         (format->dwFlags & V9X_DDPF_ALPHAPIXELS) == 0ul &&
@@ -155,16 +238,27 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
     return V9X_D3D_EG_TEXTURE_UNKNOWN;
 }
 
+/* A placed level's lPitch from its pitch in texels, bytes being
+ * v9x_d3d_eg_format_of's: a DXT level's is a row of blocks. */
+static DWORD v9x_d3d_eg_row_bytes(DWORD format, DWORD bytes,
+                                  DWORD pitch_texels)
+{
+    return (V9X_EG_FORMAT_IS_BC(format) ? pitch_texels / 4ul
+                                        : pitch_texels) * bytes;
+}
+
 static int v9x_d3d_eg_texture_format(const V9X_DD_SURFACE_LCL *surface,
                                      DWORD *format_out)
 {
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    DWORD snorm;
 
     if (format_out == 0) {
         return 0;
     }
-    *format_out = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+    *format_out = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
     return *format_out != V9X_D3D_EG_TEXTURE_UNKNOWN;
 }
 
@@ -262,7 +356,12 @@ static void v9x_d3d_eg_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
+    /* Depth Z16, or Z24 in a 32-bit cell, at both target depths. Without the
+     * 32-bit one, Direct3D 8 had no depth format for an X8R8G8B8 back buffer
+     * and UT2004 stopped at its device setup, as on GCN before it
+     * (docs\decisions\2026-11-20-gcn-z24-depth.md). */
+    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
+        V9X_DDBD_16 | V9X_DDBD_32;
 
     /* RGB565, ARGB1555, ARGB4444, ARGB8888, then XRGB8888 below. */
     for (index = 0ul; index < 4ul; ++index) {
@@ -357,7 +456,9 @@ static void v9x_d3d_eg_resolve_chain(const V9X_DD_SURFACE_LCL *surface,
         }
         if (next == 0 || next->lpGbl == 0 ||
             v9x_surface_offset(next) != texture->offset + offsets[found] ||
-            (DWORD)next->lpGbl->lPitch != pitches[found] * bytes) {
+            (DWORD)next->lpGbl->lPitch !=
+                v9x_d3d_eg_row_bytes(texture->format, bytes,
+                                     pitches[found])) {
             if (next != 0) {
                 ++v9x_hal->d3d_diagnostics.mip_gap_shape;
             }
@@ -373,6 +474,66 @@ static void v9x_d3d_eg_resolve_chain(const V9X_DD_SURFACE_LCL *surface,
     }
 }
 
+/*
+ * Cubes, step 6 of docs\plans\ati-terascale-ps11.md, as the Oland's
+ * (d3d_vi.c). The Direct3D 8 runtime hands a video-memory cube to
+ * CreateSurface whole, its six faces named in DDSCAPS2. It is placed in
+ * v9x_eg_3d_cube_layout's order and remembered by +X's top's offset, which
+ * is what a stage's texture record carries; a texture there samples as a
+ * cube. HAL statics are shared by every process, as video memory is.
+ */
+#define V9X_D3D_EG_CUBES 64ul
+
+typedef struct v9x_d3d_eg_cube {
+    DWORD base;         /* 0: the slot is free */
+    DWORD levels;
+    DWORD mip_offset;   /* level 1, or base for one level */
+} V9X_D3D_EG_CUBE;
+
+static V9X_D3D_EG_CUBE v9x_d3d_eg_cubes[V9X_D3D_EG_CUBES];
+
+/* The placed cube whose +X top is at offset, or null. */
+static V9X_D3D_EG_CUBE *v9x_d3d_eg_cube_at(DWORD offset)
+{
+    DWORD n;
+
+    for (n = 0ul; offset != 0ul && n < V9X_D3D_EG_CUBES; ++n) {
+        if (v9x_d3d_eg_cubes[n].base == offset) {
+            return &v9x_d3d_eg_cubes[n];
+        }
+    }
+    return 0;
+}
+
+static DWORD v9x_d3d_eg_caps2(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS2 + 4ul)) {
+        return 0ul;
+    }
+    return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS2);
+}
+
+/* The face a surface's DDSCAPS2 names, 0 to 5 from +X, or
+ * V9X_EG_CUBE_FACES for none or more than one. */
+static DWORD v9x_d3d_eg_cube_face(DWORD caps2)
+{
+    DWORD bits = caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES;
+    DWORD face;
+
+    for (face = 0ul; face < V9X_EG_CUBE_FACES; ++face) {
+        if (bits == (0x400ul << face)) {
+            return face;
+        }
+    }
+    return V9X_EG_CUBE_FACES;
+}
+
 /* The bound texture's level 0 as the map takes it. */
 static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
                                        V9X_D3D_EG_TEXTURE *texture)
@@ -381,9 +542,12 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    const V9X_D3D_EG_CUBE *cube;
+    DWORD snorm = 0ul;
     DWORD offset;
 
     texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+    texture->cube = 0ul;
     texture->has_key = 0ul;
     texture->key = 0ul;
     if (surface == 0 || surface->lpGbl == 0 ||
@@ -396,14 +560,26 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (offset == 0xfffffffful) {
         return;
     }
-    texture->format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+    texture->format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
     if (texture->format == V9X_D3D_EG_TEXTURE_UNKNOWN) {
         return;
     }
+    /* A DXT surface DirectDraw placed (its heap named: the engine's
+     * placements leave lpVidMemHeap, dwBlockSizeX, null) is rows, not the
+     * tiles the sampler reads, and its lPitch a linear size. */
+    if (V9X_EG_FORMAT_IS_BC(texture->format) &&
+        surface->lpGbl->dwBlockSizeX != 0ul) {
+        texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+        return;
+    }
     texture->has_alpha = has_alpha;
+    texture->snorm = snorm;
     texture->width = (DWORD)surface->lpGbl->wWidth;
     texture->height = (DWORD)surface->lpGbl->wHeight;
-    texture->pitch_texels = (DWORD)surface->lpGbl->lPitch / bytes;
+    texture->pitch_texels = (DWORD)surface->lpGbl->lPitch / bytes *
+                            (V9X_EG_FORMAT_IS_BC(texture->format) ? 4ul
+                                                                  : 1ul);
     texture->offset = offset;
     texture->levels = 1ul;
     texture->mip_offset = offset;
@@ -412,7 +588,19 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         texture->has_key = 1ul;
         texture->key = surface->ddckCKSrcBltLow;
     }
-    if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+    /* A cube's other faces are attached to its +X top as levels are, so
+     * its levels come from the record and the list is not walked. */
+    cube = v9x_d3d_eg_cube_at(offset);
+    if (cube != 0) {
+        texture->cube = 1ul;
+        texture->levels = cube->levels;
+        texture->mip_offset = cube->mip_offset;
+    } else if ((v9x_d3d_eg_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+        /* A cube DirectDraw placed, its faces wherever they fell: refused
+         * and counted, where sampling its +X face flat would draw a wrong
+         * picture. */
+        texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
+    } else if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
         v9x_d3d_eg_resolve_chain(surface, bytes, texture);
     }
 }
@@ -473,6 +661,16 @@ static int v9x_d3d_eg_trinity(void)
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_EG_TRINITY) != 0ul;
 }
 
+/* Juniper, Redwood and Turks have a vertex cache; Cedar and Caicos do not
+ * (evergreen_gpu_init's no-vertex-cache list). */
+static v9x_u32 v9x_d3d_eg_vertex_cache(void)
+{
+    v9x_u32 chip = v9x_d3d_eg_chip();
+
+    return chip == V9X_EG_CHIP_JUNIPER || chip == V9X_EG_CHIP_REDWOOD ||
+           chip == V9X_EG_CHIP_TURKS ? 1ul : 0ul;
+}
+
 static v9x_u32 v9x_d3d_eg_map(const V9X_R3D_DRAW *draw,
                               struct v9x_eg_3d_state *state,
                               v9x_u32 *vs_slot, v9x_u32 *ps_slot,
@@ -501,9 +699,34 @@ static v9x_u32 v9x_d3d_eg_map(const V9X_R3D_DRAW *draw,
     return reason;
 }
 
+/* The same for a draw with a second unit (v9x_d3d_eg_map_two). */
+static v9x_u32 v9x_d3d_eg_map_pair(const V9X_R3D_DRAW *draw,
+                                   struct v9x_eg_3d_state *state,
+                                   struct v9x_eg_3d_ps11 *ps11,
+                                   v9x_u32 *combine)
+{
+    V9X_D3D_EG_TEXTURE texture[2];
+    DWORD gpu_high;
+    DWORD heap_gpu;
+    v9x_u32 reason;
+
+    if (!v9x_eg_cp_addresses(&gpu_high, &heap_gpu)) {
+        return V9X_D3D_EG_REFUSE_ADDRESS;
+    }
+    v9x_d3d_eg_resolve_texture(&draw->texture, &texture[0]);
+    v9x_d3d_eg_resolve_texture(&draw->texture1, &texture[1]);
+    reason = v9x_d3d_eg_map_two(draw, texture, heap_gpu,
+                                v9x_d3d_eg_depth_bytes(draw), state, ps11,
+                                combine);
+    state->gpu_high = gpu_high;
+    return reason;
+}
+
 static int v9x_d3d_eg_accepts(const V9X_R3D_DRAW *draw)
 {
     struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    v9x_u32 combine;
     V9X_D3D_EG_LIT lit;
     v9x_u32 vs_slot;
     v9x_u32 ps_slot;
@@ -512,11 +735,531 @@ static int v9x_d3d_eg_accepts(const V9X_R3D_DRAW *draw)
     if (draw == 0 || v9x_hal == 0) {
         return 0;
     }
-    reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
+    if (draw->texcoords1 != 0 && !v9x_d3d_eg_trinity()) {
+        reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &combine);
+    } else {
+        reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
+    }
     if (reason != V9X_D3D_EG_REFUSE_NONE && reason < 20ul) {
         ++v9x_hal->d3d_diagnostics.m64_accept_policy[reason];
     }
     return reason == V9X_D3D_EG_REFUSE_NONE;
+}
+
+/*
+ * TRANSLATED PIXEL SHADERS (velocity9x/ts_ps11.h; the first draws,
+ * docs\decisions\2026-12-28-terascale-ps11-step3-first-draws.md). Each is
+ * kept in a slot of the window by what it was built from, and a slot is
+ * taken round when all are used. HAL statics are shared by every process,
+ * as the CP and its window are. The translation is about 20 KB, so static.
+ */
+typedef struct v9x_d3d_eg_program_key {
+    DWORD combine;      /* a two-unit draw's (d3d_eg_map.h), else 0 */
+    const V9X_PS11_PROGRAM *program; /* an application's, else null */
+    DWORD serial;
+    DWORD projected;
+    DWORD unbound;      /* stages sampled with no texture */
+    DWORD cube;         /* stages whose texture is a cube */
+    DWORD fog;
+} V9X_D3D_EG_PROGRAM_KEY;
+
+typedef struct v9x_d3d_eg_program {
+    V9X_D3D_EG_PROGRAM_KEY key;
+    DWORD used;
+    DWORD gpu;
+    DWORD gprs;
+    DWORD kills;
+    DWORD input_count;
+    v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];
+} V9X_D3D_EG_PROGRAM;
+
+static V9X_D3D_EG_PROGRAM v9x_d3d_eg_programs[V9X_EG_WINDOW_PROGRAM_COUNT];
+static DWORD v9x_d3d_eg_program_next;
+static DWORD v9x_d3d_eg_program_last;
+static struct v9x_ts_program v9x_d3d_eg_list;
+static V9X_PS11_PROGRAM v9x_d3d_eg_combined;
+static v9x_u32 v9x_d3d_eg_words[V9X_EG_WINDOW_PROGRAM_BYTES / 4ul];
+static v9x_u32 v9x_d3d_eg_table[V9X_TS_PS11_TABLE_DWORDS];
+
+static int v9x_d3d_eg_program_is(const V9X_D3D_EG_PROGRAM *entry,
+                                 const V9X_D3D_EG_PROGRAM_KEY *key)
+{
+    return entry->used != 0ul && entry->key.combine == key->combine &&
+           entry->key.program == key->program &&
+           entry->key.serial == key->serial &&
+           entry->key.projected == key->projected &&
+           entry->key.unbound == key->unbound &&
+           entry->key.cube == key->cube &&
+           entry->key.fog == key->fog;
+}
+
+/* The program in the cache for key, or null. */
+static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_find(
+    const V9X_D3D_EG_PROGRAM_KEY *key)
+{
+    DWORD index;
+
+    if (v9x_d3d_eg_program_is(&v9x_d3d_eg_programs[v9x_d3d_eg_program_last],
+                              key)) {
+        return &v9x_d3d_eg_programs[v9x_d3d_eg_program_last];
+    }
+    for (index = 0ul; index < V9X_EG_WINDOW_PROGRAM_COUNT; ++index) {
+        if (v9x_d3d_eg_program_is(&v9x_d3d_eg_programs[index], key)) {
+            v9x_d3d_eg_program_last = index;
+            return &v9x_d3d_eg_programs[index];
+        }
+    }
+    return 0;
+}
+
+/* program translated for key into the next slot; null when it does not
+ * translate or the CP gave up. */
+static V9X_D3D_EG_PROGRAM *v9x_d3d_eg_program_make(
+    const V9X_D3D_EG_PROGRAM_KEY *key, const V9X_PS11_PROGRAM *program)
+{
+    struct v9x_ts_ps11_desc desc;
+    V9X_D3D_EG_PROGRAM *entry;
+    volatile DWORD *linear;
+    v9x_u32 words;
+    DWORD slot = v9x_d3d_eg_program_next;
+    DWORD gpu;
+    DWORD index;
+
+    desc.cube = key->cube;
+    desc.projected = key->projected;
+    desc.unbound = key->unbound;
+    desc.fog = key->fog;
+    if (v9x_ts_ps11_build(program, &desc, &v9x_d3d_eg_list) !=
+            V9X_STATUS_OK ||
+        v9x_eg_shader_from_ts(&v9x_d3d_eg_list, v9x_d3d_eg_words,
+                              V9X_EG_WINDOW_PROGRAM_BYTES / 4ul, &words) !=
+            V9X_STATUS_OK ||
+        !v9x_eg_cp_program_space(slot, &linear, &gpu)) {
+        return 0;
+    }
+    entry = &v9x_d3d_eg_programs[slot];
+    entry->used = 0ul;
+    for (index = 0ul; index < words; ++index) {
+        linear[index] = v9x_d3d_eg_words[index];
+    }
+    entry->key = *key;
+    entry->gpu = gpu;
+    entry->gprs = v9x_d3d_eg_list.gprs;
+    entry->kills = v9x_d3d_eg_list.kills;
+    entry->input_count = v9x_d3d_eg_list.input_count;
+    for (index = 0ul; index < V9X_EG_PS11_INPUTS_MAX; ++index) {
+        entry->input[index] = index < entry->input_count ?
+                              v9x_d3d_eg_list.input[index] : 0u;
+    }
+    entry->used = 1ul;
+    v9x_d3d_eg_program_last = slot;
+    v9x_d3d_eg_program_next = (slot + 1ul) % V9X_EG_WINDOW_PROGRAM_COUNT;
+    return entry;
+}
+
+/* v9x_d3d_eg_table's fog colour, red first as the translated programs
+ * have it. */
+static void v9x_d3d_eg_table_fog(DWORD color)
+{
+    DWORD c;
+
+    for (c = 0ul; c < 3ul; ++c) {
+        v9x_d3d_eg_table[V9X_TS_PS11_FOG * 4ul + c] = v9x_eg_unorm_float_bits(
+            (color >> (16ul - 8ul * c)) & 0xfful, 255ul);
+    }
+}
+
+/*
+ * Room in the arena for a batch under a translated program: the constants,
+ * written here, and vertex_bytes after them, at linear. One piece, so that
+ * the arena never wraps, and is never drained, between the two.
+ */
+static int v9x_d3d_eg_program_space(DWORD vertex_bytes,
+                                    struct v9x_eg_3d_state *state,
+                                    struct v9x_eg_3d_ps11 *ps11,
+                                    volatile DWORD **linear)
+{
+    DWORD gpu;
+    DWORD index;
+
+    if (!v9x_eg_cp_vertex_space(sizeof(v9x_d3d_eg_table) + vertex_bytes,
+                                linear, &gpu)) {
+        return 0;
+    }
+    for (index = 0ul; index < V9X_TS_PS11_TABLE_DWORDS; ++index) {
+        (*linear)[index] = v9x_d3d_eg_table[index];
+    }
+    *linear += V9X_TS_PS11_TABLE_DWORDS;
+    ps11->constants_gpu = gpu;
+    ps11->constants_bytes = sizeof(v9x_d3d_eg_table);
+    state->vertex_gpu = gpu + sizeof(v9x_d3d_eg_table);
+    state->vertex_bytes = vertex_bytes;
+    return 1;
+}
+
+/*
+ * One batch under a translated program: the stream from state and ps11,
+ * their constants, vertices and textures already filled. Zero when it was
+ * not submitted, counted when it was refused.
+ */
+static int v9x_d3d_eg_send_program(const V9X_R3D_DRAW *draw,
+                                   struct v9x_eg_3d_state *state,
+                                   struct v9x_eg_3d_ps11 *ps11,
+                                   const V9X_D3D_EG_PROGRAM *entry,
+                                   DWORD vertex_count)
+{
+    struct v9x_eg_pm4 stream;
+    DWORD index;
+
+    ps11->input_count = entry->input_count;
+    for (index = 0ul; index < V9X_EG_PS11_INPUTS_MAX; ++index) {
+        ps11->input[index] = entry->input[index];
+    }
+    state->ps_gpu = entry->gpu;
+    state->ps_gprs = entry->gprs;
+    state->kill = entry->kills;
+
+    v9x_eg_pm4_begin(&stream, v9x_d3d_eg_stream, V9X_D3D_EG_STREAM_DWORDS);
+    v9x_eg_3d_default_state(&stream, v9x_d3d_eg_chip());
+    if (v9x_eg_3d_build_state(state, &stream) != V9X_STATUS_OK ||
+        v9x_eg_3d_build_ps11(state, ps11, &stream) != V9X_STATUS_OK) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_STATE);
+        return 0;
+    }
+    v9x_eg_3d_draw(&stream, vertex_count);
+    v9x_eg_pm4_pad(&stream);
+    if (stream.overflow != 0ul) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_OVERFLOW);
+        return 0;
+    }
+    for (index = 0ul; index < V9X_EG_PS11_STAGES; ++index) {
+        if ((ps11->textures & (1ul << index)) != 0ul &&
+            !v9x_eg_cp_before_read(ps11->texture[index].gpu)) {
+            return 0;
+        }
+    }
+    if (!v9x_eg_cp_submit_open(stream.dwords, stream.count, state->target_gpu,
+                               state->has_depth != 0ul ? state->depth_gpu
+                                                       : 0ul)) {
+        return 0;
+    }
+    v9x_present_note_submission();
+    return 1;
+}
+
+/*
+ * A run of triangles with a second texture unit (step 4 of docs\plans\
+ * ati-terascale-ps11.md): each vertex into the arena with its second pair
+ * after it, under the program for the two units' combine.
+ */
+static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_VERTEX *vertices,
+                               DWORD triangle_count)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    V9X_D3D_EG_PROGRAM_KEY key;
+    const V9X_D3D_EG_PROGRAM *entry;
+    volatile DWORD *linear;
+    const DWORD *words = (const DWORD *)vertices;
+    const DWORD *pairs = (const DWORD *)draw->texcoords1;
+    DWORD chunk;
+    DWORD vertex;
+    DWORD index;
+    DWORD started = V9X_TIME_BEGIN();
+    v9x_u32 reason;
+
+    key.combine = 0ul;
+    key.program = 0;
+    key.serial = 0ul;
+    key.projected = 0ul;
+    key.unbound = 0ul;
+    key.cube = 0ul;
+    key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    reason = v9x_d3d_eg_map_pair(draw, &state, &ps11, &key.combine);
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        v9x_d3d_eg_count_refusal(draw, reason);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    entry = v9x_d3d_eg_program_find(&key);
+    if (entry == 0) {
+        v9x_d3d_eg_combine_program(key.combine, &v9x_d3d_eg_combined);
+        entry = v9x_d3d_eg_program_make(&key, &v9x_d3d_eg_combined);
+    }
+    if (entry == 0) {
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_PROGRAM);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    /* Fog is the one constant a combine reads. */
+    v9x_d3d_eg_table_fog(draw->fog_color);
+    state.vs_gpu = v9x_eg_cp_shader_gpu(V9X_EG_SLOT_VS_TWO);
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
+    ps11.export_count = V9X_EG_TWO_PARAMS;
+
+    while (triangle_count != 0ul) {
+        chunk = triangle_count > V9X_D3D_EG_CHUNK_TRIANGLES ?
+                V9X_D3D_EG_CHUNK_TRIANGLES : triangle_count;
+        if (!v9x_d3d_eg_program_space(chunk * 3ul * V9X_EG_TWO_STRIDE,
+                                      &state, &ps11, &linear)) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        for (vertex = 0ul; vertex < chunk * 3ul; ++vertex) {
+            for (index = 0ul; index < V9X_D3D_EG_VERTEX_DWORDS; ++index) {
+                *linear++ = *words++;
+            }
+            *linear++ = *pairs++;
+            *linear++ = *pairs++;
+        }
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        if (!v9x_d3d_eg_send_program(draw, &state, &ps11, entry,
+                                     chunk * 3ul)) {
+            return 0;
+        }
+        started = V9X_TIME_BEGIN();
+        triangle_count -= chunk;
+    }
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
+}
+
+/*
+ * PIXEL SHADERS, step 5 of docs\plans\ati-terascale-ps11.md: a list of
+ * triangles under a DirectX 8 pixel shader (d3d_internal.h, draw_shader),
+ * from the wide vertices as they are.
+ *
+ * The chip's guard band is not measured, so nothing past the target's edge
+ * is sent: a batch with such a triangle goes through v9x_d3d_eg_wide, its
+ * triangles cut to the target there. A cut makes at most
+ * V9X_R3D_MAX_FAN_TRIANGLES of one.
+ */
+#define V9X_D3D_EG_WIDE_TRIANGLES 96ul
+#define V9X_D3D_EG_WIDE_FLOATS    (V9X_D3D_EG_WIDE_TRIANGLES * 3ul * \
+                                   V9X_R3D_SHADER_FLOATS)
+
+static float v9x_d3d_eg_wide[V9X_D3D_EG_WIDE_FLOATS];
+static float v9x_d3d_eg_wide_scratch[2 * V9X_R3D_CLIP_MAX_VERTICES *
+                                     V9X_R3D_SHADER_FLOATS];
+static float v9x_d3d_eg_wide_clipped[V9X_R3D_CLIP_MAX_VERTICES *
+                                     V9X_R3D_SHADER_FLOATS];
+
+static int v9x_d3d_eg_wide_inside(const float *triangle,
+                                  const V9X_R3D_DRAW *draw)
+{
+    V9X_R3D_VERTEX corners[3];
+    DWORD index;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        corners[index].sx = triangle[index * V9X_R3D_SHADER_FLOATS];
+        corners[index].sy = triangle[index * V9X_R3D_SHADER_FLOATS + 1ul];
+    }
+    return v9x_r3d_triangle_on_target(corners, (float)draw->target.width,
+                                      (float)draw->target.height);
+}
+
+/* triangle cut to the target into out, as triangles; how many. One the
+ * clipper refuses is dropped and counted. */
+static DWORD v9x_d3d_eg_wide_cut(const float *triangle,
+                                 const V9X_R3D_DRAW *draw, float *out)
+{
+    const float *source;
+    DWORD index;
+    int corners;
+    int fan;
+    int pick;
+
+    corners = v9x_r3d_clip_wide(triangle, (float)draw->target.width,
+                                (float)draw->target.height,
+                                v9x_d3d_eg_wide_scratch,
+                                v9x_d3d_eg_wide_clipped);
+    if (corners < 0) {
+        ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
+        return 0ul;
+    }
+    for (fan = 1; fan + 1 < corners; ++fan) {
+        for (pick = 0; pick < 3; ++pick) {
+            source = v9x_d3d_eg_wide_clipped +
+                     (DWORD)(pick == 0 ? 0 : fan + pick - 1) *
+                         V9X_R3D_SHADER_FLOATS;
+            for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                *(DWORD *)out++ = ((const DWORD *)source)[index];
+            }
+        }
+    }
+    return corners > 2 ? (DWORD)(corners - 2) : 0ul;
+}
+
+static int v9x_d3d_eg_send_wide(const V9X_R3D_DRAW *draw,
+                                struct v9x_eg_3d_state *state,
+                                struct v9x_eg_3d_ps11 *ps11,
+                                const V9X_D3D_EG_PROGRAM *entry,
+                                const float *vertices, DWORD triangle_count)
+{
+    volatile DWORD *linear;
+    const DWORD *words = (const DWORD *)vertices;
+    DWORD dwords = triangle_count * 3ul * V9X_R3D_SHADER_FLOATS;
+    DWORD index;
+
+    if (triangle_count == 0ul) {
+        return 1;
+    }
+    if (!v9x_d3d_eg_program_space(dwords * 4ul, state, ps11, &linear)) {
+        return 0;
+    }
+    for (index = 0ul; index < dwords; ++index) {
+        linear[index] = words[index];
+    }
+    return v9x_d3d_eg_send_program(draw, state, ps11, entry,
+                                   triangle_count * 3ul);
+}
+
+/* Whether the program looks one of the flat textures up with a 3D
+ * direction (texm3x3tex and its kin), which only a cube or a volume takes;
+ * volumes are not offered here. */
+static int v9x_d3d_eg_wants_cube(const V9X_PS11_PROGRAM *program,
+                                 v9x_u32 flat)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < program->count; ++index) {
+        const V9X_PS11_INST *inst = &program->inst[index];
+
+        if ((inst->op == V9X_PS11_TEXM3X3TEX ||
+             inst->op == V9X_PS11_TEXM3X3SPEC ||
+             inst->op == V9X_PS11_TEXM3X3VSPEC) &&
+            (flat & (1ul << inst->dst_reg)) != 0ul) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
+                                  const V9X_R3D_SHADER *shader,
+                                  const float *vertices,
+                                  DWORD triangle_count)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    V9X_D3D_EG_TEXTURE texture[V9X_R3D_SHADER_STAGES];
+    V9X_D3D_EG_PROGRAM_KEY key;
+    const V9X_D3D_EG_PROGRAM *entry;
+    const float *triangle;
+    DWORD gpu_high;
+    DWORD heap_gpu;
+    DWORD chunk;
+    DWORD staged;
+    DWORD index;
+    DWORD started;
+    v9x_u32 bound = 0ul;
+    v9x_u32 cubes = 0ul;
+    v9x_u32 reason;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
+        triangle_count == 0ul || !v9x_d3d_eg_ready()) {
+        return 0;
+    }
+    started = V9X_TIME_BEGIN();
+    for (index = 0ul; index < V9X_R3D_SHADER_STAGES; ++index) {
+        if ((shader->program->samples & (1ul << index)) != 0ul &&
+            shader->texture[index].object != 0) {
+            v9x_d3d_eg_resolve_texture(&shader->texture[index],
+                                       &texture[index]);
+            bound |= 1ul << index;
+            if (texture[index].cube != 0ul) {
+                cubes |= 1ul << index;
+            }
+        }
+    }
+    if (!v9x_eg_cp_addresses(&gpu_high, &heap_gpu)) {
+        reason = V9X_D3D_EG_REFUSE_ADDRESS;
+    } else if (v9x_d3d_eg_wants_cube(shader->program, bound & ~cubes)) {
+        reason = V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
+    } else {
+        reason = v9x_d3d_eg_map_shader(draw, shader->texture, texture, bound,
+                                       heap_gpu, v9x_d3d_eg_depth_bytes(draw),
+                                       &state, &ps11);
+        state.gpu_high = gpu_high;
+    }
+    if (reason != V9X_D3D_EG_REFUSE_NONE) {
+        v9x_d3d_eg_count_refusal(draw, reason);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+
+    key.combine = 0ul;
+    key.program = shader->program;
+    key.serial = shader->serial;
+    key.projected = shader->env.projected;
+    key.unbound = shader->program->samples & ~bound;
+    key.cube = cubes;
+    key.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    entry = v9x_d3d_eg_program_find(&key);
+    if (entry == 0) {
+        entry = v9x_d3d_eg_program_make(&key, shader->program);
+        if (entry != 0) {
+            ++v9x_hal->d3d_diagnostics.ps11_kernels_built;
+        }
+    }
+    if (entry == 0) {
+        ++v9x_hal->d3d_diagnostics.ps11_kernels_refused;
+        v9x_d3d_eg_count_refusal(draw, V9X_D3D_EG_REFUSE_PROGRAM);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    v9x_ts_ps11_constants(shader->program, &shader->env, v9x_d3d_eg_table);
+    if (draw->fog_enable != 0ul) {
+        v9x_d3d_eg_table_fog(draw->fog_color);
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
+    }
+    state.vs_gpu = v9x_eg_cp_shader_gpu(V9X_EG_SLOT_VS_WIDE);
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
+    ps11.export_count = V9X_EG_WIDE_PARAMS;
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+
+    while (triangle_count != 0ul) {
+        chunk = triangle_count > V9X_D3D_EG_WIDE_TRIANGLES ?
+                V9X_D3D_EG_WIDE_TRIANGLES : triangle_count;
+        for (index = 0ul; index < chunk; ++index) {
+            if (!v9x_d3d_eg_wide_inside(vertices + index * 3ul *
+                                            V9X_R3D_SHADER_FLOATS, draw)) {
+                break;
+            }
+        }
+        if (index == chunk) {
+            if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry, vertices,
+                                      chunk)) {
+                return 0;
+            }
+        } else {
+            staged = 0ul;
+            for (index = 0ul; index < chunk; ++index) {
+                if (staged + V9X_R3D_MAX_FAN_TRIANGLES >
+                    V9X_D3D_EG_WIDE_TRIANGLES) {
+                    if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry,
+                                              v9x_d3d_eg_wide, staged)) {
+                        return 0;
+                    }
+                    staged = 0ul;
+                }
+                /* The clipper gives a triangle inside the target back as
+                 * it was. */
+                triangle = vertices + index * 3ul * V9X_R3D_SHADER_FLOATS;
+                staged += v9x_d3d_eg_wide_cut(
+                    triangle, draw,
+                    v9x_d3d_eg_wide + staged * 3ul * V9X_R3D_SHADER_FLOATS);
+            }
+            if (!v9x_d3d_eg_send_wide(draw, &state, &ps11, entry,
+                                      v9x_d3d_eg_wide, staged)) {
+                return 0;
+            }
+        }
+        vertices += chunk * 3ul * V9X_R3D_SHADER_FLOATS;
+        triangle_count -= chunk;
+    }
+    return 1;
 }
 
 /* The lit PS of the draw in hand (eg_shader.h, v9x_eg_shader_d3d_ps_lit),
@@ -555,6 +1298,9 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
         !v9x_d3d_eg_ready()) {
         return 0;
     }
+    if (draw->texcoords1 != 0 && !v9x_d3d_eg_trinity()) {
+        return v9x_d3d_eg_draw_two(draw, vertices, triangle_count);
+    }
     started = V9X_TIME_BEGIN();
     reason = v9x_d3d_eg_map(draw, &state, &vs_slot, &ps_slot, &lit);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
@@ -579,11 +1325,7 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
         state.ps_gpu = v9x_eg_cp_shader_gpu(ps_slot);
     }
     state.vertex_stride = V9X_EG_D3D_STRIDE;
-    /* Juniper, Redwood and Turks have a vertex cache; Cedar and Caicos do
-     * not (evergreen_gpu_init's no-vertex-cache list). */
-    state.vertex_cache = v9x_d3d_eg_chip() == V9X_EG_CHIP_JUNIPER ||
-                         v9x_d3d_eg_chip() == V9X_EG_CHIP_REDWOOD ||
-                         v9x_d3d_eg_chip() == V9X_EG_CHIP_TURKS ? 1ul : 0ul;
+    state.vertex_cache = v9x_d3d_eg_vertex_cache();
 
     while (triangle_count != 0ul) {
         if (ps_dwords != 0ul) {
@@ -658,7 +1400,7 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
 }
 
 /*
- * A rectangle of a Z16 at value, drawn on the CP (d3d_eg_map.h,
+ * A rectangle of a Z16 or Z24 at value, drawn on the CP (d3d_eg_map.h,
  * v9x_d3d_eg_depth_fill_draw): eng_eg.c's fill hands over every depth fill
  * short of the whole surface, which its DMA engine cannot write tiled.
  * The CP's batch waits for queued DMA work itself (eg_cp.c).
@@ -670,10 +1412,10 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     V9X_R3D_VERTEX vertices[6];
     DWORD offset;
 
+    /* v9x_d3d_eg_depth_fill_draw refuses a cell that is not 2 or 4 bytes. */
     (void)wait;
     if (surface == 0 || rect == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l || !v9x_d3d_eg_ready() ||
-        v9x_d3d_depth_bytes_per_pixel(surface) != 2ul ||
         rect[0] < 0l || rect[1] < 0l) {
         return V9X_BLT_DECLINED;
     }
@@ -682,6 +1424,7 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
         !v9x_d3d_eg_depth_fill_draw(offset, (DWORD)surface->lpGbl->lPitch,
                                     (DWORD)surface->lpGbl->wWidth,
                                     (DWORD)surface->lpGbl->wHeight,
+                                    v9x_d3d_depth_bytes_per_pixel(surface),
                                     (DWORD)rect[0], (DWORD)rect[1],
                                     (DWORD)rect[2], (DWORD)rect[3], value,
                                     surface, &draw, vertices)) {
@@ -692,14 +1435,105 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
 }
 
 /*
+ * A video-memory cube, placed whole in v9x_eg_3d_cube_layout's order: six
+ * square faces of equal levels, +X's top first, and a free slot to
+ * remember it by. Declined, for DirectDraw to place, when any of that does
+ * not hold.
+ */
+static DWORD v9x_d3d_eg_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 level_offsets[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 level_pitches[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 slices[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 offsets[V9X_EG_CUBE_FACES * V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_CUBE_FACES * V9X_D3D_EG_LEVELS_MAX];
+    DWORD seen[V9X_EG_CUBE_FACES];
+    V9X_D3D_EG_CUBE *slot = 0;
+    v9x_u32 total;
+    DWORD side = (DWORD)list[0]->lpGbl->wWidth;
+    DWORD levels = data->dwSCnt / V9X_EG_CUBE_FACES;
+    DWORD bytes = 0ul;
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+    DWORD index;
+    DWORD face;
+    DWORD level;
+    DWORD base;
+
+    format = v9x_d3d_eg_format_of(list[0], &bytes, &has_alpha, &snorm);
+    if (format == V9X_D3D_EG_TEXTURE_UNKNOWN ||
+        data->dwSCnt % V9X_EG_CUBE_FACES != 0ul || levels == 0ul ||
+        levels > V9X_D3D_EG_LEVELS_MAX ||
+        side > v9x_d3d_eg_limits.texture_size_max ||
+        !v9x_eg_3d_cube_layout(format, side, levels, level_offsets, slices,
+                               level_pitches, &total)) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (index = 0ul; index < V9X_D3D_EG_CUBES; ++index) {
+        if (v9x_d3d_eg_cubes[index].base == 0ul) {
+            slot = &v9x_d3d_eg_cubes[index];
+            break;
+        }
+    }
+    if (slot == 0) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+
+    /* Each surface's face from its DDSCAPS2 and level from its edge, each
+     * pair once; +X's top must lead the list, the block's first byte. */
+    for (face = 0ul; face < V9X_EG_CUBE_FACES; ++face) {
+        seen[face] = 0ul;
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        const V9X_DD_SURFACE_LCL *surface = list[index];
+        DWORD edge;
+
+        if (surface == 0 || surface->lpGbl == 0 ||
+            (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        face = v9x_d3d_eg_cube_face(v9x_d3d_eg_caps2(surface));
+        edge = (DWORD)surface->lpGbl->wWidth;
+        for (level = 0ul; level < levels; ++level) {
+            if (edge == ((side >> level) != 0ul ? side >> level : 1ul)) {
+                break;
+            }
+        }
+        if (face >= V9X_EG_CUBE_FACES || level == levels ||
+            (DWORD)surface->lpGbl->wHeight != edge ||
+            (seen[face] & (1ul << level)) != 0ul ||
+            (index == 0ul && (face != 0ul || level != 0ul))) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        seen[face] |= 1ul << level;
+        offsets[index] = level_offsets[level] + face * slices[level];
+        pitches[index] = v9x_d3d_eg_row_bytes(format, bytes,
+                                              level_pitches[level]);
+    }
+    if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total, offsets,
+                            pitches, &base) != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    slot->base = base;
+    slot->levels = levels;
+    slot->mip_offset = levels > 1ul ? base + level_offsets[1] : base;
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
  * Placement. An offscreen render target gets its pitch rounded to 8
- * pixels and 32 bytes, 256-aligned. A Z16 buffer gets its pitch rounded to 16 pixels,
- * the bind alignment and whole 8-pixel tiles, and its rows to 8, the DB's
- * 1D tile, 256-aligned. A video-memory
+ * pixels and 32 bytes, 256-aligned. A Z buffer gets its pitch rounded to 32
+ * bytes, the bind alignment and whole 8-pixel tiles, and its rows to 8, the
+ * DB's 1D tile, 256-aligned. A video-memory
  * texture of a format this engine samples gets each level in a block of
  * its own, 256-aligned, its rows whole multiples of 64 bytes, which the
  * sampler needs (eg_3d.h, v9x_eg_3d_texture_pitch): V9XDDP's 16x16 1555
- * TexPhase texture at 32 bytes a row read every odd row wrong.
+ * TexPhase texture at 32 bytes a row read every odd row wrong. A DXT level
+ * is whole tiles both ways, which DirectDraw cannot size.
  */
 static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
 {
@@ -712,13 +1546,14 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD base = 0ul;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
     DWORD format = V9X_D3D_EG_TEXTURE_UNKNOWN;
     DWORD width;
     DWORD height;
     DWORD level;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
-        data->dwSCnt > V9X_D3D_EG_LEVELS_MAX || data->lplpSList == 0) {
+        data->lplpSList == 0) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
@@ -730,6 +1565,13 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     width = (DWORD)surface->lpGbl->wWidth;
     height = (DWORD)surface->lpGbl->wHeight;
     if (width == 0ul || height == 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (v9x_d3d_eg_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+        return v9x_d3d_eg_create_cube(data);
+    }
+    if (data->dwSCnt > V9X_D3D_EG_LEVELS_MAX) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
 
@@ -762,16 +1604,17 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                       1ul) & ~(v9x_d3d_eg_limits.target_pitch_align - 1ul);
         rows[0] = height;
     } else if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
-        if (data->dwSCnt != 1ul ||
-            v9x_d3d_depth_bytes_per_pixel(surface) != 2ul) {
+        bytes = v9x_d3d_depth_bytes_per_pixel(surface);
+        if (data->dwSCnt != 1ul || (bytes != 2ul && bytes != 4ul)) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[0] = (width * 2ul + V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul) &
+        pitches[0] = (width * bytes + V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul) &
                      ~(V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul);
         rows[0] = (height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
     } else {
-        format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha);
+        format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha,
+                                         &snorm);
         if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
             width > v9x_d3d_eg_limits.texture_size_max ||
             height > v9x_d3d_eg_limits.texture_size_max ||
@@ -791,8 +1634,11 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                 (DWORD)member->lpGbl->wHeight != height) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
-            pitches[level] = v9x_eg_3d_texture_pitch(format, width) * bytes;
-            rows[level] = height;
+            pitches[level] = v9x_d3d_eg_row_bytes(
+                format, bytes, v9x_eg_3d_texture_pitch(format, width));
+            rows[level] = V9X_EG_FORMAT_IS_BC(format) ?
+                          v9x_eg_3d_texture_pitch(format, height) / 4ul :
+                          height;
         }
         /* A chain in one block, where the sampler finds its levels from
          * the base and MIP_ADDRESS (eg_3d.h, v9x_eg_3d_mip_layout). */
@@ -805,7 +1651,8 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
             for (level = 0ul; level < data->dwSCnt; ++level) {
-                pitches[level] *= bytes;
+                pitches[level] = v9x_d3d_eg_row_bytes(format, bytes,
+                                                      pitches[level]);
             }
             if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total,
                                     offsets, pitches, &base) != 0ul) {
@@ -825,14 +1672,221 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/*
+ * DXT levels and the CPU, as GCN's (d3d_vi.c). Whatever writes a DXT
+ * surface - the Direct3D 8 runtime uploading a managed texture, or
+ * DirectDraw's own Blt - writes its rows of blocks back to back from the
+ * address Lock hands out, while the engine keeps the level in tiles
+ * (v9x_eg_3d_bc_block_offset). So Lock points the level, for the lock's
+ * length, at a packed copy in the locking process's memory, filled from the
+ * tiles; Unlock writes it back and points the level at its tiles again.
+ * Locks come and go under the Win16 lock, a few at a time. HAL statics are
+ * shared by every process; the copy is the locking process's own.
+ */
+#define V9X_D3D_EG_BC_LOCKS 8ul
+
+typedef struct v9x_d3d_eg_bc_lock {
+    const V9X_DD_SURFACE_LCL *surface;  /* null: the slot is free */
+    DWORD process;
+    DWORD tiled;
+    DWORD *linear;
+} V9X_D3D_EG_BC_LOCK;
+
+static V9X_D3D_EG_BC_LOCK v9x_d3d_eg_bc_locks[V9X_D3D_EG_BC_LOCKS];
+
+/* The slot surface is locked in, or null; for null, a free slot. */
+static V9X_D3D_EG_BC_LOCK *v9x_d3d_eg_bc_slot(
+    const V9X_DD_SURFACE_LCL *surface)
+{
+    DWORD n;
+
+    for (n = 0ul; n < V9X_D3D_EG_BC_LOCKS; ++n) {
+        if (v9x_d3d_eg_bc_locks[n].surface == surface) {
+            return &v9x_d3d_eg_bc_locks[n];
+        }
+    }
+    return 0;
+}
+
+/* An engine-placed DXT level: its blocks across and down, a block's bytes
+ * and its pitch in blocks; 0 for any other surface. */
+static int v9x_d3d_eg_bc_level(const V9X_DD_SURFACE_LCL *surface,
+                               DWORD *across, DWORD *down, DWORD *block,
+                               DWORD *pitch_blocks)
+{
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        surface->lpGbl->dwBlockSizeX != 0ul ||
+        surface->lpGbl->lPitch <= 0l) {
+        return 0;
+    }
+    format = v9x_d3d_eg_format_of(surface, block, &has_alpha, &snorm);
+    if (!V9X_EG_FORMAT_IS_BC(format)) {
+        return 0;
+    }
+    *across = ((DWORD)surface->lpGbl->wWidth + 3ul) / 4ul;
+    *down = ((DWORD)surface->lpGbl->wHeight + 3ul) / 4ul;
+    *pitch_blocks = (DWORD)surface->lpGbl->lPitch / *block;
+    return *across != 0ul && *down != 0ul && *across <= *pitch_blocks &&
+           (*pitch_blocks % V9X_EG_BC_TILE_BLOCKS) == 0ul;
+}
+
+static void v9x_d3d_eg_lock_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    V9X_D3D_EG_BC_LOCK *slot;
+    DWORD across;
+    DWORD down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    /* A level locked already points at its copy. */
+    if (!v9x_d3d_eg_bc_level(surface, &across, &down, &block,
+                             &pitch_blocks) ||
+        v9x_d3d_eg_bc_slot(surface) != 0) {
+        return;
+    }
+    slot = v9x_d3d_eg_bc_slot(0);
+    if (slot == 0) {
+        return;
+    }
+    slot->linear = (DWORD *)VirtualAlloc(0, across * down * block,
+                                         MEM_COMMIT | MEM_RESERVE,
+                                         PAGE_READWRITE);
+    if (slot->linear == 0) {
+        return;
+    }
+    v9x_eg_3d_bc_copy((v9x_u32 *)surface->lpGbl->fpVidMem,
+                      (v9x_u32 *)slot->linear, across * block, block,
+                      pitch_blocks, 0ul, 0ul, across, down, 0ul);
+    slot->surface = surface;
+    slot->process = GetCurrentProcessId();
+    slot->tiled = surface->lpGbl->fpVidMem;
+    surface->lpGbl->fpVidMem = (DWORD)slot->linear;
+}
+
+/* Points a locked DXT level back at its tiles, its copy written into them
+ * when write_back. */
+static void v9x_d3d_eg_bc_unlock(const V9X_DD_SURFACE_LCL *surface,
+                                 int write_back)
+{
+    V9X_D3D_EG_BC_LOCK *slot;
+    DWORD across;
+    DWORD down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    if (surface == 0 || surface->lpGbl == 0) {
+        return;
+    }
+    slot = v9x_d3d_eg_bc_slot(surface);
+    if (slot == 0) {
+        return;
+    }
+    surface->lpGbl->fpVidMem = slot->tiled;
+    /* The copy lives in the process that locked; from another one only
+     * the address can be put back. */
+    if (slot->process == GetCurrentProcessId()) {
+        if (write_back &&
+            v9x_d3d_eg_bc_level(surface, &across, &down, &block,
+                                &pitch_blocks)) {
+            v9x_eg_3d_bc_copy((v9x_u32 *)slot->tiled,
+                              (v9x_u32 *)slot->linear, across * block, block,
+                              pitch_blocks, 0ul, 0ul, across, down, 1ul);
+        }
+        (void)VirtualFree(slot->linear, 0ul, MEM_RELEASE);
+    }
+    slot->surface = 0;
+    slot->linear = 0;
+}
+
+static void v9x_d3d_eg_unlock_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    v9x_d3d_eg_bc_unlock(surface, 1);
+}
+
+/*
+ * The core's TEXBLT into an engine-placed DXT level, its blocks handed over
+ * as rows: each goes to its tile. A level locked at the time points at its
+ * copy, where rows are right, so it is left to the core.
+ */
+static int v9x_d3d_eg_texture_write_cells(const V9X_DD_SURFACE_LCL *surface,
+                                          DWORD x, DWORD y, const BYTE *from,
+                                          LONG from_pitch, DWORD cell_bytes,
+                                          DWORD across, DWORD down)
+{
+    DWORD level_across;
+    DWORD level_down;
+    DWORD block;
+    DWORD pitch_blocks;
+
+    if (from == 0 || from_pitch <= 0l ||
+        !v9x_d3d_eg_bc_level(surface, &level_across, &level_down, &block,
+                             &pitch_blocks) ||
+        block != cell_bytes || x + across > level_across ||
+        y + down > level_down || v9x_d3d_eg_bc_slot(surface) != 0) {
+        return 0;
+    }
+    v9x_eg_3d_bc_copy((v9x_u32 *)surface->lpGbl->fpVidMem, (v9x_u32 *)from,
+                      (v9x_u32)from_pitch, block, pitch_blocks, x, y, across,
+                      down, 1ul);
+    return 1;
+}
+
 static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 {
-    (void)v9x_d3d_place_release(data, V9X_D3D_EG_SURFACE_ALIGN);
+    const V9X_DD_SURFACE_LCL *surface =
+        data != 0 ? (const V9X_DD_SURFACE_LCL *)data->lpDDSurface : 0;
+    V9X_D3D_EG_CUBE *cube;
+    DWORD offset;
+
+    /* Destroyed while locked: a DXT level is pointed back at its tiles
+     * first, so the release below finds the block it placed. */
+    v9x_d3d_eg_bc_unlock(surface, 0);
+    /* A cube's +X top frees the block; forget the cube that started there,
+     * by the offset it had before the release. */
+    offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
+                                                 : 0xfffffffful;
+    if (v9x_d3d_place_release(data, V9X_D3D_EG_SURFACE_ALIGN)) {
+        cube = v9x_d3d_eg_cube_at(offset);
+        if (cube != 0) {
+            cube->base = 0ul;
+        }
+    }
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg = {
     &v9x_d3d_eg_limits,
+    v9x_d3d_eg_texture_format,
+    v9x_d3d_eg_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_eg_ready,
+    v9x_d3d_eg_create_surface,
+    v9x_d3d_eg_destroy_surface,
+    v9x_d3d_eg_draw,
+    v9x_d3d_eg_accepts,
+    0,                                  /* draw_indexed */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    v9x_d3d_eg_lock_surface,            /* DXT levels, tiled */
+    v9x_d3d_eg_unlock_surface,
+    v9x_d3d_eg_draw_shader,
+    0,                                  /* surface_written */
+    0ul,                                /* ddi9 */
+    0,                                  /* draw_shader9 */
+    0,                                  /* texture_level */
+    v9x_d3d_eg_texture_write_cells
+};
+
+/* Trinity's: one texture stage. */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg_trinity = {
+    &v9x_d3d_eg_trinity_limits,
     v9x_d3d_eg_texture_format,
     v9x_d3d_eg_describe_caps,
     0,                                  /* draw_triangles: draw serves */

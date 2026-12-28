@@ -1,0 +1,20 @@
+01:04:15 started after 1 input(s)
+01:04:38 +0.0 min FlipHandled 1307
+01:04:59 +0.4 min FlipHandled 2036
+01:05:20 +0.7 min FlipHandled 2618
+01:05:42 +1.1 min FlipHandled 3635
+01:06:03 +1.4 min FlipHandled 4534
+01:06:24 +1.8 min FlipHandled 4931
+01:06:46 +2.2 min FlipHandled 6464
+01:07:08 +2.5 min FlipHandled 8179
+01:07:29 +2.9 min FlipHandled 9348
+01:07:50 +3.2 min FlipHandled 10085
+01:08:12 +3.6 min FlipHandled 11091
+01:08:34 +4.0 min FlipHandled 11969
+01:09:01 +4.4 min FlipHandled 12620
+01:09:24 +4.8 min FlipHandled 13380
+01:09:47 +5.2 min FlipHandled 14452
+01:10:04 second set armed
+01:10:26 +5.8 min FlipHandled 15845
+01:10:46 RESULT: score after 6.2 min
+01:11:03 done

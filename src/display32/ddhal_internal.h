@@ -882,6 +882,10 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
 int v9x_eg_cp_vertex_space(DWORD bytes, volatile DWORD **linear, DWORD *gpu);
+/* Slot which of the translated pixel shaders (eg_3d.h,
+ * V9X_EG_WINDOW_PROGRAMS), to be written: everything queued is drained
+ * first, as a batch still running may use what the slot held. */
+int v9x_eg_cp_program_space(DWORD which, volatile DWORD **linear, DWORD *gpu);
 /* Where the framebuffer mapping starts in the GPU's address space, read
  * from the chip without starting the CP: bits 39:32 of every address in
  * gpu_high, the heap's bits 31:0 in heap_gpu; zero when it cannot be. After

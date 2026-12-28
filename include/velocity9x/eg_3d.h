@@ -78,13 +78,18 @@
  * (V9X_EG_RING_BYTES in loader.asm): the DMA ring and its fence in the
  * first 64 KiB (eg_dma.h), then the CP's ring, its write-back slots and
  * the shaders, and the vertex arena in the top half. The probes' scratch
- * window at + 1 MiB lies between, unused here.
+ * window at + 1 MiB lies between, unused here, and below it the HAL's
+ * translated pixel shaders (d3d_eg.c), each in a slot of 4 KiB: the largest
+ * a 1.1 program was found to need is 844 dwords.
  */
 #define V9X_EG_WINDOW_BYTES         0x00400000ul
 #define V9X_EG_WINDOW_CP_RING       0x00010000ul
 #define V9X_EG_WINDOW_CP_WRITEBACK  0x00014000ul
 #define V9X_EG_WINDOW_SHADERS       0x00015000ul
 #define V9X_EG_WINDOW_SHADER_BYTES  0x00000100ul
+#define V9X_EG_WINDOW_PROGRAMS      0x00020000ul
+#define V9X_EG_WINDOW_PROGRAM_BYTES 0x00001000ul
+#define V9X_EG_WINDOW_PROGRAM_COUNT 128ul
 #define V9X_EG_WINDOW_VERTICES      0x00200000ul
 #define V9X_EG_WINDOW_VERTEX_BYTES  0x00200000ul
 
@@ -122,10 +127,18 @@
 
 /* Colour buffer and texture formats (V_028C70_COLOR_*; the texture's
  * FMT_ numbers are the same). */
+#define V9X_EG_COLOR_8_8            0x07ul /* sampled signed only */
 #define V9X_EG_COLOR_5_6_5          0x08ul
 #define V9X_EG_COLOR_1_5_5_5        0x0aul
 #define V9X_EG_COLOR_4_4_4_4        0x0bul
 #define V9X_EG_COLOR_8_8_8_8        0x1aul
+
+/* DXT1, DXT3 and DXT5 (FMT_BC1 to FMT_BC3), sampled only. */
+#define V9X_EG_FORMAT_BC1           0x31ul
+#define V9X_EG_FORMAT_BC2           0x32ul
+#define V9X_EG_FORMAT_BC3           0x33ul
+#define V9X_EG_FORMAT_IS_BC(format) \
+    ((format) >= V9X_EG_FORMAT_BC1 && (format) <= V9X_EG_FORMAT_BC3)
 
 /* Array modes. */
 #define V9X_EG_ARRAY_LINEAR_GENERAL 0ul
@@ -299,8 +312,10 @@ struct v9x_eg_3d_state {
     v9x_u32 scissor_right;
     v9x_u32 scissor_bottom;
     v9x_u32 has_depth;
-    v9x_u32 depth_gpu;           /* Z16, 1D tiled */
-    v9x_u32 depth_pitch;
+    v9x_u32 depth_gpu;           /* 1D tiled */
+    /* Nonzero: 24-bit depth in the low bits of 32-bit cells. Zero: Z16. */
+    v9x_u32 depth_32;
+    v9x_u32 depth_pitch;         /* pixels */
     v9x_u32 depth_height;        /* a multiple of 8 */
     v9x_u32 depth_control;       /* v9x_eg_3d_depth_control */
     v9x_u32 blend_control;       /* v9x_eg_3d_blend */
@@ -354,7 +369,8 @@ v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
  * (V9XEG3D /d3d1555, boot 20), rows of 32, 48, 80 and 96 bytes read
  * every odd row wrong, while 64, 128 and 192 bytes were exact, in 1555
  * and in 8888 alike. The pitch, in texels, of a texture `width` texels
- * wide in a V9X_EG_COLOR_* format; 0 for a format not sampled here.
+ * wide in a V9X_EG_COLOR_* format; 0 for a format not sampled here. A
+ * DXT texture's is whole tiles (below), 32 texels.
  */
 #define V9X_EG_TEXTURE_ROW_ALIGN 64ul
 v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
@@ -370,6 +386,10 @@ v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
  * offsets (bytes from the base) and pitches (texels) for each level and
  * the chain's bytes; 1, or 0 for a format not sampled here, more levels
  * than the edges allow, or more than V9X_EG_MIP_LEVELS_MAX.
+ *
+ * A DXT chain's levels are 1D tiled, each its blocks rounded up to whole
+ * tiles both ways and end to end, level 1 at MIP_ADDRESS; its sides must
+ * be powers of two.
  */
 #define V9X_EG_MIP_LEVELS_MAX 12u
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
@@ -383,6 +403,41 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
                               v9x_u32 *offsets, v9x_u32 *pitches,
                               v9x_u32 *total_bytes);
 
+/*
+ * A cube map of side x side texels: linear aligned like a chain, whatever
+ * its levels, each level its faces one after another from +X in
+ * D3DCUBEMAP_FACES order, level 1 at MIP_ADDRESS. With more than one level
+ * a level takes eight faces' room, as GCN's does (vi_3d.h,
+ * v9x_vi_3d_cube_slots). Fills each level's offset, the bytes from one of
+ * its faces to the next, and its pitch in texels; 1, or 0 for what
+ * v9x_eg_3d_mip_layout refuses.
+ */
+#define V9X_EG_CUBE_FACES 6ul
+int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
+                          v9x_u32 *offsets, v9x_u32 *slices,
+                          v9x_u32 *pitches, v9x_u32 *total_bytes);
+
+/*
+ * DXT textures, 1D_TILED_THIN1 as V9XEG3D /bcmap read them on the HD 5450
+ * (docs\decisions\2026-12-28-terascale-ps11-step7-dxt.md): 8 x 8 blocks a
+ * tile, tiles in rows, and a tile's blocks in the display order, not GCN's
+ * Morton order. From bit 0 the block's number in its tile is x0 y0 x1 x2
+ * y1 y2 for 8-byte blocks and y0 x0 x1 x2 y1 y2 for 16-byte ones. Linear
+ * aligned, the sampler read none of the blocks by rows.
+ */
+#define V9X_EG_BC_TILE_BLOCKS 8ul
+#define V9X_EG_BC_TILE_TEXELS 32ul
+/* Block (bx, by)'s bytes from its level's start; pitch_blocks is whole
+ * tiles. */
+v9x_u32 v9x_eg_3d_bc_block_offset(v9x_u32 block_bytes, v9x_u32 pitch_blocks,
+                                  v9x_u32 bx, v9x_u32 by);
+/* across x down blocks between the tiles, from block (bx, by), and rows of
+ * blocks linear_pitch bytes apart; into the tiles when to_tiled. */
+void v9x_eg_3d_bc_copy(v9x_u32 *tiled, v9x_u32 *linear, v9x_u32 linear_pitch,
+                       v9x_u32 block_bytes, v9x_u32 pitch_blocks, v9x_u32 bx,
+                       v9x_u32 by, v9x_u32 across, v9x_u32 down,
+                       v9x_u32 to_tiled);
+
 /* SQ_TEX_SAMPLER_WORD0's MIP_FILTER (bits 16:15). */
 #define V9X_EG_MIP_NONE   0ul
 #define V9X_EG_MIP_POINT  1ul
@@ -392,6 +447,54 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
  * state the hardware cannot take as given, with nothing written. */
 v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
                                  struct v9x_eg_pm4 *stream);
+
+/*
+ * What a translated pixel shader (ts_ps11.h) adds to a batch, sent after
+ * v9x_eg_3d_build_state, whose values for the same registers it replaces:
+ * the vertex shader's exports, each pixel shader input the export the
+ * program names, up to four textures, and constant buffer 0.
+ *
+ * Such a shader has red in x and blue in z, as Direct3D's registers do,
+ * where the fixed-function ones keep memory order. So a texture's x and z
+ * are exchanged as it is sampled and the target's as it is written
+ * (COMP_SWAP: ALT for 8888, STD_REV for 565, r600_translate_colorswap's).
+ */
+#define V9X_EG_PS11_STAGES          4ul
+#define V9X_EG_PS11_INPUTS_MAX      6ul
+#define V9X_EG_CONSTANTS_ALIGN      256ul
+struct v9x_eg_3d_texture {
+    v9x_u32 gpu;
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_u32 pitch;
+    v9x_u32 format;         /* V9X_EG_COLOR_* or V9X_EG_FORMAT_BC* */
+    v9x_u32 opaque;         /* nonzero: the fourth field is not alpha */
+    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler */
+    /* As v9x_eg_3d_state's texture_levels, texture_mip_gpu and
+     * mip_filter. */
+    v9x_u32 levels;
+    v9x_u32 mip_gpu;
+    v9x_u32 mip_filter;
+    /* Texels read as signed, -1 to 1, the low byte red: 8_8 (V8U8) and
+     * 8_8_8_8 (Q8W8V8U8). */
+    v9x_u32 snorm;
+    /* A cube map laid out by v9x_eg_3d_cube_layout. */
+    v9x_u32 cube;
+};
+struct v9x_eg_3d_ps11 {
+    v9x_u32 export_count;   /* the vertex shader's, export n semantic n */
+    v9x_u32 input_count;
+    v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];   /* the export each input is */
+    v9x_u32 textures;       /* bit N: stage N has a texture */
+    struct v9x_eg_3d_texture texture[V9X_EG_PS11_STAGES];
+    v9x_u32 constants_gpu;  /* 256-byte aligned */
+    v9x_u32 constants_bytes;
+};
+/* state is the one v9x_eg_3d_build_state was given. INVALID_ARGUMENT, with
+ * nothing written, for what the hardware cannot take. */
+v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
+                                const struct v9x_eg_3d_ps11 *ps11,
+                                struct v9x_eg_pm4 *stream);
 /* A triangle list of vertex_count vertices from the bound buffer. */
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 /* The colour and depth caches flushed to memory, and the texture cache

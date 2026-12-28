@@ -267,7 +267,7 @@ static void test_explicit_and_fill(void)
 
     /* Evergreen's depth-fill draw maps: scissored, ZFUNC ALWAYS with
      * writes, every colour channel masked. */
-    CHECK(v9x_d3d_eg_depth_fill_draw(0x00400000ul, 1280ul, 640ul, 480ul,
+    CHECK(v9x_d3d_eg_depth_fill_draw(0x00400000ul, 1280ul, 640ul, 480ul, 2ul,
                                      16ul, 8ul, 32ul, 24ul, 0xfffful,
                                      &depth_object, &draw, vertices));
     CHECK(map(&draw, 0, 2ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE);

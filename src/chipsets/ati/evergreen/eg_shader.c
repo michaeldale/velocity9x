@@ -3,6 +3,7 @@
  * include\velocity9x\eg_shader.h for the contract and its sources.
  */
 #include "velocity9x/eg_shader.h"
+#include "velocity9x/ts_ps11.h"
 
 /* Field positions, Mesa r600 eg_sq.h. */
 #define EG_CF_COUNT_SHIFT           10
@@ -208,6 +209,86 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
 
     out[1] |= EG_TEX_COORD_NORMALISED_XY;
     return count;
+}
+
+/* ALU_WORD0's SRC0_NEG; ALU_WORD1_OP2's OMOD; ALU_WORD1_OP3's third
+ * source and its five-bit opcode (eg_sq.h). */
+#define EG_ALU_SRC0_NEG_BIT     0x00001000ul
+#define EG_ALU_OMOD_SHIFT       5
+#define EG_ALU_SRC2_CHAN_SHIFT  10
+#define EG_ALU_SRC2_NEG_BIT     0x00001000ul
+#define EG_ALU_OP3_INST_SHIFT   13
+
+v9x_u32 v9x_eg_alu_encode(const struct v9x_eg_alu *alu, v9x_u32 *out)
+{
+    v9x_u32 word;
+
+    word = (alu->bank_swizzle << EG_ALU_BANK_SWIZZLE_SHIFT) |
+           (alu->dst_gpr << EG_ALU_DST_GPR_SHIFT) |
+           (alu->dst_chan << EG_ALU_DST_CHAN_SHIFT) |
+           (alu->clamp != 0ul ? EG_ALU_CLAMP_BIT : 0ul);
+    if ((alu->inst & V9X_EG_ALU_OP3) != 0ul) {
+        /* The bits these would need hold the third source. */
+        if (alu->src[0].abs != 0ul || alu->src[1].abs != 0ul ||
+            alu->src[2].abs != 0ul || alu->omod != V9X_EG_ALU_OMOD_NONE ||
+            alu->write == 0ul) {
+            return 0ul;
+        }
+        word |= alu->src[2].sel |
+                (alu->src[2].chan << EG_ALU_SRC2_CHAN_SHIFT) |
+                (alu->src[2].neg != 0ul ? EG_ALU_SRC2_NEG_BIT : 0ul) |
+                ((alu->inst & ~V9X_EG_ALU_OP3) << EG_ALU_OP3_INST_SHIFT);
+    } else {
+        word |= (alu->src[0].abs != 0ul ? EG_ALU_SRC0_ABS_BIT : 0ul) |
+                (alu->src[1].abs != 0ul ? EG_ALU_SRC1_ABS_BIT : 0ul) |
+                (alu->write != 0ul ? EG_ALU_WRITE_MASK : 0ul) |
+                (alu->omod << EG_ALU_OMOD_SHIFT) |
+                (alu->inst << EG_ALU_INST_SHIFT);
+    }
+    out[0] = alu->src[0].sel | (alu->src[0].chan << EG_ALU_SRC0_CHAN_SHIFT) |
+             (alu->src[0].neg != 0ul ? EG_ALU_SRC0_NEG_BIT : 0ul) |
+             (alu->src[1].sel << EG_ALU_SRC1_SEL_SHIFT) |
+             (alu->src[1].chan << EG_ALU_SRC1_CHAN_SHIFT) |
+             (alu->src[1].neg != 0ul ? EG_ALU_SRC1_NEG_BIT : 0ul) |
+             (alu->last != 0ul ? EG_ALU_LAST : 0ul);
+    out[1] = word;
+    return 2ul;
+}
+
+/* CF_ALU_WORD0's KCACHE_BANK0 and KCACHE_MODE0, CF_ALU_WORD1's
+ * KCACHE_ADDR0. The mode's value is the number of lines locked. */
+#define EG_CF_KCACHE_BANK0_SHIFT 22
+#define EG_CF_KCACHE_MODE0_SHIFT 30
+#define EG_CF_KCACHE_ADDR0_SHIFT 2
+
+v9x_u32 v9x_eg_cf_alu_constants(v9x_u32 addr, v9x_u32 count, v9x_u32 buffer,
+                                v9x_u32 line, v9x_u32 lines, v9x_u32 *out)
+{
+    v9x_u32 words = v9x_eg_cf_alu(addr, count, out);
+
+    out[0] |= (buffer << EG_CF_KCACHE_BANK0_SHIFT) |
+              (lines << EG_CF_KCACHE_MODE0_SHIFT);
+    out[1] |= line << EG_CF_KCACHE_ADDR0_SHIFT;
+    return words;
+}
+
+/* TEX_WORD0's RESOURCE_ID, TEX_WORD1's COORD_TYPE_X on, TEX_WORD2's
+ * SAMPLER_ID. */
+#define EG_TEX_RESOURCE_SHIFT   8
+#define EG_TEX_COORD_TYPE_SHIFT 28
+#define EG_TEX_SAMPLER_SHIFT    15
+
+v9x_u32 v9x_eg_tex_sample_unit(v9x_u32 unit, v9x_u32 src_gpr,
+                               v9x_u32 src_swizzle, v9x_u32 normalised,
+                               v9x_u32 dst_gpr, v9x_u32 *out)
+{
+    v9x_u32 words = v9x_eg_tex_sample(src_gpr, dst_gpr, out);
+
+    out[0] |= unit << EG_TEX_RESOURCE_SHIFT;
+    out[1] |= normalised << EG_TEX_COORD_TYPE_SHIFT;
+    out[2] = (unit << EG_TEX_SAMPLER_SHIFT) |
+             (src_swizzle << EG_TEX_SRC_SEL_X_SHIFT);
+    return words;
 }
 
 /* Pads to a 16-byte boundary: fetch clauses start on one. */
@@ -494,6 +575,85 @@ v9x_u32 v9x_eg_shader_d3d_vs_lit(v9x_u32 textured, v9x_u32 *out)
     return at;
 }
 
+/* The vertex's one element size, and the register of its position. */
+#define EG_WIDE_ELEMENT_BYTES 16ul
+#define EG_WIDE_POSITION_GPR  V9X_EG_WIDE_PARAMS
+
+v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 fetch_at;
+    v9x_u32 n;
+
+    /* The clause, the position's export and each parameter's: eight, so
+     * the fetches follow at once on a 16-byte boundary. */
+    fetch_at = (V9X_EG_WIDE_PARAMS + 2ul) * 2ul;
+    at += v9x_eg_cf_clause(V9X_EG_CF_VC, fetch_at / 2ul,
+                           V9X_EG_WIDE_PARAMS + 1ul, out + at);
+    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0,
+                           EG_WIDE_POSITION_GPR, 1ul, 0ul, 1ul, out + at);
+    for (n = 0ul; n < V9X_EG_WIDE_PARAMS; ++n) {
+        at += v9x_eg_cf_export(V9X_EG_EXPORT_PARAM, n, n,
+                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
+                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
+                               0ul, out + at);
+    }
+
+    /* R0.x is the index every fetch reads, so the parameter that lands on
+     * R0 comes last. */
+    at += v9x_eg_vtx(EG_WIDE_POSITION_GPR, 0ul, EG_WIDE_ELEMENT_BYTES, 1ul,
+                     V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
+                     V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
+    for (n = V9X_EG_WIDE_PARAMS; n != 0ul; --n) {
+        at += v9x_eg_vtx(n - 1ul, n * EG_WIDE_ELEMENT_BYTES,
+                         EG_WIDE_ELEMENT_BYTES, 1ul,
+                         V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
+                         V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
+    }
+    return at;
+}
+
+#define EG_TWO_UV1_OFFSET    32ul
+#define EG_TWO_POSITION_GPR  V9X_EG_TWO_PARAMS
+
+v9x_u32 v9x_eg_shader_two_vs(v9x_u32 *out)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 n;
+
+    /* The clause, the position's export and four parameters': six, so the
+     * fetches follow at once on a 16-byte boundary. */
+    at += v9x_eg_cf_clause(V9X_EG_CF_VC, V9X_EG_TWO_PARAMS + 2ul,
+                           V9X_EG_TWO_PARAMS + 1ul, out + at);
+    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0,
+                           EG_TWO_POSITION_GPR, 1ul, 0ul, 1ul, out + at);
+    for (n = 0ul; n < V9X_EG_TWO_PARAMS; ++n) {
+        at += v9x_eg_cf_export(V9X_EG_EXPORT_PARAM, n, n,
+                               n + 1ul == V9X_EG_TWO_PARAMS ? 1ul : 0ul,
+                               n + 1ul == V9X_EG_TWO_PARAMS ? 1ul : 0ul,
+                               0ul, out + at);
+    }
+
+    /* The position's mega-fetch, then the others, R0's last: R0.x is the
+     * index they read. */
+    at += v9x_eg_vtx(EG_TWO_POSITION_GPR, 0ul, V9X_EG_TWO_STRIDE, 1ul,
+                     V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
+                     V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
+    at += v9x_eg_vtx(3ul, EG_TWO_UV1_OFFSET, 8ul, 0ul,
+                     V9X_EG_FMT_32_32_FLOAT, V9X_EG_SEL_X, V9X_EG_SEL_Y,
+                     V9X_EG_SEL_0, V9X_EG_SEL_1, out + at);
+    at += v9x_eg_vtx(2ul, EG_D3D_UV_OFFSET, 8ul, 0ul,
+                     V9X_EG_FMT_32_32_FLOAT, V9X_EG_SEL_X, V9X_EG_SEL_Y,
+                     V9X_EG_SEL_0, V9X_EG_SEL_1, out + at);
+    at += v9x_eg_vtx_form(1ul, V9X_EG_D3D_SPECULAR_OFFSET, 4ul, 0ul,
+                          V9X_EG_FMT_8_8_8_8, 1ul, V9X_EG_SEL_Z,
+                          V9X_EG_SEL_Y, V9X_EG_SEL_X, V9X_EG_SEL_W, out + at);
+    at += v9x_eg_vtx_form(0ul, EG_D3D_COLOUR_OFFSET, 4ul, 0ul,
+                          V9X_EG_FMT_8_8_8_8, 1ul, V9X_EG_SEL_Z,
+                          V9X_EG_SEL_Y, V9X_EG_SEL_X, V9X_EG_SEL_W, out + at);
+    return at;
+}
+
 /* The 24 significant bits of a single: the leading one and 23 more. */
 #define EG_FLOAT_SIGNIFICAND_BITS 24ul
 #define EG_FLOAT_EXPONENT_BIAS    127ul
@@ -707,4 +867,138 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
         out[cf++] = 0ul;
     }
     return at;
+}
+
+/* ---- Translated pixel shaders (ts_ps11.h) ---------------------------- */
+
+/* V9X_TS_OP_* and V9X_TS_SRC_* in order. A GPR's source is its number and
+ * a constant's its place in the locked line, added to these. */
+static const v9x_u32 v9x_eg_ts_op[V9X_TS_OP_COUNT] = {
+    V9X_EG_ALU_ADD, V9X_EG_ALU_MUL, V9X_EG_ALU_MAX, V9X_EG_ALU_MIN,
+    V9X_EG_ALU_MOV, V9X_EG_ALU_DOT4, V9X_EG_ALU_CUBE, V9X_EG_ALU_RECIP_IEEE,
+    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT
+};
+static const v9x_u32 v9x_eg_ts_src[6] = {
+    0ul, V9X_EG_ALU_SRC_KCACHE0, V9X_EG_ALU_SRC_0, V9X_EG_ALU_SRC_1,
+    V9X_EG_ALU_SRC_HALF, V9X_EG_ALU_SRC_LITERAL
+};
+
+/* An input's interpolation: a ZW group and an XY group. */
+#define EG_TS_INTERP_SLOTS 8ul
+
+/* One slot, and after its group's last the literal's pair of dwords. A
+ * group has one literal value, in x. */
+static v9x_u32 v9x_eg_ts_slot(const struct v9x_ts_slot *slot,
+                              v9x_u32 *literals, v9x_u32 *out)
+{
+    struct v9x_eg_alu alu;
+    v9x_u32 at;
+    v9x_u32 s;
+
+    alu.inst = v9x_eg_ts_op[slot->op];
+    alu.dst_gpr = slot->dst;
+    alu.dst_chan = slot->chan;
+    alu.write = slot->write;
+    alu.omod = slot->scale;     /* V9X_TS_SCALE_* are OMOD's values */
+    alu.clamp = slot->clamp;
+    alu.bank_swizzle = 0ul;
+    alu.last = slot->last;
+    for (s = 0ul; s < 3ul; ++s) {
+        alu.src[s].sel = v9x_eg_ts_src[slot->src[s].kind] + slot->src[s].reg;
+        alu.src[s].chan = slot->src[s].chan;
+        alu.src[s].neg = slot->src[s].neg;
+        alu.src[s].abs = slot->src[s].abs;
+        if (slot->src[s].kind == V9X_TS_SRC_LITERAL) {
+            *literals = 1ul;
+        }
+    }
+    at = v9x_eg_alu_encode(&alu, out);
+    if (slot->last != 0u && *literals != 0ul) {
+        out[at++] = slot->literal;
+        out[at++] = 0ul;
+        *literals = 0ul;
+    }
+    return at;
+}
+
+v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
+                                 v9x_u32 *out, v9x_u32 capacity,
+                                 v9x_u32 *words)
+{
+    const struct v9x_ts_clause *clause;
+    const struct v9x_ts_fetch *fetch;
+    v9x_u32 cf = 0ul;
+    v9x_u32 at;
+    v9x_u32 first;
+    v9x_u32 literals = 0ul;
+    v9x_u32 size;
+    v9x_u32 c;
+    v9x_u32 i;
+
+    if (program == 0 || out == 0 || words == 0 ||
+        program->input_count == 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Control flow (the inputs, each clause, the export), then the clauses
+     * in order, texture ones on a 16-byte boundary. */
+    first = ((program->clause_count + 2ul) * 2ul + 3ul) & ~3ul;
+    size = first + program->input_count * EG_TS_INTERP_SLOTS * 2ul;
+    for (c = 0ul; c < program->clause_count; ++c) {
+        clause = &program->clause[c];
+        if (clause->type == V9X_TS_CLAUSE_TEXTURE) {
+            size = ((size + 3ul) & ~3ul) + clause->count * 4ul;
+        } else {
+            size += clause->length * 2ul;
+        }
+    }
+    if (size > capacity) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+
+    /* R0.xy holds the barycentrics, so the input that lands on R0 goes
+     * last. */
+    at = first;
+    for (i = program->input_count; i != 0ul; --i) {
+        at += v9x_eg_interp_all(i - 1ul, i - 1ul, out + at);
+    }
+    cf += v9x_eg_cf_alu(first / 2ul, program->input_count *
+                        EG_TS_INTERP_SLOTS, out + cf);
+
+    for (c = 0ul; c < program->clause_count; ++c) {
+        clause = &program->clause[c];
+        if (clause->type == V9X_TS_CLAUSE_TEXTURE) {
+            at = v9x_eg_pad(out, at);
+            cf += v9x_eg_cf_clause(V9X_EG_CF_TC, at / 2ul, clause->count,
+                                   out + cf);
+            for (i = 0ul; i < clause->count; ++i) {
+                fetch = &program->fetch[clause->first + i];
+                /* V9X_TS_SEL_ZERO is V9X_EG_SEL_0. */
+                at += v9x_eg_tex_sample_unit(
+                    fetch->unit, fetch->src,
+                    (v9x_u32)fetch->sel[0] | ((v9x_u32)fetch->sel[1] << 3) |
+                        ((v9x_u32)fetch->sel[2] << 6) |
+                        ((v9x_u32)fetch->sel[3] << 9),
+                    fetch->normalised, fetch->dst, out + at);
+            }
+            continue;
+        }
+        if (clause->constants != 0u) {
+            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul, 0ul,
+                                          1ul, out + cf);
+        } else {
+            cf += v9x_eg_cf_alu(at / 2ul, clause->length, out + cf);
+        }
+        for (i = 0ul; i < clause->count; ++i) {
+            at += v9x_eg_ts_slot(&program->slot[clause->first + i],
+                                 &literals, out + at);
+        }
+    }
+    cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, 0ul, program->colour, 1ul,
+                           1ul, 1ul, out + cf);
+    while (cf < first) {
+        out[cf++] = 0ul;
+    }
+    *words = at;
+    return V9X_STATUS_OK;
 }
