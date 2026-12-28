@@ -220,6 +220,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-28 Glide drew nothing on every engine without a 32-bit depth buffer, since PR 93; never released; fixed and measured on QEMU's CPU engine](2026-12-28-glide-32-bit-depth-refused.md)
 - [2026-12-26 Radeon HD 7570 (M-P2BQPT): vsync flips looked as if they did not wait; not a fault, the card takes several quick flips in one blank and the test averaged them; test corrected 2026-12-27](2026-12-26-evergreen-hd7570-vsync-flips-do-not-wait.md)
 - [2026-12-24 `ati`: AquaMark 3 drew its test scenes wrong on the t630 (Carrizo): the driver kept 48 vertex shaders of more than 256; fixed 2026-12-26, all scenes complete](2026-12-24-t630-aquamark3-scenes-wrong.md)
 - [2026-12-26 GCN: with software vertex processing the CPU read vertices back from write-combined video memory, most of the time in 3DMark03's CPU tests. Fixed 2026-12-26: such a buffer moves to cached memory; CPU Test 1 on the t630 0.2 to 6.8 fps](2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md)
