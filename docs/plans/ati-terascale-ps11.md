@@ -1,6 +1,6 @@
 # Radeon HD 2000 to HD 7000 (not GCN): pixel shader 1.1 and DDI 8
 
-Date: 2026-12-23. Status: **steps 1 to 8 done**. Step 1, the
+Date: 2026-12-23. Status: **steps 1 to 8 done, 9 to 11 parked**. Step 1, the
 encoder and model ([record](../decisions/2026-12-27-terascale-ps11-step1-model.md)),
 has words equal to Mesa's, LLVM's and AMD's manual's. Step 2, the translator
 ([record](../decisions/2026-12-28-terascale-ps11-step2-translator.md)),
@@ -18,7 +18,8 @@ Step 7 added DXT textures
 Step 8 ran 3DMark 2001 SE's Nature and the UT2004 demo, and added 24-bit
 depth, which the demo needs at 32 bpp
 ([record](../decisions/2026-12-28-terascale-ps11-step8-real-programs.md)).
-Step 9 is next: Trinity.
+Parked after step 8 on 2026-12-28, on Michael's word: steps 9 (Trinity), 10 and
+11 (R6xx, R7xx) are not started.
 
 These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
