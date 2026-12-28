@@ -36,6 +36,11 @@ extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
 extern unsigned short __far __pascal V9xMiniRs690MmioMap(
     unsigned long bar2, unsigned long __far *linear);
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* rs690_memory16.c (LEAFCODE): how much of the carve-out to map. */
 extern void V9X_LEAF_FAR v9x_rs690_size_mapping_leaf(void);
 
@@ -106,5 +111,17 @@ const V9X_HW16_DEVICE v9x_rs690_device = {
     "directdraw-fill-copy",
     "hardware-rs690-pio",
     v9x_rs690_enable_aperture,
-    v9x_rs690_fill_engine
+    v9x_rs690_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    0ul,                    /* map_bytes: from the chip, enable_aperture */
+    0,                      /* engine_reserve_offset */
+    /* Both PCs seen leave BAR0 at the uncached default type and have a
+     * free MTRR (V9XBOOT.INI: M-GB8KRE at F0000000, the t5730 at
+     * FA000000), so every texture went to the card one uncached write at a
+     * time. The mapping lies inside BAR0 (rs690_memory.h), and the engine
+     * code drains the CPU's buffers before each blit and draw, as it does
+     * for the X1300 and X600, which share it. */
+    V9X_HW16_WC_MAPPING,
+    v9x_ati_write_combine   /* write_combine_fallback: PAT (ati_hw16.c) */
 };
