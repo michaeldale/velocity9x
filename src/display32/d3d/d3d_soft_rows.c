@@ -34,6 +34,10 @@
  * small draws: 16- and 64-pixel triangles lost 8% and 4% there, 256-pixel
  * ones gained 10% (2026-12-18). VelocityCoreMinTrianglePixels overrides it. */
 #define V9X_ROWS_MIN_TRIANGLE_PIXELS 128
+/* Pixels from which a batch also asks for the worker the library keeps for
+ * jobs. Each time costs calls into the driver, several microseconds, so the
+ * bar is higher; not measured. VelocityCoreJobPixels overrides it. */
+#define V9X_ROWS_JOB_PIXELS 20000
 /* How often the wait looks whether the worker is still alive, and how long
  * it may take for one queue before it is given up. */
 #define V9X_ROWS_LOOK 4096ul
@@ -46,7 +50,9 @@ typedef struct v9x_soft_rows_part {
     volatile v9x_u32 drawn;  /* written by the worker alone */
     v9x_u32 phase;
     struct v9x_soft_rows_job *job;
-    v9x_u8 rest[V9X_ROWS_CACHE_LINE - 12ul];
+    volatile v9x_u32 claim;  /* spare part only: who raises it from 0 draws */
+    v9x_u32 stack;           /* spare part only: this processor's stack */
+    v9x_u8 rest[V9X_ROWS_CACHE_LINE - 20ul];
 } V9X_SOFT_ROWS_PART;
 
 /* In memory from vcAlloc. This processor writes everything but `drawn`.
@@ -57,8 +63,9 @@ typedef struct v9x_soft_rows_part {
  * them first, so whoever sees the count also sees the pixels. */
 typedef struct v9x_soft_rows_job {
     volatile v9x_u32 ready;
-    v9x_u8 rest[V9X_ROWS_CACHE_LINE - 4ul];
-    V9X_SOFT_ROWS_PART part[V9X_ROWS_HELPERS];
+    volatile v9x_u32 closed; /* no more triangles come in this batch */
+    v9x_u8 rest[V9X_ROWS_CACHE_LINE - 8ul];
+    V9X_SOFT_ROWS_PART part[V9X_ROWS_HELPERS + 1ul]; /* the spare is last */
     v9x_u32 stride;          /* the workers and this processor */
     V9X_D3D_RASTER_TARGET target;
     V9X_D3D_RASTER_DEPTH depth;
@@ -83,6 +90,16 @@ struct v9x_soft_rows {
     VC_CLIENT *client;
     VC_THREAD *thread[V9X_ROWS_HELPERS];
     DWORD helpers;           /* threads running; 0: draw alone from here on */
+    /* The worker kept for jobs draws a part of a large batch as a job, and is
+     * free again after it. */
+    VC_JOB spare_job;
+    int spare_free;          /* there is such a worker */
+    DWORD spare;             /* 1: it has a part of this batch */
+    int spare_mine;          /* it did not begin: this processor draws it */
+    int spare_asked;         /* the claim was tried */
+    float spare_pixels;
+    DWORD spare_batches;
+    DWORD spare_late;        /* batches it did not begin in time */
     V9X_SOFT_ROWS_JOB *job;
     DWORD fb_base;
     DWORD fb_bytes;
@@ -125,6 +142,27 @@ static void __cdecl v9x_soft_rows_worker(VC_THREAD *self, void *argument)
     }
 }
 
+/* The same for one batch, as a job. The library runs a job on this processor,
+ * before vcSubmit returns, if no worker can take it. Then nobody would hand
+ * over triangles while this waits for them, so it leaves at once. A worker's
+ * stack is far from this one's. */
+static void __cdecl v9x_soft_rows_spare(void *argument)
+{
+    V9X_SOFT_ROWS_PART *part = (V9X_SOFT_ROWS_PART *)argument;
+    v9x_u32 closed;
+
+    if (part->stack - (v9x_u32)&closed < 0x10000ul ||
+        vcAdd(&part->claim, 1ul) != 0ul) {
+        return;
+    }
+    do {
+        /* Read first: what is ready when it is set is all there is. */
+        closed = part->job->closed;
+        v9x_soft_rows_catch_up(part);
+        vcRelax();
+    } while (closed == 0ul);
+}
+
 /* ---- the report ---- */
 
 static void v9x_soft_rows_note(const char *key, DWORD value)
@@ -149,6 +187,8 @@ static void v9x_soft_rows_report(const V9X_SOFT_ROWS *rows)
     v9x_soft_rows_note("Running", rows->helpers);
     v9x_soft_rows_note("Shared", rows->shared);
     v9x_soft_rows_note("SharedTriangles", rows->shared_triangles);
+    v9x_soft_rows_note("SpareBatches", rows->spare_batches);
+    v9x_soft_rows_note("SpareLate", rows->spare_late);
     v9x_soft_rows_note("Small", rows->small);
     v9x_soft_rows_note("Unreachable", rows->unreachable);
     v9x_soft_rows_note("Lost", rows->lost);
@@ -221,8 +261,7 @@ static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
     }
     rows->job->ready = 0ul;
     /* The library keeps one worker for jobs when it has two or more, so
-     * fewer may start than there are. The stride is set when that is known:
-     * nothing is drawn before the first batch. */
+     * fewer may start than there are. */
     while (rows->helpers < wanted) {
         V9X_SOFT_ROWS_PART *part = &rows->job->part[rows->helpers];
         VC_THREAD *thread;
@@ -240,7 +279,8 @@ static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
         }
         rows->thread[rows->helpers++] = thread;
     }
-    rows->job->stride = rows->helpers + 1ul;
+    rows->spare_free = rows->helpers != 0ul && rows->helpers < wanted &&
+                       rows->helpers < info.workers;
 }
 
 void v9x_soft_rows_context_open(void)
@@ -273,6 +313,9 @@ void v9x_soft_rows_context_open(void)
     rows->min_triangle_pixels = (float)(int)GetPrivateProfileIntA(
         V9X_ROWS_SECTION, "VelocityCoreMinTrianglePixels",
         V9X_ROWS_MIN_TRIANGLE_PIXELS, V9X_ROWS_SYSTEM_INI);
+    rows->spare_pixels = (float)(int)GetPrivateProfileIntA(
+        V9X_ROWS_SECTION, "VelocityCoreJobPixels", V9X_ROWS_JOB_PIXELS,
+        V9X_ROWS_SYSTEM_INI);
     v9x_soft_rows_start(rows);
     v9x_soft_rows_report(rows);
 }
@@ -327,11 +370,22 @@ static void v9x_soft_rows_give_up(V9X_SOFT_ROWS *rows)
     for (index = 0ul; index < count; ++index) {
         v9x_soft_rows_catch_up(&rows->job->part[index]);
     }
+    if (rows->spare != 0ul) {
+        rows->job->closed = 1ul;
+        if (vcWait(rows->client, &rows->spare_job, V9X_ROWS_LIMIT_MS) ==
+            VC_PENDING) {
+            (void)vcCancel(rows->client, &rows->spare_job);
+        }
+        v9x_soft_rows_catch_up(&rows->job->part[count]);
+        rows->spare = 0ul;
+    }
     v9x_soft_rows_report(rows);
 }
 
 /* Waits until at most `behind` triangles are left to every worker. One that
- * fails ends the sharing: helpers is then 0, and so is this loop. */
+ * fails ends the sharing: helpers and spare are then 0, and so is this loop.
+ * The spare worker may be busy with somebody's job. If it has not begun when
+ * its triangles are needed, this processor claims its part for the batch. */
 static void v9x_soft_rows_wait(V9X_SOFT_ROWS *rows, DWORD behind)
 {
     V9X_SOFT_ROWS_JOB *job = rows->job;
@@ -339,9 +393,16 @@ static void v9x_soft_rows_wait(V9X_SOFT_ROWS *rows, DWORD behind)
     DWORD began = 0ul;
     DWORD index = 0ul;
 
-    while (index < rows->helpers) {
+    while (index < rows->helpers + rows->spare) {
+        int spare = index == rows->helpers;
+        int ended;
+
         if (job->ready - job->part[index].drawn <= behind) {
             ++index;
+            continue;
+        }
+        if (spare && rows->spare_mine) {
+            v9x_soft_rows_catch_up(&job->part[index]);
             continue;
         }
         vcRelax();
@@ -351,7 +412,19 @@ static void v9x_soft_rows_wait(V9X_SOFT_ROWS *rows, DWORD behind)
         if (spins == V9X_ROWS_LOOK) {
             began = GetTickCount();
         }
-        if (vcThreadResult(rows->thread[index]) != VC_PENDING ||
+        if (spare && !rows->spare_asked) {
+            rows->spare_asked = 1;
+            if (vcAdd(&job->part[index].claim, 1ul) == 0ul) {
+                rows->spare_mine = 1;
+                ++rows->spare_late;
+                continue;
+            }
+        }
+        ended = spare ? vcWait(rows->client, &rows->spare_job, 0ul) !=
+                            VC_PENDING
+                      : vcThreadResult(rows->thread[index]) != VC_PENDING;
+        /* A spare that ended after its last triangle is no failure. */
+        if ((ended && job->ready - job->part[index].drawn > behind) ||
             GetTickCount() - began > V9X_ROWS_LIMIT_MS) {
             v9x_soft_rows_give_up(rows);
         }
@@ -403,13 +476,9 @@ static void v9x_soft_rows_copy_texture(const V9X_D3D_RASTER_TEXTURE *from,
     *use = to;
 }
 
-/* Whether the batch covers enough pixels in all, and its average triangle
- * enough to pay for its handover. The whole batch is read: a total alone let
- * a DP2 buffer of thousands of 16-pixel draws through. Twice each triangle's
- * area is its cross product. */
-static int v9x_soft_rows_large(const V9X_SOFT_ROWS *rows,
-                               const V9X_R3D_VERTEX *vertices,
-                               DWORD triangle_count)
+/* Twice the pixels the batch covers: each triangle's cross product. */
+static float v9x_soft_rows_area(const V9X_R3D_VERTEX *vertices,
+                                DWORD triangle_count)
 {
     float area = 0.0f;
     DWORD index;
@@ -421,8 +490,37 @@ static int v9x_soft_rows_large(const V9X_SOFT_ROWS *rows,
 
         area += cross < 0.0f ? -cross : cross;
     }
-    return area >= rows->min_pixels * 2.0f &&
-           area >= rows->min_triangle_pixels * 2.0f * (float)triangle_count;
+    return area;
+}
+
+/* Asks the worker kept for jobs to draw a part of this batch too. */
+static void v9x_soft_rows_ask_spare(V9X_SOFT_ROWS *rows)
+{
+    static const VC_JOB empty;
+    V9X_SOFT_ROWS_PART *part = &rows->job->part[rows->helpers];
+
+    /* One from an earlier batch that never began still names this part. */
+    if (rows->spare_batches != 0ul &&
+        vcWait(rows->client, &rows->spare_job, 0ul) == VC_PENDING) {
+        return;
+    }
+    rows->job->closed = 0ul;
+    part->drawn = rows->job->ready;
+    part->phase = rows->helpers + 1ul;
+    part->job = rows->job;
+    part->claim = 0ul;
+    part->stack = (v9x_u32)&part;
+    rows->spare_mine = 0;
+    rows->spare_asked = 0;
+    rows->spare_job = empty;
+    rows->spare_job.fn = v9x_soft_rows_spare;
+    rows->spare_job.arg = part;
+    rows->spare_job.limit_ms = V9X_ROWS_LIMIT_MS * 2ul;
+    ++rows->spare_batches;
+    if (vcSubmit(rows->client, &rows->spare_job) == VC_PENDING) {
+        rows->spare = 1ul;
+        rows->job->stride = rows->helpers + 2ul;
+    }
 }
 
 V9X_SOFT_ROWS *v9x_soft_rows_begin(const V9X_SOFT_ROWS_STATE *state,
@@ -431,11 +529,17 @@ V9X_SOFT_ROWS *v9x_soft_rows_begin(const V9X_SOFT_ROWS_STATE *state,
 {
     V9X_SOFT_ROWS *rows = v9x_soft_rows_find(GetCurrentProcessId());
     V9X_SOFT_ROWS_JOB *job;
+    float area;
 
     if (rows == 0 || rows->helpers == 0ul) {
         return 0;
     }
-    if (!v9x_soft_rows_large(rows, vertices, triangle_count)) {
+    /* Enough pixels in all, and an average triangle that pays for its
+     * handover. The whole batch is read: a total alone let a DP2 buffer of
+     * thousands of 16-pixel draws through. */
+    area = v9x_soft_rows_area(vertices, triangle_count);
+    if (area < rows->min_pixels * 2.0f ||
+        area < rows->min_triangle_pixels * 2.0f * (float)triangle_count) {
         ++rows->small;
         return 0;
     }
@@ -476,6 +580,13 @@ V9X_SOFT_ROWS *v9x_soft_rows_begin(const V9X_SOFT_ROWS_STATE *state,
         job->fog = *state->fog;
         job->use.fog = &job->fog;
     }
+    /* The spare may start before vcSubmit returns, but reads the stride only
+     * once a triangle is ready. */
+    job->stride = rows->helpers + 1ul;
+    rows->spare = 0ul;
+    if (rows->spare_free && area >= rows->spare_pixels * 2.0f) {
+        v9x_soft_rows_ask_spare(rows);
+    }
     ++rows->shared;
     rows->shared_triangles += triangle_count;
     return rows;
@@ -513,7 +624,19 @@ int v9x_soft_rows_draw(V9X_SOFT_ROWS *rows)
 
 void v9x_soft_rows_end(V9X_SOFT_ROWS *rows)
 {
+    DWORD spins;
+
     v9x_soft_rows_wait(rows, 0ul);
+    if (rows->spare == 0ul) {
+        return;
+    }
+    rows->job->closed = 1ul;
+    rows->spare = 0ul;
+    /* It leaves within a moment, and the next batch can have it. */
+    for (spins = 0ul; spins < V9X_ROWS_LOOK && !rows->spare_mine &&
+         vcWait(rows->client, &rows->spare_job, 0ul) == VC_PENDING; ++spins) {
+        vcRelax();
+    }
 }
 
 #else

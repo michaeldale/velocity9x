@@ -206,6 +206,12 @@ and is worth reading first. Three things changed:
   i5-4570 has a hardware engine, so it would run the software engine only for
   the measurement.
 
+**2026-12-29:** a trial on the i5-4570 shares rows within one batch over four
+cores, in place in video memory: fills run about four times as fast, 3DMark 2000
+three to 3.7 times. So the first point below does not hold on that PC. See
+[the record](../decisions/2026-12-29-software-rows-on-four-cores.md). The code is
+linked only when `V9X_VELOCITYCORE_ROOT` is set.
+
 ### What bounds the gain
 
 - The software engine draws into video memory, `fb.linear_base` plus an offset
