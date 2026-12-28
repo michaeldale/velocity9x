@@ -278,8 +278,8 @@ int v9x_ga102_3d_possible(void)
 /* Reads of about 1 us each, as eng_ga102.c's. */
 #define V9X_GA102_3D_SPINS       3000000ul
 #define V9X_GA102_3D_REG_SPINS   200000ul
-/* In the work area, past what the start uses (ga102_start.h): eight tables
- * of small pages, and the programs. */
+/* In the work area, past what the start uses (ga102_start.h): the window's
+ * 32 tables of small pages, and the programs. */
 #define V9X_GA102_3D_CODE        0x00d00000ul
 #define V9X_GA102_3D_TABLES      0x00d80000ul
 #define V9X_GA102_3D_LARGE       0x00200000ul
@@ -422,9 +422,11 @@ static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes, DWORD kind)
 }
 
 /*
- * DirectDraw's surfaces in the window: the BIOS's 16 MiB of video memory,
- * or the block a copied or converted mode keeps them in, page by page as
- * the mini-VDD listed it. The channel is idle.
+ * DirectDraw's surfaces in the window: the BIOS's 16 MiB of video memory and
+ * the second heap (ga102_fb.h), each at its own offset, or the block a
+ * copied or converted mode keeps them in, page by page as the mini-VDD
+ * listed it. What is past either is not mapped. The channel is
+ * idle.
  */
 static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
 {
@@ -453,7 +455,18 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
     for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
                               V9X_GA102_3D_LARGE; ++index) {
         if (window == V9X_GA102_3D_WINDOW_VIDEO) {
-            v9x_ga102_page_large(index * V9X_GA102_3D_LARGE, 0ul, words);
+            DWORD at = index * V9X_GA102_3D_LARGE;
+
+            if (at < V9X_GA102_FB_BYTES ||
+                (at >= V9X_GA102_POOL_START &&
+                 at - V9X_GA102_POOL_START < V9X_GA102_POOL_BYTES)) {
+                v9x_ga102_page_large(at, 0ul, words);
+            } else {
+                words[0] = 0ul;
+                words[1] = 0ul;
+                words[2] = 0ul;
+                words[3] = 0ul;
+            }
         } else {
             v9x_ga102_page_table(V9X_GA102_3D_WORK + V9X_GA102_3D_TABLES +
                                  index * V9X_GA102_SMALL_TABLE_BYTES, words);

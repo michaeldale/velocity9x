@@ -210,9 +210,9 @@ void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
     for (index = 0ul; index < V9X_GA102_TABLE_WORDS; ++index) {
         words[index] = 0ul;
     }
-    words[0] = V9X_GA102_D3D_SAMPLER_BASE | sampler->wrap |
-               (sampler->wrap << V9X_GA102_D3D_WRAP_V_SHIFT) |
-               (sampler->wrap << V9X_GA102_D3D_WRAP_P_SHIFT);
+    words[0] = V9X_GA102_D3D_SAMPLER_BASE | sampler->wrap_u |
+               (sampler->wrap_v << V9X_GA102_D3D_WRAP_V_SHIFT) |
+               (sampler->wrap_u << V9X_GA102_D3D_WRAP_P_SHIFT);
     words[1] = V9X_GA102_D3D_FILTER_BASE |
                (sampler->mag_linear != 0ul ? 2ul : 1ul) |
                ((sampler->min_linear != 0ul ? 2ul : 1ul) <<

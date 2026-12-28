@@ -355,12 +355,12 @@ V9xNv3MmioLinear dd 0
 V9X_GA102_3D_OFFSET     equ 08000000h
 V9X_GA102_3D_BYTES      equ 01000000h
 V9X_GA102_BAR1_ALIGN    equ 0fffffffh    ; 256 MiB on M-Y594FB
-V9X_GA102_BUFFER_PAGES  equ 14h
+V9X_GA102_BUFFER_PAGES  equ 20h
 V9X_GA102_PAGE_MAX      equ 0fffffh      ; page numbers below 4 GiB
 V9X_GA102_RECORD        equ 0f000h
 V9X_GA102_RECORD_MAGIC  equ 44334147h
 V9X_GA102_PAGES         equ 10000h       ; the page list, and its most entries
-V9X_GA102_PAGES_MAX     equ 1000h
+V9X_GA102_PAGES_MAX     equ 4000h
 V9xGa102Bar1     dd 0
 V9xGa102Video    dd 0
 V9xGa102Buffer   dd 0

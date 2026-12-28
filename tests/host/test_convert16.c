@@ -198,14 +198,21 @@ static void test_the_block_shrinks_to_the_visible_page(void)
 
 static void test_the_block_is_a_quarter_of_ram(void)
 {
+    v9x_u32 most = 0x01000000ul;
+
     /* 16 MiB from 64 MiB of RAM up, whole pages below it. */
-    CVCHECK(v9x_convert_block_limit(0x80000000ul) == 0x01000000ul);
-    CVCHECK(v9x_convert_block_limit(0x04000000ul) == 0x01000000ul);
-    CVCHECK(v9x_convert_block_limit(0x03ff7000ul) == 0x00ffd000ul);
-    CVCHECK(v9x_convert_block_limit(0x02000000ul) == 0x00800000ul);
-    CVCHECK(v9x_convert_block_limit(0x01000000ul) == 0x00400000ul);
+    CVCHECK(v9x_convert_block_limit(0x80000000ul, most) == 0x01000000ul);
+    CVCHECK(v9x_convert_block_limit(0x04000000ul, most) == 0x01000000ul);
+    CVCHECK(v9x_convert_block_limit(0x03ff7000ul, most) == 0x00ffd000ul);
+    CVCHECK(v9x_convert_block_limit(0x02000000ul, most) == 0x00800000ul);
+    CVCHECK(v9x_convert_block_limit(0x01000000ul, most) == 0x00400000ul);
+    /* A card that can use more asks for more, still a quarter at most. */
+    CVCHECK(v9x_convert_block_limit(0x80000000ul, 0x04000000ul) ==
+            0x04000000ul);
+    CVCHECK(v9x_convert_block_limit(0x08000000ul, 0x04000000ul) ==
+            0x02000000ul);
     /* A size nobody could read is taken for a small machine's. */
-    CVCHECK(v9x_convert_block_limit(0ul) == 0x00400000ul);
+    CVCHECK(v9x_convert_block_limit(0ul, most) == 0x00400000ul);
     CVCHECK(v9x_convert_block_bytes(640ul * 480ul, 0x00400000ul, 1u) ==
             0x00200000ul);
 }

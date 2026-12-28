@@ -612,9 +612,9 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
  * textures, and the slots for tiled targets and Z buffers
  * (docs\plans\nvidia-ga102-3d.md, Step 5). */
 #define V9X_GA102_VM_WINDOW        0x04000000ul
-#define V9X_GA102_VM_WINDOW_BYTES  0x01000000ul
+#define V9X_GA102_VM_WINDOW_BYTES  0x04000000ul
 /* The card's own first 16 MiB, where a converted mode's screen is. */
-#define V9X_GA102_VM_SCREEN        0x05000000ul
+#define V9X_GA102_VM_SCREEN        0x03000000ul
 #define V9X_GA102_VM_SCREEN_BYTES  0x01000000ul
 #define V9X_GA102_VM_POOL          0x09000000ul
 #define V9X_GA102_VM_POOL_BYTES    0x04000000ul

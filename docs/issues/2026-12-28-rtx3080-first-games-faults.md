@@ -177,8 +177,20 @@ limit of 72 where it ran at 53 to 62
 The owner, before the change above. In a window it does not start: "Direct3D:
 Unable to initialize Direct3D". Full screen it runs "at very low framerate and
 with heavy artifacting" ([their video](https://youtu.be/f29SX0ux9o0), not
-watched here). Neither has been looked into. The low rate may share item 6's
-causes; the owner has been asked to try it on boot 51.
+watched here). On boot 51, with item 6's change, the artifacts were the same.
+
+Both faults were too little memory. On boot 52 the game starts and plays in a
+window, and the owner sees no artifacts in play there or full screen
+([cause and fix](../decisions/2026-12-28-ga102-hitman-memory.md)).
+
+Open: a bright green background behind the briefing's text as it is written,
+in both modes, which the owner says is not normal. The finished text has none
+([capture](../probe/ga102-direct3d-2026-12-28/boot52-hitman-briefing.png)), so
+it is there only during the typing, which is not captured. Ruled out: a refused
+draw and a transparent colour (none is Hitman's), and text that takes only its
+alpha from the texture, which this engine does not draw. Such a draw would lose
+its texture and be counted in `NoHandleWithUv`, which stayed at 10 from before
+the text to after it. Next: a frame grab during the typing.
 
 ## Boot 49: the merged tree on the card
 

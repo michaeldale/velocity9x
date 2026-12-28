@@ -81,7 +81,8 @@ struct v9x_ga102_d3d_texture {
 #define V9X_GA102_D3D_MIP_LINEAR     2ul
 
 struct v9x_ga102_d3d_sampler {
-    v9x_u32 wrap;
+    v9x_u32 wrap_u;
+    v9x_u32 wrap_v;
     v9x_u32 mag_linear;
     v9x_u32 min_linear;
     v9x_u32 mip;

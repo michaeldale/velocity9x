@@ -270,6 +270,27 @@ static void test_texture(void)
     v9x_ga102_d3d_sampler_words(words, &sampler);
     CHECK(memcmp(words, samplers, sizeof(words)) == 0);
 
+    /* Each axis its own address where the draw states one. */
+    draw.texture.address_u = V9X_R3D_ADDRESS_CLAMP;
+    draw.texture.address_v = V9X_R3D_ADDRESS_WRAP;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_u = V9X_GA102_D3D_CLAMP;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    draw.texture.address_u = 0ul;
+    draw.texture.address_v = V9X_R3D_ADDRESS_MIRROR;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_u = V9X_GA102_D3D_WRAP;
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.address_v = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_v = V9X_GA102_D3D_WRAP;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+
     /* A mip filter without a copy reads level 0; with one, the copy. */
     draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);

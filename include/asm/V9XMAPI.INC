@@ -742,7 +742,7 @@ V9XMINI_FN_GA102_3D_MAP     EQU 0036h
 ; contiguous (velocity9x\convert16.h).
 ;
 ; In: EBX = the block's page-aligned linear address, ECX = its pages, at
-; most 1000h. Out: AX=1, and in the buffer of the function above: the pages'
+; most 4000h. Out: AX=1, and in the buffer of the function above: the pages'
 ; page table entries, a dword each, from +10000h (the VMM's own copy,
 ; _CopyPageTable), and in the record at 60 KiB the linear address and the
 ; count (velocity9x\ga102_start.h, V9X_GA102_RECORD_AT_PAGES_*). A serial

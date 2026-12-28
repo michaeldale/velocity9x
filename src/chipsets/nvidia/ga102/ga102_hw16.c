@@ -25,26 +25,18 @@
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/ga102_fb.h"
 
-/* runtime.asm, nvidia family only: BAR0 from PCI, and its mapping by the
- * mini-VDD, which hands it over only for a chipset it names, 172h among
- * them (loader.asm). */
-extern unsigned short __far __pascal V9xPciReadNv3MmioBar(
-    unsigned long __far *base);
-extern unsigned short __far __pascal V9xMiniNv3MmioMap(
-    unsigned long bar0, unsigned long __far *linear);
-/* ga102_pages16.c: the 3D engine's memory, and the page list of a copied or
- * converted mode's surfaces. */
-extern unsigned long V9X_LEAF_FAR v9x_ga102_map_3d(
-    unsigned long __far *video, unsigned long __far *buffer);
+/* ga102_pages16.c: the hook below, whose body _TEXT has no room for. */
+extern void V9X_LEAF_FAR v9x_ga102_engine(
+    unsigned long *control_linear_base, unsigned long *mapped_aperture_bytes,
+    unsigned long *engine_type, unsigned long *engine_caps,
+    unsigned long *gtt_linear_base, unsigned long *ring_linear_base,
+    unsigned long *ring_bytes);
 
 /* gt218_hw16.c: PAT write-combining over the whole mapping, the family's
  * one copy, since _TEXT has no room for one a row. */
 extern void v9x_nvidia_pat_write_combine(
     unsigned long linear, unsigned long bytes, unsigned short mtrr_reason,
     void (*write)(const char *key, const char *value));
-
-/* BAR0's 16 MiB, all of it mapped by the mini-VDD. */
-#define V9X_GA102_MMIO_BYTES 0x01000000ul
 
 /* Where the channel's region starts, once the heap has been cut for it; 0
  * before that, or when the screen left no room. */
@@ -65,8 +57,18 @@ static unsigned long v9x_ga102_reserve_offset(void)
     return v9x_ga102_region_at;
 }
 
-/* hw16.h fill_engine_descriptor. BAR0 refused leaves no engine, and the
- * CPU draws, as under the vbe package. */
+/* ga102_pages16.c: the second heap's size as v9x_ga102_engine left it. */
+extern unsigned long v9x_ga102_pool;
+
+/* hw16.h engine_pool, asked after the descriptor each time. dd16.c refuses
+ * it when the mapping was cut short. */
+static unsigned long v9x_ga102_engine_pool(unsigned long *bytes)
+{
+    *bytes = v9x_ga102_pool;
+    return V9X_GA102_POOL_START;
+}
+
+/* hw16.h fill_engine_descriptor. */
 static void v9x_ga102_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *control_linear_base,
                                   unsigned long *mapped_aperture_bytes,
@@ -76,33 +78,10 @@ static void v9x_ga102_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *ring_linear_base,
                                   unsigned long *ring_bytes)
 {
-    unsigned long bar0 = 0ul;
-    unsigned long linear = 0ul;
-
     (void)framebuffer_linear_base;
-    *control_linear_base = 0ul;
-    *mapped_aperture_bytes = 0ul;
-    *engine_type = V9X_DD_ENGINE_TYPE_NONE;
-    *engine_caps = 0ul;
-    *gtt_linear_base = 0ul;
-    *ring_linear_base = 0ul;
-    *ring_bytes = 0ul;
-
-    if (V9xPciReadNv3MmioBar(&bar0) == 0u ||
-        V9xMiniNv3MmioMap(bar0, &linear) == 0u || linear == 0ul) {
-        return;
-    }
-    /* Zero leaves 2D as it is and 3D off. */
-    *ring_bytes = v9x_ga102_map_3d(gtt_linear_base, ring_linear_base);
-    *control_linear_base = linear;
-    *mapped_aperture_bytes = V9X_GA102_MMIO_BYTES;
-    *engine_type = V9X_DD_ENGINE_TYPE_GA102;
-    *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
-                   V9X_DD_ENGINE_CAP_SCREEN_COPY |
-                   V9X_DD_ENGINE_CAP_FLIP;
-    if (*ring_bytes != 0ul) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
-    }
+    v9x_ga102_engine(control_linear_base, mapped_aperture_bytes, engine_type,
+                     engine_caps, gtt_linear_base, ring_linear_base,
+                     ring_bytes);
 }
 
 /* Not static: resolved by name in the link map by the per-object audit. */
@@ -118,7 +97,7 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
     v9x_ga102_fill_engine,
     1u,                     /* framebuffer_bar: BAR1, a record only */
     0u,                     /* packed_pitch */
-    V9X_GA102_FB_BYTES,
+    V9X_GA102_MAP_BYTES,
     v9x_ga102_reserve_offset,
     V9X_HW16_WC_VRAM,
     /* PAT entry 4 over the mapping: M-Y594FB's BIOS leaves no variable
@@ -127,6 +106,6 @@ const V9X_HW16_DEVICE v9x_ga102_device = {
      * conv16-rtx3080-2026-12-27\V9XBOOT.INI). */
     v9x_nvidia_pat_write_combine,
     V9X_HW16_SCREEN_SHADOW_COPY,
-    0,                      /* engine_pool */
+    v9x_ga102_engine_pool,
     0u                      /* aperture_from_bar: the VBE's is BAR1 */
 };

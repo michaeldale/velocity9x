@@ -115,8 +115,10 @@ build identifier so exact guest-tested binaries remain traceable.
   Mortal Kombat 4 and Disney's Tarzan play. Half-Life's whitish glitches have
   not been seen since its depth buffer became 16-bit; longer play is owed.
   Its busy scenes run at the game's own limit of 72 frames a second. Hitman:
-  Codename 47 was slow and garbled on an earlier build
-  ([record](docs/decisions/2026-12-28-ga102-direct3d-7.md),
+  Codename 47 plays without artifacts and now starts in a window too, by the
+  owner's account; its briefing text has a green background while it is
+  typed, not explained yet ([record](docs/decisions/2026-12-28-ga102-hitman-memory.md),
+  [record](docs/decisions/2026-12-28-ga102-direct3d-7.md),
   [faults](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 - **`nvidia` package, and `vbe` on an NVIDIA card: a DOS window shows all its
   text.** On an RTX 3080 the last letter of each string and whatever was typed

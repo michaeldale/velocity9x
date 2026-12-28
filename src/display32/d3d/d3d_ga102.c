@@ -651,7 +651,7 @@ static void v9x_d3d_ga102_mip_create(V9X_DDHAL_CREATESURFACEDATA *data,
         return;
     }
     for (index = 0ul; index < data->dwSCnt; ++index) {
-        slot->linear[index] = v9x_surface_offset(list[index]);
+        slot->linear[index] = v9x_surface_sample_offset(list[index]);
         slot->linear_pitch[index] = (DWORD)list[index]->lpGbl->lPitch;
     }
     slot->base = slot->linear[0];
@@ -893,7 +893,7 @@ static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         surface->lpGbl->lPitch <= 0l) {
         return;
     }
-    offset = v9x_surface_offset(surface);
+    offset = v9x_surface_sample_offset(surface);
     if (offset == V9X_D3D_GA102_NONE) {
         return;
     }
@@ -1276,7 +1276,7 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
         rect[3] <= rect[1]) {
         return V9X_BLT_DECLINED;
     }
-    offset = v9x_surface_offset(surface);
+    offset = v9x_surface_sample_offset(surface);
     depth = offset != V9X_D3D_GA102_NONE ? v9x_d3d_ga102_depth_at(offset) :
                                            0;
     if (depth == 0 || !v9x_d3d_ga102_begin()) {
@@ -1375,12 +1375,14 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_D3D_GA102_DEPTH *depth = 0;
     v9x_u32 pitches[V9X_GA102_D3D_LEVELS_MAX];
     v9x_u32 rows[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 offset;
     DWORD bytes = 0ul;
     DWORD edge = 1ul;
     DWORD format;
     DWORD width;
     DWORD height;
     DWORD level;
+    DWORD reason;
     int texture;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
@@ -1451,12 +1453,30 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                                              bytes);
         rows[level] = (height + edge - 1ul) / edge;
     }
-    if (v9x_d3d_place_each(data, V9X_D3D_GA102_SURFACE_ALIGN, pitches,
-                           rows) != 0ul) {
+    reason = v9x_d3d_place_each(data, V9X_D3D_GA102_SURFACE_ALIGN, pitches,
+                                rows);
+    if (reason == V9X_D3D_PLACE_ALLOC && depth != 0) {
+        /* The second heap is DirectDraw's for textures only; a Z buffer goes
+         * there when the first is full, as Gen3's does (d3d_i9xx.c). The
+         * engine draws in a slot of its own either way. */
+        offset = 0ul;
+        reason = v9x_d3d_place_block_pool(data, V9X_D3D_GA102_SURFACE_ALIGN,
+                                          pitches[0], rows[0], &offset,
+                                          &bytes);
+    }
+    if (reason == V9X_D3D_PLACE_ALLOC && texture) {
+        /* Out of video memory, not NOTHANDLED: DirectDraw finds room for a
+         * small texture where this did not, at a pitch the engine does not
+         * sample, and its draws were refused (2,529 of them in Hitman,
+         * docs\decisions\2026-12-28-ga102-hitman-memory.md). */
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    if (reason != 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     if (depth != 0) {
-        width = v9x_surface_offset(surface);
+        width = v9x_surface_sample_offset(surface);
         /* One whose surface went without a word, in another mode. */
         if (v9x_d3d_ga102_depth_at(width) != 0) {
             v9x_d3d_ga102_depth_at(width)->used = 0ul;
@@ -1626,7 +1646,7 @@ static void v9x_d3d_ga102_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     (void)v9x_d3d_ga102_dxt_unlock(surface, 0);
     if (surface != 0 && surface->lpGbl != 0 &&
         surface->lpGbl->fpVidMem != 0ul) {
-        offset = v9x_surface_offset(surface);
+        offset = v9x_surface_sample_offset(surface);
         if (offset != V9X_D3D_GA102_NONE) {
             /* Whatever is made in its place may be written by the CPU. */
             (void)v9x_ga102_3d_idle();
@@ -1657,7 +1677,7 @@ static void v9x_d3d_ga102_surface_written(const V9X_DD_SURFACE_LCL *surface)
     if (surface == 0 || surface->lpGbl == 0) {
         return;
     }
-    offset = v9x_surface_offset(surface);
+    offset = v9x_surface_sample_offset(surface);
     if (offset != V9X_D3D_GA102_NONE) {
         v9x_d3d_ga102_target_written(offset);
         v9x_d3d_ga102_mip_written(offset);
