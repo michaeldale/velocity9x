@@ -18641,6 +18641,16 @@ static int v9x_d3d_vs9_halves(V9X_D3D_CONTEXT *context,
     return left;
 }
 
+/* 1 when the engine translates DirectX 9's vertex functions itself: the GCN
+ * chips' draw_shader9_vs, which v9x_d3d_vs9_draw feeds from the functions
+ * and declarations d3d_vp.c keeps. */
+static int v9x_d3d_vs9_engine_translates(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops != 0 && ops->draw_shader9_vs != 0;
+}
+
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                               const DWORD *words)
 {
@@ -18667,8 +18677,12 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     const V9X_VS11_PROGRAM *vs_program;
     int vs_dropped;
 
-    /* DirectX 9's function and declaration, paired at the draw. */
-    if (context->ddi9 != 0ul) {
+    /* DirectX 9's function and declaration, paired at the draw. Not on an
+     * engine that translates them itself: this parser's refusal is no
+     * reason to drop a draw there, and it dropped every one (GTA San
+     * Andreas on M-VEYK4N lost all its people, 2026-12-28). With none
+     * paired, the state names no shader and the test below passes. */
+    if (context->ddi9 != 0ul && !v9x_d3d_vs9_engine_translates()) {
         const V9X_D3D_VS_STATE *vs = v9x_d3d_vs_state(context);
 
         if (vs->dirty9 != 0ul ||

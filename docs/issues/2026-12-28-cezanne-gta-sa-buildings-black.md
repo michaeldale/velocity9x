@@ -5,7 +5,9 @@ Date: 2026-12-28. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 Status: a cause that draws exactly this is found, reproduced on the HP t630
 and fixed in the source. On M-VEYK4N the table did run full in the session
 where the buildings turned black. The fixed driver is installed there since
-boot 355; the owner has not reported on it yet.
+boot 355. There every person in the game was invisible,
+[another fault](2026-12-28-gcn-vertex-shader-draws-dropped.md); in that short
+session the table did not run full.
 
 ## Reported
 
@@ -96,7 +98,10 @@ check at compile time keeps it no smaller than the handle table.
 
 On the t630, boot 100, `7d81877d8-dirty` (the installed HAL's hash is the
 build's): **all four stages pass, 0 of 5,000 wrong in stages 4 and 1**. The
-seven release probe runs pass. V9XD9's own rows: 158 pass; `HwVs9` alone fails, and fails with identical numbers on `9b78a497e` without the fix, so it is a fault of its own.
+seven release probe runs pass. V9XD9's own rows: 158 pass; `HwVs9` alone fails, and
+fails with identical numbers on `9b78a497e` without the fix. It was hiding
+[a regression from PR 93](2026-12-28-gcn-vertex-shader-draws-dropped.md), fixed
+the same day.
 Files: [`../probe/t630-texture-records-2026-12-28/`](../probe/t630-texture-records-2026-12-28/).
 
 The cost: DestroySurface searches the whole table. Stage 2 went from

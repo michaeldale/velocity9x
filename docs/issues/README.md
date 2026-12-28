@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-28 GCN Radeons with vertex shaders: every DirectX 9 vertex shader draw dropped since PR 93 was merged, so GTA San Andreas has no people; never released; fixed and measured on the t630, the owner's run owed](2026-12-28-gcn-vertex-shader-draws-dropped.md)
 - [2026-12-28 Cezanne (GitHub issue 27, M-VEYK4N): GTA San Andreas's buildings and streets turn black after half an hour; a full table of 4,096 texture records draws exactly that, reproduced on the t630 and fixed there (16,384); the table ran full in the owner's session with the fault; fixed driver installed there, the owner's report owed](2026-12-28-cezanne-gta-sa-buildings-black.md)
 - [2026-12-28 RTX 3080 (GitHub issue 89): whitish glitches in Half-Life, not seen since the 16-bit Z buffer, longer play owed; Mortal Kombat 4 and Tarzan found no Direct3D because our Glide offered a board it could not open, fixed on boot 46; thin lines in Tarzan's menu fixed on boot 47; a one-second pause before a Mortal Kombat 4 fight is its sound loading, not ours](2026-12-28-rtx3080-first-games-faults.md)
 - [2026-12-28 HD 4600 with vsync off (`VSync=2`): 3DMark 2001 SE stopped out of video memory while loading; PR 93's tiled copies, the start-up logo and the copy target left 3.9 MiB for 6 of render targets; fixed, the tiled copies are given back first](2026-12-28-haswell-vsync-off-out-of-video-memory.md)

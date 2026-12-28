@@ -99,6 +99,7 @@
 #define D9_CAPS_FIELDS 76ul
 #define D9_CAPS_PIXEL_SHADER_VERSION 51ul
 #define D9_CAPS_VERTEX_SHADER_VERSION 49ul
+#define D9_CAPS_MAX_USER_CLIP_PLANES 41u
 #define D9_CAPS_NUM_SIMULTANEOUS_RTS 60ul
 
 /* d3d9types.h and d3d9caps.h values used here. */
@@ -358,6 +359,7 @@ typedef HRESULT (WINAPI *d9_set_depth_fn)(D9_OBJECT *, D9_OBJECT *);
 static DWORD d9_raster_caps;
 static DWORD d9_ps_version;
 static DWORD d9_vs_version;
+static DWORD d9_clip_planes;
 static DWORD d9_misc_caps;
 static DWORD d9_src_blend_caps;
 static DWORD d9_address_caps;
@@ -604,6 +606,7 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_vs_version = caps[D9_CAPS_VERTEX_SHADER_VERSION];
+    d9_clip_planes = caps[D9_CAPS_MAX_USER_CLIP_PLANES];
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
     for (index = 0ul; index < D9_CAPS_FIELDS; ++index) {
         wsprintfA(key, "Caps%02lu", index);
@@ -8357,7 +8360,7 @@ done:
  *   2  vs_1_1 and ps_1_4
  *   3  the fixed function's transforms and ps_2_0
  *   4  vs_1_1 over two vertex buffers, both at an offset, indexed, ps_2_0
- *   5  as 1, with a user clip plane
+ *   5  as 1, with a user clip plane; left out where none is claimed
  *   6  as 1, with fog from oFog
  *   7  the fixed function over two vertex buffers, no pixel shader
  *   8  a shader without the def after one with it: c5 is the program's
@@ -8373,7 +8376,10 @@ done:
  *  16  as 12, the constants c201 and c202: past the 128 a vertex kernel
  *      is handed, so the driver's kernel reads them from memory
  *  17  vs_3_0 and ps_3_0: an if_gt on the vertex's u, setp and a
- *      predicated add, a loop each vertex breaks at its own turn
+ *      predicated add, a loop each vertex breaks at its own turn; left
+ *      out below vertex shader 3.0. Until 2026-12-28 its shader not being
+ *      made ended the whole test, so on the GCN cards (2.0) nothing was
+ *      drawn and the FAIL said nothing
  *
  * HwVs9CaseN is the number of pixels that differ by more than 8 in a
  * channel; an edge may round to another pixel, so up to
@@ -8384,6 +8390,16 @@ done:
 #define D9_RS_FOGENABLE 28ul
 #define D9_RS_FOGCOLOR 34ul
 #define D9_HW9_CASES 18ul
+#define D9_HW9_CASE_VS30 17ul
+#define D9_HW9_CASE_PLANE 5ul
+#define D9_VS_3_0 0xfffe0300ul
+
+/* A case asking for what the HAL does not claim tests nothing. */
+static int d9_hw9_left_out(DWORD c)
+{
+    return (c == D9_HW9_CASE_VS30 && d9_vs_version < D9_VS_3_0) ||
+           (c == D9_HW9_CASE_PLANE && d9_clip_planes == 0ul);
+}
 #define DEV9_SET_VERTEX_SHADER_CONSTANT_I 96
 #define DEV9_SET_VERTEX_SHADER_CONSTANT_B 98
 #define D9_HW9_EDGE 40ul
@@ -8781,8 +8797,8 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
                               D9_FMT_INDEX16, 0u, d9_hw9_list,
                               sizeof(d9_hw9_list));
     if (decl[0] == 0 || decl[1] == 0 || vs[0] == 0 || vs[1] == 0 ||
-        vs[2] == 0 || vs[3] == 0 || vs[4] == 0 || vs[5] == 0 ||
-        ps[4] == 0 ||
+        vs[2] == 0 || vs[3] == 0 || vs[4] == 0 ||
+        (d9_vs_version >= D9_VS_3_0 && (vs[5] == 0 || ps[4] == 0)) ||
         ps[0] == 0 || ps[1] == 0 || ps[2] == 0 || ps[3] == 0 || buffer[0] == 0 ||
         buffer[1] == 0 || buffer[2] == 0) {
         failed = 0xfffffffful;
@@ -8817,6 +8833,9 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         int fixed = c == 3ul || c == 7ul;
         HRESULT hr;
 
+        if (d9_hw9_left_out(c)) {
+            continue;
+        }
         ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
             device, 0ul, 0, D9_CLEAR_TARGET, 0xff103050ul, 1.0f, 0ul);
         ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
@@ -9102,6 +9121,9 @@ static int d9_hw9(D9_OBJECT *d3d, HWND window, D9_PRESENT *present)
         DWORD first = 0xfffffffful;
         char key[32];
 
+        if (d9_hw9_left_out(c)) {
+            continue;
+        }
         for (i = 0ul; i < D9_HW9_PIXELS; ++i) {
             if (d9_hw9_seen[0][c][i] != d9_hw9_seen[0][c][0]) {
                 ++drawn;
