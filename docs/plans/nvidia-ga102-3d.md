@@ -6,8 +6,11 @@ done on the host ([record](../decisions/2026-12-27-ga102-3d-host-step.md)).
 Step 1 ran on the card on 2026-12-28 and FECS saved the drawing state
 ([record](../decisions/2026-12-27-ga102-3d-setup-probe.md)). Step 2 ran
 the same day: 2D fills and 3D clears byte-exact
-([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)). No shader
-has run and nothing has been drawn on the screen. The stop after Step 3 stands.
+([record](../decisions/2026-12-28-ga102-3d-channel-probe.md)), and so did
+Step 3: our shaders, a texture and a Z buffer, no wrong pixel
+([record](../decisions/2026-12-28-ga102-3d-triangle-probe.md)). Nothing has
+been drawn on the screen. **Stopped after Step 3; Step 4 waits for
+Michael's decision.**
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver
 work stops at 2D. Card: `10DE:2216` in M-Y594FB (remote help, GitHub issue
