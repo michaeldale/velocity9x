@@ -11895,8 +11895,13 @@ static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_chain_page(V9X_DD_SURFACE_LCL *surface,
  * draws from a texture record (V9X_D3D_TEXTURE), so the handle is turned
  * into one: made the first time this context uses the surface, kept in the
  * handle's entry after that. Released with the context, or with the
- * surface (v9x_d3d_textures_forget_surface).
+ * surface (v9x_d3d_textures_forget_surface). A held entry's copy is not the
+ * surface DestroySurface names, so its record stays until the handle is
+ * used again: the table must have a record for every handle.
  */
+typedef char v9x_d3d_a_record_for_every_handle[
+    V9X_D3D_TEXTURE_COUNT >= V9X_D3D_SURFACE_HANDLES ? 1 : -1];
+
 static DWORD v9x_d3d_ddi7_texture(V9X_D3D_CONTEXT *context, DWORD handle)
 {
     V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, handle);

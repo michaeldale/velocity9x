@@ -9135,6 +9135,305 @@ static int d9_hw9(D9_OBJECT *d3d, HWND window, D9_PRESENT *present)
 }
 
 
+/*
+ * "/textures": more managed textures than a driver table or its video
+ * memory holds, each drawn and read back. GTA San Andreas's buildings and
+ * streets turn black after half an hour on M-VEYK4N, faster when driving,
+ * and come back after the menu (docs\issues\2026-12-28-cezanne-gta-sa-
+ * buildings-black.md).
+ *   Many     5,000 of 16x16, all live: past the 4,096 texture records.
+ *   Heap     640 of 256x256, 160 MiB: past the t630's 128 MiB heap, so
+ *            the runtime must evict; drawn twice.
+ *   Churn    12,000 of 16x16 made, drawn and released 64 at a time: a
+ *            record or a block lost with each would run out.
+ * Every texture has one colour, never black, by its number; 64 a frame,
+ * each in its own 8x8 cell. ...Bad counts the cells that read wrong, and
+ * ...Black those of them that read black. "/textures:N" runs stage N
+ * (1 Many, 2 Churn, 3 Heap) alone, on a device of its own; 4 is Many with
+ * hardware vertex processing and untransformed vertices, GTA's path.
+ */
+#define D9_PRESS_MAX   5000u
+#define D9_PRESS_BATCH 64u
+
+static D9_OBJECT *d9_press_textures[D9_PRESS_MAX];
+/* What the first wrong cell of a stage read. */
+static DWORD d9_press_first_pixel;
+/* Stage 4: XYZ vertices on a hardware vertex processing device. */
+static int d9_press_hardware;
+
+#define D9_PRESS_HARDWARE_VP 0x00000040ul
+#define D9_PRESS_FVF_XYZ     0x00000002ul
+#define D9_PRESS_RS_LIGHTING 137ul
+
+static DWORD d9_press_colour(UINT index)
+{
+    return 0xff000000ul | (((index & 7ul) * 32ul + 16ul) << 16) |
+           ((((index >> 3) & 7ul) * 32ul + 16ul) << 8) |
+           (((index >> 6) & 7ul) * 32ul + 16ul);
+}
+
+static D9_OBJECT *d9_press_texture(D9_OBJECT *device, UINT side, UINT index)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    DWORD colour = d9_press_colour(index);
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, side, side, 1u, 0ul, D9_FMT_A8R8G8B8, D9_POOL_MANAGED,
+        &texture, 0);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < side; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+
+        for (x = 0u; x < side; ++x) {
+            row[x] = colour;
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+/* Textures first..first + count - 1 (count up to 64) drawn and read; the
+ * wrong ones added to *bad, the black ones to *black, and the first wrong
+ * index kept in *first_bad. 0 when a draw failed or nothing was read. */
+static int d9_press_batch(D9_OBJECT *device, D9_OBJECT *const *textures,
+                          UINT first, UINT count, DWORD *bad, DWORD *black,
+                          DWORD *first_bad)
+{
+    D9_OBJECT *surface = 0;
+    D9_SURFACE_DESC desc;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT i;
+    int k;
+    int ok = 1;
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (i = 0u; i < count; ++i) {
+        float x0 = (float)((i & 7u) * 8u);
+        float y0 = (float)((i >> 3) * 8u);
+        D9_TEX_VERTEX v[6];
+        float clip[6][5];
+
+        for (k = 0; k < 6; ++k) {
+            v[k].z = 0.5f;
+            v[k].rhw = 1.0f;
+            v[k].u = 0.5f;
+            v[k].v = 0.5f;
+        }
+        v[0].x = x0;        v[0].y = y0;
+        v[1].x = x0 + 8.0f; v[1].y = y0;
+        v[2].x = x0;        v[2].y = y0 + 8.0f;
+        v[3] = v[1];
+        v[4].x = x0 + 8.0f; v[4].y = y0 + 8.0f;
+        v[5] = v[2];
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                            textures[i]);
+        /* The default transforms are identity: clip space. */
+        for (k = 0; k < 6; ++k) {
+            clip[k][0] = v[k].x / 32.0f - 1.0f;
+            clip[k][1] = 1.0f - v[k].y / 32.0f;
+            clip[k][2] = 0.5f;
+            clip[k][3] = 0.5f;
+            clip[k][4] = 0.5f;
+        }
+        hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u,
+            d9_press_hardware ? (const void *)clip : (const void *)v,
+            d9_press_hardware ? sizeof(clip[0]) : sizeof(D9_TEX_VERTEX));
+        ok = ok && hr == 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d9_zero(&desc, sizeof(desc));
+    ((d9_desc_fn)surface->vtbl[SURF9_GET_DESC])(surface, &desc);
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                      D9_LOCK_READONLY);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(surface);
+        return 0;
+    }
+    for (i = 0u; i < count; ++i) {
+        DWORD got = d9_pixel(&locked, desc.format, (i & 7u) * 8u + 4u,
+                             (i >> 3) * 8u + 4u, &k);
+
+        ok = ok && k;
+        if (!d9_matches(got, d9_press_colour(first + i))) {
+            if (*bad == 0ul) {
+                *first_bad = first + i;
+                d9_press_first_pixel = got;
+            }
+            ++*bad;
+            if ((got & 0x00fffffful) == 0ul) {
+                ++*black;
+            }
+        }
+    }
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    d9_release(surface);
+    return ok;
+}
+
+static int d9_press_report(const char *name, UINT made, UINT wanted, int ok,
+                           DWORD bad, DWORD black, DWORD first_bad,
+                           DWORD start)
+{
+    char key[40];
+    int pass = ok && made == wanted && bad == 0ul;
+
+    wsprintfA(key, "%sMade", name);
+    d9_hx(key, made);
+    wsprintfA(key, "%sBad", name);
+    d9_hx(key, bad);
+    wsprintfA(key, "%sBlack", name);
+    d9_hx(key, black);
+    wsprintfA(key, "%sFirstBad", name);
+    d9_hx(key, first_bad);
+    wsprintfA(key, "%sFirstPixel", name);
+    d9_hx(key, d9_press_first_pixel);
+    d9_press_first_pixel = 0ul;
+    wsprintfA(key, "%sMs", name);
+    d9_hx(key, GetTickCount() - start);
+    d9_line(name, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/* wanted textures live at once, drawn rounds times over. */
+static int d9_press_live(D9_OBJECT *device, const char *name, UINT side,
+                         UINT wanted, UINT rounds)
+{
+    DWORD start = GetTickCount();
+    DWORD bad = 0ul;
+    DWORD black = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    UINT made;
+    UINT at;
+    UINT round;
+    int ok = 1;
+
+    d9_line("Stage", name);
+    for (made = 0u; made < wanted; ++made) {
+        d9_press_textures[made] = d9_press_texture(device, side, made);
+        if (d9_press_textures[made] == 0) {
+            break;
+        }
+    }
+    for (round = 0u; round < rounds; ++round) {
+        for (at = 0u; at < made; at += D9_PRESS_BATCH) {
+            UINT count = made - at < D9_PRESS_BATCH ? made - at
+                                                    : D9_PRESS_BATCH;
+
+            ok = d9_press_batch(device, &d9_press_textures[at], at, count,
+                                &bad, &black, &first_bad) && ok;
+        }
+    }
+    for (at = 0u; at < made; ++at) {
+        d9_release(d9_press_textures[at]);
+        d9_press_textures[at] = 0;
+    }
+    return d9_press_report(name, made, wanted, ok, bad, black, first_bad,
+                           start);
+}
+
+static int d9_press_churn(D9_OBJECT *device, UINT wanted)
+{
+    DWORD start = GetTickCount();
+    DWORD bad = 0ul;
+    DWORD black = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    UINT made = 0u;
+    int ok = 1;
+
+    d9_line("Stage", "Churn");
+    while (ok && made < wanted) {
+        UINT first = made;
+        UINT n;
+        UINT i;
+
+        for (n = 0u; n < D9_PRESS_BATCH && made < wanted; ++n) {
+            d9_press_textures[n] = d9_press_texture(device, 16u, made);
+            if (d9_press_textures[n] == 0) {
+                ok = 0;
+                break;
+            }
+            ++made;
+        }
+        ok = d9_press_batch(device, d9_press_textures, first, n, &bad,
+                            &black, &first_bad) && ok;
+        for (i = 0u; i < n; ++i) {
+            d9_release(d9_press_textures[i]);
+            d9_press_textures[i] = 0;
+        }
+    }
+    return d9_press_report("Churn", made, wanted, ok, bad, black, first_bad,
+                           start);
+}
+
+static int d9_pressure(D9_OBJECT *d3d, HWND window, int stage)
+{
+    D9_OBJECT *device = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+    int pass = 1;
+
+    d9_press_hardware = stage == 4;
+    d9_zero(&present, sizeof(present));
+    present.width = D9_SIDE;
+    present.height = D9_SIDE;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        d9_press_hardware ? D9_PRESS_HARDWARE_VP
+                          : D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return 0;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, (d9_press_hardware ? D9_PRESS_FVF_XYZ : D9_FVF_XYZRHW) |
+                    D9_FVF_TEX1);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_PRESS_RS_LIGHTING, 0ul);
+    if (stage == 0 || stage == 1 || stage == 4) {
+        pass = d9_press_live(device, "Many", 16u, D9_PRESS_MAX, 1u);
+    }
+    if (stage == 0 || stage == 2) {
+        pass = d9_press_churn(device, 12000u) && pass;
+    }
+    if (stage == 0 || stage == 3) {
+        pass = d9_press_live(device, "Heap", 256u, 640u, 2u) && pass;
+    }
+    d9_release(device);
+    return pass;
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -9235,6 +9534,17 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);
+            }
+            /* "/textures": more textures than the driver holds. */
+            if (line[0] == '/' && line[1] == 't' && line[2] == 'e' &&
+                line[3] == 'x' && line[4] == 't') {
+                pass = d9_pressure(
+                    d3d, window,
+                    line[9] == ':' && line[10] >= '1' && line[10] <= '4'
+                        ? line[10] - '0' : 0);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
             }
             /* "/lost": draws that go missing, counted. */
             if (line[0] == '/' && line[1] == 'l' && line[2] == 'o' &&

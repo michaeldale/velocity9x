@@ -74,6 +74,13 @@ build identifier so exact guest-tested binaries remain traceable.
   Age of Empires (GitHub issue 94). The ports are the suspected cause of
   both, not proven. Not yet run on either chip
   ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
+- **All packages with Direct3D: a game that streams many textures no longer
+  loses them.** After 4,096 of the driver's texture records were in use,
+  each new texture was drawn black or white until the game's display was
+  reset. The limit is now 16,384. Measured on an HP t630. It is the likely
+  cause of black buildings in GTA San Andreas after half an hour on a
+  Ryzen 9 5900HX, not yet confirmed there
+  ([record](docs/issues/2026-12-28-cezanne-gta-sa-buildings-black.md)).
 - **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
   the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
   Hardware 2D, page flips and Direct3D, on the HD 5450's code. Built from
