@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.14.0 - not yet released
+
 ## 1.13.0 - 2026-12-28
 
 - **`intel-gma` package, Intel HD Graphics on 4th-generation Core (HD 4600
