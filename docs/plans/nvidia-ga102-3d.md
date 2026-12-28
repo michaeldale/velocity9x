@@ -14,7 +14,8 @@ installed driver started the engine the same day
 ([record](../decisions/2026-12-28-ga102-3d-start-in-driver.md)). A
 full-screen DOS box and the week of normal use are still to come. Step 5,
 Direct3D 7, started on 2026-12-28 at Michael's word: `V9XD32` passes on the
-card, 3DMark 99 stopped the engine, and a fix is built and not run
+card, and 3DMark 99 runs to its score since a copy was fixed. One game is
+still owed
 ([record](../decisions/2026-12-28-ga102-direct3d-7.md)).
 
 Parent: [nvidia-ga102-rtx3080.md](nvidia-ga102-rtx3080.md), whose driver

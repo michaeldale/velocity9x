@@ -67,7 +67,9 @@ copies of one register-window sequence in `nvidia_hw16.c` became one.
 ran. `dd16.c` wrote it, and `ddi.c` cleared the section straight after. The
 settings page then takes the chip's engine as the default and shows the wrong
 choice. The `vm` family has had this since it began to prefer the chip.
-`ddi.c` now writes the key itself, after the clear.
+`ddi.c` now writes the key itself, after the clear. On boot 39, with that
+build, `Direct3DDefault=2` was there before any DirectDraw program ran, and
+`V9XD32` passed again at 32 and 16 bpp.
 
 ## Not measured
 
