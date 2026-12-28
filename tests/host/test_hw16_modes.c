@@ -722,6 +722,14 @@ void V9xEngineWrite(unsigned short offset, unsigned long value)
     ++v9x_test_engine_count;
 }
 
+/* rv515_engine16.c's register window for the AVIVO palette. */
+static unsigned char v9x_test_avivo_registers[0x10000];
+static unsigned int v9x_test_avivo_refused = 0u;
+volatile unsigned char *v9x_avivo_register_window(void)
+{
+    return v9x_test_avivo_refused ? 0 : v9x_test_avivo_registers;
+}
+
 /* cezanne_audio16.c's dispatch, which ati_hw16.c's table names, and the
  * Cezanne hook's outcome; the register lists are tested in
  * test_display_audio.c and test_dcn21_audio.c, and nothing here sets a
@@ -1190,6 +1198,60 @@ static void test_avivo_gamma_writes_lut_a(void)
     HCHECK("ati", registers[0x6488u] == 0u);
 }
 
+/*
+ * The 256-colour palette on the AVIVO rows goes into the table D1 scans
+ * through, as Linux loads it, and not through the VGA ports
+ * (docs\issues\2026-12-28-github-94-t5730-x1200-no-engine.md). TABLE is
+ * GDI's RGBQUAD: blue, green, red, reserved. Other rows, and a refused
+ * window, leave it to the ports with nothing written.
+ */
+static void test_avivo_palette_writes_lut_a(void)
+{
+    static unsigned char table[256][4];
+    unsigned int index;
+
+    for (index = 0u; index < 256u; ++index) {
+        table[index][0] = 0x80u;                        /* blue */
+        table[index][1] = (unsigned char)(255u - index);
+        table[index][2] = (unsigned char)index;         /* red */
+        table[index][3] = 0xeeu;
+    }
+
+    HCHECK("ati", v9x_hw16_ati.load_palette != 0);
+    if (v9x_hw16_ati.load_palette == 0) {
+        return;
+    }
+
+    v9x_test_engine_count = 0u;
+    v9x_test_active_device = &v9x_rage_mobility_device;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
+    v9x_test_active_device = &v9x_evergreen_cedar_device;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
+    v9x_test_active_device = &v9x_rs690_device;
+    v9x_test_avivo_refused = 1u;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
+    v9x_test_avivo_refused = 0u;
+    HCHECK("ati", v9x_test_engine_count == 0u);
+
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 267u);
+    HCHECK("ati", v9x_test_avivo_registers[0x6488u] == 0u);
+    HCHECK("ati", v9x_test_engine_offsets[10] == 0x6494u);
+    /* Entry 0: red 0, green FFh, blue 80h, as the gamma writer packs it. */
+    HCHECK("ati", v9x_test_engine_values[10] == 0x000ffe02ul);
+    HCHECK("ati", v9x_test_engine_offsets[266] == 0x6108u);
+
+    /* Part of a palette: from its own index, and only its own entries. */
+    v9x_test_engine_count = 0u;
+    v9x_test_active_device = &v9x_rv515_x1300_device;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 255u, 1u) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 12u);
+    HCHECK("ati", v9x_test_avivo_registers[0x6488u] == 255u);
+    /* Entry 255: red FFh, green 0, blue 80h. */
+    HCHECK("ati", v9x_test_engine_values[10] == 0x3ff00202ul);
+    v9x_test_active_device = 0;
+}
+
 unsigned int v9x_run_hw16_mode_tests(void)
 {
     hw16_failures = 0u;
@@ -1197,6 +1259,7 @@ unsigned int v9x_run_hw16_mode_tests(void)
     test_gamma_only_where_the_hook_writes_the_dac();
     test_ati_heap_follows_the_mapping();
     test_avivo_gamma_writes_lut_a();
+    test_avivo_palette_writes_lut_a();
     test_mode_tables_match_manifests();
     test_device_lists_cover_every_manifest_id();
     test_mode_pitches_are_packed();

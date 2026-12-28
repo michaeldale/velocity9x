@@ -144,6 +144,19 @@ static unsigned short v9x_ati_gamma_device(const V9X_HW16_DEVICE *device)
     return v9x_ati_gamma_device_leaf(device);
 }
 
+extern unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
+    const unsigned char *table, unsigned short start, unsigned short count,
+    const V9X_HW16_DEVICE *device);
+
+/* The 256-colour palette hook. Far itself, since palette16.c is in LEAFCODE
+ * here, and in _TEXT, since v9x_hw16_active_device is near. */
+static unsigned short V9X_LEAF_FAR v9x_ati_load_palette(
+    const unsigned char *table, unsigned short start, unsigned short count)
+{
+    return v9x_ati_load_palette_leaf(table, start, count,
+                                     v9x_hw16_active_device());
+}
+
 /* ati_wc16.c, in LEAFCODE: the PAT plan and cover, and the record. */
 extern const char * V9X_LEAF_FAR v9x_ati_write_combine_leaf(
     unsigned long linear, unsigned long bytes, unsigned short mtrr_reason);
@@ -520,5 +533,12 @@ const V9X_HW16_OPS v9x_hw16 = {
     /* The Mobility HD 4200's 1366x768 panel (rs880_panel16.c). */
     , v9x_ati_panel_rows
     , v9x_ati_panel_scanout
+#endif
+#ifdef V9X_HW16_SET_MODE
+    , 0     /* set_mode: the host test's define, never this family's */
+#endif
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
+    /* The AVIVO rows' LUT, as the gamma ramp's (ati_gamma16.c). */
+    , v9x_ati_load_palette
 #endif
 };

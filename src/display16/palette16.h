@@ -15,11 +15,12 @@
 void V9X_LEAF_FAR v9x_palette16_choose(void);
 
 /* Load entries [start, start + count) of a 256-entry table. The caller has
- * clamped the range to the table. */
-void V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
+ * clamped the range to the table. Non-zero when the family's own registers
+ * took them (hw16.h load_palette). */
+WORD V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
                                      WORD count);
 
-/* Palette= in V9XBOOT.INI: the route and the last VBE load's result. */
+/* Palette= in V9XBOOT.INI: the route (0 ports, 1 VBE, 2 the family's) and the last VBE load's result. */
 void V9X_LEAF_FAR v9x_palette16_trace(void);
 
 #endif

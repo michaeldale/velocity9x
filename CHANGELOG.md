@@ -67,6 +67,13 @@ build identifier so exact guest-tested binaries remain traceable.
   aside. It now asks the chip and uses up to 64 MB: 32 MB expected on the HP
   t5730. Writes to that memory are now write-combined, as on the X1300 and
   X600; `C:\V9XDIAG\NOWC.TXT` turns that off. Not yet run on an X1200.
+- **`ati` package, Radeon X1200 and X1300, the Mobility X1300 included:
+  256-colour palettes go into the chip's own colour table.** The driver
+  loaded them through the old VGA ports. A ThinkPad T60 showed wrong colours
+  on a 256-colour desktop (GitHub issue 47), and an HP t5730 shows garbage in
+  Age of Empires (GitHub issue 94). The ports are the suspected cause of
+  both, not proven. Not yet run on either chip
+  ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)).
 - **`ati` package: AMD Radeon HD 6250 (`1002:9804`) recognised.** This is
   the graphics in the AMD C-50, as in the Lenovo G475 (GitHub issue 95).
   Hardware 2D, page flips and Direct3D, on the HD 5450's code. Built from

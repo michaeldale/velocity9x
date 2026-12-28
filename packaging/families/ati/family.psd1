@@ -1463,11 +1463,13 @@
         # entries far, since it is compiled in LEAFCODE here (vbe16.h).
         # V9X_HW16_PANEL_ROWS: the panel_rows hook (hw16.h), for the
         # Mobility HD 4200's 1366x768 panel (rs880_panel16.c).
+        # V9X_HW16_LOAD_PALETTE: the load_palette hook (hw16.h), for the
+        # X1200's and X1300's own colour table (ati_gamma16.c).
         # V9X_ATI_FAMILY: dd16.c's overlay caps for the Cezanne, compiled
         # here alone (the other families' _TEXT has no room for them).
         Defines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
                     'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF',
-                    'V9X_HW16_PANEL_ROWS')
+                    'V9X_HW16_PANEL_ROWS', 'V9X_HW16_LOAD_PALETTE')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;
         # V9X_PAT_ROUTE_LEAF, its PAT verbs in LEAFCODE, for ati_wc16.c.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',

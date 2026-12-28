@@ -18,8 +18,37 @@ extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
 extern unsigned short __far __pascal V9xMiniRs690MmioMap(
     unsigned long bar2, unsigned long __far *linear);
 
+extern unsigned short __far __pascal V9xEngineSelector(
+    unsigned long linear_base, unsigned short limit);
+
 /* V9X_RS690_MMIO_BYTES in the mini-VDD: the register BAR. */
 #define V9X_RV515_MMIO_BYTES 0x00010000ul
+
+/*
+ * The X1300's and the X1200's register window behind V9xEngineSel, for the
+ * palette (ati_gamma16.c), or 0. A palette fade loads the table many times
+ * a second, so the mapping, which the mini-VDD makes once and keeps, is
+ * asked for once; the selector is described on every call because the
+ * gamma ramp and the GDI engine share it.
+ */
+volatile unsigned char * V9X_LEAF_FAR v9x_avivo_register_window(void)
+{
+    static unsigned long linear = 0ul;
+    unsigned long bar2 = 0ul;
+    unsigned short selector;
+
+    if (linear == 0ul &&
+        (V9xPciReadAtiMmioBar(&bar2) == 0u ||
+         V9xMiniRs690MmioMap(bar2, &linear) == 0u)) {
+        linear = 0ul;
+        return 0;
+    }
+    selector = V9xEngineSelector(linear, 0xffffu);
+    if (selector == 0u) {
+        return 0;
+    }
+    return (volatile unsigned char *)((unsigned long)selector << 16);
+}
 
 void V9X_LEAF_FAR v9x_rv515_fill_engine_leaf(
     unsigned long *control_linear_base,

@@ -668,6 +668,7 @@ typedef struct v9x_hw16_ops {
     unsigned short (V9X_LEAF_FAR *set_mode)(
         const V9X_HW16_DEVICE *device, unsigned short width,
         unsigned short height, unsigned short bpp, unsigned short pitch);
+#endif
 
     /*
      * Load COUNT palette entries from START, before palette16.c's VGA DAC
@@ -676,12 +677,18 @@ typedef struct v9x_hw16_ops {
      * default route. For an adapter whose 8 bpp mode does not scan through
      * the VGA DAC: SVGA II reads its own 8-bit palette registers, and the
      * DAC's 6-bit values left VMware's 8 bpp desktop at a quarter of its
-     * brightness (docs\plans\vm-family.md Phase 1). Far, as set_mode is;
-     * present under the same define.
+     * brightness (docs\plans\vm-family.md Phase 1). The AVIVO Radeons
+     * scan through their display controller's table (ati_gamma16.c). Far,
+     * as set_mode is; present in a family whose manifest defines
+     * V9X_HW16_LOAD_PALETTE or V9X_HW16_SET_MODE.
      */
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
     unsigned short (V9X_LEAF_FAR *load_palette)(
         const unsigned char *table, unsigned short start,
         unsigned short count);
+#endif
+
+#ifdef V9X_HW16_SET_MODE
 
     /*
      * A full-screen DOS box is taking the display (INT 2Fh AX=4001h,

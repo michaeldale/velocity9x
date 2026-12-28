@@ -28,4 +28,6 @@ T60 is not on remote help.
 2026-12-28: a Radeon X1200, which has the same display controller, is
 reported with garbage in Age of Empires. The same cause is suspected, the
 VGA ports not reaching the table the screen uses:
-[the X1200 record](2026-12-28-github-94-t5730-x1200-no-engine.md).
+[the X1200 record](2026-12-28-github-94-t5730-x1200-no-engine.md). The
+driver now loads the palette into that table on both chips, this laptop's
+included. Not run on either.
