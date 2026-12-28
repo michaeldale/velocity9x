@@ -2,7 +2,7 @@
 
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
 (boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
-the game's sound loading, not ours.** By the owner of M-Y594FB in the remote-help
+the game's sound loading, not ours. 6 open: Half-Life is slow in our driver.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -145,3 +145,36 @@ point) ([log](../probe/ga102-direct3d-2026-12-28/boot47-mk4-files-and-cd.txt)).
 Nothing to fix here. The owner has since turned the DirectSound hardware
 acceleration down from Full to Basic in the multimedia properties, and "the
 stutter isn't there" (Audigy 2 ZS, WDM drivers).
+
+## 6, reported and measured on boot 49: Half-Life is choppy in Direct3D
+
+The owner: "performance in Direct3D mode is lower compared to software mode.
+The framerate is pretty choppy", with a quick save on the last boss's map
+(`c4a3`). Boot 49 runs merged main (`7d81877d8`'s tree, build `merge-1`).
+
+`V9XPROF.EXE` over that save, 1024x768: in lighter scenes the game reaches
+its own limit of 72 frames a second. For the last 35 seconds of the run it
+never waits, and 91 % of its main thread is in `V9XHAL.DLL`
+([profile](../probe/ga102-direct3d-2026-12-28/boot49-half-life-profile.txt)).
+No frame rate was read there. Of all samples in that stretch:
+
+| Share | Where |
+|---|---|
+| 22 % | copying a triangle's vertices at the top of `v9x_d3d_ga102_screen_triangle` |
+| 19 % | `v9x_ga102_3d_wait`, polling for the engine to finish |
+| 13 % | `convert16`, turning the finished 16-bit frame into the 32-bit screen's |
+| 10 % | copying command words in `v9x_ga102_3d_submit` |
+
+The vertex copy goes into a local array, so 22 % for 96 bytes a triangle
+points at a slow source, such as vertices in uncached memory. Not measured.
+Nor is what each wait is for, or whether boot 46, before that copy was added,
+was faster.
+
+## Boot 49: the merged tree on the card
+
+Nine of nine files by hash. V9XD32 passes at 32 bpp, 32 bpp with Z24 and
+16 bpp with Z24, its texel ties as on boot 47
+([report](../probe/ga102-direct3d-2026-12-28/boot49-V9XD32.txt)). Mortal
+Kombat 4 to the opponent ladder, Tarzan's menu and cutscenes, and the save
+above draw as expected, and the desktop comes back. A fight, Tarzan's levels
+and full-screen DOS were not run on this build.

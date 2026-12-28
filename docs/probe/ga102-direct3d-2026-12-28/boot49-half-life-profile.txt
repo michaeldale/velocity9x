@@ -1,0 +1,49 @@
+Samples 34764 of 113731 in [80000, 115000) ms
+
+By module:
+  91.0%     31631  V9XHAL.DLL
+   4.4%      1526  HW.DLL
+   2.3%       808  KERNEL32.DLL
+   1.5%       528  D3DIM.DLL
+   0.5%       167  CLIENT.DLL
+   0.1%        35  HL.DLL
+   0.0%        13  16-bit cs=175F base=81CEF000
+   0.0%        12  DSOUND.DLL
+   0.0%         9  16-bit cs=0187 base=000095C0
+   0.0%         7  USER32.DLL
+   0.0%         7  16-bit cs=03A7 base=81CAC000
+   0.0%         6  VGUI.DLL
+   0.0%         4  DDRAW.DLL
+   0.0%         2  16-bit cs=03DF base=81CB4000
+
+V9XHAL.DLL by object (share of all samples):
+  32.3%     11242  eng_ga102_3d
+  27.4%      9527  d3d_ga102_map
+  12.9%      4496  convert16
+   9.4%      3269  d3d_ga102
+   2.6%       898  ga102_d3d
+   2.0%       701  ddhal_overlay
+   1.4%       489  d3d_core
+   0.6%       216  d3d_dp2
+   0.6%       192  r3d_clip
+   0.5%       181  ga102_3d
+   0.5%       162  r3d_records
+   0.3%       109  ga102_chan
+   0.1%        51  r3d_cull
+   0.1%        43  d3d_fog
+
+V9XHAL.DLL by nearest public symbol:
+  26.2%      9113  d3d_ga102_map!v9x_d3d_ga102_screen_triangle_
+  21.5%      7489  eng_ga102_3d!v9x_ga102_3d_possible_
+  10.5%      3664  convert16!v9x_convert_565_
+  10.4%      3626  eng_ga102_3d!v9x_ga102_3d_submit_
+   9.4%      3269  d3d_ga102!v9x_d3d_ga102_target_written_
+   2.4%       831  convert16!v9x_convert_copy_
+   2.0%       701  ddhal_overlay!v9x_overlay_flip_
+   1.5%       506  ga102_d3d!v9x_ga102_d3d_vertex_constants_
+   1.2%       400  d3d_ga102_map!v9x_d3d_ga102_map_draw_
+   0.5%       177  d3d_core!v9x_d3d_buffers_in_place_
+   0.5%       164  ga102_d3d!v9x_ga102_stream_note_
+   0.5%       158  ga102_3d!v9x_ga102_push_init_
+   0.4%       130  d3d_dp2!v9x_dp2_fvf_convert_set_
+   0.3%       121  eng_ga102_3d!v9x_ga102_3d_code_

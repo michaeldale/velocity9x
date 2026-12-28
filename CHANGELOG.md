@@ -100,9 +100,10 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: early Direct3D 7 on the card, only
   with firmware files from NVIDIA that you fetch yourself.** Their licence
   does not let us ship them; without them Windows' own software Direct3D is
-  used. 3DMark 99 runs to its score. By the owner's account FIFA 2000 plays,
-  Half-Life shows whitish glitches, and Mortal Kombat 4 and Tarzan find no
-  Direct3D
+  used. 3DMark 99 runs to its score. By the owner's account FIFA 2000,
+  Mortal Kombat 4 and Disney's Tarzan play. Half-Life's whitish glitches have
+  not been seen since its depth buffer became 16-bit; longer play is owed,
+  and it runs slowly in busy scenes
   ([record](docs/decisions/2026-12-28-ga102-direct3d-7.md),
   [faults](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 - **`nvidia` package, and `vbe` on an NVIDIA card: a DOS window shows all its
@@ -110,6 +111,11 @@ build identifier so exact guest-tested binaries remain traceable.
   were missing. Fixed there by its owner's account; no other NVIDIA card has
   been tried
   ([record](docs/decisions/2026-12-27-nvidia-dos-window-text.md)).
+- **The same two packages: a DOS prompt keeps its letters every time it goes
+  full screen.** On an RTX 3080 they were gone from the second time on. Fixed
+  there with the `nvidia` package, by its owner's account; not run with `vbe`
+  or on another card
+  ([record](docs/issues/2026-12-27-rtx3080-dos-window-and-full-screen-dos.md)).
 - **`vbe` package and the RTX 3080: full-screen programs that flip show
   every frame.** Their flips were declined, and every other
   frame was seen while it was being drawn. In a mode other than the one
