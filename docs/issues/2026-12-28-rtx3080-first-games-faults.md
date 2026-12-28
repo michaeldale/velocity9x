@@ -142,5 +142,6 @@ Ruled out, with `V9XDDTR.EXE` timing them: the disk (1206 reads and seeks for
 3.6 MB, 8 ms in all) and the CD audio commands (under 0.2 ms each at that
 point) ([log](../probe/ga102-direct3d-2026-12-28/boot47-mk4-files-and-cd.txt)).
 
-Nothing to fix here. Whether the pause is as long with another sound driver
-or on another PC was not measured.
+Nothing to fix here. The owner has since turned the DirectSound hardware
+acceleration down from Full to Basic in the multimedia properties, and "the
+stutter isn't there" (Audigy 2 ZS, WDM drivers).

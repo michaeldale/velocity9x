@@ -1,7 +1,7 @@
 # RTX 3080: a DOS window draws wrongly, and a full-screen DOS program leaves the desktop fuzzy
 
-**Status: both fixed on the card; a second trip to full screen is garbled
-(2026-12-28, open, at the end). KGEN's picture sits off centre in plain
+**Status: fixed on the card, all three: the window, KGEN, and the second trip
+to full screen (2026-12-28, at the end). KGEN's picture sits off centre in plain
 MS-DOS too, which is not the driver's doing.** Reported by the owner of
 M-Y594FB in the remote-help chat, 2026-12-27 (GitHub issue 89).
 
@@ -81,5 +81,46 @@ Nothing was measured in that mode. Left alone.
 The owner, on boot 41 (the tree of `a731a36b7`): a command prompt taken full
 screen, back to a window and full screen again with Alt+Enter "seems
 corrupted while in the full screen". Back in a window, the prompt and the
-desktop are right. They put a photo on GitHub issue 89, which has not been
-opened here. The first trip is right. No register was read on the second.
+desktop are right. The first trip is right. Their photo on GitHub issue 89
+shows a black screen with the cursor where the prompt ends and one stray
+block: the text is there and its letters are not.
+
+### Cause: the font is loaded once and lost on the desktop
+
+`V9XFONT.EXE 2 45 1`, run by the owner on boot 47, reads the VGA font plane
+every two seconds across the trips
+([readings](../probe/dos-rtx3080-2026-12-27/font-two-trips-before.txt)).
+`Letters` counts the characters 21h to 7Eh with any dot set, 94 in all:
+
+| When | Letters | Text, sequencer, graphics registers |
+|---|---|---|
+| full screen, first trip | 94 | |
+| full screen, second trip | 2 | as on the first |
+| after INT 10h AX=1104h from the box | 94 | as on the first |
+
+The owner saw the garbled letters become readable at the last step. In the
+window between trips the plane reads all ones, before the fix and after.
+
+The held mode set loads the font on the first trip
+([2026-12-23](2026-12-15-vm-dos-box-text-without-glyphs.md)) and is used up
+by it. The desktop's mode leaves other bytes in the font's memory, and the
+main VDD does not put the font back on this card. An HD 4600 (i5-4570) and
+the VMware guest hold all 94 on both trips without help.
+
+### Fix
+
+`V9xMini_Nv_Load_Font` in `src/minivdd32/loader.asm`: when a DOS box gets the
+screen and no mode set is held for it, the mini-VDD has the BIOS load the ROM
+font of the box's text height (AX=1101h, 1102h or 1104h), which leaves the
+mode, rows and cursor alone. It runs where the CR91 answer does: the `nvidia`
+family, and `vbe` when the BIOS is NVIDIA's.
+
+RTX 3080, boot 48, nine of nine files by hash, the checker's own reload off:
+94 letters on both trips
+([readings](../probe/dos-rtx3080-2026-12-27/font-two-trips-after.txt)). The
+owner, of a command prompt too: "letters are readable at all times and the
+desktop is fine afterwards". The VMware guest with the `nvidia` mini-VDD
+(boot 107) does two trips as before.
+
+Not checked: 50-line and 8x14 text, any other NVIDIA card, and `vbe` on this
+one. A font that a program loads itself is still lost on the way back.

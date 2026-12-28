@@ -699,6 +699,11 @@ ELSE
 V9X_INT10_CB_BYTES equ 4
 ENDIF
 V9xInt10CbOffset dd 0
+IFDEF V9X_NV_DOS_TEXT
+; 1 when the video BIOS is NVIDIA's, so that a full-screen DOS box needs its
+; font loaded again on every trip; see V9xMini_Nv_Load_Font.
+V9xNvDosText    db 0
+ENDIF
 
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; 1 when 00:02.0 is a G4x part (GM45 2A42, G45 2E22, Q45 2E12, G41 2E32):
@@ -1430,6 +1435,7 @@ V9X_BDA_MODE             equ 449h       ; the mode the BIOS last set
 V9X_BDA_CURSOR           equ 450h       ; 8 words, row:column per page
 V9X_BDA_CURSOR_SHAPE     equ 460h       ; start and end scan lines
 V9X_BDA_ACTIVE_PAGE      equ 462h
+V9X_BDA_CHAR_HEIGHT      equ 485h       ; scan lines a character
 
 BeginProc V9xMini_Int10_Hook
     push    ebx
@@ -1665,6 +1671,65 @@ V9xMini_Int10_Run_Done:
     ret
 EndProc V9xMini_Int10_Run_Deferred
 
+IFDEF V9X_NV_DOS_TEXT
+; Load the text font of a VM that has just got the screen back. ESI = the VM,
+; the current one, which owns the CRTC; EBP -> its client registers. Destroys
+; EAX, ECX, EDX, EDI.
+;
+; Why: on the RTX 3080 the desktop's mode leaves other bytes in the VGA's font
+; plane, and the main VDD does not put the font back. The first trip to full
+; screen has the held mode set to load it; on the second only 2 of the 94
+; letters had any dots, with the text itself and the sequencer and graphics
+; registers unchanged. This same BIOS call, made from the DOS box, brought all
+; 94 back (docs\issues\2026-12-27-rtx3080-dos-window-and-full-screen-dos.md).
+; An HD 4600 keeps its font across the trip, so other makers' cards are left
+; alone.
+;
+; AH=11h with AL below 10h loads a ROM font and leaves the mode, the rows and
+; the cursor as they are. The height in the BIOS data area picks the one the
+; box was using. A font a program loaded itself is not known here, and is lost
+; as it was before.
+V9X_INT10_LOAD_8X14      equ 1101h
+V9X_INT10_LOAD_8X8       equ 1102h
+V9X_INT10_LOAD_8X16      equ 1104h
+V9X_LAST_COLOUR_TEXT_MODE equ 3
+V9X_MONO_TEXT_MODE       equ 7
+
+BeginProc V9xMini_Nv_Load_Font
+    mov     edx, [esi.CB_High_Linear]
+    mov     cl, [edx + V9X_BDA_MODE]
+    cmp     cl, V9X_LAST_COLOUR_TEXT_MODE
+    jbe     short V9xMini_Nv_Font_Height
+    cmp     cl, V9X_MONO_TEXT_MODE
+    jne     short V9xMini_Nv_Font_Done
+V9xMini_Nv_Font_Height:
+    mov     cl, [edx + V9X_BDA_CHAR_HEIGHT]
+    mov     eax, V9X_INT10_LOAD_8X16
+    cmp     cl, 16
+    je      short V9xMini_Nv_Font_Load
+    mov     eax, V9X_INT10_LOAD_8X14
+    cmp     cl, 14
+    je      short V9xMini_Nv_Font_Load
+    mov     eax, V9X_INT10_LOAD_8X8
+    cmp     cl, 8
+    jne     short V9xMini_Nv_Font_Done
+V9xMini_Nv_Font_Load:
+    ; The nested INT 10h re-enters V9xMini_Int10_Hook and passes.
+    Push_Client_State
+    push    eax
+    VMMcall Begin_Nest_V86_Exec
+    pop     eax
+    mov     [ebp.Client_AX], ax
+    mov     [ebp.Client_BX], 0          ; font block 0
+    mov     eax, 10h
+    VMMcall Exec_Int
+    VMMcall End_Nest_Exec
+    Pop_Client_State
+V9xMini_Nv_Font_Done:
+    ret
+EndProc V9xMini_Nv_Load_Font
+ENDIF
+
 ; Set_Device_Focus: EBX = the VM taking the focus, EDX = the device, 0 for all
 ; of them. A VM owed a mode set may be about to own the display. The switch is
 ; the main VDD's to make and the BIOS has to run in that VM, so this only
@@ -1682,7 +1747,16 @@ V9xMini_Focus_Display:
     test    edi, edi
     jz      short V9xMini_Focus_Pop
     cmp     word ptr [ebx + edi], 0
+IFDEF V9X_NV_DOS_TEXT
+    ; On an NVIDIA card every DOS VM is owed its font too. Never the System
+    ; VM: the BIOS call would land on the desktop.
+    jne     short V9xMini_Focus_Owed
+    cmp     V9xNvDosText, 0
     je      short V9xMini_Focus_Pop
+    VMMcall Test_Sys_VM_Handle          ; Z: EBX is the System VM
+ENDIF
+    je      short V9xMini_Focus_Pop
+V9xMini_Focus_Owed:
     cmp     byte ptr [ebx + edi + V9X_INT10_CB_EVENT], 0
     jne     short V9xMini_Focus_Pop
     mov     byte ptr [ebx + edi + V9X_INT10_CB_EVENT], 1
@@ -1710,7 +1784,12 @@ BeginProc V9xMini_Int10_Focus_Event
     mov     edi, V9xInt10CbOffset
     mov     byte ptr [esi + edi + V9X_INT10_CB_EVENT], 0
     cmp     word ptr [esi + edi], 0
+IFDEF V9X_NV_DOS_TEXT
+    jne     short V9xMini_Focus_Event_Owed
+    cmp     V9xNvDosText, 0
+ENDIF
     je      short V9xMini_Focus_Event_Done
+V9xMini_Focus_Event_Owed:
     push    esi
     VxDCall VDD_Get_VM_Info             ; EDI = CRTC owner
     pop     esi
@@ -1728,6 +1807,14 @@ BeginProc V9xMini_Int10_Focus_Event
 V9xMini_Focus_Event_Run:
     mov     edi, V9xInt10CbOffset
     movzx   eax, word ptr [esi + edi]
+IFDEF V9X_NV_DOS_TEXT
+    ; The mode set loads the font itself.
+    test    eax, eax
+    jnz     short V9xMini_Focus_Event_Set
+    call    V9xMini_Nv_Load_Font
+    jmp     short V9xMini_Focus_Event_Done
+V9xMini_Focus_Event_Set:
+ENDIF
     mov     word ptr [esi + edi], 0
     call    V9xMini_Int10_Run_Deferred
 V9xMini_Focus_Event_Done:
@@ -9021,6 +9108,7 @@ ENDIF
 IFDEF V9X_NV_DOS_TEXT
     ; Function 16, in the 40-entry table as well as the 49-entry one.
     MiniVDDDispatch VIRTUALIZE_CRTC_IN, NvVirtualCrtcIn
+    mov     V9xNvDosText, 1
 V9xMini_Nv_Dos_Text_Done:
 ENDIF
 
