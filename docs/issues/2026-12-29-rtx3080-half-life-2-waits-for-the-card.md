@@ -3,8 +3,8 @@
 Date: 2026-12-29. Machine: M-Y594FB (remote help), GeForce RTX 3080, Windows
 98 SE, `nvidia` package, build `ga102-s5-3`, boot 70. **Status: open. The game
 works. Clearing on the card itself took the same scene from 14.7 to 19.7 frames
-a second on 2026-12-30; most of the waiting is still there, and a heavier part
-of the scene runs at 2.**
+a second on 2026-12-30; most of that waiting is still there. The heavier part, at 2, ran
+out of texture memory: fixed the same day, 19 to 23.**
 
 ## The game
 
@@ -107,3 +107,43 @@ as this engine keeps its own.
 - Time one copy back at 1920x1080, and count them a frame.
 - See what the 64 MiB hold in the middle part, and whether depth buffers need
   their share.
+
+## 2026-12-30: 94 MiB for DirectDraw
+
+Build `ga102-mem-1`, boot 72. In the mode Windows started in, DirectDraw's heap
+was 18 to 64 MiB of the card's memory, 46 in all, and is 18 to 112 now. The
+survey of [2026-12-27](../decisions/2026-12-27-ga102-copy-engine.md) read that
+memory as unused. The graphics channel's addresses were full, so its window for
+these surfaces moved down and the converted modes' screen went into its end.
+
+With it:
+
+- 1,024 textures can have tiled copies instead of 512.
+- A DXT texture, or a chain that comes as its top alone, that finds no room is
+  answered as out of memory, so the runtime throws another out. Before, the
+  first was made and then not drawn, and the second lost its smaller levels.
+
+The whole mapping took (`DpmiMap=07000000:ok`, `PatWrite=ok pages=00007000`).
+V9XD9 and V9XD32 pass whole. 3DMark 2001 SE gives 8,601 against 8,645.
+
+Half-Life 2's opening again, with the readings of the build before beside it:
+
+| Part | Triangles a frame | `ga102-clr-1` | `ga102-mem-1` |
+|---|---|---|---|
+| Early | 7,200 to 9,600 | 26 to 28 | 28.5 |
+| Middle | 15,000 to 33,500 | 2, over 100 textures a frame | 19 to 23, 131 textures in all |
+| Late | 12,300 | 19.7 | 19.5 |
+
+Two frames either side of the middle part look right
+([one](../probe/ga102-hl2-2026-12-29/opening-boot72.png)). By their triangles,
+9,400 and 10,900, neither is from it, so its own picture has not been looked at.
+
+This helps the desktop's own mode only. In every other full-screen mode the
+surfaces are in system memory, up to 64 MiB, and nothing changed there.
+
+## Next
+
+- Time one copy back at 1920x1080, and count them a frame: 38 % of the late
+  part's time was waiting for the card.
+- A scene of play.
+- Loading, about 90 s.

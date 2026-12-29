@@ -86,9 +86,15 @@ build identifier so exact guest-tested binaries remain traceable.
   2.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
   The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
-  but runs slowly at 1920x1080, 20 to 28 frames a second in the parts of its
-  opening measured and 2 in the heaviest; no other DirectX 9 game has run
+  but runs slowly, 19 to 28 frames a second through its opening at 1920x1080; no
+  other DirectX 9 game has run
   ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
+  in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
+  A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
+  runs at 19 to 23. Other full-screen modes use the PC's memory and are as
+  before
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
 - **`nvidia` package, GeForce RTX 3080: games that clear the screen run
   faster.** The card now does it where it draws, without copying the picture out
   and in. 3DMark 2001 SE went from 7,116 to 8,645

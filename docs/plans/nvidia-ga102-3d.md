@@ -244,10 +244,11 @@ Michael started it on 2026-12-28. The design:
   eight Z slots, in video memory above the 16 MiB the CPU sees.
 - **A Z buffer is 32-bit float**, or, since boot 43, Z16 when the application
   asked for 16 bits. No stencil in this step.
-- **One 64 MiB window for DirectDraw's surfaces** (16 until boot 52), at 04000000h in the
-  graphics channel's page table. In the mode Windows started in it is video
-  memory. In the copied modes, whose surfaces are in system memory, it is
-  that memory, page by page; the mini-VDD gives the page numbers.
+- **One window for DirectDraw's surfaces** in the graphics channel's page
+  table, 112 MiB since 2026-12-30 (64 from boot 52, 16 before). In the mode
+  Windows started in it is video memory. In the copied modes, whose surfaces
+  are in system memory, it is that memory, up to 64 MiB, page by page; the
+  mini-VDD gives the page numbers.
 - **Textures** without mipmaps are read where they lie. Mipmapped and DXT
   ones are copied to tiled chains in a 64 MiB pool.
 - **Commands, vertices, constants and tables** go through a 2 MiB area in
@@ -257,8 +258,8 @@ Michael started it on 2026-12-28. The design:
 
 | Address, as the channel sees it | What |
 |---|---|
-| 03000000h, 16 MiB | the screen, for a copied or converted mode |
-| 04000000h, 64 MiB | DirectDraw's surfaces: video or system memory |
+| 01000000h, 112 MiB | DirectDraw's surfaces: video memory, or system memory in its first 64 |
+| 07000000h, 16 MiB | the screen, beside system memory only |
 | 08200000h, 14 MiB | the work area of Step 4 |
 | 09000000h, 64 MiB | tiled textures |
 | 0D000000h, 8 x 6 MiB | 16-bit Z slots |

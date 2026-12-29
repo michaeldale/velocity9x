@@ -283,6 +283,29 @@ int v9x_ga102_3d_possible(void)
 #define V9X_GA102_3D_CODE        0x00d00000ul
 #define V9X_GA102_3D_TABLES      0x00d80000ul
 #define V9X_GA102_3D_LARGE       0x00200000ul
+/* Nothing over anything else, all in the one directory of 512 MiB
+ * (ga102_chan.h), and nothing at address 0. */
+typedef char v9x_ga102_3d_assert_map[
+    (V9X_GA102_VM_WINDOW != 0ul &&
+     V9X_GA102_MAP_BYTES <= V9X_GA102_VM_WINDOW_BYTES &&
+     V9X_GA102_VM_WINDOW + V9X_GA102_VM_BLOCK_BYTES <=
+         V9X_GA102_VM_SCREEN &&
+     V9X_GA102_VM_SCREEN + V9X_GA102_VM_SCREEN_BYTES ==
+         V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES &&
+     V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES <=
+         V9X_GA102_3D_MEMORY &&
+     V9X_GA102_3D_MEMORY + V9X_GA102_3D_MEMORY_BYTES <= V9X_GA102_VM_POOL &&
+     V9X_GA102_VM_POOL + V9X_GA102_VM_POOL_BYTES <= V9X_GA102_VM_ZETA16 &&
+     V9X_GA102_VM_ZETA16 + V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES <=
+         V9X_GA102_VM_COLOUR &&
+     V9X_GA102_VM_COLOUR + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
+         V9X_GA102_VM_ZETA &&
+     V9X_GA102_VM_ZETA + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
+         0x20000000ul) ? 1 : -1];
+/* The mini-VDD's page list has room for a whole block. */
+typedef char v9x_ga102_3d_assert_pages[
+    V9X_GA102_PAGES + V9X_GA102_VM_BLOCK_BYTES / V9X_GA102_SMALL_PAGE * 4ul <=
+    V9X_GA102_BUFFER_BYTES ? 1 : -1];
 /* Past any number an earlier load of this DLL can still have in flight. */
 #define V9X_GA102_3D_NUMBER_STEP 0x00010000ul
 
@@ -423,10 +446,10 @@ static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes, DWORD kind)
 
 /*
  * DirectDraw's surfaces in the window: the BIOS's 16 MiB of video memory and
- * the second heap (ga102_fb.h), each at its own offset, or the block a
+ * the second heap (ga102_fb.h), each at its own offset; or the block a
  * copied or converted mode keeps them in, page by page as the mini-VDD
- * listed it. What is past either is not mapped. The channel is
- * idle.
+ * listed it, and the screen such a mode shows. What is past either is not
+ * mapped. The channel is idle.
  */
 static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
 {
@@ -437,7 +460,7 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
     DWORD index;
 
     if (window != V9X_GA102_3D_WINDOW_VIDEO) {
-        for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
+        for (index = 0ul; index < V9X_GA102_VM_BLOCK_BYTES /
                                   V9X_GA102_SMALL_PAGE; ++index) {
             words[0] = 0ul;
             words[1] = 0ul;
@@ -454,22 +477,24 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
     }
     for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
                               V9X_GA102_3D_LARGE; ++index) {
-        if (window == V9X_GA102_3D_WINDOW_VIDEO) {
-            DWORD at = index * V9X_GA102_3D_LARGE;
+        DWORD at = index * V9X_GA102_3D_LARGE;
 
+        words[0] = 0ul;
+        words[1] = 0ul;
+        words[2] = 0ul;
+        words[3] = 0ul;
+        if (window == V9X_GA102_3D_WINDOW_VIDEO) {
             if (at < V9X_GA102_FB_BYTES ||
                 (at >= V9X_GA102_HEAP_START &&
                  at - V9X_GA102_HEAP_START < V9X_GA102_HEAP_BYTES)) {
                 v9x_ga102_page_large(at, 0ul, words);
-            } else {
-                words[0] = 0ul;
-                words[1] = 0ul;
-                words[2] = 0ul;
-                words[3] = 0ul;
             }
-        } else {
+        } else if (at < V9X_GA102_VM_BLOCK_BYTES) {
             v9x_ga102_page_table(V9X_GA102_3D_WORK + V9X_GA102_3D_TABLES +
                                  index * V9X_GA102_SMALL_TABLE_BYTES, words);
+        } else if (at >= V9X_GA102_VM_SCREEN - V9X_GA102_VM_WINDOW) {
+            v9x_ga102_page_large(at - (V9X_GA102_VM_SCREEN -
+                                       V9X_GA102_VM_WINDOW), 0ul, words);
         }
         v9x_ga102_3d_page(V9X_GA102_VM_WINDOW + index * V9X_GA102_3D_LARGE,
                           words);
@@ -540,11 +565,6 @@ static int v9x_ga102_3d_attach(void)
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA16,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES,
                        V9X_GA102_KIND_Z16);
-    for (index = 0ul; index < V9X_GA102_VM_SCREEN_BYTES;
-         index += V9X_GA102_3D_LARGE) {
-        v9x_ga102_page_large(index, 0ul, words);
-        v9x_ga102_3d_page(V9X_GA102_VM_SCREEN + index, words);
-    }
     v9x_ga102_3d_shown = number;
     v9x_ga102_3d_window = 0ul;
     v9x_ga102_3d_attached = 1ul;
