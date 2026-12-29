@@ -370,3 +370,34 @@ Environment bump mapping, DOT3 bump mapping
 advanced pixel shader now run. **Nature and the plain pixel shader test are
 still "not supported by hardware".** Cube maps, which the driver does not offer
 here yet, are the likely reason; slice 3 of the plan will show it.
+
+### The same with vsync set off, and a question for later
+
+Michael asked for a run without vsync. Same boot, build and settings, with
+`[Velocity9x] VSync=2` for the run and the owner's `VSync=1` (always on) put
+back after it:
+
+| | VSync=1 | VSync=2 |
+|---|---|---|
+| Score | 5,984 | 5,923 |
+| Car Chase, low / high | 84.6 / 42.6 | 84.7 / 41.9 |
+| Dragothic, low / high | 85.1 / 36.5 | 84.0 / 36.1 |
+| Lobby, low / high | 135.5 / 67.5 | 134.4 / 66.6 |
+| Environment bump / DOT3 | 106.5 / 91.7 | 106.5 / 90.7 |
+| Vertex shader / advanced pixel shader | 42.2 / 43.6 | 41.6 / 42.9 |
+
+([vsync off](../probe/ga102-dx8-2026-12-29/boot62-3dmark2001-vsync-off-results.png);
+one run each, pictures and a snapshot taken during both.)
+
+They are the same within a run's noise, because **"always on" does not
+wait for the refresh in this mode.** On boot 60 with `VSync=1`, Max Payne at
+1024x768 made 6,304 flips between two snapshots and `FlipStillDrawing` did not
+move (18,285,700 in
+[both](../probe/ga102-dx8-2026-12-29/snapshot-mp-hud.INI)
+[of them](../probe/ga102-dx8-2026-12-29/snapshot-mp-strip.INI)); at 1920x1080
+it had risen by millions
+([snapshot](../probe/ga102-dx8-2026-12-29/snapshot-mp-ps2.INI)). A mode that is
+copied or converted to the screen is shown at once (`v9x_flip_body`,
+`ddhal_core.c`). So neither score is one with vsync. **Open, to review with
+Michael:** whether "Always on" should wait in those modes too; as it is, they
+can tear with it set.
