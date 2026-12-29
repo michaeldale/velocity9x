@@ -103,8 +103,11 @@ Where this document says "tested", the test is named. Where it says
   after the texture stage and before the alpha test and the blend, to
   colour only (`test_fog_mixes_toward_fog_colour`,
   `test_fog_order_and_refusals`).
-- **Specular:** not carried by the rasterizer; the front end adds it into
-  the colour (Direct3D's core does; the GL front end will).
+- **Specular:** a second colour per vertex, interpolated and clamped like the
+  first. Drawn only by `v9x_d3d_raster_triangle_rows` with its `specular`
+  nonzero: added after the texture stage and before the fog, each channel
+  held to 255, the alpha untouched (`test_specular_adds_after_texture`).
+  Direct3D's software engine asks for it; OpenGL and Glide draws do not.
 
 ## Texture sampling
 
@@ -185,7 +188,8 @@ For each covered pixel, in this order:
 
 1. Scissor - already applied to the rows and columns.
 2. Depth test: compare only, against the bound depth buffer.
-3. Texture sample and colour combine, unit 0 then unit 1; then fog, if
+3. Texture sample and colour combine, unit 0 then unit 1; then the specular
+   colour, if the draw adds one; then fog, if
    the draw carries a colour; then the fragment alpha, resolved only when
    something consumes it: the vertex alpha, then each unit's texel alpha
    under REPLACE or MODULATE, unit 0 first.

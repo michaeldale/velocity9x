@@ -2,7 +2,8 @@
 
 Date: 2026-12-29. Measured on the i5-4570 with the `vbe` package, boot 694.
 
-Status: OPEN.
+Status: FIXED 2026-12-30 with that one more colour; both probe checks read 1
+([record](../decisions/2026-12-30-software-d3d-specular.md)).
 
 V9XDDP reads `D3DSpecularGouraudOk=0` and `D3DSpecularTexOk=0`
 ([report](../probe/vbe-fog-2026-12-29/V9XDD.INI)). The software engine's report of

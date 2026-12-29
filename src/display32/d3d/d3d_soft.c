@@ -671,11 +671,10 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_COLORFLATRGB |
         V9X_D3DPSHADECAPS_COLORGOURAUDRGB |
         /*
-         * Specular. The core folds the specular contribution into the vertex
-         * colour before draw_triangles sees it, so this engine got it without
-         * a line being written for it, and it has a measured pixel:
-         * D3DSpecularGouraudOk on the Trio64, 2026-09-01.
+         * Specular, each pixel's added after its texture and before the fog.
+         * Flat shading reaches the engine as three equal vertices.
          */
+        V9X_D3DPSHADECAPS_SPECULARFLATRGB |
         V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
         V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD |
         /*
@@ -1047,8 +1046,7 @@ static void v9x_d3d_soft_normalise(V9X_D3D_RASTER_VERTEX *triangle)
 /*
  * One DDHAL vertex as the rasterizer wants it.
  *
- * The colour is 0x00RRGGBB - with the specular already folded in on the
- * RenderPrimitive path - and is unpacked into separate channels because each
+ * The colour is 0x00RRGGBB and is unpacked into separate channels because each
  * one is interpolated independently. Packing to RGB565 happens per pixel, at
  * the far end of the interpolation, not here.
  */
@@ -1075,6 +1073,10 @@ static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
     result->q = V9X_D3D_RASTER_Q_ONE;
     /* The fog factor, 255 for none; read only when the draw is fogged. */
     result->fog = (v9x_s32)(source->specular >> 24);
+    /* Read only when the draw adds specular. */
+    result->specular_red = (v9x_s32)((source->specular >> 16) & 0xfful);
+    result->specular_green = (v9x_s32)((source->specular >> 8) & 0xfful);
+    result->specular_blue = (v9x_s32)(source->specular & 0xfful);
 }
 
 /*
@@ -1394,7 +1396,16 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     sharing.alpha = alpha_arg;
     sharing.alpha_test = alpha_test_arg;
     sharing.fog = fog_arg;
-    rows = v9x_soft_rows_begin(&sharing, vertices, triangle_count);
+    /* Direct3D's alone, and only where a vertex has some: a scene may leave
+     * the state on over draws without any, which then cost nothing more. */
+    sharing.specular = 0ul;
+    if (!explicit_draw && draw->specular_enable != 0ul) {
+        for (index = 0ul; index < triangle_count * 3ul &&
+             sharing.specular == 0ul; ++index) {
+            sharing.specular = vertices[index].specular & 0x00fffffful;
+        }
+    }
+    rows =v9x_soft_rows_begin(&sharing, vertices, triangle_count);
     for (index = 0ul; index < triangle_count; ++index) {
         V9X_D3D_RASTER_VERTEX own[3];
         V9X_D3D_RASTER_VERTEX *triangle =
@@ -1440,10 +1451,10 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
                 v9x_soft_rows_end(rows);
                 return 0;
             }
-        } else if (!v9x_d3d_raster_triangle2(&target, depth_arg, texture_arg,
-                                             texture1_arg, alpha_arg,
-                                             alpha_test_arg, fog_arg,
-                                             triangle)) {
+        } else if (!v9x_d3d_raster_triangle_rows(
+                       &target, depth_arg, texture_arg, texture1_arg,
+                       alpha_arg, alpha_test_arg, fog_arg, sharing.specular,
+                       triangle, 1ul, 0ul)) {
             return 0;
         }
     }

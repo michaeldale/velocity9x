@@ -27,6 +27,9 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: specular highlights are drawn**, the shine on lit
+  surfaces. The same cards as below; measured with a test program on the same
+  PC, no game run ([record](docs/decisions/2026-12-30-software-d3d-specular.md)).
 - **Direct3D drawn on the CPU: fog is drawn.** 3DMark 2000's distant trees and
   hills fade into the sky as on an HD 4600, where they stood out dark. The same
   cards as below; seen on the same PC

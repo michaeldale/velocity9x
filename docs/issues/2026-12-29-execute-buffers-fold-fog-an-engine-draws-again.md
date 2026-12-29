@@ -23,4 +23,5 @@ ViRGE needs the folding: it has no other fog (`d3d_virge.c`).
 
 A fogged triangle at factor 128 through an execute buffer, read back. V9XD32 and V9XDDP
 fog through `DrawPrimitive` only, so neither shows it. If a card reads three quarters,
-set `fog_per_pixel` in that engine's limits. That flag covers fog, not specular.
+set `fog_per_pixel` in that engine's limits. Since 2026-12-30 that flag covers the
+specular too, so the engine must also add that itself.

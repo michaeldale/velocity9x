@@ -6080,9 +6080,11 @@ static void v9x_d3d_apply_vertex_color(const V9X_D3D_ENGINE_OPS *ops,
     BYTE green = (BYTE)(color >> 8);
     BYTE blue = (BYTE)color;
 
-    if (context->specular_enable != 0ul) {
+    /* Left to an engine that adds it after the texture, as its fog is. */
+    if (context->specular_enable != 0ul &&
+        ops->limits->fog_per_pixel == 0ul) {
         red = v9x_d3d_saturating_add_byte(
-            red, (BYTE)(vertex->specular >> 16));
+            red,(BYTE)(vertex->specular >> 16));
         green = v9x_d3d_saturating_add_byte(
             green, (BYTE)(vertex->specular >> 8));
         blue = v9x_d3d_saturating_add_byte(blue, (BYTE)vertex->specular);
@@ -6334,7 +6336,8 @@ static DWORD v9x_d3d_render_primitive_body(
             v9x_d3d_apply_vertex_color(ops, context, &source[0]);
             v9x_d3d_apply_vertex_color(ops, context, &source[1]);
             v9x_d3d_apply_vertex_color(ops, context, &source[2]);
-            /* Fog left to the engine: each vertex keeps its own factor. */
+            /* Specular and fog left to the engine: the first vertex's
+             * specular, and each vertex keeps its own fog factor. */
             if (ops->limits->fog_per_pixel == 0ul) {
                 v9x_d3d_apply_flat_shading(context, source);
             } else if (context->shade_mode == V9X_D3DSHADE_FLAT) {

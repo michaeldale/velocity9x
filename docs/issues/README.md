@@ -4,7 +4,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-29 Software Direct3D claims specular highlights and does not draw them on DrawPrimitive; V9XDDP reads 0 on the i5-4570's vbe package, and did in September](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Execute buffers: the core folds fog into the vertex colour and a hardware engine may draw it again; found by reading, measured on no card](2026-12-29-execute-buffers-fold-fog-an-engine-draws-again.md)
 - [2026-12-29 RTX 3080 (M-Y594FB): Half-Life 2, the first DirectX 9 game there, draws right but slowly at 1920x1080, waiting for the card and not for vertices; clearing on the card itself took one part from 14.7 to 19.7 frames a second, the rest of the wait is open; its heaviest part runs at 2, placing over 100 textures a frame](2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
 - [2026-12-29 GMA 950, and by reading every card with pixel shaders: one texture stage ignores complement and alpha replicate, and takes SPECULAR as the vertex colour; on Gen3 BLENDTEXTUREALPHA is drawn as MODULATE too; ValidateDevice says they draw; found by dispbench's cases, cause found by reading, not fixed](2026-12-29-one-stage-draws-ignore-argument-modifiers.md)
@@ -236,6 +235,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-29 Software Direct3D claimed specular highlights and drew none on DrawPrimitive; fixed 2026-12-30, V9XDDP's two checks read 1 on the i5-4570's vbe package, no game run](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Every family: colour-keyed blits were done by the CPU reading video memory one byte at a time, and did not wait for a pending flip; Moorfrosch XXL on the Cezanne (M-VEYK4N) from under 4 to 35 flips a second and no flicker, confirmed by the owner; fixed in `930bc2df4`, run on the t630 and the Cezanne only](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)
 - [2026-12-22 GMA 950: white areas in 3DMark03's Game Tests 2 and 3; closed 2026-12-29: DirectX 9 states not claimed, then shader results kept in a register the part does not have](2026-12-22-gen3-3dmark03-white-areas.md)
 - [2026-12-28 GCN Radeons with vertex shaders: every DirectX 9 vertex shader draw dropped since PR 93 was merged, so GTA San Andreas had no people; never released; fixed, measured on the t630 and confirmed by the owner of M-VEYK4N on 1.13.0](2026-12-28-gcn-vertex-shader-draws-dropped.md)

@@ -27,6 +27,7 @@ typedef struct v9x_soft_rows_state {
     const V9X_D3D_RASTER_ALPHA *alpha;
     const V9X_D3D_RASTER_ALPHA_TEST *alpha_test;
     const V9X_D3D_RASTER_FOG *fog;
+    v9x_u32 specular;
 } V9X_SOFT_ROWS_STATE;
 
 #ifdef V9X_VELOCITYCORE
