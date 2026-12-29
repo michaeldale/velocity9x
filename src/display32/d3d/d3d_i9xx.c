@@ -2890,6 +2890,10 @@ static void v9x_d3d_i9xx_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_global.hwCaps.dpcTriCaps.dwRasterCaps =
         V9X_D3DPRASTERCAPS_SUBPIXEL | V9X_D3DPRASTERCAPS_ZTEST |
         V9X_D3DPRASTERCAPS_FOGVERTEX |
+        /* DirectX 7's and 8's depth bias, which the core turns into
+         * DirectX 9's two (S7 and the slope's factor, i9xx_dx9.h). A game
+         * that asks first does not send one without it. */
+        V9X_D3DPRASTERCAPS_ZBIAS |
         /* Emulated per vertex in the core (d3d_fog.h). */
         V9X_D3DPRASTERCAPS_FOGTABLE;
     /*

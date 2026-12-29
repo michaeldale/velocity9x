@@ -80,13 +80,40 @@ did. `run-checks.ps1` passes.
 ## What it also changes
 
 - DirectX 7 and 8 games' ZBIAS reaches the card: the core turns it into both
-  biases. It was dropped on Gen3 until now.
-- Older games' LOD bias and anisotropic filter are drawn too.
+  biases. It was dropped on Gen3 until now. `D3DPRASTERCAPS_ZBIAS` is claimed
+  for it, which the first commit missed.
+- An older game's LOD bias and anisotropic filter are drawn if it sends them,
+  but the DirectX 7 and 8 caps do not claim them on Gen3 as they do on
+  Haswell.
+
+## Games
+
+Later the same day, windowed at 16 bpp on the same netbook. A throwaway HAL
+counted the draws that carried a bias and dropped the bias in every other
+8.192 seconds, so one still view shows both; `/biasunit` read 20000 (never
+crossed) and 10000 by turns on it.
+
+| Game | Biased draws | Picture |
+|---|---|---|
+| Half-Life, Direct3D, `crossfire` | 0 | about fifty bullet marks at range whole, on this HAL and on the one before it |
+| UT2004 demo, `DM-Rankin` with six bots | 0 | nothing wrong seen in seven frames |
+| Unreal Tournament, `DM-Fractal`, detail textures off | 0 | right |
+| Unreal Tournament, `DM-Fractal`, detail textures on | 20,000 in eight frames' time, ZBIAS 15 | eight frames equal to the pixel |
+| Unreal Tournament, `DM-Deck16][`, detail textures on | yes | walls, floor and ceiling the same in eight frames; only the turning pickups differ |
+
+The first three were read without the cap claimed; Half-Life
+was read again with it and still sends none. UT2004 was not.
+
+- **Killed:** that Half-Life's bullet marks need the bias. It sends none.
+- No game was found whose picture the bias improves. Unreal Tournament's
+  detail pass draws the same triangles again, which LESSEQUAL passes without
+  one. What this shows is that a game's bias of 15, slope included, pulls
+  nothing through a nearer surface in those two views.
 
 ## Not covered
 
-- No game has been run on it. `Sampler9`'s anisotropy case is not oblique, so
-  it shows that the setting draws, not what it does to a floor.
+- No DirectX 9 game has been run on it. `Sampler9`'s anisotropy case is not
+  oblique, so it shows that the setting draws, not what it does to a floor.
 - The GMA 900, 3100 and 3150 take the same code and none has run it. The 915's
   volume layout is host-tested only.
 - A volume under fixed function or a 1.1 shader is not sampled as one.

@@ -30,11 +30,13 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
   New are all five blend operations, blending by a constant colour, depth
   bias, mip level bias, border and mirror-once textures, anisotropic filtering
-  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games'
-  depth bias, which keeps decals from flickering into the wall behind them, is
-  drawn now too.
-  - Tested with our own test program on a GMA 950. No game has been compared,
-    and the other three chips have not run it
+  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games are
+  offered depth bias too, which some use to keep a layer from flickering into
+  the surface under it.
+  - Tested with our own test program on a GMA 950. Half-Life, Unreal
+    Tournament and the UT2004 demo look right there. Of those only Unreal
+    Tournament's detail textures use depth bias, and they look the same
+    without it. The other three chips have not run any of this
     ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
 
 ## 1.13.1 - 2026-12-29
