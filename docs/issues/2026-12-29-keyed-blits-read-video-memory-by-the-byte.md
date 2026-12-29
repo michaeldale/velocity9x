@@ -3,11 +3,8 @@
 Date: 2026-12-29. Measured on M-VEYK4N (Ryzen 9 5900HX, `1002:1638`), driver
 1.13.0 (`15281c5e8`), Moorfrosch XXL at 800x600.
 
-Status: open. Cause measured on one card; by reading, the same code runs on
-every family. Fixed in the source by way 1 below, on branch
-`keyed-blit-wide-reads`, in two steps; M-VEYK4N runs the second (`8e13eb689`):
-"yesss Its fast". Some moving items flicker there; a likely cause is fixed in
-`930bc2df4`, measured on the t630, not run on M-VEYK4N.
+Status: FIXED on M-VEYK4N and the t630, confirmed by the owner in Moorfrosch,
+`930bc2df4`. The code is every family's; no other family has run it.
 
 ## Reported
 
@@ -221,3 +218,19 @@ waits, and it hid the fault.
 
 Not shown: that this ends the owner's flicker. Settlers IV's pointer flickers a
 little too, and if that game draws it on the visible page this will not help.
+
+## On M-VEYK4N, `930bc2df4`
+
+Boot 366, 9 of 9 files, the release probes pass. The owner: "Moorfrosch run
+without flickering", "Everything else runs fluently", "both games are fully
+playable". Over that session of Moorfrosch and Settlers IV, 129 of 43,936 blits
+met a pending flip, 0.3%, and no wait timed out.
+
+Left, by the owner's account:
+
+- Moorfrosch lags in the zoom at a game's start and after a level. Not
+  measured. The plain copy still reads by the DWORD.
+- Settlers IV's pointer and map:
+  [their own record](2026-12-29-cezanne-settlers-iv-with-the-mouse.md).
+
+Owed: a run on another family.

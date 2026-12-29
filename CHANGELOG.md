@@ -80,6 +80,15 @@ build identifier so exact guest-tested binaries remain traceable.
   stood inside it. 3DMark 2001 SE's archers are visible again. Tested on a
   GeForce RTX 3080 and a GMA 950; not yet on an HD 4600 or a Radeon
   ([issue](docs/issues/2026-12-29-rtx3080-dragothic-archers-covered.md)).
+- **All packages: 2D games that copy sprites with a transparent colour are much
+  faster.** The driver read each sprite from video memory one byte at a time. It
+  now reads whole blocks, and uses SSE4.1 where the processor and Windows have
+  it. Moorfrosch XXL on a Ryzen with Radeon graphics goes from a few frames a
+  second to about 35, and its owner calls it fluent. The same copies, and fills
+  done by the processor, no longer draw into the picture still on screen, which
+  could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
+  family has run it
+  ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
