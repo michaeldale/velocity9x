@@ -63,8 +63,11 @@ decides.
    within a colour step or two of the reference interpreter
    ([report](../probe/ga102-dx8-2026-12-29/boot60-V9XD32.txt)). Max Payne
    draws right; Hitman 2's menu and save are the owner's to look at.
+   3DMark 2001 SE runs through, 5,984, without Nature and the plain pixel
+   shader test, which it calls unsupported.
 3. **Texture kinds.** Cubes tiled as six layers, L6V5U5, L16, border colour,
-   anisotropy and level bias.
+   anisotropy and level bias. Gate: V9XD32's cube programs, and 3DMark 2001
+   SE's Nature.
 4. **Stencil and alpha targets.** Z24S8 in place of the float Z for a 32-bit
    buffer, stencil state, two-sided stencil; alpha kept in a 32-bit target.
 5. **DirectX 9 with pixel shaders 2.0.** Encoder additions first, each held to
