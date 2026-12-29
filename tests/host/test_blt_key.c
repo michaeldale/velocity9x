@@ -146,6 +146,94 @@ static void test_empty(void)
     KEYCHECK(target[0] == 2u);
 }
 
+/*
+ * The copy reads a row in chunks of whole DWORDs, so what can go wrong is at
+ * their edges: every depth, every alignment of both ends, widths on both
+ * sides of a chunk, and the two rectangles apart or overlapping either way.
+ * Each case is compared, whole buffer and all, with the plain definition: a
+ * copy taken of the source before the blit, keyed onto the target.
+ */
+#define KEYSWEEP_BYTES 4096u
+#define KEYSWEEP_PITCH 1280u
+#define KEYSWEEP_START 1400u
+
+static v9x_u32 keysweep_got[KEYSWEEP_BYTES / 4u];
+static v9x_u8 keysweep_want[KEYSWEEP_BYTES];
+static v9x_u8 keysweep_before[KEYSWEEP_BYTES];
+
+static void keysweep_case(unsigned int bytes, unsigned int width,
+                          unsigned int from, unsigned int to)
+{
+    static const v9x_u8 key_bytes[4] = { 0x5Au, 0xA5u, 0x3Cu, 0xC3u };
+    v9x_u8 *got = (v9x_u8 *)keysweep_got;
+    v9x_u32 seed = 0x1234567ul + bytes * 977ul + width;
+    unsigned int i;
+    unsigned int row;
+
+    for (i = 0u; i < KEYSWEEP_BYTES; ++i) {
+        seed = seed * 1103515245ul + 12345ul;
+        got[i] = (v9x_u8)(seed >> 16);
+    }
+    /* The key at both ends of the row and every third pixel. */
+    for (row = 0u; row < 2u; ++row) {
+        for (i = 0u; i < width; ++i) {
+            if (i == 0u || i + 1u == width || i % 3u == 0u) {
+                memcpy(got + from + row * KEYSWEEP_PITCH + i * bytes,
+                       key_bytes, bytes);
+            }
+        }
+    }
+    memcpy(keysweep_before, got, KEYSWEEP_BYTES);
+    memcpy(keysweep_want, got, KEYSWEEP_BYTES);
+    for (row = 0u; row < 2u; ++row) {
+        for (i = 0u; i < width; ++i) {
+            const v9x_u8 *pixel = keysweep_before + from +
+                                  row * KEYSWEEP_PITCH + i * bytes;
+
+            if (memcmp(pixel, key_bytes, bytes) != 0) {
+                memcpy(keysweep_want + to + row * KEYSWEEP_PITCH + i * bytes,
+                       pixel, bytes);
+            }
+        }
+    }
+    v9x_blt_key_copy(got + to, (v9x_s32)KEYSWEEP_PITCH, got + from,
+                     (v9x_s32)KEYSWEEP_PITCH, width, 2ul, bytes,
+                     0xC33CA55Aul);
+    if (memcmp(got, keysweep_want, KEYSWEEP_BYTES) != 0) {
+        printf("FAIL keyed copy: %u bytes a pixel, %u wide, %u to %u\n",
+               bytes, width, from, to);
+        ++key_failures;
+    }
+}
+
+static void test_chunk_edges(void)
+{
+    static const unsigned int widths[] = {
+        1u, 2u, 3u, 5u, 59u, 60u, 61u, 79u, 80u, 81u, 119u, 120u, 121u,
+        161u, 239u, 240u, 241u, 300u
+    };
+    static const int shifts[] = {
+        -243, -9, -4, -3, -2, -1, 1, 2, 3, 4, 9, 243
+    };
+    unsigned int bytes;
+    unsigned int w;
+    unsigned int s;
+    unsigned int align;
+
+    for (bytes = 1u; bytes <= 4u; ++bytes) {
+        for (w = 0u; w < sizeof(widths) / sizeof(widths[0]); ++w) {
+            for (align = 0u; align < 4u; ++align) {
+                for (s = 0u; s < sizeof(shifts) / sizeof(shifts[0]); ++s) {
+                    keysweep_case(bytes, widths[w], KEYSWEEP_START + align -
+                                  1100u,
+                                  (unsigned int)((int)(KEYSWEEP_START +
+                                  align - 1100u) + shifts[s]));
+                }
+            }
+        }
+    }
+}
+
 unsigned int v9x_run_blt_key_tests(void)
 {
     key_failures = 0u;
@@ -157,5 +245,6 @@ unsigned int v9x_run_blt_key_tests(void)
     test_overlap_right();
     test_overlap_down();
     test_empty();
+    test_chunk_edges();
     return key_failures;
 }
