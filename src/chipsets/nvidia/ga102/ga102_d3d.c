@@ -258,7 +258,7 @@ v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c)
         key |= c->key << 4;
     }
     for (unit = 0ul; unit < c->units; ++unit) {
-        key |= (c->color[unit] | (c->alpha[unit] << 2)) << (5ul + unit * 4ul);
+        key |= (c->color[unit] | (c->alpha[unit] << 3)) << (5ul + unit * 5ul);
     }
     return key;
 }
@@ -410,6 +410,10 @@ static void v9x_ga102_d3d_unit(struct v9x_ga102_sh *sh, v9x_u32 texel,
         switch (color) {
         case V9X_GA102_D3D_COLOR_MODULATE:
             v9x_ga102_sh_fmul(sh, to, to, from);
+            break;
+        case V9X_GA102_D3D_COLOR_MODULATE2X:
+            v9x_ga102_sh_fmul(sh, to, to, from);
+            v9x_ga102_sh_fadd(sh, V9X_GA102_SH_SAT(to), to, to);
             break;
         case V9X_GA102_D3D_COLOR_DECAL:
             v9x_ga102_sh_fadd(sh, from, from, V9X_GA102_SH_NEG(to));

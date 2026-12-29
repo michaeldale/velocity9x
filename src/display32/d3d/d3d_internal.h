@@ -400,6 +400,10 @@ typedef struct v9x_d3d_context {
      * Kept beside the software path's own state, which it does not
      * replace; nothing draws from it yet. */
     void *vp;
+    /* The process had loaded the Direct3D 8 or 9 runtime when it made the
+     * context, at whatever DDI. That runtime owns ZENABLE and ZWRITEENABLE
+     * across a target switch (v9x_d3d_ddi7_set_target). */
+    DWORD runtime8;
     /* DDI 8 (docs\plans\haswell-ddi8-pixel-shaders.md): set, beside ddi7,
      * when the context was made for a DDI 8 driver object. Then the
      * vertex format is SETVERTEXSHADER's FVF code (0 before one), stream

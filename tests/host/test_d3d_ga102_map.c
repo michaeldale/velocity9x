@@ -389,6 +389,18 @@ static void test_combine(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
           state.combine.color[0] == V9X_GA102_D3D_COLOR_REPLACE &&
           state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_REPLACE);
+    /* A doubled stage 0 is stated beside its DX5 blend, whose alpha it
+     * keeps: Hitman 2 lights most of what it draws so. */
+    draw.texture.color_op = V9X_R3D_COLOROP_MODULATE2X;
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    texture[0].format = V9X_GA102_D3D_TEX_A8R8G8B8;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[0] == V9X_GA102_D3D_COLOR_MODULATE2X &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_REPLACE);
+    draw.texture.op = V9X_R3D_TEXOP_MODULATEALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[0] == V9X_GA102_D3D_COLOR_MODULATE2X &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_MODULATE);
 
     /* Two units, each its own combine and tables. */
     base();
@@ -408,6 +420,9 @@ static void test_combine(void)
     CHECK(headers[1] == 0x04200000ul &&
           headers[V9X_GA102_TABLE_WORDS + 1ul] == 0x04300000ul);
     draw.texture1.color_op = V9X_R3D_COLOROP_MODULATE2X;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[1] == V9X_GA102_D3D_COLOR_MODULATE2X);
+    draw.texture1.color_op = V9X_R3D_COLOROP_INPUT;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_OP);
     draw.texture1.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
     draw.texture1.alpha_op = 3ul;

@@ -3,7 +3,9 @@
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
 (boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
 the game's sound loading, not ours. 6 fixed by measurement
-(boot 51), the owner's look owed. 7 open, not looked at.** By the owner of M-Y594FB in the remote-help
+(boot 51), the owner's look owed. 7 open: the green background. 8 (Max
+Payne) fixed on the card. 9 (Hitman 2) its missing blend is drawn, the
+owner's look owed.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -201,6 +203,68 @@ offers both; the `Window` line in `Hitman.ini` is the way to run it there.
 The owner on boot 53, in a window at 1920x1080: "The game plays nicely - only
 that green background text oddity is there". The small dark rectangle our
 screenshots showed in the opening film is not seen on the monitor.
+
+## 8, Max Payne: the sky hides the walls (boot 58, build `heap-1`)
+
+The owner: "heavy glitches/artifacts". In the first room most walls are
+missing, with curved edges, and the sky shows where they were
+([picture](../probe/ga102-direct3d-2026-12-28/boot58-max-payne-sky.png)).
+
+**Cause.** One whole frame's states
+([frame 102090](../probe/ga102-direct3d-2026-12-28/boot58-max-payne-frame.txt))
+open with our render target switch turning depth writes on (`z 1/0 -> 1/1`).
+The frame before ended with `ZWRITEENABLE=0`, and the game sends no
+`ZWRITEENABLE` until after its sky, so the sky writes depth and the walls
+behind it fail the test. It is the fault GTA San Andreas had
+([record](2026-12-19-cezanne-gta-sa-quits-before-menu.md)), fixed then for a
+DDI 8 context only. A DirectX 8 program on a DDI 7 card runs under the same
+runtime, which owns the two depth states across a switch.
+
+**Change.** A context made while the Direct3D 8 or 9 runtime is loaded keeps
+both states at a target switch, whatever its DDI. DirectX 7 and older programs
+keep the DDK's rule. It is front end code, so it reaches every card that runs
+a DirectX 8 program at DDI 7. No host test covers it.
+
+Ruled out: refused draws (none), and the malformed command counter, which did
+not move while the game drew.
+
+## 9, Hitman 2: very dark (boot 58)
+
+The opening film's rooms are very dark
+([picture](../probe/ga102-direct3d-2026-12-28/boot58-hitman2-dark.png)). It
+has not been compared with another card, so part of that may be the game's.
+
+**Suspected then; the next boot confirms the blend.** `Dp2Stage0Approximated` rose from 7 to 598,591 in
+its run, so stage 0 asked for a blend this engine draws as plain MODULATE
+([counters](../probe/ga102-direct3d-2026-12-28/boot58-hitman2-V9XSNA7.INI)).
+The counter does not say which blend. MODULATE2X, which would come out at half
+brightness, fits the picture; the capture has no stage state to confirm it.
+
+**Change.** The engine now draws MODULATE2X itself, on one unit and on either
+of two (`modulate2x`), as the HD 4600 does. The host tests run every pixel
+program against Direct3D's arithmetic; they failed before the change and pass
+after it. If the game is still dark, the blend is another one.
+
+## 8 and 9 on the card, the next boot (build `rt8-2`, a dirty tree)
+
+- **Max Payne: fixed.** The same room, resumed from the same place, has its
+  walls, ceiling and doorway
+  ([picture](../probe/ga102-direct3d-2026-12-28/boot59-max-payne-room.png)).
+  No other level was looked at.
+- **Hitman 2: the blend was MODULATE2X.** `Dp2Stage0Approximated` is 2 after
+  about four minutes of the opening film, where it had been 598,591
+  ([counters](../probe/ga102-direct3d-2026-12-28/boot59-hitman2-V9XSNA7.INI)).
+  Four pictures of the film show no fault
+  ([one](../probe/ga102-direct3d-2026-12-28/boot59-hitman2-gate.png)). The
+  scenes are still dark, the room of the first picture was not met again, and
+  no level was played. Whether the owner's glitches are gone is theirs to say.
+
+3DMark and the other games were not run on this build, though the new
+capability may change what they choose. No other card has run the change of
+item 8.
+
+The PC had a Syberia uninstaller's `NUL=` lines pending in `WININIT.INI`. They
+were copied aside for the restart and put back after it, unchanged.
 
 ## Boot 49: the merged tree on the card
 

@@ -19,6 +19,14 @@ build identifier so exact guest-tested binaries remain traceable.
     no run on either is reported. No game's picture has been compared on an
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
+- **DirectX 8 games on cards offered DirectX 7: the sky no longer hides what
+  is behind it.** Max Payne's first room had most of its walls missing on a
+  GeForce RTX 3080 and is whole there now. The change is in code every such
+  card shares; no other card has run it
+  ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
+- **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
+  Hitman 2 uses it throughout, and those surfaces were drawn at half the
+  brightness.
 
 ## 1.13.1 - 2026-12-29
 

@@ -274,6 +274,9 @@ static void expect(const struct v9x_ga102_d3d_combine *c, float *rgba)
             case V9X_GA102_D3D_COLOR_DECAL:
                 rgba[index] = t[index] * t[3] + rgba[index] * (1.0f - t[3]);
                 break;
+            case V9X_GA102_D3D_COLOR_MODULATE2X:
+                rgba[index] = at_most_one(2.0f * rgba[index] * t[index]);
+                break;
             default:
                 rgba[index] = at_most_one(rgba[index] + t[index]);
                 break;
@@ -333,15 +336,15 @@ static int nth(v9x_u32 n, struct v9x_ga102_d3d_combine *c)
     }
     n -= 1ul;
     c->units = 1ul;
-    if (n >= 24ul) {
-        n -= 24ul;
+    if (n >= 30ul) {
+        n -= 30ul;
         c->units = 2ul;
     }
     c->key = n & 1ul;
     n >>= 1;
     for (unit = 0ul; unit < c->units; ++unit) {
-        c->color[unit] = n % 4ul;
-        n /= 4ul;
+        c->color[unit] = n % 5ul;
+        n /= 5ul;
         c->alpha[unit] = n % 3ul;
         n /= 3ul;
     }
@@ -391,7 +394,7 @@ static void test_pixel(void)
             CHECK(!m.killed);
         }
         key = v9x_ga102_d3d_combine_key(&c);
-        CHECK(key < 4096ul * 2ul);
+        CHECK(key < 0x8000ul);
         for (index = 0ul; index < count && index < 4096ul; ++index) {
             CHECK(keys[index] != key);
         }
@@ -402,7 +405,7 @@ static void test_pixel(void)
             return;
         }
     }
-    CHECK(count == 4ul * (1ul + 24ul + 288ul));
+    CHECK(count == 4ul * (1ul + 30ul + 450ul));
     c.units = 3ul;
     CHECK(v9x_ga102_d3d_pixel_program(words, V9X_GA102_D3D_PROGRAM_WORDS, &c,
                                       &program) ==

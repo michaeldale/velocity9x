@@ -341,8 +341,8 @@ static int v9x_d3d_ga102_key(const V9X_D3D_GA102_TEXTURE *texture,
     return 1;
 }
 
-/* A two-unit draw's combine (r3d_abi.h's ops, and r3d.h's ADD); 0 for one
- * the programs do not draw. */
+/* A two-unit draw's combine (r3d_abi.h's ops, and r3d.h's ADD and
+ * MODULATE2X); 0 for one the programs do not draw. */
 static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
                                      v9x_u32 *color, v9x_u32 *alpha)
 {
@@ -358,6 +358,9 @@ static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
         break;
     case V9X_R3D_COLOROP_ADD:
         *color = V9X_GA102_D3D_COLOR_ADD;
+        break;
+    case V9X_R3D_COLOROP_MODULATE2X:
+        *color = V9X_GA102_D3D_COLOR_MODULATE2X;
         break;
     default:
         return 0;
@@ -382,7 +385,9 @@ static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
  * alpha keeps the vertex's, since the sampler then reads 1. MODULATE on a
  * texture with alpha takes the texel's alone unless the core says the
  * stage's alpha is the vertex's (d3d_nv50_map.c has the case that showed
- * it); only the alpha test or a blend reads it.
+ * it); only the alpha test or a blend reads it. A doubled stage 0 comes as
+ * either of the two with MODULATE2X stated beside it, which changes the
+ * colour alone.
  */
 static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
                                   struct v9x_ga102_d3d_combine *combine)
@@ -395,7 +400,9 @@ static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
         return 1;
     case V9X_R3D_TEXOP_MODULATE:
     case V9X_R3D_TEXOP_MODULATEALPHA:
-        combine->color[0] = V9X_GA102_D3D_COLOR_MODULATE;
+        combine->color[0] =
+            draw->texture.color_op == V9X_R3D_COLOROP_MODULATE2X ?
+            V9X_GA102_D3D_COLOR_MODULATE2X : V9X_GA102_D3D_COLOR_MODULATE;
         combine->alpha[0] = V9X_GA102_D3D_ALPHA_MODULATE;
         if (draw->texture.op == V9X_R3D_TEXOP_MODULATE &&
             draw->texture.alpha_diffuse == 0ul &&
