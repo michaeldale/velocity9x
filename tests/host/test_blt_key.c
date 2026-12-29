@@ -20,6 +20,22 @@ static unsigned int key_failures = 0u;
     } \
 } while (0)
 
+/* The reader under test: 0, the DWORD reads, then the block reader. */
+static v9x_blt_key_reader key_reader = 0;
+
+/*
+ * A block reader in C. The HAL's is one SSE4.1 instruction in a loop; what
+ * can be wrong here is what it is asked for, so this holds the copy to the
+ * contract: whole blocks, at least one, both ends aligned.
+ */
+static void key_block_reader(v9x_u8 *to, const v9x_u8 *from, v9x_u32 blocks)
+{
+    KEYCHECK(((v9x_u32)to & 15ul) == 0ul);
+    KEYCHECK(((v9x_u32)from & 15ul) == 0ul);
+    KEYCHECK(blocks != 0ul && blocks <= 16ul);
+    memcpy(to, from, (size_t)(blocks * 16ul));
+}
+
 /* 16 bpp: a 4x2 source with the key in two places onto a filled target. */
 static void test_16bpp_skips_the_key(void)
 {
@@ -34,7 +50,8 @@ static void test_16bpp_skips_the_key(void)
         target[i] = 0xAAAAu;
     }
     v9x_blt_key_copy((v9x_u8 *)target, 8, (const v9x_u8 *)source, 8,
-                     4ul, 2ul, 2ul, 0x0000F81Ful);
+                     4ul, 2ul, 2ul, 0x0000F81Ful,
+                     key_reader);
     KEYCHECK(target[0] == 0x1111u);
     KEYCHECK(target[1] == 0xAAAAu);
     KEYCHECK(target[2] == 0x2222u);
@@ -52,7 +69,8 @@ static void test_key_masked_to_the_depth(void)
     v9x_u8 source[4] = { 0x10u, 0x20u, 0x30u, 0x20u };
     v9x_u8 target[4] = { 0u, 0u, 0u, 0u };
 
-    v9x_blt_key_copy(target, 4, source, 4, 4ul, 1ul, 1ul, 0xFFFFFF20ul);
+    v9x_blt_key_copy(target, 4, source, 4, 4ul, 1ul, 1ul, 0xFFFFFF20ul,
+                     key_reader);
     KEYCHECK(target[0] == 0x10u);
     KEYCHECK(target[1] == 0x00u);
     KEYCHECK(target[2] == 0x30u);
@@ -70,7 +88,8 @@ static void test_24bpp(void)
     v9x_u8 target[9];
 
     memset(target, 0x77, sizeof(target));
-    v9x_blt_key_copy(target, 9, source, 9, 3ul, 1ul, 3ul, 0x00FF00FFul);
+    v9x_blt_key_copy(target, 9, source, 9, 3ul, 1ul, 3ul, 0x00FF00FFul,
+                     key_reader);
     KEYCHECK(target[0] == 0x01u && target[1] == 0x02u && target[2] == 0x03u);
     KEYCHECK(target[3] == 0x77u && target[4] == 0x77u && target[5] == 0x77u);
     KEYCHECK(target[6] == 0x04u && target[7] == 0x05u && target[8] == 0x06u);
@@ -83,7 +102,8 @@ static void test_32bpp(void)
     v9x_u32 target[3] = { 0ul, 0ul, 0ul };
 
     v9x_blt_key_copy((v9x_u8 *)target, 12, (const v9x_u8 *)source, 12,
-                     3ul, 1ul, 4ul, 0x00FF00FFul);
+                     3ul, 1ul, 4ul, 0x00FF00FFul,
+                     key_reader);
     KEYCHECK(target[0] == 0x00112233ul);
     KEYCHECK(target[1] == 0ul);
     KEYCHECK(target[2] == 0xFFFF00FFul);
@@ -96,7 +116,8 @@ static void test_pitch_gap_untouched(void)
     v9x_u16 target[6] = { 9u, 9u, 9u, 9u, 9u, 9u };
 
     v9x_blt_key_copy((v9x_u8 *)target, 6, (const v9x_u8 *)source, 6,
-                     2ul, 2ul, 2ul, 0x7777ul);
+                     2ul, 2ul, 2ul, 0x7777ul,
+                     key_reader);
     KEYCHECK(target[0] == 1u && target[1] == 2u && target[2] == 9u);
     KEYCHECK(target[3] == 3u && target[4] == 4u && target[5] == 9u);
 }
@@ -111,7 +132,8 @@ static void test_overlap_right(void)
     v9x_u16 row[6] = { 1u, 2u, 0x7Fu, 4u, 5u, 6u };
 
     v9x_blt_key_copy((v9x_u8 *)(row + 1), 12, (const v9x_u8 *)row, 12,
-                     4ul, 1ul, 2ul, 0x7Ful);
+                     4ul, 1ul, 2ul, 0x7Ful,
+                     key_reader);
     KEYCHECK(row[0] == 1u);
     KEYCHECK(row[1] == 1u);
     KEYCHECK(row[2] == 2u);
@@ -126,7 +148,8 @@ static void test_overlap_down(void)
     v9x_u16 buf[6] = { 1u, 2u, 3u, 0x7Fu, 5u, 6u };
 
     v9x_blt_key_copy((v9x_u8 *)(buf + 2), 4, (const v9x_u8 *)buf, 4,
-                     2ul, 2ul, 2ul, 0x7Ful);
+                     2ul, 2ul, 2ul, 0x7Ful,
+                     key_reader);
     KEYCHECK(buf[0] == 1u && buf[1] == 2u);
     KEYCHECK(buf[2] == 1u && buf[3] == 2u);
     KEYCHECK(buf[4] == 3u);
@@ -140,9 +163,11 @@ static void test_empty(void)
     v9x_u16 target[1] = { 2u };
 
     v9x_blt_key_copy((v9x_u8 *)target, 2, (const v9x_u8 *)source, 2,
-                     0ul, 1ul, 2ul, 0ul);
+                     0ul, 1ul, 2ul, 0ul,
+                     key_reader);
     v9x_blt_key_copy((v9x_u8 *)target, 2, (const v9x_u8 *)source, 2,
-                     1ul, 0ul, 2ul, 0ul);
+                     1ul, 0ul, 2ul, 0ul,
+                     key_reader);
     KEYCHECK(target[0] == 2u);
 }
 
@@ -198,7 +223,8 @@ static void keysweep_case(unsigned int bytes, unsigned int width,
     }
     v9x_blt_key_copy(got + to, (v9x_s32)KEYSWEEP_PITCH, got + from,
                      (v9x_s32)KEYSWEEP_PITCH, width, 2ul, bytes,
-                     0xC33CA55Aul);
+                     0xC33CA55Aul,
+                     key_reader);
     if (memcmp(got, keysweep_want, KEYSWEEP_BYTES) != 0) {
         printf("FAIL keyed copy: %u bytes a pixel, %u wide, %u to %u\n",
                bytes, width, from, to);
@@ -222,7 +248,7 @@ static void test_chunk_edges(void)
 
     for (bytes = 1u; bytes <= 4u; ++bytes) {
         for (w = 0u; w < sizeof(widths) / sizeof(widths[0]); ++w) {
-            for (align = 0u; align < 4u; ++align) {
+            for (align = 0u; align < 16u; ++align) {
                 for (s = 0u; s < sizeof(shifts) / sizeof(shifts[0]); ++s) {
                     keysweep_case(bytes, widths[w], KEYSWEEP_START + align -
                                   1100u,
@@ -234,9 +260,8 @@ static void test_chunk_edges(void)
     }
 }
 
-unsigned int v9x_run_blt_key_tests(void)
+static void run_all_cases(void)
 {
-    key_failures = 0u;
     test_16bpp_skips_the_key();
     test_key_masked_to_the_depth();
     test_24bpp();
@@ -246,5 +271,14 @@ unsigned int v9x_run_blt_key_tests(void)
     test_overlap_down();
     test_empty();
     test_chunk_edges();
+}
+
+unsigned int v9x_run_blt_key_tests(void)
+{
+    key_failures = 0u;
+    key_reader = 0;
+    run_all_cases();
+    key_reader = key_block_reader;
+    run_all_cases();
     return key_failures;
 }

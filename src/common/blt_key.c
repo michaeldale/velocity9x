@@ -13,12 +13,15 @@
  * (1 to 4 bytes), and small enough for the caller's stack.
  */
 #define V9X_BLT_KEY_CHUNK_BYTES 240ul
-/* The chunk with up to three bytes of its first and last DWORD around it. */
-#define V9X_BLT_KEY_CHUNK_WORDS ((V9X_BLT_KEY_CHUNK_BYTES >> 2) + 2ul)
+/*
+ * The chunk with the rest of its first and last 16-byte block around it, and
+ * room to start on a 16-byte boundary: the stack only promises four.
+ */
+#define V9X_BLT_KEY_CHUNK_WORDS ((V9X_BLT_KEY_CHUNK_BYTES >> 2) + 4ul + 3ul)
 
 /*
- * Read `bytes` of a row into `chunk`, by whole aligned DWORDs, and return
- * where the row's first byte landed.
+ * Read `bytes` of a row into `chunk`, by the reader's blocks or by whole
+ * aligned DWORDs, and return where the row's first byte landed.
  *
  * The source is usually a sprite in video memory, which the CPU reads
  * uncached: each load is a trip across the bus whatever its size. Comparing
@@ -26,16 +29,28 @@
  * 16-bit pixel, and 97.7% of Moorfrosch XXL's time
  * (docs\issues\2026-12-29-keyed-blits-read-video-memory-by-the-byte.md).
  * One DWORD is two such pixels, and nothing is read twice. The bytes read
- * beyond the row share a DWORD with it, so they are in the same page.
+ * beyond the row share a DWORD or a block with it, so they are in the same
+ * page.
  */
 static const v9x_u8 *v9x_blt_key_fetch(v9x_u32 *chunk, const v9x_u8 *source,
-                                       v9x_u32 bytes)
+                                       v9x_u32 bytes,
+                                       v9x_blt_key_reader reader)
 {
-    v9x_u32 lead = (v9x_u32)source & 3ul;
-    const v9x_u32 *from = (const v9x_u32 *)(source - lead);
-    v9x_u32 words = (lead + bytes + 3ul) >> 2;
+    v9x_u32 lead;
+    const v9x_u32 *from;
+    v9x_u32 words;
     v9x_u32 index;
 
+    if (reader != 0) {
+        v9x_u8 *to = (v9x_u8 *)(((v9x_u32)chunk + 15ul) & ~15ul);
+
+        lead = (v9x_u32)source & 15ul;
+        reader(to, source - lead, (lead + bytes + 15ul) >> 4);
+        return to + lead;
+    }
+    lead = (v9x_u32)source & 3ul;
+    from = (const v9x_u32 *)(source - lead);
+    words = (lead + bytes + 3ul) >> 2;
     for (index = 0ul; index < words; ++index) {
         chunk[index] = from[index];
     }
@@ -76,7 +91,8 @@ static void v9x_blt_key_write(v9x_u8 *pixel, v9x_u32 value, v9x_u32 bytes)
 }
 
 static void v9x_blt_key_row(v9x_u8 *destination, const v9x_u8 *source,
-                            v9x_u32 width, v9x_u32 bytes, v9x_u32 key)
+                            v9x_u32 width, v9x_u32 bytes, v9x_u32 key,
+                            v9x_blt_key_reader reader)
 {
     v9x_u32 chunk[V9X_BLT_KEY_CHUNK_WORDS];
     v9x_u32 chunk_pixels = V9X_BLT_KEY_CHUNK_BYTES / bytes;
@@ -100,7 +116,7 @@ static void v9x_blt_key_row(v9x_u8 *destination, const v9x_u8 *source,
         }
         first = destination > source ? width - done - count : done;
         from = v9x_blt_key_fetch(chunk, source + first * bytes,
-                                 count * bytes);
+                                 count * bytes, reader);
         for (index = 0ul; index < count; ++index) {
             v9x_u32 value = v9x_blt_key_read(from + index * bytes, bytes);
 
@@ -116,7 +132,8 @@ static void v9x_blt_key_row(v9x_u8 *destination, const v9x_u8 *source,
 void v9x_blt_key_copy(v9x_u8 *destination, v9x_s32 destination_pitch,
                       const v9x_u8 *source, v9x_s32 source_pitch,
                       v9x_u32 width, v9x_u32 height,
-                      v9x_u32 bytes_per_pixel, v9x_u32 key)
+                      v9x_u32 bytes_per_pixel, v9x_u32 key,
+                      v9x_blt_key_reader reader)
 {
     v9x_u32 row;
 
@@ -135,13 +152,13 @@ void v9x_blt_key_copy(v9x_u8 *destination, v9x_s32 destination_pitch,
         for (row = height; row-- != 0ul;) {
             v9x_blt_key_row(destination + (v9x_s32)row * destination_pitch,
                             source + (v9x_s32)row * source_pitch,
-                            width, bytes_per_pixel, key);
+                            width, bytes_per_pixel, key, reader);
         }
         return;
     }
     for (row = 0ul; row < height; ++row) {
         v9x_blt_key_row(destination + (v9x_s32)row * destination_pitch,
                         source + (v9x_s32)row * source_pitch,
-                        width, bytes_per_pixel, key);
+                        width, bytes_per_pixel, key, reader);
     }
 }

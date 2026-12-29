@@ -8458,6 +8458,13 @@ V9xMini_Mtrr_No_Mtrr:
     jz      short V9xMini_Mtrr_No_Pge   ; would need before touching CR4
     or      V9xMtrrFlags, V9X_MTRR_CPU_PGE
 V9xMini_Mtrr_No_Pge:
+    test    edx, 1000000h               ; FXSR: CR4.OSFXSR exists
+    jz      short V9xMini_Mtrr_No_Fxsr
+    mov     eax, cr4
+    test    eax, 200h                   ; OSFXSR: Windows turned SSE on
+    jz      short V9xMini_Mtrr_No_Fxsr
+    or      V9xMtrrFlags, V9X_MTRR_CPU_OSFXSR
+V9xMini_Mtrr_No_Fxsr:
 
     ; Both bits, or no MSR is read at all.
     mov     ax, V9xMtrrFlags

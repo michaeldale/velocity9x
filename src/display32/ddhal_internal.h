@@ -316,7 +316,13 @@ static DWORD v9x_cpuid1_edx(void);
 #pragma aux v9x_cpuid1_edx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
     value [edx] modify exact [eax ebx ecx edx];
 
+static DWORD v9x_cpuid1_ecx(void);
+#pragma aux v9x_cpuid1_ecx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
+    value [ecx] modify exact [eax ebx ecx edx];
+
 extern int v9x_hal_tsc;
+/* Nonzero where MOVNTDQA may be used (stream_read.h). */
+extern int v9x_hal_stream_read;
 
 #define V9X_TIME_D3D_CALLS     0u   /* the four D3D draw entry points   */
 #define V9X_TIME_ENGINE_DRAW   1u   /* Gen3 draw_triangles, whole       */

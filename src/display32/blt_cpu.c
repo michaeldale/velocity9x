@@ -15,6 +15,7 @@
 #include "ddhal_internal.h"
 #include "velocity9x/blt_key.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/stream_read.h"
 
 /*
  * Copy one row, in the direction that keeps an overlapping copy correct.
@@ -122,6 +123,13 @@ void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
     }
 }
 
+/* The streaming load as a function v9x_blt_key_copy can be given. */
+static void v9x_key_stream_reader(v9x_u8 *to, const v9x_u8 *from,
+                                  v9x_u32 blocks)
+{
+    v9x_stream_read_blocks(to, from, blocks);
+}
+
 /*
  * The source colour-keyed copy: rectangles placed as v9x_cpu_copy_in places
  * them, the pixel loop in src\common\blt_key.c, which picks the walk order
@@ -139,12 +147,16 @@ void v9x_cpu_copy_keyed_in(V9X_DDHAL_BLTDATA *data,
                      (DWORD)data->rSrc[0] * bytes_per_pixel;
     destination_offset += (DWORD)data->rDest[1] * (DWORD)destination_pitch +
                           (DWORD)data->rDest[0] * bytes_per_pixel;
+    if (v9x_hal_stream_read) {
+        v9x_stream_fence();
+    }
     v9x_blt_key_copy(destination_base + destination_offset,
                      destination_pitch,
                      source_base + source_offset, source_pitch,
                      (DWORD)(data->rSrc[2] - data->rSrc[0]),
                      (DWORD)(data->rSrc[3] - data->rSrc[1]),
-                     bytes_per_pixel, key);
+                     bytes_per_pixel, key,
+                     v9x_hal_stream_read ? v9x_key_stream_reader : 0);
 }
 
 void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,

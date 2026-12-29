@@ -135,6 +135,7 @@ void v9x_trace_exit(WORD id, DWORD result)
 }
 
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/stream_read.h"
 
 #define V9X_TRACE_PATH V9X_DIAG_TRACE_INI
 
@@ -3918,7 +3919,7 @@ int v9x_hal_tsc = 0;
 #define V9X_EFLAGS_ID   0x00200000ul
 #define V9X_CPUID1_TSC  0x00000010ul
 
-static int v9x_detect_tsc(void)
+static int v9x_detect_cpuid1(void)
 {
     DWORD original = v9x_read_eflags();
     DWORD toggled;
@@ -3929,10 +3930,24 @@ static int v9x_detect_tsc(void)
     if (((toggled ^ original) & V9X_EFLAGS_ID) == 0ul) {
         return 0;
     }
-    if (v9x_cpuid0_eax() < 1ul) {
-        return 0;
-    }
-    return (v9x_cpuid1_edx() & V9X_CPUID1_TSC) != 0ul;
+    return v9x_cpuid0_eax() >= 1ul;
+}
+
+static int v9x_detect_tsc(void)
+{
+    return v9x_detect_cpuid1() &&
+           (v9x_cpuid1_edx() & V9X_CPUID1_TSC) != 0ul;
+}
+
+int v9x_hal_stream_read = 0;
+
+/* The CPU has the instruction and Windows has SSE on. An older mini-VDD or
+ * 16-bit driver never sets the flag, and the DWORD reads stay. */
+static int v9x_detect_stream_read(void)
+{
+    return v9x_hal != 0 && (v9x_hal->fb.flags & V9X_DD_FB_OS_SSE) != 0ul &&
+           v9x_detect_cpuid1() &&
+           (v9x_cpuid1_ecx() & V9X_CPUID1_ECX_SSE41) != 0ul;
 }
 
 /*
@@ -3995,6 +4010,7 @@ DWORD __stdcall DriverInit(DWORD context)
      * block the 16-bit side has just filled: the hold goes into it too. */
     v9x_present_publish_hold();
     v9x_hal_tsc = v9x_detect_tsc();
+    v9x_hal_stream_read = v9x_detect_stream_read();
     /* The fault filter, kept beneath the program's own (ddhal_watch.c), and
      * this process's watch record if it attached before any v9x_hal. */
     v9x_watch_install_filter();

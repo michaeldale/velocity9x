@@ -818,7 +818,8 @@ foreach ($line in (Get-Content -LiteralPath $mtrrHeader)) {
     }
 }
 $mtrrShared = @('V9X_MTRR_CPU_CPUID', 'V9X_MTRR_CPU_MSR', 'V9X_MTRR_CPU_MTRR',
-                'V9X_MTRR_CPU_PGE', 'V9X_MTRR_RANGE_MAX')
+                'V9X_MTRR_CPU_PGE', 'V9X_MTRR_CPU_OSFXSR',
+                'V9X_MTRR_RANGE_MAX')
 foreach ($name in $mtrrShared) {
     if (-not $mtrrValues.ContainsKey($name)) {
         throw "include\velocity9x\mtrr.h no longer defines $name."

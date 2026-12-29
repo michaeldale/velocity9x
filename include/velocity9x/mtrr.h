@@ -52,6 +52,11 @@
 #define V9X_MTRR_CPU_MSR   ((v9x_u16)0x0002u) /* CPUID.01h EDX[5], RDMSR/WRMSR */
 #define V9X_MTRR_CPU_MTRR  ((v9x_u16)0x0004u) /* CPUID.01h EDX[12] */
 #define V9X_MTRR_CPU_PGE   ((v9x_u16)0x0008u) /* CPUID.01h EDX[13], CR4.PGE */
+/* CPUID.01h EDX[24] and CR4.OSFXSR: Windows saves the XMM registers, so SSE
+ * instructions may be used. With the bit clear they are invalid opcodes
+ * whatever CPUID says, and only ring 0 can read it. Not a memory-type fact;
+ * it is here because this word is the one that carries CPU facts up. */
+#define V9X_MTRR_CPU_OSFXSR ((v9x_u16)0x0010u)
 
 /* IA32_MTRRCAP: VCNT in bits 7:0, WC availability in bit 10. */
 #define V9X_MTRR_CAP_VCNT_MASK ((v9x_u32)0x000000FFul)

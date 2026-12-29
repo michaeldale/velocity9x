@@ -22,6 +22,7 @@
 #endif
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/win9x_ddraw_abi.h"
+#include "velocity9x/mtrr.h"
 #include "velocity9x/probe_counts.h"
 #include "dd16.h"
 #include "debug16.h"
@@ -403,6 +404,8 @@ extern WORD v9x_dd_disable_count(void);
 
 /* enable16.c: VBE-reported VRAM, 0 unless the tier-0 path ran. */
 extern DWORD v9x_vbe_vram_bytes;
+/* enable16.c: the V9X_MTRR_CPU_* facts the mini-VDD read. */
+extern WORD v9x_minivdd_mtrr_flags;
 #ifdef V9X_CONVERT_16BPP
 /* ddi.c: the pitch the card scans out at. */
 extern WORD v9x_active_pitch;
@@ -911,6 +914,9 @@ static void v9x_dd_refresh_framebuffer(void)
     }
 #endif
     shared->fb.flags |= V9X_DD_FB_VALID;
+    if ((v9x_minivdd_mtrr_flags & V9X_MTRR_CPU_OSFXSR) != 0u) {
+        shared->fb.flags |= V9X_DD_FB_OS_SSE;
+    }
 
     /* V9xHardwareEnable maps the complete 64-MiB ViRGE linear aperture.
      * New-MMIO is a 64-KiB window at BAR + 16 MiB; register offsets such as
