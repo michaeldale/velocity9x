@@ -19,11 +19,12 @@ began.
 
 ## Not known
 
-Whether other cards fail it: the runs kept in `docs/probe/` with T26 in them
-are all at 32 bits. The engine claims 16 and 32-bit targets as the others do
+Not this card alone: the t630 (GCN, `1002:9874`) fails the row alike, 80004005h,
+with its older driver and with main `347d8083b` (boots 121 and 122, 2026-12-30).
+Whether a card of another make does is not known. The engine claims 16 and 32-bit targets as the others do
 (`dwDeviceRenderBitDepth`), and nothing in the driver's log names a refusal.
 
 ## Next
 
-Run V9XD32 `/bpp16` from main on another card. Then find whether the runtime
+Run V9XD32 `/bpp16` from main on a card of another make. Then find whether the runtime
 calls the driver's ContextCreate at all, and what it answers.

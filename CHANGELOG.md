@@ -151,7 +151,8 @@ build identifier so exact guest-tested binaries remain traceable.
   sea were missing. There is room for 1,024. On the same Radeons and on the GCN
   ones, DirectX 9 fixed-function draws also get coordinates made from the
   vertex's position, and texture matrices, which were ignored: the demo's
-  ground was flat. Run on an HD 5450 only
+  ground was flat. The game was run on an HD 5450; a test program shows both
+  faults and both fixes on a GCN Radeon (R7E)
   ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 
 ## 1.13.1 - 2026-12-29

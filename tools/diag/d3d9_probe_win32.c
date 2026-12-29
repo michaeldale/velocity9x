@@ -9118,6 +9118,274 @@ done:
     d9_release(device);
 }
 
+/*
+ * "/hwvs", fifth part: what the Far Cry demo asked of card-shaded vertices
+ * (docs\decisions\2026-12-30-hd5450-far-cry-demo.md), on a device with
+ * hardware vertex processing (hardware 1, Hwvs...) and with the runtime's
+ * own (0, Swvs..., the control). A quad over the screen, under a texture
+ * whose quarters are red and green over blue and white, its vertices
+ * XYZ | NORMAL | TEX2: set 0 the same point in every vertex, in the green
+ * quarter, and set 1 the texture laid once over the quad. So a stage state
+ * that does not arrive reads green in all four places.
+ *   TexGenPos     coordinates from the eye position, through a matrix
+ *   TexGenNormal  from the eye normal, which is the position, the same
+ *   TexGenSet     TEXCOORDINDEX 1: set 1 as it is
+ *   TexGenMatrix  set 1 through a matrix whose third row mirrors it: red
+ *                 and green, and blue and white, change places
+ *   TexGenOff     the states put back: set 0, green everywhere
+ * PsMany: 320 pixel shaders alive at once, more than the 256 the driver
+ * once held, each a constant colour over its own cell. PsManyWrong is how
+ * many cells do not have theirs; PsManyFirstWrong the first.
+ */
+#define D9_FVF_XYZ_NORMAL_TEX2 0x212ul
+#define D9_TS_TEXTURE0         16ul
+#define D9_TSS_TEXCOORDINDEX   11ul
+#define D9_TCI_NORMAL          0x00010000ul
+#define D9_TCI_POSITION        0x00020000ul
+#define D9_TTFF_COUNT2         2ul
+#define D9_MANY_SHADERS        320u
+#define D9_MANY_COLUMNS        20u
+#define D9_MANY_CELL           32u
+
+static void d9_hwvs_many_ps(D9_OBJECT *device, const char *prefix)
+{
+    static D9_OBJECT *shader[D9_MANY_SHADERS];
+    static UINT xs[D9_MANY_SHADERS];
+    static UINT ys[D9_MANY_SHADERS];
+    static DWORD argb[D9_MANY_SHADERS];
+    /* ps_2_0; def c0, r, g, b, 1; mov oC0, c0. */
+    DWORD code[11];
+    D9_VERTEX v[6];
+    char key[40];
+    HRESULT hr;
+    UINT made = 0u;
+    UINT wrong = 0u;
+    UINT first = D9_MANY_SHADERS;
+    UINT n;
+    UINT i;
+
+    code[0] = 0xffff0200ul;
+    code[1] = 0x05000051ul;
+    code[2] = 0xa00f0000ul;
+    code[6] = 0x3f800000ul;
+    code[7] = 0x02000001ul;
+    code[8] = 0x800f0800ul;
+    code[9] = 0xa0e40000ul;
+    code[10] = 0x0000fffful;
+    for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+        code[3] = (n & 1u) != 0u ? 0x3f800000ul : 0ul;
+        code[4] = (n & 2u) != 0u ? 0x3f800000ul : 0ul;
+        code[5] = (n & 4u) != 0u ? 0x3f800000ul : 0ul;
+        shader[n] = 0;
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, code, &shader[n]);
+        if (hr == 0 && shader[n] != 0) {
+            ++made;
+        }
+    }
+    wsprintfA(key, "%sPsManyMade", prefix);
+    d9_hx(key, made);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    /* Grey, which no shader writes. */
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0xff808080ul, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+        float left = (float)((n % D9_MANY_COLUMNS) * D9_MANY_CELL);
+        float top = (float)((n / D9_MANY_COLUMNS) * D9_MANY_CELL);
+
+        xs[n] = (n % D9_MANY_COLUMNS) * D9_MANY_CELL + D9_MANY_CELL / 2u;
+        ys[n] = (n / D9_MANY_COLUMNS) * D9_MANY_CELL + D9_MANY_CELL / 2u;
+        for (i = 0u; i < 6u; ++i) {
+            /* Corners top-left, top-right, bottom-left, then the rest. */
+            int right = i == 1u || i == 3u || i == 4u;
+            int low = i == 2u || i == 4u || i == 5u;
+
+            d9_vertex(&v[i], left + (right ? 32.0f : 0.0f),
+                      top + (low ? 32.0f : 0.0f), 0xff808080ul);
+        }
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                            shader[n]);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    wsprintfA(key, "%sPsMany", prefix);
+    if (d9_read(device, key, D9_MANY_SHADERS, xs, ys, argb)) {
+        for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+            DWORD want = 0xff000000ul |
+                         ((n & 1u) != 0u ? 0x00ff0000ul : 0ul) |
+                         ((n & 2u) != 0u ? 0x0000ff00ul : 0ul) |
+                         ((n & 4u) != 0u ? 0x000000fful : 0ul);
+
+            if (!d9_matches(argb[n], want)) {
+                if (wrong == 0u) {
+                    first = n;
+                }
+                ++wrong;
+            }
+        }
+        wsprintfA(key, "%sPsManyWrong", prefix);
+        d9_hx(key, wrong);
+        wsprintfA(key, "%sPsManyFirstWrong", prefix);
+        d9_hx(key, first);
+        wsprintfA(key, "%sPsMany", prefix);
+        d9_line(key, wrong == 0u && made == D9_MANY_SHADERS ? "PASS"
+                                                            : "FAIL");
+    }
+    for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+        d9_release(shader[n]);
+    }
+}
+
+static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
+{
+    typedef struct d9_gen_row {
+        const char *name;
+        DWORD index;
+        DWORD flags;
+        const float *matrix;
+        DWORD want[4];
+    } D9_GEN_ROW;
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    /* u = x / 2 + 1 / 2, v = 1 / 2 - y / 2, by the fourth row: three
+     * components take a 1 after them. */
+    static const float from_clip[16] = {
+        0.5f, 0.0f, 0.0f, 0.0f,  0.0f, -0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,  0.5f, 0.5f, 0.0f, 0.0f
+    };
+    /* u = 1 - u, by the third row: two components take a 1 after them. */
+    static const float mirror[16] = {
+        -1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,   0.0f, 0.0f, 0.0f, 0.0f
+    };
+    static const D9_GEN_ROW rows[5] = {
+        { "TexGenPos", D9_TCI_POSITION, D9_TTFF_COUNT2, from_clip,
+          { D9_RED, D9_GREEN, D9_BLUE, 0xfffffffful } },
+        { "TexGenNormal", D9_TCI_NORMAL, D9_TTFF_COUNT2, from_clip,
+          { D9_RED, D9_GREEN, D9_BLUE, 0xfffffffful } },
+        { "TexGenSet", 1ul, 0ul, identity,
+          { D9_RED, D9_GREEN, D9_BLUE, 0xfffffffful } },
+        { "TexGenMatrix", 1ul, D9_TTFF_COUNT2, mirror,
+          { D9_GREEN, D9_RED, 0xfffffffful, D9_BLUE } },
+        { "TexGenOff", 0ul, 0ul, identity,
+          { D9_GREEN, D9_GREEN, D9_GREEN, D9_GREEN } }
+    };
+    /* Position, normal, set 0, set 1. */
+    static const float quad[6][10] = {
+        { -1.0f,  1.0f, 0.5f, -1.0f,  1.0f, 0.5f, 0.75f, 0.25f, 0.0f, 0.0f },
+        {  1.0f,  1.0f, 0.5f,  1.0f,  1.0f, 0.5f, 0.75f, 0.25f, 1.0f, 0.0f },
+        { -1.0f, -1.0f, 0.5f, -1.0f, -1.0f, 0.5f, 0.75f, 0.25f, 0.0f, 1.0f },
+        {  1.0f,  1.0f, 0.5f,  1.0f,  1.0f, 0.5f, 0.75f, 0.25f, 1.0f, 0.0f },
+        {  1.0f, -1.0f, 0.5f,  1.0f, -1.0f, 0.5f, 0.75f, 0.25f, 1.0f, 1.0f },
+        { -1.0f, -1.0f, 0.5f, -1.0f, -1.0f, 0.5f, 0.75f, 0.25f, 0.0f, 1.0f }
+    };
+    static const UINT xs[4] = { 256u, 768u, 256u, 768u };
+    static const UINT ys[4] = { 192u, 192u, 576u, 576u };
+    const char *prefix = hardware ? "Hwvs" : "Swvs";
+    D9_PRESENT present;
+    D9_LOCKED locked;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *texture = 0;
+    DWORD argb[4];
+    char key[48];
+    HRESULT hr;
+    UINT n;
+    UINT x;
+    UINT y;
+
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        hardware ? D9_CREATE_HARDWARE_VP : D9_CREATE_SOFTWARE_VP, &present,
+        &device);
+    wsprintfA(key, "%sTexGenDeviceHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return;
+    }
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, 64u, 64u, 1u, 0ul, D9_FMT_A8R8G8B8, D9_POOL_MANAGED,
+        &texture, 0);
+    d9_zero(&locked, sizeof(locked));
+    if (hr == 0 && texture != 0) {
+        hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+            texture, 0u, &locked, 0, 0ul);
+    }
+    if (hr != 0 || locked.bits == 0) {
+        wsprintfA(key, "%sTexGen", prefix);
+        d9_line(key, "NO-TEXTURE");
+        d9_release(texture);
+        d9_release(device);
+        return;
+    }
+    for (y = 0u; y < 64u; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + y * locked.pitch);
+
+        for (x = 0u; x < 64u; ++x) {
+            row[x] = y < 32u ? (x < 32u ? D9_RED : D9_GREEN)
+                             : (x < 32u ? D9_BLUE : 0xfffffffful);
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_LIGHTING,
+                                                       0ul);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, texture);
+    for (n = 0u; n < 5u; ++n) {
+        int pass = 1;
+        UINT i;
+
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZ_NORMAL_TEX2);
+        ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+            device, D9_TS_TEXTURE0, rows[n].matrix);
+        ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+            device, 0ul, D9_TSS_TEXCOORDINDEX, rows[n].index);
+        ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+            device, 0ul, D9_TSS_TEXTURETRANSFORMFLAGS, rows[n].flags);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, quad, sizeof(quad[0]));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        wsprintfA(key, "%s%s", prefix, rows[n].name);
+        if (!d9_read(device, key, 4ul, xs, ys, argb)) {
+            d9_line(key, "NO-READ");
+            continue;
+        }
+        for (i = 0u; i < 4u; ++i) {
+            wsprintfA(key, "%s%s%u", prefix, rows[n].name, i);
+            d9_hx(key, argb[i]);
+            pass = pass && d9_matches(argb[i], rows[n].want[i]);
+        }
+        wsprintfA(key, "%s%s", prefix, rows[n].name);
+        d9_line(key, pass ? "PASS" : "FAIL");
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, 0);
+    d9_hwvs_many_ps(device, prefix);
+    d9_release(texture);
+    d9_release(device);
+}
+
 
 /*
  * HwVs9 (2026-12-21): hardware vertex processing, where the HAL claims a
@@ -10324,6 +10592,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_hwvs_rtt(d3d, window);
                 d9_hwvs_shadow(d3d, window, 1);
                 d9_hwvs_shadow(d3d, window, 0);
+                d9_hwvs_texgen(d3d, window, 1);
+                d9_hwvs_texgen(d3d, window, 0);
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);
