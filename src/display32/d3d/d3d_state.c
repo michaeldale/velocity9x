@@ -187,6 +187,23 @@ v9x_u32 v9x_d3d_state_depth_rescale(v9x_u32 value, v9x_u32 from_bits,
     return v9x_d3d_state_depth_widen(value, from_bits, to_bits);
 }
 
+v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
+                                  v9x_u32 has_alpha)
+{
+    if (has_alpha == 0ul || alpha_diffuse != 0ul ||
+        texop == V9X_R3D_TEXOP_DECALALPHA) {
+        return V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    }
+    return texop == V9X_R3D_TEXOP_MODULATEALPHA ? V9X_R3D_ABI_ALPHAOP_MODULATE
+                                                : V9X_R3D_ABI_ALPHAOP_REPLACE;
+}
+
+v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func)
+{
+    return enable != 0ul && func >= V9X_R3D_CMP_NEVER &&
+           func < V9X_R3D_CMP_ALWAYS ? 1ul : 0ul;
+}
+
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
                                    v9x_u32 depth_pitch)
 {
