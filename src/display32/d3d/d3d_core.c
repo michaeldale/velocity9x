@@ -8364,6 +8364,11 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
         }
         (void)v9x_d3d_tnl_stage_state(&block->state, stage, state, value, 1);
     }
+    /* And a DDI 8 or 9 context's vertex state, as its render states are. */
+    if (context->vp != 0 && context->pid == GetCurrentProcessId()) {
+        v9x_vp_tnl_stage_state((V9X_VP_STATE *)context->vp, stage, state,
+                               value);
+    }
     /* What a state block's CAPTURE reads back (d3d_sblock.h). */
     if (context->sblock != 0) {
         v9x_d3d_sb_note_stage((V9X_D3D_SB_STORE *)context->sblock, stage,
@@ -17433,10 +17438,12 @@ static V9X_SM_INST v9x_d3d_ff9_room[V9X_D3D_FF9_PROGRAMS]
                                    [V9X_D3D_FFVS_INSTS];
 static V9X_SM_PROGRAM v9x_d3d_ff9_program[V9X_D3D_FF9_PROGRAMS];
 static V9X_R3D_TNL_KEY v9x_d3d_ff9_keys[V9X_D3D_FF9_PROGRAMS];
+static V9X_D3D_FFVS_SETS v9x_d3d_ff9_key_sets[V9X_D3D_FF9_PROGRAMS];
 static DWORD v9x_d3d_ff9_serial[V9X_D3D_FF9_PROGRAMS];
 static DWORD v9x_d3d_ff9_next;
 static DWORD v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;
 static V9X_R3D_TNL_KEY v9x_d3d_ff9_key;
+static V9X_D3D_FFVS_SETS v9x_d3d_ff9_sets;
 static V9X_R3D_TNL_CONSTANTS v9x_d3d_ff9_tnl;
 static v9x_u32 v9x_d3d_ff9_block[V9X_VP_VS_CONSTANTS][4];
 static const void *v9x_d3d_ff9_block_owner;
@@ -17446,6 +17453,28 @@ static DWORD v9x_d3d_ff9_block_state;
 static DWORD v9x_d3d_ff9_block_pid;
 static V9X_D3D_TNL_LAYOUT v9x_d3d_ff9_block_layout;
 static DWORD v9x_d3d_ff9_block_version;
+
+/* The set each unit's stage names, into v9x_d3d_ff9_sets, and a unit that
+ * reads one of the vertex's counted in the key: a second stage often reads
+ * set 0 too, of a vertex with no other. */
+static void v9x_d3d_ff9_choose_sets(const V9X_VP_STATE *vp,
+                                    const V9X_D3D_TNL_LAYOUT *layout)
+{
+    DWORD unit;
+    DWORD set;
+
+    for (unit = 0ul; unit < V9X_R3D_TNL_MAX_TEXTURES; ++unit) {
+        set = vp->tnl.texcoord_index[unit] & 0xfffful;
+        v9x_d3d_ff9_sets.set[unit] = set;
+        v9x_d3d_ff9_sets.floats[unit] = 0ul;
+        if (set < 8ul && layout->tex[set] != V9X_D3D_TNL_ABSENT) {
+            v9x_d3d_ff9_sets.floats[unit] = layout->tex_floats[set];
+            if (v9x_d3d_ff9_key.texture_count < unit + 1ul) {
+                v9x_d3d_ff9_key.texture_count = unit + 1ul;
+            }
+        }
+    }
+}
 
 static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
                                                  const V9X_D3D_TNL_LAYOUT *
@@ -17464,6 +17493,7 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
         memcmp(&v9x_d3d_ff9_block_layout, layout, sizeof(*layout)) != 0) {
         v9x_d3d_tnl_key(&vp->tnl, layout, &v9x_d3d_ff9_key,
                         &v9x_d3d_ff9_tnl);
+        v9x_d3d_ff9_choose_sets(vp, layout);
         /* c0-c89; the rest of the block stays zero. */
         memcpy(v9x_d3d_ff9_block, &v9x_d3d_ff9_tnl,
                sizeof(v9x_d3d_ff9_tnl));
@@ -17482,7 +17512,9 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
     for (slot = 0ul; slot < V9X_D3D_FF9_PROGRAMS; ++slot) {
         if (v9x_d3d_ff9_serial[slot] != 0ul &&
             memcmp(&v9x_d3d_ff9_keys[slot], &v9x_d3d_ff9_key,
-                   sizeof(v9x_d3d_ff9_key)) == 0) {
+                   sizeof(v9x_d3d_ff9_key)) == 0 &&
+            memcmp(&v9x_d3d_ff9_key_sets[slot], &v9x_d3d_ff9_sets,
+                   sizeof(v9x_d3d_ff9_sets)) == 0) {
             vs->serial = v9x_d3d_ff9_serial[slot];
             return &v9x_d3d_ff9_program[slot];
         }
@@ -17494,10 +17526,12 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
     program->inst = v9x_d3d_ff9_room[slot];
     program->room = V9X_D3D_FFVS_INSTS;
     program->count = 0ul;
-    if (v9x_d3d_ffvs_build(&v9x_d3d_ff9_key, program) != V9X_STATUS_OK) {
+    if (v9x_d3d_ffvs_build(&v9x_d3d_ff9_key, &v9x_d3d_ff9_sets, program) !=
+        V9X_STATUS_OK) {
         return 0;
     }
     v9x_d3d_ff9_keys[slot] = v9x_d3d_ff9_key;
+    v9x_d3d_ff9_key_sets[slot] = v9x_d3d_ff9_sets;
     ++v9x_d3d_ff9_serials;
     if (v9x_d3d_ff9_serials == 0ul) {
         v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;

@@ -166,6 +166,11 @@ static const float *ff_register(v9x_u32 n)
     }
 }
 
+/* Null, or the sets the next comparison builds with. */
+static const V9X_D3D_FFVS_SETS *ff_sets;
+/* Null, or the two sets the reference is given in place of ff_input's. */
+static const float *ff_reference;
+
 static void ff_compare(const char *name, const V9X_R3D_TNL_KEY *key)
 {
     V9X_SM_PROGRAM program;
@@ -181,9 +186,16 @@ static void ff_compare(const char *name, const V9X_R3D_TNL_KEY *key)
     memset(&program, 0, sizeof(program));
     program.inst = ff_room;
     program.room = V9X_D3D_FFVS_INSTS;
-    FCHECK(v9x_d3d_ffvs_build(key, &program) == V9X_STATUS_OK);
-    FCHECK(v9x_r3d_tnl_ref_vertex(key, &ff_constants, &ff_input, &want) ==
-           V9X_STATUS_OK);
+    FCHECK(v9x_d3d_ffvs_build(key, ff_sets, &program) == V9X_STATUS_OK);
+    {
+        V9X_R3D_TNL_INPUT given = ff_input;
+
+        if (ff_reference != 0) {
+            memcpy(given.texture, ff_reference, 8u * sizeof(float));
+        }
+        FCHECK(v9x_r3d_tnl_ref_vertex(key, &ff_constants, &given, &want) ==
+               V9X_STATUS_OK);
+    }
     desc.defaulted = 0u;
     desc.points = 0u;
     desc.fog = 0u;
@@ -275,6 +287,7 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
 {
     V9X_R3D_TNL_KEY key;
     V9X_SM_PROGRAM program;
+    v9x_u32 n;
 
     ff_failures = 0u;
     ff_setup();
@@ -306,6 +319,81 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
     key.fog_distance = V9X_R3D_TNL_FOG_DEPTH;
     ff_compare("exp2-depth", &key);
 
+    /* Sets of one and two components through their matrices, each with a 1
+     * after its last: the reference is given them so, the program as the
+     * fetch gives them, (u, 0, 0, 1) and (u, v, 0, 1). */
+    {
+        static const V9X_D3D_FFVS_SETS shorts = { { 0u, 1u }, { 1u, 2u } };
+        static const float set[2][2][4] = {
+            { { 0.75f, 0.0f, 0.0f, 1.0f }, { -1.5f, 2.25f, 0.0f, 1.0f } },
+            { { 0.75f, 1.0f, 0.0f, 0.0f }, { -1.5f, 2.25f, 1.0f, 0.0f } }
+        };
+        V9X_R3D_TNL_INPUT kept = ff_input;
+
+        memset(&key, 0, sizeof(key));
+        key.model = V9X_R3D_TNL_MODEL_D3D7;
+        key.texture_count = 2u;
+        key.texture_matrix = 3u;
+        memcpy(ff_input.texture, set[0], sizeof(set[0]));
+        ff_reference = &set[1][0][0];
+        ff_sets = &shorts;
+        ff_compare("short-sets", &key);
+        ff_sets = 0;
+        ff_reference = 0;
+        ff_input = kept;
+        /* Both units from set 0: the declarations name it twice. */
+        {
+            static const V9X_D3D_FFVS_SETS shared = { { 0u, 0u },
+                                                      { 2u, 2u } };
+            v9x_u32 named = 0u;
+
+            memset(&program, 0, sizeof(program));
+            program.inst = ff_room;
+            program.room = V9X_D3D_FFVS_INSTS;
+            FCHECK(v9x_d3d_ffvs_build(&key, &shared, &program) ==
+                   V9X_STATUS_OK);
+            for (n = 0u; n < program.count; ++n) {
+                if (program.inst[n].op == V9X_SM_OP_DCL &&
+                    program.inst[n].imm[0] == 5u) {
+                    FCHECK(program.inst[n].imm[1] == 0u);
+                    ++named;
+                }
+            }
+            FCHECK(named == 2u);
+        }
+    }
+
+    /* Coordinates made from the vertex (D3DTSS_TCI_*), unlit: the eye
+     * position through a matrix, as the Far Cry demo's ground has its
+     * surface pattern, and the eye normal; then the reflection, with an
+     * infinite viewer and a local one, the normal normalised. */
+    memset(&key, 0, sizeof(key));
+    key.model = V9X_R3D_TNL_MODEL_D3D7;
+    key.inputs = V9X_R3D_TNL_IN_NORMAL;
+    key.texture_count = 2u;
+    key.texture_matrix = 1u;
+    key.texture_gen = V9X_R3D_TNL_GEN_POSITION |
+                      (V9X_R3D_TNL_GEN_NORMAL << 4);
+    ff_input.normal[0] = 0.3f;
+    ff_input.normal[1] = -0.8f;
+    ff_input.normal[2] = 1.7f;
+    ff_compare("generated-position-normal", &key);
+    key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION;
+    key.flags = V9X_R3D_TNL_NORMALIZE;
+    ff_compare("generated-reflection", &key);
+    key.flags |= V9X_R3D_TNL_LOCAL_VIEWER;
+    ff_compare("generated-reflection-local", &key);
+    /* A generated set reads none of the vertex's own. */
+    memset(&program, 0, sizeof(program));
+    program.inst = ff_room;
+    program.room = V9X_D3D_FFVS_INSTS;
+    key.texture_count = 1u;
+    FCHECK(v9x_d3d_ffvs_build(&key, 0, &program) == V9X_STATUS_OK);
+    for (n = 0u; n < program.count; ++n) {
+        FCHECK(program.inst[n].op != V9X_SM_OP_DCL ||
+               program.inst[n].dst.index < 4u);
+    }
+
     /* Lit, Direct3D's model. One directional light, a normal, the
      * material for every term, no specular. */
     ff_lights();
@@ -316,6 +404,13 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
     key.light_count = 1u;
     key.light_types = V9X_R3D_TNL_LIGHT_DIRECTIONAL;
     ff_compare("lit-directional", &key);
+
+    /* The same with a generated reflection beside the lighting. */
+    key.texture_count = 1u;
+    key.texture_gen = V9X_R3D_TNL_GEN_REFLECTION;
+    ff_compare("lit-reflection", &key);
+    key.texture_count = 0u;
+    key.texture_gen = 0u;
 
     /* Point, spot and directional with specular, a local viewer,
      * normalisation, colours as the diffuse and specular sources, fog. */
@@ -359,7 +454,7 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
     memset(&program, 0, sizeof(program));
     program.inst = ff_room;
     program.room = V9X_D3D_FFVS_INSTS;
-    FCHECK(v9x_d3d_ffvs_build(&key, &program) == V9X_STATUS_UNSUPPORTED);
+    FCHECK(v9x_d3d_ffvs_build(&key, 0, &program) == V9X_STATUS_UNSUPPORTED);
 
     printf("d3d_ffvs: %s\n", ff_failures == 0u ? "all passed" : "FAILED");
     return ff_failures;

@@ -117,11 +117,12 @@ v9x_u32 v9x_d3d_ps9_set_constants(float c[V9X_D3D_PS9_CONSTANTS][4],
 
 /* The size of the core's own table and pool, here so the host test holds
  * them to a real program's count: AquaMark 3 creates 63 shaders on one
- * device, and 32 slots lost it every draw under the last 31. A slot is 40
- * bytes and a pool entry 96, 778 KiB in all, touched only as shaders are
+ * device, and 32 slots lost it every draw under the last 31; the Far Cry
+ * demo names 345, and 256 slots lost it those past the 264th. A slot is 40
+ * bytes and a pool entry 96, 3.1 MiB in all, touched only as shaders are
  * created. */
-#define V9X_D3D_PS9_TABLE_SLOTS 256u
-#define V9X_D3D_PS9_POOL        8192u
+#define V9X_D3D_PS9_TABLE_SLOTS 1024u
+#define V9X_D3D_PS9_POOL        32768u
 
 typedef struct v9x_d3d_ps9_shader {
     const void *owner;
