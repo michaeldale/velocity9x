@@ -52,11 +52,14 @@ refused: with that alone, 195 host checks failed.
 - Six complete Game Test 2 frames show rusted walls, grating, crates and
   armour with their bumps.
 
-- 3DMark03 then ran to its end, 48 (51 before; recorded, not judged). Frames
-  of Game Tests 3 and 4 were saved on the machine in that run and have not
-  been seen: it dropped off the network as they were being fetched
-  ([USB issue](../issues/2026-11-13-netbook-usb-bugcheck-fe-at-idle.md)). So
-  whether Game Test 4's sky and stream are right is open.
+- 3DMark03 then ran to its end, 48 (51 before; recorded, not judged). Three
+  complete frames each of Game Tests 3 and 4 from that run look right: the
+  trolls and their cave lit and bumped, and Mother Nature's sky, sun, stream
+  and reflections. The stream's frame agrees by eye with
+  [Haswell's](../probe/haswell-3dmark03-2026-12-11/gt4-mother-nature-frame.png).
+- The black sky and stream seen on boot 532 are gone. That screenshot had no
+  status bar. Whether it was an unfinished frame or this fault was not
+  separated.
 
 ## Not covered
 

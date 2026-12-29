@@ -96,3 +96,6 @@ on the desktop: nothing was drawing. The client's first reply was not a valid
 frame ("Invalid V9XR frame magic"), so the bytes were already wrong. The
 screen has not been read. No large transfer from this machine is safe until
 the adapter or its driver is changed.
+
+Boot 540, same evening: six files of 197 KB, three seconds apart, came
+across without trouble. The frames were shrunk on the machine first.

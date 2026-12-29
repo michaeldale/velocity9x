@@ -47,7 +47,7 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
 - **`intel-gma` package, the same chips: pixel shaders 1.2 to 1.4 in DirectX 9
   no longer lose their results.** Surfaces lit by such shaders came out smooth
-  or solid white. 3DMark03's Game Test 2 now shows its textures and bump maps
+  or solid white. 3DMark03's Game Tests 2 and 3 now show their textures and bump maps
   on a GMA 950
   ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to

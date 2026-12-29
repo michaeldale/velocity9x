@@ -6,6 +6,11 @@ Evidence:
 [`../probe/gen3-dx9-vertex-buffers-netbook-2026-12-22/`](../probe/gen3-dx9-vertex-buffers-netbook-2026-12-22/),
 `3dmark03-frames-boot495.png`, `-boot497.png` and `-boot498.png`.
 
+**Closed 2026-12-29**, fixed in two parts: DirectX 9's states
+([record](../decisions/2026-12-29-gen3-dx9-states.md)) and the registers of
+1.x shaders ([record](../decisions/2026-12-29-gen3-has-three-u-registers.md)).
+Complete frames of Game Tests 2, 3 and 4 look right.
+
 ## Seen
 
 - Screenshots of Game Test 2 (Battle of Proxycon) and Game Test 3 (Troll's
