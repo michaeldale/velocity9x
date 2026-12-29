@@ -592,6 +592,8 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
 /* DST_SEL_W 5: the constant 1 (SQ_SEL_1). */
 #define EG_TEX_SWIZZLE_XYZ1         ((0ul << 16) | (1ul << 19) | (2ul << 22) | (5ul << 25))
+/* L16: luminance in all three colours, alpha 1, in either order. */
+#define EG_TEX_SWIZZLE_XXX1         (5ul << 25)
 #define EG_TEX_VALID_TEXTURE        0x80000000ul /* TYPE(2) << 30 */
 #define EG_VTX_VALID_BUFFER         0xc0000000ul /* TYPE(3) << 30 */
 #define EG_VTX_SWIZZLE_XYZW         ((0ul << 3) | (1ul << 6) | (2ul << 9) | (3ul << 12))
@@ -928,7 +930,8 @@ v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
 static v9x_u32 v9x_eg_3d_texel_bytes(v9x_u32 format)
 {
     if (format == V9X_EG_COLOR_5_6_5 || format == V9X_EG_COLOR_1_5_5_5 ||
-        format == V9X_EG_COLOR_4_4_4_4 || format == V9X_EG_COLOR_8_8) {
+        format == V9X_EG_COLOR_4_4_4_4 || format == V9X_EG_COLOR_8_8 ||
+        format == V9X_EG_FORMAT_16) {
         return 2ul;
     }
     return format == V9X_EG_COLOR_8_8_8_8 ? 4ul : 0ul;
@@ -1257,6 +1260,7 @@ static int v9x_eg_3d_state_valid(const struct v9x_eg_3d_state *state)
           state->texture_format != V9X_EG_COLOR_1_5_5_5 &&
           state->texture_format != V9X_EG_COLOR_4_4_4_4 &&
           state->texture_format != V9X_EG_COLOR_8_8_8_8 &&
+          state->texture_format != V9X_EG_FORMAT_16 &&
           !V9X_EG_FORMAT_IS_BC(state->texture_format)))) {
         return 0;
     }
@@ -1388,7 +1392,9 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
          * under SRCALPHA, boot 21). An XRGB8888 texture's top byte is not
          * alpha either. A DXT block decodes red into x, where these
          * shaders have blue. */
-        v9x_eg_pm4_put(stream, V9X_EG_FORMAT_IS_BC(state->texture_format) ?
+        v9x_eg_pm4_put(stream, state->texture_format == V9X_EG_FORMAT_16 ?
+                               EG_TEX_SWIZZLE_XXX1 :
+                               V9X_EG_FORMAT_IS_BC(state->texture_format) ?
                                EG_TEX_SWIZZLE_ZYXW :
                                state->texture_format == V9X_EG_COLOR_5_6_5 ||
                                state->texture_opaque != 0ul ?
@@ -1736,6 +1742,8 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                EG_TEX_SIGNED |
                                (texture->format == V9X_EG_COLOR_8_8 ?
                                 EG_TEX_SWIZZLE_XY01 : EG_TEX_SWIZZLE_XYZW) :
+                               texture->format == V9X_EG_FORMAT_16 ?
+                               EG_TEX_SWIZZLE_XXX1 :
                                V9X_EG_FORMAT_IS_BC(texture->format) ?
                                EG_TEX_SWIZZLE_XYZW :
                                texture->format == V9X_EG_COLOR_5_6_5 ||
