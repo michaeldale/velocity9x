@@ -38,6 +38,16 @@ build identifier so exact guest-tested binaries remain traceable.
     Tournament's detail textures use depth bias, and they look the same
     without it. The other three chips have not run any of this
     ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
+  1.3.** The card's drawing engine now runs them, with up to four textures and
+  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
+  there yet.
+- **Cards with pixel shaders: pictures meant to fade or be hidden do so.** Max
+  Payne's health figure stood in its cutscenes and its comic strips were
+  black, and Hitman 2's opening text had a faint box around it. All three are
+  right on the RTX 3080. The HD 4600 has run its checks with the change; no
+  other card has
+  ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 
 ## 1.13.1 - 2026-12-29
 

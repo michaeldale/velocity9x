@@ -387,7 +387,8 @@ static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
 }
 
 /*
- * Direct3D 5's one-unit blends: DECAL and COPY take the texel; MODULATE and
+ * Direct3D 5's one-unit blends: DECAL and COPY take the texel, or its
+ * colour with the vertex's alpha where the core says so; MODULATE and
  * MODULATEALPHA multiply all four channels, which for a texture without
  * alpha keeps the vertex's, since the sampler then reads 1. MODULATE on a
  * texture with alpha takes the texel's alone unless the core says the
@@ -403,7 +404,9 @@ static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
     case V9X_R3D_TEXOP_DECAL:
     case V9X_R3D_TEXOP_COPY:
         combine->color[0] = V9X_GA102_D3D_COLOR_REPLACE;
-        combine->alpha[0] = V9X_GA102_D3D_ALPHA_REPLACE;
+        combine->alpha[0] = draw->texture.alpha_diffuse != 0ul ?
+                            V9X_GA102_D3D_ALPHA_FRAGMENT :
+                            V9X_GA102_D3D_ALPHA_REPLACE;
         return 1;
     case V9X_R3D_TEXOP_MODULATE:
     case V9X_R3D_TEXOP_MODULATEALPHA:

@@ -474,6 +474,23 @@ v9x_u32 v9x_d3d_state_census_key(const V9X_R3D_DRAW *draw)
     return key;
 }
 
+int v9x_d3d_state_stage0_alpha_lost(const V9X_D3D_STATE_STAGE *stage0)
+{
+    v9x_u32 alpha = v9x_d3d_state_stage_alpha(stage0, 0);
+
+    switch (v9x_d3d_state_stage_color(stage0, 0, 1)) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        return alpha != V9X_R3D_ABI_ALPHAOP_REPLACE;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+    case V9X_R3D_COLOROP_MODULATE2X:
+        return alpha == V9X_D3D_STATE_NONE;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        return alpha != V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    default:
+        return 0;
+    }
+}
+
 v9x_u32 v9x_d3d_state_stage0_alpha_diffuse(const V9X_D3D_STATE_STAGE *stage0)
 {
     int textured;

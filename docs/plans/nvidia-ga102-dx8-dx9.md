@@ -1,7 +1,7 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: started. Slices 1 and 2 are written and pass on the
-host; nothing here has run on the card.
+Date: 2026-12-29. Status: started. Slices 1 and 2 run on the card: V9XD32
+passes with every pixel shader program it has but the cube ones (boot 60).
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -17,10 +17,10 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 
 | Feature | HD 4600 | RTX 3080 | Slice |
 |---|---|---|---|
-| Pixel shaders 1.0 to 1.3 | yes | written, not run | 1, 2 |
-| DirectX 8 device (DDI 8) | yes | written, not run | 2 |
+| Pixel shaders 1.0 to 1.3 | yes | yes, boot 60 | 1, 2 |
+| DirectX 8 device (DDI 8) | yes | yes, boot 60 | 2 |
 | Cube maps | yes | no | 3 |
-| Signed bump formats Q8W8V8U8, V8U8 | yes | written, not run | 2 |
+| Signed bump formats Q8W8V8U8, V8U8 | yes | yes, boot 60 | 2 |
 | L6V5U5, L16 | yes | no | 3 |
 | Border colour, anisotropy, level bias | yes | no | 3 |
 | Stencil (D24S8) | yes | no | 4 |
@@ -59,7 +59,10 @@ decides.
    `cube_textures_off` is set until slice 3. Gate: `V9XD32` on the card,
    3DMark 2001 SE, then Max Payne and Hitman 2 as the owner
    [describes them](../issues/2026-12-28-rtx3080-first-games-faults.md).
-   **Written 2026-12-29, host gates only.**
+   **Done 2026-12-29, boot 60:** V9XD32 passes, its 20-odd shader programs
+   within a colour step or two of the reference interpreter
+   ([report](../probe/ga102-dx8-2026-12-29/boot60-V9XD32.txt)). Max Payne
+   draws right; Hitman 2's menu and save are the owner's to look at.
 3. **Texture kinds.** Cubes tiled as six layers, L6V5U5, L16, border colour,
    anisotropy and level bias.
 4. **Stencil and alpha targets.** Z24S8 in place of the float Z for a 32-bit

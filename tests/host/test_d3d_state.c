@@ -756,9 +756,73 @@ static void test_stage0_color_input(void)
     SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
 }
 
+/*
+ * Stage 0's alpha where the DX5 blend takes another (Max Payne on the RTX
+ * 3080, 2026-12-29): its health figure is SELECTARG of the texture with the
+ * two alphas multiplied and a vertex alpha of 0, and stayed on screen; the
+ * shade over its comic strips has the vertex's alpha alone, and hid them.
+ */
+static void test_stage0_alpha_lost(void)
+{
+    V9X_D3D_STATE_STAGE stage0;
+
+    /* A decal keeps the texel's alpha and nothing else. */
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT2, A_DIFFUSE, A_TEXTURE,
+              T_DISABLE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE | A_COMPLEMENT, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* MODULATE says the texel's, both multiplied, and, beside the blend,
+     * the vertex's (alpha_diffuse); no other. */
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_DIFFUSE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_MODULATE2X, A_TEXTURE, A_DIFFUSE,
+              T_ADD, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* BLENDTEXTUREALPHA keeps the vertex's. */
+    stage_set(&stage0, T_BLENDTEX, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_BLENDTEX, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* No texture in the colour, or no stage: not this rule's
+     * (v9x_d3d_state_stage0_color_input has the decal's cut-out). */
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_DISABLE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+}
+
 unsigned int v9x_run_d3d_state_tests(void)
 {
     state_failures = 0u;
+    test_stage0_alpha_lost();
     test_stage0_color_input();
     test_census_key();
     test_two_stages();

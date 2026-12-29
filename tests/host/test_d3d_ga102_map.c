@@ -362,6 +362,22 @@ static void test_texture_refusals(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FILTER);
 }
 
+/* A decal whose alpha is the vertex's: Max Payne's shade over its comic
+ * strips, whose texture has none, was opaque and hid them. */
+static void test_decal_alpha(void)
+{
+    base();
+    bind(&draw.texture);
+    draw.texture.op = V9X_R3D_TEXOP_DECAL;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(state.combine.color[0] == V9X_GA102_D3D_COLOR_REPLACE &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_REPLACE);
+    draw.texture.alpha_diffuse = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(state.combine.color[0] == V9X_GA102_D3D_COLOR_REPLACE &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_FRAGMENT);
+}
+
 /* A shader's stage: the same entries a fixed-function unit gets, and the
  * signed formats, which only a shader reads. */
 static void test_stage(void)
@@ -602,6 +618,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_alpha();
     test_texture();
     test_texture_refusals();
+    test_decal_alpha();
     test_stage();
     test_combine();
     test_key();

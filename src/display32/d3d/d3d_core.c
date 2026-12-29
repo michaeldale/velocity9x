@@ -1670,6 +1670,74 @@ static void v9x_d3d_drawlog_target(const V9X_D3D_CONTEXT *context,
     record[3] = (z_enable & 0xfful) | ((z_write & 0xfful) << 8);
 }
 
+static V9X_D3D_SURFACE_HANDLE *v9x_d3d_ddi7_surface(
+    const V9X_D3D_CONTEXT *context, DWORD handle);
+
+/*
+ * What the stages of a DDI 8 or 9 draw were set to, in the record's words
+ * 16 to 31: 16 the ops, a byte each - stage 0's colour and alpha, stage
+ * 1's; 17 and 18 the two stages' arguments, a byte each - colour 1 and 2,
+ * alpha 1 and 2; 19 the texture factor; 20 and 21 the first vertex's two
+ * words after its position, the colours where the format has both; 22 to
+ * 24 and 25 to 27 each stage's texture: its handle, its width and height,
+ * and its FourCC or alpha mask; 28 specular, fog and alpha test.
+ */
+#define V9X_D3D_DRAWLOG_STAGES 16u
+
+static DWORD v9x_d3d_drawlog_four(DWORD a, DWORD b, DWORD c, DWORD d)
+{
+    return (a & 0xfful) | ((b & 0xfful) << 8) | ((c & 0xfful) << 16) |
+           ((d & 0xfful) << 24);
+}
+
+static void v9x_d3d_drawlog_stages(const V9X_D3D_CONTEXT *context,
+                                   const V9X_DP2_DRAW *draw, DWORD *words)
+{
+    const V9X_D3D_SURFACE_HANDLE *entry;
+    const V9X_DD_SURFACE_LCL *surface;
+    const DWORD *first;
+    DWORD stage;
+
+    words[0] = v9x_d3d_drawlog_four(
+        context->stage_color_op, context->stage_alpha_op,
+        context->stage1_color_op, context->stage1_alpha_op);
+    words[1] = v9x_d3d_drawlog_four(
+        context->stage_color_arg1, context->stage_color_arg2,
+        context->stage_alpha_arg1, context->stage_alpha_arg2);
+    words[2] = v9x_d3d_drawlog_four(
+        context->stage1_color_arg1, context->stage1_color_arg2,
+        context->stage1_alpha_arg1, context->stage1_alpha_arg2);
+    words[3] = context->texture_factor;
+    if (draw->indices == 0 && draw->first < draw->vertex_count &&
+        draw->vertex_stride >= 24ul) {
+        first = (const DWORD *)(draw->vertices +
+                                draw->first * draw->vertex_stride);
+        words[4] = first[4];
+        words[5] = first[5];
+    }
+    for (stage = 0ul; stage < 2ul; ++stage) {
+        words[6ul + stage * 3ul] = context->ddi8_ps_stage[stage].texture;
+        entry = v9x_d3d_ddi7_surface(context,
+                                     context->ddi8_ps_stage[stage].texture);
+        if (entry == 0 || entry->surface == 0) {
+            continue;
+        }
+        surface = (const V9X_DD_SURFACE_LCL *)entry->surface;
+        if (surface->lpGbl == 0) {
+            continue;
+        }
+        words[7ul + stage * 3ul] = (DWORD)surface->lpGbl->wWidth |
+                                   ((DWORD)surface->lpGbl->wHeight << 16);
+        words[8ul + stage * 3ul] =
+            (surface->lpGbl->ddpfSurface.dwFlags & V9X_DDPF_RGB) != 0ul
+                ? surface->lpGbl->ddpfSurface.dwRGBAlphaBitMask
+                : surface->lpGbl->ddpfSurface.dwFourCC;
+    }
+    words[12] = (context->specular_enable != 0ul ? 1ul : 0ul) |
+                (context->fog_enable != 0ul ? 2ul : 0ul) |
+                (context->alpha_test_enable != 0ul ? 4ul : 0ul);
+}
+
 static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
                                    v9x_u32 op, DWORD path,
                                    const V9X_DP2_DRAW *draw)
@@ -1687,6 +1755,7 @@ static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
     record[2] = draw->count;
     record[4] = context->ddi8_fvf;
     record[5] = context->ddi8_ps;
+    v9x_d3d_drawlog_stages(context, draw, &record[V9X_D3D_DRAWLOG_STAGES]);
 
     wanted = v9x_d3d_drawlog_vertices(draw->primitive, draw->count);
     if (wanted > V9X_D3D_DRAWLOG_SCAN_MAX) {
@@ -14647,6 +14716,20 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
          (context->stage_two != V9X_D3D_STAGES_TWO &&
           !v9x_d3d_stage0_one_unit(ops, context)))) {
         return v9x_d3d_ps_fixed(stages, 4ul, specular, tokens);
+    }
+    /* Stage 0 alone with an alpha its DX5 blend does not give, where a
+     * blend or the alpha test reads it. Max Payne's hidden health figure
+     * showed, and its comic strips were covered (the RTX 3080, boot 61,
+     * docs\issues\2026-12-28-rtx3080-first-games-faults.md). With no
+     * texture the program would read black for it, and it knows no colour
+     * key: those draws stay as they were. */
+    if (context->stage_two != V9X_D3D_STAGES_TWO &&
+        context->ddi8_ps_stage[0].texture != 0ul &&
+        context->color_key_enable == 0ul &&
+        (context->alpha_blend_enable != 0ul ||
+         context->alpha_test_enable != 0ul) &&
+        v9x_d3d_state_stage0_alpha_lost(&stages[0])) {
+        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
     }
     if (specular && context->fog_enable != 0ul &&
         ops->limits->specular_fog_program != 0ul &&
