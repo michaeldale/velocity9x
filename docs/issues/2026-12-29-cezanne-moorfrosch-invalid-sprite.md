@@ -104,3 +104,6 @@ read.
   [colour-keyed blits read video memory by the byte](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md).
 
 Answered by the owner at 09:02 UTC: "It's always draws correctly."
+
+The owner also sees the picture scroll from top to bottom by itself, rarely.
+By their account it happens on other computers without this driver too.
