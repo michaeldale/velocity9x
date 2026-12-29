@@ -14069,7 +14069,7 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
          * 1.1 (tests\host\test_vi_ps20.c's, test_intel_hsw_ps20.c's and
          * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. And on
          * one that runs vertex shaders (ts_ps20.c's Evergreen), whose
-         * draws look in the 2.0 table alone. */
+         * draws under one look in the 2.0 table alone. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
              (entry[2] >= V9X_D3D_PS9_VERSION_12 &&
@@ -14107,9 +14107,17 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
              * there (v9x_d3d_ddi8_draw), and the runtime's
              * transformed vertices keep the 2.0 table's in-place path.
              * 3DMark03's vertex shader test fell from 20.0 to 15.8 fps
-             * with every 1.1 draw on the 2.0 builder (2026-12-27). */
+             * with every 1.1 draw on the 2.0 builder (2026-12-27). And
+             * where the engine runs vertex shaders but draws nothing in
+             * place, for the runtime's transformed vertices, whose wide
+             * vertex is twice the 1.1 path's: 3DMark03's second processor
+             * test ran at 1.5 fps on the HD 5450 with those on the 2.0
+             * table and 1.9 here (2026-12-29). */
             if (entry[2] != V9X_D3D_PS9_VERSION_11 ||
-                v9x_d3d_engine() == 0 || v9x_d3d_engine()->draw_vs11 == 0) {
+                v9x_d3d_engine() == 0 ||
+                (v9x_d3d_engine()->draw_vs11 == 0 &&
+                 (v9x_d3d_engine()->draw_shader9_vs == 0 ||
+                  v9x_d3d_engine()->draw_shader9_fetch != 0))) {
                 at += 8ul + entry[1];
                 continue;
             }
@@ -18922,10 +18930,11 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     /* A 1.1 program kept on both tables (v9x_d3d_ddi8_create_shaders):
      * untransformed vertices, a vertex shader's or the fixed function's,
      * take it from the 1.1 table, whose kernels the vertex stage draws
-     * them under; transformed ones stay on the 2.0 table's path. */
+     * them under; transformed ones stay on the 2.0 table's path, if
+     * that draws them in place. */
     if (shader9 != 0 && shader9->program.major == 1ul &&
         shader9->program.minor == 1ul &&
-        (vs_program != 0 ||
+        (vs_program != 0 || ops->draw_shader9_fetch == 0 ||
          (context->ddi8_fvf != 0ul &&
           (context->ddi8_fvf & 0x00eul) != 0x004ul /* XYZRHW */))) {
         shader = v9x_d3d_ps_find(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
