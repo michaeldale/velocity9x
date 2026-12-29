@@ -88,6 +88,7 @@
 #define V9X_VBIOS_PANEL_NO_OTHER ((v9x_u16)13u) /* no usable timing declared */
 #define V9X_VBIOS_PANEL_NO_COPY  ((v9x_u16)14u) /* the BIOS holds no copy */
 #define V9X_VBIOS_PANEL_COPIES   ((v9x_u16)15u) /* more than one copy */
+#define V9X_VBIOS_PANEL_RECHECK  ((v9x_u16)16u) /* look again unpatched */
 
 /*
  * The panel's timing where there is no EDID: the BIOS's own tables, as
@@ -159,9 +160,22 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
  * ext is the first extension block, or null. The record is the one below;
  * width and height are the replacement's.
  *
- * listed says the BIOS already offers the monitor's own size, which HDMI and
- * DisplayPort allow past 165 MHz: then nothing is planned.
+ * listed is what this start's mode list says, as the flags below. NATIVE: the
+ * BIOS offers the monitor's own size, which HDMI and DisplayPort allow past
+ * 165 MHz, so nothing is planned. LARGER: it offers some size past 1024x768,
+ * so it found a timing to work from, and nothing is planned either: on a 4K
+ * monitor the replacement took 1600x1200 away and stretched 4:3 sizes
+ * (docs\decisions\2026-12-29-hd4000-sizes-over-165-mhz.md).
+ *
+ * Once the replacement is in, the list is the replacement's own and LARGER
+ * says nothing about the BIOS. RULED says the record was planned under this
+ * rule, and it stays (ALREADY). A record without it is from a driver that did
+ * not look: RECHECK, the caller takes it away, and the next start shows what
+ * the BIOS offers by itself.
  */
+#define V9X_VBIOS_LISTED_NATIVE ((v9x_u16)1u)
+#define V9X_VBIOS_LISTED_LARGER ((v9x_u16)2u)
+#define V9X_VBIOS_LISTED_RULED  ((v9x_u16)4u)
 #define V9X_VBIOS_CLOCK_LIMIT ((v9x_u16)16500u)   /* 10 kHz units */
 
 v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
@@ -193,6 +207,9 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
 #define V9X_VBIOS_PATCH_SECTION "Velocity9x"
 #define V9X_VBIOS_PATCH_KEY "VbiosPanelPatch"
 #define V9X_VBIOS_EDID_KEY "VbiosEdidPatch"
+/* "1" beside a V9X_VBIOS_EDID_KEY planned with V9X_VBIOS_LISTED_LARGER
+ * looked at. The mini-VDD does not read it. */
+#define V9X_VBIOS_EDID_RULE_KEY "VbiosEdidRule"
 /* The filled slot's first VBE mode number, in hex: three modes from it. */
 #define V9X_VBIOS_MODES_KEY "VbiosPanelModes"
 

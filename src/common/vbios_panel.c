@@ -651,7 +651,7 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
     if (v9x_edid_parse(edid, &summary) != V9X_TRUE) {
         return V9X_VBIOS_PANEL_NO_EDID;
     }
-    if (listed == V9X_TRUE ||
+    if ((listed & V9X_VBIOS_LISTED_NATIVE) != 0u ||
         v9x_vbios_word(preferred) <= V9X_VBIOS_CLOCK_LIMIT) {
         return V9X_VBIOS_PANEL_IN_LIMIT;
     }
@@ -687,11 +687,19 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
     if (count == 0u) {
         /* Replaced at this boot, or not a BIOS that keeps one. */
         at = v9x_vbios_find_copy(rom, rom_bytes, patch->new_bytes, &count);
-        code = V9X_VBIOS_PANEL_ALREADY;
+        code = (listed & V9X_VBIOS_LISTED_RULED) != 0u ?
+               V9X_VBIOS_PANEL_ALREADY : V9X_VBIOS_PANEL_RECHECK;
+    } else if ((listed & V9X_VBIOS_LISTED_LARGER) != 0u) {
+        /* The monitor's own timing is in place, so the list is the BIOS's. */
+        code = V9X_VBIOS_PANEL_IN_LIMIT;
     }
     if (count != 1u) {
         v9x_vbios_zero(patch);
         return count == 0u ? V9X_VBIOS_PANEL_NO_COPY : V9X_VBIOS_PANEL_COPIES;
+    }
+    if (code != V9X_VBIOS_PANEL_PLANNED && code != V9X_VBIOS_PANEL_ALREADY) {
+        v9x_vbios_zero(patch);
+        return code;
     }
     if ((at / V9X_VBIOS_PAM_HALF_BYTES) !=
         ((at + V9X_VBIOS_DTD_BYTES - 1u) / V9X_VBIOS_PAM_HALF_BYTES)) {

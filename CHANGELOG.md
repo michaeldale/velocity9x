@@ -6,6 +6,15 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.14.0 - not yet released
 
+- **`intel-gma` package, HD 2500 to HD 4600 class on a monitor above 165 MHz,
+  a 4K one for example: the sizes the BIOS offers are back.** Since 1.12.0 an
+  HD 4000 on a 4K monitor lost 1600x1200, and 1024x768 was stretched. The driver
+  now replaces the monitor's timing only when the BIOS offers nothing past
+  1024x768. A PC that already runs 1.12.0 or 1.13.0 needs two restarts. One that
+  needs the replacement (GitHub issue 81) loses the larger sizes for one start,
+  then has them again. Tested without hardware only
+  ([record](docs/decisions/2026-12-29-hd4000-sizes-over-165-mhz.md)).
+
 ## 1.13.0 - 2026-12-28
 
 - **`intel-gma` package, Intel HD Graphics on 4th-generation Core (HD 4600

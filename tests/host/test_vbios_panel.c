@@ -570,8 +570,8 @@ static void test_vbios_replaces_a_timing_past_the_link(void)
 
     /* The next boot finds the replacement in the copy's place. */
     memcpy(&rom[EDID_COPY], timing_1080p, 18);
-    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
-                                   &patch) ==
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_RULED, &patch) ==
                V9X_VBIOS_PANEL_ALREADY);
 
     /* No extension: a standard timing, the largest of those declared. */
@@ -596,6 +596,40 @@ static void test_vbios_replaces_a_timing_past_the_link(void)
     VBIOSCHECK(patch.width == 1440u && patch.height == 900u);
 }
 
+/* Roman's HD 4000 and 4K monitor, 2026-12-28: a BIOS that already offers
+ * sizes past 1024x768 keeps its own timing. */
+static void test_vbios_leaves_a_list_with_larger_sizes(void)
+{
+    v9x_u8 edid[128];
+    v9x_u8 ext[128];
+    struct v9x_vbios_patch patch;
+
+    make_1440p(edid, ext);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_LARGER, &patch) ==
+               V9X_VBIOS_PANEL_IN_LIMIT);
+    VBIOSCHECK(patch.width == 0u);
+    /* Whatever an earlier record was planned under. */
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_LARGER |
+                                   V9X_VBIOS_LISTED_RULED, &patch) ==
+               V9X_VBIOS_PANEL_IN_LIMIT);
+
+    /* Replaced at this start by an older driver: its list cannot be told
+     * from the replacement's, so the record goes and the next start tells. */
+    memcpy(&rom[EDID_COPY], timing_1080p, 18);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_LARGER, &patch) ==
+               V9X_VBIOS_PANEL_RECHECK);
+    VBIOSCHECK(patch.width == 0u);
+    /* Planned under the rule: the larger sizes are its own work. */
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_LARGER |
+                                   V9X_VBIOS_LISTED_RULED, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+    VBIOSCHECK(patch.width == 1920u && patch.height == 1080u);
+}
+
 static void test_vbios_edid_refusals(void)
 {
     v9x_u8 edid[128];
@@ -605,8 +639,9 @@ static void test_vbios_edid_refusals(void)
     /* A monitor the BIOS can drive as it is: listed at its own size, as
      * HDMI allows, or within the limit. */
     make_1440p(edid, ext);
-    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_TRUE,
-                                   &patch) == V9X_VBIOS_PANEL_IN_LIMIT);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext,
+                                   V9X_VBIOS_LISTED_NATIVE, &patch) ==
+               V9X_VBIOS_PANEL_IN_LIMIT);
     VBIOSCHECK(patch.width == 0u);
     make_1440p(edid, ext);
     memcpy(edid + 54, timing_1080p, 18);
@@ -740,6 +775,7 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_takes_the_timing_from_the_vbt();
     test_vbios_refuses_a_bad_vbt();
     test_vbios_replaces_a_timing_past_the_link();
+    test_vbios_leaves_a_list_with_larger_sizes();
     test_vbios_edid_refusals();
     test_vbios_adds_a_1440x900_slot();
     test_vbios_formats_the_header_record();

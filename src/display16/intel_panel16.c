@@ -15,6 +15,8 @@
 
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/edid.h"
+#include "velocity9x/hw16.h"
+#include "velocity9x/vbe_modes.h"
 #include "velocity9x/vbios_panel.h"
 
 extern WORD FAR PASCAL V9xRomSelector(void);
@@ -23,6 +25,10 @@ extern DWORD v9x_minivdd_edid0;
 extern DWORD v9x_minivdd_edid1;
 extern DWORD v9x_minivdd_edid2;
 extern DWORD v9x_minivdd_edid3;
+/* modes16.c: the committed table. */
+extern V9X_HW16_MODE v9x_runtime_modes[];
+extern v9x_u8 v9x_runtime_publication[];
+extern WORD v9x_runtime_count;
 
 /* The chips whose BIOS layout has been read: the GM965's (TOMMOHP,
  * 2026-11-12) and the 945GSE's (the netbook's build 1585, 2026-12-12: the
@@ -40,6 +46,11 @@ extern DWORD v9x_minivdd_edid3;
  * (03/2012, two machines) and the i5-4570's (2026-12-23). */
 #define V9X_PANEL_DEVICE_IVB_FIRST 0x0150u
 
+/* The largest size these BIOSes offer when they can use no timing of the
+ * monitor's (docs\decisions\2026-12-23-hd4600-vbios-modes.md). */
+#define V9X_PANEL_FALLBACK_WIDTH 1024u
+#define V9X_PANEL_FALLBACK_HEIGHT 768u
+
 /* A readable ROM window: the selector's limit. */
 #define V9X_PANEL_ROM_BYTES ((v9x_u16)0xFFFFu)
 
@@ -54,7 +65,7 @@ extern DWORD v9x_minivdd_edid3;
 static const char *const v9x_panel_codes[] = {
     "?", "planned", "already", "no-edid", "not-rom", "no-table", "tables",
     "no-slot", "slots", "split", "planned-blank", "no-vbt", "in-limit",
-    "no-other-timing", "no-copy", "copies"
+    "no-other-timing", "no-copy", "copies", "recheck"
 };
 
 /* The two plans' working storage, one set for both: a chip runs one plan or
@@ -115,12 +126,39 @@ static void v9x_panel_record(const char *key, const char *value)
                               V9X_PANEL_SYSTEM_INI);
 }
 
+/* What this start's mode list and the last plan say (velocity9x\
+ * vbios_panel.h, V9X_VBIOS_LISTED_LARGER and _RULED). 1440x900 is not looked
+ * at: the slot below puts it in the list, whatever the BIOS offers. */
+static v9x_u16 v9x_panel_listed(void)
+{
+    v9x_u16 listed = 0u;
+    WORD index;
+
+    for (index = 0u; index < v9x_runtime_count; ++index) {
+        const V9X_HW16_MODE *mode = &v9x_runtime_modes[index];
+
+        if ((v9x_runtime_publication[index] & V9X_MODE_PUB_PUBLISHED) != 0u &&
+            (mode->width > V9X_PANEL_FALLBACK_WIDTH ||
+             mode->height > V9X_PANEL_FALLBACK_HEIGHT) &&
+            (mode->width != V9X_VBIOS_EXTRA_WIDTH ||
+             mode->height != V9X_VBIOS_EXTRA_HEIGHT)) {
+            listed |= V9X_VBIOS_LISTED_LARGER;
+        }
+    }
+    if (GetPrivateProfileInt(V9X_VBIOS_PATCH_SECTION, V9X_VBIOS_EDID_RULE_KEY,
+                             0, V9X_PANEL_SYSTEM_INI) != 0u) {
+        listed |= V9X_VBIOS_LISTED_RULED;
+    }
+    return listed;
+}
+
 /*
  * Ivy Bridge and Haswell: a monitor whose own timing is past what the BIOS
  * will drive (velocity9x\vbios_panel.h, v9x_vbios_edid_plan; GitHub issue
  * 81). The BIOS's copy of that timing gets one the monitor also declares, and
  * a 1440x900 slot goes beside it when that is a smaller size. listed says the
- * BIOS offers the monitor's own size already.
+ * BIOS offers the monitor's own size already; any other size past 1024x768
+ * keeps the BIOS's timing too (v9x_panel_listed).
  *
  * The plan is remade at every Enable, so a monitor that does not need it
  * takes the records away again. With no EDID nothing is known about the
@@ -151,7 +189,10 @@ void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
     have_ext = v9x_panel_read_edid(v9x_panel_ext, V9X_PANEL_EXT_CHUNK);
 
     code = v9x_vbios_edid_plan(rom, V9X_PANEL_ROM_BYTES, v9x_panel_edid,
-                               have_ext != 0u ? v9x_panel_ext : 0, listed,
+                               have_ext != 0u ? v9x_panel_ext : 0,
+                               (v9x_u16)(v9x_panel_listed() |
+                                         (listed != V9X_FALSE ?
+                                          V9X_VBIOS_LISTED_NATIVE : 0u)),
                                &v9x_panel_patch);
     at = v9x_panel_text(v9x_panel_note_buf, 0u, v9x_panel_code_name(code));
     if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_ALREADY) {
@@ -163,8 +204,10 @@ void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
                               v9x_panel_note_buf, V9X_DIAG_HW_INI);
     if (code == V9X_VBIOS_PANEL_PLANNED) {
         v9x_panel_record(V9X_VBIOS_EDID_KEY, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_EDID_RULE_KEY, "1");
     } else if (code != V9X_VBIOS_PANEL_ALREADY) {
         v9x_panel_record(V9X_VBIOS_EDID_KEY, 0);
+        v9x_panel_record(V9X_VBIOS_EDID_RULE_KEY, 0);
     }
 
     if ((code != V9X_VBIOS_PANEL_PLANNED &&
