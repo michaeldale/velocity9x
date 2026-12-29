@@ -360,3 +360,13 @@ reads the vertex-alpha flag for a decal now, which it had ignored.
 
 The HD 4600 (i5-4570) passes its 11 release probe runs with the fix, DirectX 9
 included. No other card has run it.
+
+## 12 on boot 62: 3DMark 2001 SE
+
+One whole run at 1024x768x32, no hang: 5,984, against the owner's 5,115 on
+DirectX 7 ([results](../probe/ga102-dx8-2026-12-29/boot62-3dmark2001-results.png)).
+Environment bump mapping, DOT3 bump mapping
+([picture](../probe/ga102-dx8-2026-12-29/boot62-3dmark2001-dot3.png)) and the
+advanced pixel shader now run. **Nature and the plain pixel shader test are
+still "not supported by hardware".** Cube maps, which the driver does not offer
+here yet, are the likely reason; slice 3 of the plan will show it.

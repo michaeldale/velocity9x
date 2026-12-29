@@ -53,7 +53,13 @@ struct v9x_ts_sim {
     const float *constants[V9X_TS_SIM_BUFFERS];
     v9x_u32 constant_count[V9X_TS_SIM_BUFFERS];
     v9x_ts_sim_sample_fn sample;
-    v9x_u32 biased;         /* while sample runs: w is a level's bias  */
+    v9x_u32 biased;         /* while sample runs: w is a level, or a  */
+                            /* level's bias                           */
+    v9x_u32 graded;         /* and gradients are the lookup's own      */
+    float gradients[2][4];  /* the last SET_GRADIENTS_H and _V         */
+    v9x_u32 gradients_set;
+    v9x_u32 predicated;     /* this clause: 1 the predicate held, 2 not */
+    v9x_u32 stack_entries;  /* the stack the draw allocates            */
     void *user;
 
     /* Results. */
@@ -79,5 +85,9 @@ void v9x_ts_sim_reset(struct v9x_ts_sim *sim, v9x_u32 stage, v9x_u32 gprs);
  * complete, else 0 with error and error_at set. */
 int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
                    v9x_u32 count);
+/* The same for a quad's four pixels together, (0, 0) (1, 0) (0, 1) (1, 1),
+ * which branches may part and gradients need. An error is in lane[0]. */
+int v9x_ts_sim_run_quad(struct v9x_ts_sim lane[4], const v9x_u32 *code,
+                        v9x_u32 count);
 
 #endif

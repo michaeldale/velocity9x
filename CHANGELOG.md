@@ -49,6 +49,14 @@ build identifier so exact guest-tested binaries remain traceable.
   other card has
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 
+- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
+  with pixel shaders to 3.0.** New for every Direct3D program on them are a
+  stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
+  filtering. Vertices are still worked out by the processor. The project's
+  DirectX 9 tests pass on an HD 5450; no DirectX 9 game has run, and nothing
+  has run on another card of the group
+  ([record](docs/decisions/2026-12-29-terascale-ps30.md)).
+
 ## 1.13.1 - 2026-12-29
 
 - **`intel-gma` package, HD 2500 to HD 4600 class on a monitor above 165 MHz,

@@ -602,6 +602,11 @@ static int v9x_eg_tiled_depth_fill(const V9X_DDHAL_BLTDATA *data,
         !v9x_d3d_depth_tiled()) {
         return 1;
     }
+    /* A D24S8's stencil is a plane of its own past these rows: the CP
+     * draws both. */
+    if (v9x_d3d_depth_has_stencil(surface)) {
+        return 0;
+    }
     if (fill->left != 0ul || fill->top != 0ul ||
         fill->width != (DWORD)surface->lpGbl->wWidth ||
         fill->height != (DWORD)surface->lpGbl->wHeight) {
@@ -640,7 +645,7 @@ static int v9x_eg_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     fill.color = data->bltFX.dwFillColor;
     if (!v9x_eg_tiled_depth_fill(data, &fill)) {
         return v9x_d3d_eg_depth_fill(data->lpDDDestSurface, data->rDest,
-                                     data->bltFX.dwFillColor, wait);
+                                     data->bltFX.dwFillColor, 0ul, wait);
     }
     if (v9x_eg_dma_plan_fill(&fill, &plan) != V9X_STATUS_OK) {
         return V9X_BLT_DECLINED;
@@ -688,6 +693,20 @@ static int v9x_eg_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     return v9x_eg_emit_or_give_up(&plan);
 }
 
+/* A D24S8's depth or stencil alone, drawn on the CP: the buffer is tiled,
+ * so neither the DMA engine nor the CPU can write it. */
+static int v9x_eg_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                              DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_eg_validate() || data == 0 || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_eg_depth_fill(data->lpDDDestSurface, data->rDest,
+                                 data->bltFX.dwFillColor, mask, wait);
+}
+
 /* CANBLT is the non-blocking idle poll, as on the Rage 128. */
 static int v9x_eg_can_blt(void)
 {
@@ -701,5 +720,7 @@ const V9X_ENGINE32_OPS v9x_engine32_eg = {
     v9x_eg_can_blt,
     v9x_eg_wait_idle,
     v9x_eg_fill,
-    v9x_eg_copy
+    v9x_eg_copy,
+    0ul,                    /* surface_align */
+    v9x_eg_fill_masked
 };

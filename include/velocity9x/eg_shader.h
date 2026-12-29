@@ -44,6 +44,21 @@
  * txb's bias in w (sfn_instr_tex.cpp), and the HD 5450 does that
  * (V9XD9 Ps20Bias, boot 190). */
 #define V9X_EG_TEX_SAMPLE_LB    0x12ul
+/* Shader 3.0's (AMD's manual, chapter 9). */
+#define V9X_EG_TEX_SAMPLE_L     0x11ul
+#define V9X_EG_TEX_SAMPLE_G     0x14ul
+#define V9X_EG_TEX_GET_GRADIENTS_H 0x07ul
+#define V9X_EG_TEX_GET_GRADIENTS_V 0x08ul
+#define V9X_EG_TEX_SET_GRADIENTS_H 0x0bul
+#define V9X_EG_TEX_SET_GRADIENTS_V 0x0cul
+/* Flow control (CF_INST; Mesa's r600_isa.c has the same). */
+#define V9X_EG_CF_LOOP_END      0x05ul
+#define V9X_EG_CF_LOOP_START_DX10 0x06ul
+#define V9X_EG_CF_LOOP_BREAK    0x09ul
+#define V9X_EG_CF_JUMP          0x0aul
+#define V9X_EG_CF_PUSH          0x0bul
+#define V9X_EG_CF_ELSE          0x0dul
+#define V9X_EG_CF_POP           0x0eul
 #define V9X_EG_FMT_8_8_8_8      0x1aul
 #define V9X_EG_FMT_32_32_FLOAT  0x1eul
 #define V9X_EG_FMT_32_32_32_32_FLOAT 0x23ul
@@ -123,6 +138,15 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
  * EvergreenInstructions.td; the scalar slot only, but for FRACT. SIN and
  * COS take turns within -1 and 1. */
 #define V9X_EG_ALU_FRACT        0x10ul
+#define V9X_EG_ALU_FLOOR        0x14ul
+#define V9X_EG_ALU_SETE         0x08ul
+#define V9X_EG_ALU_SETGT        0x09ul
+#define V9X_EG_ALU_SETGE        0x0aul
+#define V9X_EG_ALU_SETNE        0x0bul
+#define V9X_EG_ALU_PRED_SETE    0x20ul
+#define V9X_EG_ALU_PRED_SETGT   0x21ul
+#define V9X_EG_ALU_PRED_SETGE   0x22ul
+#define V9X_EG_ALU_PRED_SETNE   0x23ul
 #define V9X_EG_ALU_EXP_IEEE     0x81ul
 #define V9X_EG_ALU_LOG_CLAMPED  0x82ul
 #define V9X_EG_ALU_RECIPSQRT_CLAMPED 0x87ul

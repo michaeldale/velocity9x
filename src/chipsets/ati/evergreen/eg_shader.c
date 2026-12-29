@@ -901,8 +901,27 @@ static const v9x_u32 v9x_eg_ts_op[V9X_TS_OP_COUNT] = {
     V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT,
     V9X_EG_ALU_CNDGE, V9X_EG_ALU_FRACT, V9X_EG_ALU_RECIPSQRT_IEEE,
     V9X_EG_ALU_RECIPSQRT_CLAMPED, V9X_EG_ALU_EXP_IEEE,
-    V9X_EG_ALU_LOG_CLAMPED, V9X_EG_ALU_SIN, V9X_EG_ALU_COS
+    V9X_EG_ALU_LOG_CLAMPED, V9X_EG_ALU_SIN, V9X_EG_ALU_COS,
+    V9X_EG_ALU_CNDE, V9X_EG_ALU_FLOOR, V9X_EG_ALU_SETE,
+    V9X_EG_ALU_SETGT, V9X_EG_ALU_SETGE, V9X_EG_ALU_SETNE,
+    V9X_EG_ALU_PRED_SETE, V9X_EG_ALU_PRED_SETGT, V9X_EG_ALU_PRED_SETGE,
+    V9X_EG_ALU_PRED_SETNE
 };
+/* V9X_TS_FETCH_* and V9X_TS_CLAUSE_* from LOOP_START in order. */
+static const v9x_u32 v9x_eg_ts_fetch_op[8] = {
+    V9X_EG_TEX_SAMPLE, V9X_EG_TEX_SAMPLE_LB, V9X_EG_TEX_SAMPLE_L,
+    V9X_EG_TEX_SAMPLE_G, V9X_EG_TEX_GET_GRADIENTS_H,
+    V9X_EG_TEX_GET_GRADIENTS_V, V9X_EG_TEX_SET_GRADIENTS_H,
+    V9X_EG_TEX_SET_GRADIENTS_V
+};
+static const v9x_u32 v9x_eg_ts_flow[7] = {
+    V9X_EG_CF_LOOP_START_DX10, V9X_EG_CF_LOOP_END, V9X_EG_CF_LOOP_BREAK,
+    V9X_EG_CF_JUMP, V9X_EG_CF_PUSH, V9X_EG_CF_ELSE, V9X_EG_CF_POP
+};
+/* ALU_WORD1_OP2: UPDATE_EXECUTE_MASK and UPDATE_PRED. */
+#define EG_ALU_PREDICATE  0x0000000cul
+/* TEX_WORD1's four destination selects: written nowhere. */
+#define EG_TEX_DST_MASKED (0xffful << 9)
 static const v9x_u32 v9x_eg_ts_src[6] = {
     0ul, V9X_EG_ALU_SRC_KCACHE0, V9X_EG_ALU_SRC_0, V9X_EG_ALU_SRC_1,
     V9X_EG_ALU_SRC_HALF, V9X_EG_ALU_SRC_LITERAL
@@ -944,6 +963,9 @@ static v9x_u32 v9x_eg_ts_slot(const struct v9x_ts_slot *slot,
         }
     }
     at = v9x_eg_alu_encode(&alu, out);
+    if (slot->op >= V9X_TS_OP_PRED_SETE && at == 2ul) {
+        out[1] |= EG_ALU_PREDICATE;
+    }
     if (slot->last != 0u && *literals != 0ul) {
         out[at++] = slot->literal;
         out[at++] = 0ul;
@@ -1000,6 +1022,17 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
 
     for (c = 0ul; c < program->clause_count; ++c) {
         clause = &program->clause[c];
+        if (clause->type >= V9X_TS_CLAUSE_LOOP_START) {
+            /* Clause n is control flow instruction n + 1, after the
+             * inputs. PUSH and POP name the next one, as Mesa has it. */
+            out[cf] = clause->target != V9X_TS_NO_TARGET
+                          ? clause->target + 1ul : cf / 2ul + 1ul;
+            out[cf + 1ul] =
+                (v9x_eg_ts_flow[clause->type - V9X_TS_CLAUSE_LOOP_START]
+                 << EG_CF_INST_SHIFT) | clause->pops | EG_CF_BARRIER;
+            cf += 2ul;
+            continue;
+        }
         if (clause->type == V9X_TS_CLAUSE_TEXTURE) {
             at = v9x_eg_pad(out, at);
             cf += v9x_eg_cf_clause(V9X_EG_CF_TC, at / 2ul, clause->count,
@@ -1013,8 +1046,10 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
                         ((v9x_u32)fetch->sel[2] << 6) |
                         ((v9x_u32)fetch->sel[3] << 9),
                     fetch->normalised, fetch->dst, out + at);
-                if (fetch->bias != 0u) {
-                    out[at - 4ul] ^= V9X_EG_TEX_SAMPLE ^ V9X_EG_TEX_SAMPLE_LB;
+                out[at - 4ul] ^= V9X_EG_TEX_SAMPLE ^
+                                 v9x_eg_ts_fetch_op[fetch->op];
+                if (fetch->op >= V9X_TS_FETCH_SET_H) {
+                    out[at - 3ul] |= EG_TEX_DST_MASKED;
                 }
             }
             continue;
