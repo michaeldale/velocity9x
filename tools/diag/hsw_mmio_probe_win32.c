@@ -111,6 +111,7 @@ static const struct v9x_hswmm_register v9x_named[] = {
     { 0x45404ul, "PWR_WELL_CTL2" },
     { 0x45408ul, "PWR_WELL_CTL3 (i915)" },
     { 0x4540cul, "PWR_WELL_CTL4 (i915)" },
+    { 0x4a480ul, "GAMMA_MODE_A (i915)" },
     { 0x60000ul, "PIPE_HTOTAL_A" },
     { 0x60004ul, "PIPE_HBLANK_A" },
     { 0x60008ul, "PIPE_HSYNC_A" },
@@ -121,6 +122,7 @@ static const struct v9x_hswmm_register v9x_named[] = {
     { 0x68074ul, "PF_WIN_SZ_A (i915)" },
     { 0x68080ul, "PF_CTL_A (i915)" },
     { 0x70008ul, "PIPE_CONF_A" },
+    { 0x70030ul, "PIPE_MISC_A (i915)" },
     { 0x70180ul, "PRI_CTL_A" },
     { 0x70188ul, "PRI_STRIDE_A" },
     { 0x7019cul, "PRI_SURF_A" },
@@ -135,6 +137,13 @@ static const struct v9x_hswmm_register v9x_named[] = {
 
 #define V9X_RCS_BLOCK_BASE  0x02000ul
 #define V9X_RCS_BLOCK_BYTES 0x100ul
+
+/* Pipe A's colour table (i915 LGC_PALETTE), one entry in four: 256 dwords
+ * of 00RRGGBB, which a high-colour desktop goes through too. Whether the
+ * BIOS puts it back after a 256-colour mode is GitHub issue 99. */
+#define V9X_PALETTE_BASE    0x4a000ul
+#define V9X_PALETTE_BYTES   0x400ul
+#define V9X_PALETTE_STEP    0x10ul
 
 struct v9x_hswmm_request {
     DWORD base;
@@ -4404,6 +4413,11 @@ void __stdcall V9xHswMmioEntry(void)
     v9x_request.count = 0ul;
     for (offset = V9X_RCS_BLOCK_BASE;
          offset < V9X_RCS_BLOCK_BASE + V9X_RCS_BLOCK_BYTES; offset += 4ul) {
+        v9x_add(offset);
+    }
+    for (offset = V9X_PALETTE_BASE;
+         offset < V9X_PALETTE_BASE + V9X_PALETTE_BYTES;
+         offset += V9X_PALETTE_STEP) {
         v9x_add(offset);
     }
     for (index = 0ul; index < sizeof(v9x_named) / sizeof(v9x_named[0]);

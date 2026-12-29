@@ -31,7 +31,8 @@
 ; block this probe has a reason to read and that sits outside the display
 ; power well the PRM says may be off (Vol 11a): the render and blitter
 ; command streamers, GT power management, the always-on display blocks
-; (VGA control, DE interrupts, power well control, pipe A, plane A), the
+; (VGA control, DE interrupts, power well control, pipe A, plane A and pipe
+; A's colour table), the
 ; PCH transcoder A and DAC, the forcewake acknowledge at 130044h, and for
 ; /rps the RC6 residency counters and two MCHBAR-mirror registers.
 ; Pipes B and C, DDI and panel fitter registers are refused. The Gen3 lesson
@@ -110,6 +111,8 @@ HswWindows label dword
     dd 022000h, 023000h   ; blitter command streamer
     dd 041000h, 041004h   ; VGA_CONTROL
     dd 044000h, 046000h   ; DE interrupts, DE_RRMR, PWR_WELL_CTL1-4
+    dd 04a000h, 04a400h   ; pipe A colour table (i915 LGC_PALETTE)
+    dd 04a480h, 04a484h   ; GAMMA_MODE, pipe A (i915)
     dd 060000h, 061000h   ; pipe A timings
     dd 068000h, 069000h   ; panel fitter A (i915 PF_WIN_POS/SZ, PF_CTL)
     ; From 70008h, not 70000h: PIPE_SCANLINE_A and its compare register are
@@ -122,7 +125,7 @@ HswWindows label dword
     ; mirror's GEN6_GT_PERF_STATUS and GEN6_RP_STATE_CAP. Narrow on purpose.
     dd 138100h, 138110h   ; RC6 residency counters
     dd 145940h, 1459a0h   ; GT_PERF_STATUS .. RP_STATE_CAP
-HSW_WINDOW_COUNT        equ 14
+HSW_WINDOW_COUNT        equ 16
 
 HswResult label dword
     dd HSW_MAGIC                ; 00 magic

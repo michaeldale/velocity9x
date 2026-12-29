@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-29 HD 4600 (GitHub issue 99): the desktop "appears to have only 16 or 256 colours"; no version, depth or files given; not the scanout on our HD 4600 (8 bits a channel, the stale 256-colour table is not used at 16 and 32 bpp); best guess a first install left at 256 colours, not confirmed; reporter owed](2026-12-29-github-99-hd4600-few-colours.md)
 - [2026-12-28 HD 4600: colour-keyed texels drawn after any DirectX 8 or 9 program, because a DDI 8 texture's copy is made before the program sets its key; released in 1.13.0; fixed and measured on the M4800, and the release checks run V9XD32 again after the other probes; it does not show on the i5-4570, where nothing changed](2026-12-28-hd4600-colour-key-after-ddi8.md)
 - [2026-12-28 GCN Radeons with vertex shaders: every DirectX 9 vertex shader draw dropped since PR 93 was merged, so GTA San Andreas has no people; never released; fixed and measured on the t630, the owner's run owed](2026-12-28-gcn-vertex-shader-draws-dropped.md)
 - [2026-12-28 Cezanne (GitHub issue 27, M-VEYK4N): GTA San Andreas's buildings and streets turn black after half an hour; a full table of 4,096 texture records draws exactly that, reproduced on the t630 and fixed there (16,384); the table ran full in the owner's session with the fault; fixed driver installed there, the owner's report owed](2026-12-28-cezanne-gta-sa-buildings-black.md)
