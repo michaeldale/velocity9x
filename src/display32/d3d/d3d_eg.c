@@ -93,7 +93,10 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
     0ul,            /* stencil_bits */
-    0ul,            /* dx9_features */
+    /* dx9_features: points and sprites as the core's quads, and its cut of
+     * pre-transformed triangles to 0 <= z <= 1. At DDI 9 the runtime leaves
+     * that cut to the driver: without this, V9XD9 Clip9TlZFf drew past it. */
+    V9X_D3D_DX9_POINT,
     0ul,            /* alpha_targets */
     0ul,            /* luminance16 */
     0ul,            /* depth32_shift */
@@ -534,6 +537,80 @@ static DWORD v9x_d3d_eg_cube_face(DWORD caps2)
     return V9X_EG_CUBE_FACES;
 }
 
+/*
+ * DirectX 9 lightweight mip chains, as GCN's (d3d_vi.c, docs\decisions\
+ * 2026-12-07-ddi9-lightweight-mipmaps.md): at DDI 9 the runtime creates a
+ * full chain as its top alone (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP). The top is
+ * placed with room for every level in v9x_eg_3d_mip_layout's order and
+ * remembered by its offset. The levels have no surfaces, so the attachment
+ * walk cannot find them: the sampler finds them from this record, and the
+ * core's TEXBLT fills them through v9x_d3d_eg_texture_level. Hashed by
+ * offset (256-aligned) into a window of slots, so a draw's lookup is a
+ * fixed few compares. Shared by every process, as video memory is.
+ */
+#define V9X_D3D_EG_CHAINS       1024ul
+#define V9X_D3D_EG_CHAIN_WINDOW 8ul
+
+typedef struct v9x_d3d_eg_chain {
+    DWORD base;         /* the top's offset; 0: the slot is free */
+    DWORD levels;
+    DWORD mip_offset;   /* level 1 */
+} V9X_D3D_EG_CHAIN;
+
+static V9X_D3D_EG_CHAIN v9x_d3d_eg_chains[V9X_D3D_EG_CHAINS];
+
+/* The slot in offset's window whose base is wanted, or null: offset's own
+ * record for wanted = offset, a free slot for wanted = 0. */
+static V9X_D3D_EG_CHAIN *v9x_d3d_eg_chain_slot(DWORD offset, DWORD wanted)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_EG_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_EG_CHAIN *chain =
+            &v9x_d3d_eg_chains[((offset >> 8) + probe) &
+                               (V9X_D3D_EG_CHAINS - 1ul)];
+
+        if (chain->base == wanted) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_EG_CHAIN *v9x_d3d_eg_chain_at(DWORD offset)
+{
+    return offset != 0ul ? v9x_d3d_eg_chain_slot(offset, offset) : 0;
+}
+
+/* The levels of the lightweight chain surface is the top of: every level
+ * its edges allow, or the runtime's own count when it sends a smaller one
+ * (Windows 98 sends none). 0 for any other surface. */
+static DWORD v9x_d3d_eg_lightweight_levels(const V9X_DD_SURFACE_LCL *surface,
+                                           DWORD width, DWORD height)
+{
+    const BYTE *more;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_D3D_EG_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
+}
+
 /* The bound texture's level 0 as the map takes it. */
 static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
                                        V9X_D3D_EG_TEXTURE *texture)
@@ -600,8 +677,15 @@ static void v9x_d3d_eg_resolve_texture(const V9X_R3D_TEXTURE *sampler,
          * and counted, where sampling its +X face flat would draw a wrong
          * picture. */
         texture->format = V9X_D3D_EG_TEXTURE_UNKNOWN;
-    } else if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
-        v9x_d3d_eg_resolve_chain(surface, bytes, texture);
+    } else {
+        const V9X_D3D_EG_CHAIN *chain = v9x_d3d_eg_chain_at(offset);
+
+        if (chain != 0) {
+            texture->levels = chain->levels;
+            texture->mip_offset = chain->mip_offset;
+        } else if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+            v9x_d3d_eg_resolve_chain(surface, bytes, texture);
+        }
     }
 }
 
@@ -1663,6 +1747,38 @@ static DWORD v9x_d3d_eg_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             data->ddRVal = V9X_DD_OK;
             return V9X_DDHAL_DRIVER_HANDLED;
         }
+        /* A DirectX 9 lightweight chain (the note above v9x_d3d_eg_chains).
+         * Not DXT, whose levels are tiles that TEXBLT's row copy would
+         * scramble: that is placed as its top alone, as is a chain that
+         * does not fit. One with no slot to be remembered in keeps its
+         * room and samples its top. */
+        level = v9x_d3d_eg_lightweight_levels(surface, width, height);
+        if (level > 1ul && !V9X_EG_FORMAT_IS_BC(format) &&
+            v9x_eg_3d_mip_layout(format, width, height, level, offsets,
+                                 pitches, &total)) {
+            DWORD levels = level;
+
+            for (level = 0ul; level < levels; ++level) {
+                pitches[level] = v9x_d3d_eg_row_bytes(format, bytes,
+                                                      pitches[level]);
+            }
+            if (v9x_d3d_place_chain(data, V9X_D3D_EG_SURFACE_ALIGN, total,
+                                    offsets, pitches, &base) == 0ul) {
+                V9X_D3D_EG_CHAIN *slot = v9x_d3d_eg_chain_slot(base, 0ul);
+
+                if (slot != 0) {
+                    slot->base = base;
+                    slot->levels = levels;
+                    slot->mip_offset = base + offsets[1];
+                }
+                ++v9x_hal->d3d_diagnostics.texture_placed;
+                data->ddRVal = V9X_DD_OK;
+                return V9X_DDHAL_DRIVER_HANDLED;
+            }
+            /* The top alone, at the row a single level takes. */
+            pitches[0] = v9x_d3d_eg_row_bytes(
+                format, bytes, v9x_eg_3d_texture_pitch(format, width));
+        }
     }
     if (v9x_d3d_place_each(data, V9X_D3D_EG_SURFACE_ALIGN, pitches,
                            rows) != 0ul) {
@@ -1844,6 +1960,7 @@ static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     const V9X_DD_SURFACE_LCL *surface =
         data != 0 ? (const V9X_DD_SURFACE_LCL *)data->lpDDSurface : 0;
     V9X_D3D_EG_CUBE *cube;
+    V9X_D3D_EG_CHAIN *chain;
     DWORD offset;
 
     /* Destroyed while locked: a DXT level is pointed back at its tiles
@@ -1858,7 +1975,55 @@ static void v9x_d3d_eg_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
         if (cube != 0) {
             cube->base = 0ul;
         }
+        chain = v9x_d3d_eg_chain_at(offset);
+        if (chain != 0) {
+            chain->base = 0ul;
+        }
     }
+}
+
+/*
+ * Level `level` of a lightweight chain placed here with surface as its top
+ * (the note above v9x_d3d_eg_chains), for the core's TEXBLT: its address,
+ * pitch in bytes and edges. Zero for any other surface, for level 0 and for
+ * a level past the chain.
+ */
+static int v9x_d3d_eg_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD level, DWORD *memory, LONG *pitch,
+                                    DWORD *width, DWORD *height)
+{
+    v9x_u32 offsets[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 pitches[V9X_D3D_EG_LEVELS_MAX];
+    v9x_u32 total;
+    const V9X_D3D_EG_CHAIN *chain;
+    DWORD bytes = 0ul;
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_eg_chain_at(v9x_surface_offset(surface));
+    if (chain == 0 || level >= chain->levels) {
+        return 0;
+    }
+    format = v9x_d3d_eg_format_of(surface, &bytes, &has_alpha, &snorm);
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (format == V9X_D3D_EG_TEXTURE_UNKNOWN || V9X_EG_FORMAT_IS_BC(format) ||
+        !v9x_eg_3d_mip_layout(format, w, h, chain->levels, offsets, pitches,
+                              &total)) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + offsets[level];
+    *pitch = (LONG)v9x_d3d_eg_row_bytes(format, bytes, pitches[level]);
+    *width = (w >> level) != 0ul ? w >> level : 1ul;
+    *height = (h >> level) != 0ul ? h >> level : 1ul;
+    return 1;
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
@@ -1879,9 +2044,10 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg = {
     v9x_d3d_eg_unlock_surface,
     v9x_d3d_eg_draw_shader,
     0,                                  /* surface_written */
-    0ul,                                /* ddi9 */
+    1ul,                                /* ddi9: step 1 of docs\plans\
+                                         * ati-terascale-dx9.md */
     0,                                  /* draw_shader9 */
-    0,                                  /* texture_level */
+    v9x_d3d_eg_texture_level,           /* texture_level: DDI 9's chains */
     v9x_d3d_eg_texture_write_cells
 };
 

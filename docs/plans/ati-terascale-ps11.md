@@ -27,7 +27,8 @@ These cards have the hardware for pixel shaders and the driver offers none:
 DirectX 8 programs see `PixelShaderVersion=0xFFFF0000`. This plan gives them
 what the GCN, Haswell and GT218 back ends have: DirectX 8 pixel shaders 1.0
 and 1.1, two texture stages, DOT3 and bump mapping, cube maps and DXT.
-DirectX 9 (shader 2.0 and 3.0) comes after, in a plan of its own.
+DirectX 9 (shader 2.0 and 3.0) comes after, in
+[a plan of its own](ati-terascale-dx9.md).
 
 The order is Evergreen and Northern Islands (HD 5000 to HD 7000) first, then
 Trinity, then R6xx and R7xx (HD 2000 to HD 4000). The method is
