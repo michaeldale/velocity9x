@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "ga102_sh_sim.h"
@@ -271,4 +272,270 @@ v9x_u32 ga102_sh_hazard(const v9x_u32 *words, v9x_u32 count)
         m.now += field(w, 105u, 4u);
     }
     return count / 4ul + 1ul;
+}
+
+/* ---- What a program computes. ---- */
+
+static float as_float(v9x_u32 bits)
+{
+    float value;
+
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static v9x_u32 as_bits(float value)
+{
+    v9x_u32 bits;
+
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+float ga102_sim_reg(const struct ga102_sim *sim, v9x_u32 reg)
+{
+    return as_float(sim->reg[reg]);
+}
+
+static int stop(struct ga102_sim *sim, const char *error)
+{
+    sim->error = error;
+    return 0;
+}
+
+/* A register's bits with an instruction's sign fields applied: absolute
+ * first, then negated. */
+static v9x_u32 signed_reg(const struct ga102_sim *sim, const v9x_u32 *w,
+                          unsigned int at, unsigned int negate,
+                          unsigned int absolute)
+{
+    v9x_u32 reg = field(w, at, 8u);
+    v9x_u32 bits = reg == 255ul ? 0ul : sim->reg[reg];
+
+    if (field(w, absolute, 1u) != 0ul) {
+        bits &= 0x7ffffffful;
+    }
+    if (field(w, negate, 1u) != 0ul) {
+        bits ^= 0x80000000ul;
+    }
+    return bits;
+}
+
+/* The field at 32 by the form: a register, 32 bits or a constant. */
+static int middle_bits(struct ga102_sim *sim, const v9x_u32 *w, v9x_u32 *out)
+{
+    v9x_u32 form = field(w, 9u, 3u);
+    v9x_u32 offset;
+
+    if (form == 1ul) {
+        *out = signed_reg(sim, w, 32u, 63u, 62u);
+        return 1;
+    }
+    if (form == 2ul || form == 4ul) {
+        *out = w[1];
+        return 1;
+    }
+    offset = field(w, 38u, 16u);
+    if (field(w, 54u, 5u) != 0ul || offset / 4ul >= GA102_SIM_CONSTANTS) {
+        return stop(sim, "a constant outside buffer 0");
+    }
+    *out = sim->c[offset / 4ul];
+    if (field(w, 62u, 1u) != 0ul) {
+        *out &= 0x7ffffffful;
+    }
+    if (field(w, 63u, 1u) != 0ul) {
+        *out ^= 0x80000000ul;
+    }
+    return 1;
+}
+
+static int not_a_number(float value)
+{
+    return value != value;
+}
+
+/* The comparisons: bits 0 less, 1 equal, 2 greater, 3 unordered. */
+static int compare(v9x_u32 cc, float a, float b)
+{
+    if (not_a_number(a) || not_a_number(b)) {
+        return (cc & 8ul) != 0ul;
+    }
+    return a < b ? (cc & 1ul) != 0ul :
+           a == b ? (cc & 2ul) != 0ul : (cc & 4ul) != 0ul;
+}
+
+static void write_reg(struct ga102_sim *sim, const v9x_u32 *w, v9x_u32 bits)
+{
+    v9x_u32 reg = field(w, 16u, 8u);
+
+    if (reg != 255ul) {
+        sim->reg[reg] = bits;
+    }
+}
+
+/* A float result, clamped to [0, 1] where bit 77 asks; not a number then
+ * becomes 0. */
+static void write_float(struct ga102_sim *sim, const v9x_u32 *w, float value)
+{
+    if (field(w, 77u, 1u) != 0ul) {
+        value = value > 0.0f ? value : 0.0f;
+        value = value > 1.0f ? 1.0f : value;
+    }
+    write_reg(sim, w, as_bits(value));
+}
+
+static int mufu(struct ga102_sim *sim, const v9x_u32 *w, float x)
+{
+    double y;
+
+    switch (field(w, 74u, 4u)) {
+    case 0ul: y = cos((double)x); break;
+    case 1ul: y = sin((double)x); break;
+    case 2ul: y = pow(2.0, (double)x); break;
+    case 3ul: y = log((double)x) / log(2.0); break;
+    case 4ul: y = 1.0 / (double)x; break;
+    case 5ul: y = 1.0 / sqrt((double)x); break;
+    case 8ul: y = sqrt((double)x); break;
+    default: return stop(sim, "a function the model does not have");
+    }
+    write_reg(sim, w, as_bits((float)y));
+    return 1;
+}
+
+static int fetch(struct ga102_sim *sim, const v9x_u32 *w,
+                 ga102_sim_texel_fn texel)
+{
+    v9x_u32 shape = field(w, 61u, 2u);
+    v9x_u32 xy = field(w, 24u, 8u);
+    v9x_u32 rest = field(w, 32u, 8u);
+    v9x_u32 handle = field(w, 40u, 8u) | (field(w, 48u, 6u) << 8);
+    float coords[3];
+    float rgba[4];
+    v9x_u32 reg;
+    v9x_u32 channel;
+    v9x_u32 done = 0ul;
+
+    if (texel == 0 || field(w, 87u, 3u) != 0ul || field(w, 54u, 5u) != 0ul) {
+        return stop(sim, "a fetch the model does not have");
+    }
+    coords[0] = as_float(sim->reg[xy]);
+    coords[1] = as_float(sim->reg[xy + 1ul]);
+    coords[2] = 0.0f;
+    if ((shape == 1ul) != (rest == 255ul)) {
+        return stop(sim, "a third coordinate the shape does not take");
+    }
+    if (rest != 255ul) {
+        coords[2] = as_float(sim->reg[rest]);
+    }
+    texel(handle, shape, coords, rgba);
+    for (channel = 0ul; channel < 4ul; ++channel) {
+        if ((field(w, 72u, 4u) & (1ul << channel)) == 0ul) {
+            continue;
+        }
+        reg = (done < 2ul ? field(w, 16u, 8u) : field(w, 64u, 8u)) +
+              (done & 1ul);
+        sim->reg[reg] = as_bits(rgba[channel]);
+        ++done;
+    }
+    return 1;
+}
+
+/* One instruction whose guard holds. */
+static int step(struct ga102_sim *sim, const v9x_u32 *w,
+                ga102_sim_texel_fn texel)
+{
+    v9x_u32 op = field(w, 0u, 9u);
+    v9x_u32 form = field(w, 9u, 3u);
+    v9x_u32 b_bits = 0ul;
+    v9x_u32 a_bits = signed_reg(sim, w, 24u, 72u, 73u);
+    v9x_u32 c_bits = signed_reg(sim, w, 64u, 75u, 74u);
+    v9x_u32 at;
+    float a = as_float(a_bits);
+    float b;
+    float c = as_float(c_bits);
+    int smaller;
+
+    switch (op) {
+    case 0x126ul: /* ipa */
+        at = field(w, 64u, 8u);
+        sim->in_read[at] = 1ul;
+        write_reg(sim, w, sim->in[at]);
+        return 1;
+    case 0x160ul: /* tex */
+        return fetch(sim, w, texel);
+    case 0x15bul: /* kill */
+        sim->killed = 1;
+        return 1;
+    default:
+        break;
+    }
+    if (!middle_bits(sim, w, &b_bits)) {
+        return 0;
+    }
+    b = as_float(b_bits);
+    switch (op) {
+    case 0x002ul: /* mov */
+        write_reg(sim, w, b_bits);
+        return 1;
+    case 0x007ul: /* sel */
+        at = field(w, 87u, 3u);
+        smaller = at == 7ul ? 1 : sim->pred[at];
+        smaller ^= (int)field(w, 90u, 1u);
+        write_reg(sim, w, smaller ? a_bits : b_bits);
+        return 1;
+    case 0x009ul: /* fmnmx: the number, where one side is none */
+        smaller = field(w, 90u, 1u) == 0ul;
+        if (not_a_number(a)) {
+            write_reg(sim, w, b_bits);
+        } else if (not_a_number(b) || (smaller ? a <= b : a >= b)) {
+            write_reg(sim, w, a_bits);
+        } else {
+            write_reg(sim, w, b_bits);
+        }
+        return 1;
+    case 0x00bul: /* fsetp */
+        sim->pred[field(w, 81u, 3u)] = compare(field(w, 76u, 4u), a, b);
+        return 1;
+    case 0x020ul: /* fmul */
+        write_float(sim, w, a * b);
+        return 1;
+    case 0x021ul: /* fadd */
+        write_float(sim, w, a + b);
+        return 1;
+    case 0x023ul: /* ffma */
+        write_float(sim, w, form == 2ul || form == 3ul ? a * c + b :
+                                                         a * b + c);
+        return 1;
+    case 0x108ul:
+        return mufu(sim, w, b);
+    default:
+        return stop(sim, "an instruction the model does not have");
+    }
+}
+
+int ga102_sim_run(struct ga102_sim *sim, const v9x_u32 *words, v9x_u32 count,
+                  ga102_sim_texel_fn texel)
+{
+    const v9x_u32 *w;
+    v9x_u32 guard;
+    int holds;
+
+    sim->error = 0;
+    for (sim->error_at = 0ul; sim->error_at < count / 4ul;
+         ++sim->error_at) {
+        w = words + sim->error_at * 4ul;
+        guard = field(w, 12u, 3u);
+        holds = guard == 7ul ? 1 : sim->pred[guard];
+        holds ^= (int)field(w, 15u, 1u);
+        if (!holds) {
+            continue;
+        }
+        if (field(w, 0u, 9u) == 0x14dul) {
+            return 1;
+        }
+        if (!step(sim, w, texel)) {
+            return 0;
+        }
+    }
+    return stop(sim, "no exit");
 }

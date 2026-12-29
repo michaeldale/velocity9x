@@ -182,6 +182,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\ga102\ga102_shader.c',
         'src\chipsets\nvidia\ga102\ga102_3d.c',
         'src\chipsets\nvidia\ga102\ga102_d3d.c',
+        'src\chipsets\nvidia\ga102\ga102_ps11.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
         'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GA102 3D start-up, its registers and memory given by the caller.
@@ -684,6 +685,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ga102_shader.c',
         'tests\host\test_ga102_3d.c',
         'tests\host\test_ga102_d3d.c',
+        'tests\host\test_ga102_ps11.c',
         'tests\host\test_ga102_files.c',
         'tests\host\test_ga102_gr.c',
         'tests\host\test_ga102_start.c',

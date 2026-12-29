@@ -510,6 +510,7 @@ unsigned int v9x_run_ga102_chan_tests(void);
 unsigned int v9x_run_ga102_shader_tests(void);
 unsigned int v9x_run_ga102_3d_tests(void);
 unsigned int v9x_run_ga102_d3d_tests(void);
+unsigned int v9x_run_ga102_ps11_tests(void);
 unsigned int v9x_run_ga102_files_tests(void);
 unsigned int v9x_run_ga102_gr_tests(void);
 unsigned int v9x_run_ga102_start_tests(void);
@@ -1910,6 +1911,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_d3d_tests();
+    failures += v9x_run_ga102_ps11_tests();
     failures += v9x_run_ga102_files_tests();
     failures += v9x_run_ga102_gr_tests();
     failures += v9x_run_ga102_start_tests();
