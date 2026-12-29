@@ -25,6 +25,7 @@
 #define V9X_TS_SIM_GPRS      128ul
 #define V9X_TS_SIM_PARAMS    32ul
 #define V9X_TS_SIM_BUFFERS   16ul
+#define V9X_TS_SIM_STREAMS   17ul
 
 #define V9X_TS_SIM_VERTEX    0ul
 #define V9X_TS_SIM_PIXEL     1ul
@@ -49,6 +50,15 @@ struct v9x_ts_sim {
     /* A vertex's: the bytes of vertex buffer 0's one record. */
     const v9x_u8 *vertex;
     v9x_u32 vertex_bytes;
+    /* Or, where vertex is null, vertex buffers of records stride apart. One
+     * that forgives gives zeros past its end, as the hardware does; past
+     * another's the model stops. */
+    struct {
+        const v9x_u8 *data;
+        v9x_u32 bytes;
+        v9x_u32 stride;
+        v9x_u32 forgives;
+    } stream[V9X_TS_SIM_STREAMS];
     /* Constant buffers, in four-float constants. */
     const float *constants[V9X_TS_SIM_BUFFERS];
     v9x_u32 constant_count[V9X_TS_SIM_BUFFERS];

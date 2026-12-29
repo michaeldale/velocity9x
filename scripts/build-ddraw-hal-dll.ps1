@@ -220,6 +220,7 @@ $sources = @(
     "src\chipsets\nvidia\ga102\ga102_d3d.c",
     # DirectX 8 pixel shaders as its programs, host-tested.
     "src\chipsets\nvidia\ga102\ga102_ps11.c",
+    "src\chipsets\nvidia\ga102\ga102_ps20.c",
     "src\display32\d3d\d3d_ga102_map.c",
     "src\display32\d3d\d3d_ga102.c",
     "src\display32\d3d\d3d_nv50_map.c",
@@ -575,6 +576,14 @@ if ($env:V9X_VELOCITYCORE_ROOT) {
     $velocityCoreFlags = @("-dV9X_VELOCITYCORE",
         "-i=$(Join-Path $env:V9X_VELOCITYCORE_ROOT 'include')")
     Write-Output "VelocityCore trial: linking $velocityCoreLibrary"
+}
+# The software renderer's batch counts, for a measurement build only
+# (docs\plans\software-d3d-batch-queue.md, step 2). Unset, none of it is in.
+if ($env:V9X_SOFT_CENSUS) {
+    $velocityCoreFlags += "-dV9X_SOFT_CENSUS_BUILD"
+    $sources += "src\common\soft_census.c"
+    $sources += "src\display32\d3d\d3d_soft_census.c"
+    Write-Output "Measurement build: software batch counts"
 }
 $dll = Join-Path $outputDir "v9xhal.dll"
 $mapFile = Join-Path $outputDir "v9xhal.map"

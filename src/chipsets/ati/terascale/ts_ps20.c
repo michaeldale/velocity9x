@@ -21,6 +21,7 @@
  * oC0 and temporary when it is first needed.
  */
 #include "velocity9x/ts_ps20.h"
+#include "velocity9x/ts_vs.h"
 
 #define V9X_TS20_TEMPS      12u
 #define V9X_TS20_TEMPS30    32u    /* r[]'s size too */
@@ -87,7 +88,22 @@ static const v9x_u32 v9x_ts20_small[V9X_TS20_INPUTS30] = {
 #define V9X_TS20_TEMP_POSITION 9u
 #define V9X_TS20_TEMP_FACE   10u
 #define V9X_TS20_TEMP_LOOP   11u    /* four: turns left, aL, its step */
-#define V9X_TS20_TEMP_COUNT  15u
+/* A vertex shader's: a result worked out a channel at a time, and the rows
+ * of a matrix read through a0. */
+#define V9X_TS20_TEMP_WHOLE  15u
+#define V9X_TS20_TEMP_ROWS   16u    /* four */
+#define V9X_TS20_TEMP_COUNT  20u
+/* 256, as a float and as a whole number: what a0 is kept above, so that a
+ * negative one is still a place before the constants (ts_vs.h). */
+#define V9X_TS20_A0_FLOAT    0x43800000ul
+#define V9X_TS20_A0_WHOLE    0x00000100ul
+#define V9X_TS20_FLOAT4      3u     /* D3DDECLTYPE_FLOAT4 */
+#define V9X_TS20_LIT_LIMIT   0x42fffefaul   /* 127.9961 */
+#define V9X_TS20_LEAST_W     0x358637bdul   /* 1e-6 */
+/* The RASTOUT registers. */
+#define V9X_TS20_RAST_POS    0u
+#define V9X_TS20_RAST_FOG    1u
+#define V9X_TS20_RAST_PTS    2u
 
 typedef struct v9x_ts20_vec {
     struct v9x_ts_src c[4];
@@ -121,6 +137,10 @@ typedef struct v9x_ts20_gen {
     v9x_u32 frames;
     v9x_u32 loops;
     v9x_u32 branches;
+    v9x_u32 vs;                 /* a vertex shader */
+    v9x_u32 vs_in[V9X_TS_VS_INPUTS];
+    v9x_u32 vs_out[V9X_TS_VS_OUTPUTS];
+    v9x_u32 a0;
     v9x_u32 unsupported;
     v9x_u32 overflow;
 } V9X_TS20_GEN;
@@ -277,7 +297,8 @@ static void v9x_ts20_group(V9X_TS20_GEN *gen, v9x_u32 op, v9x_u32 dst,
                  * the first line locked. */
                 line = slot->src[s].reg / (2u * V9X_TS20_LINE) * 2u;
                 lines = (line + 2u) * V9X_TS20_LINE <=
-                                (gen->sm3 != 0ul ? V9X_TS_PS30_CONSTANTS
+                                (gen->vs != 0ul ? V9X_TS_VS_CONSTANTS :
+                                 gen->sm3 != 0ul ? V9X_TS_PS30_CONSTANTS
                                                  : V9X_TS_PS20_CONSTANTS)
                             ? 2u : 1u;
                 slot->src[s].reg = (v9x_u16)(slot->src[s].reg -
@@ -358,6 +379,13 @@ static v9x_u32 v9x_ts20_source_reg(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
     }
     if (at != V9X_TS20_NONE) {
         return v9x_ts20_take(&gen->r[at], gen->out);
+    }
+    if (gen->vs != 0ul) {
+        if (src->file == V9X_SM_FILE_INPUT && index < V9X_TS_VS_INPUTS) {
+            return gen->vs_in[index];
+        }
+        return src->file == V9X_SM_FILE_CONST && index < V9X_TS_VS_CONSTS
+                   ? index : V9X_TS20_NONE;
     }
     if (gen->sm3 != 0ul) {
         if (src->file == V9X_SM_FILE_INPUT) {
@@ -506,13 +534,65 @@ static void v9x_ts20_relative(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
     }
 }
 
+/* c[a0 + number] of a vertex shader, row registers on, into dst: a fetch
+ * from the constants as if they were a stream, a0 being the vertex. The
+ * fetches of rows follow one another in a clause. */
+static void v9x_ts20_indexed(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
+                             v9x_u32 row, v9x_u32 dst)
+{
+    struct v9x_ts_program *out = gen->out;
+    struct v9x_ts_clause *clause = 0;
+    struct v9x_ts_fetch *fetch;
+    v9x_u32 number = (v9x_u32)src->index + row;
+    v9x_u32 c;
+
+    if (src->file != V9X_SM_FILE_CONST ||
+        src->rel_file != V9X_SM_FILE_ADDR || gen->a0 == V9X_TS20_NONE ||
+        number >= V9X_TS_VS_CONSTS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    if (out->fetch_count == V9X_TS_FETCHES_MAX) {
+        gen->overflow = 1ul;
+        return;
+    }
+    if (out->clause_count != 0ul) {
+        clause = &out->clause[out->clause_count - 1ul];
+        if (clause->type != V9X_TS_CLAUSE_VERTEX ||
+            clause->count == V9X_TS20_CLAUSE_FETCHES) {
+            clause = 0;
+        }
+    }
+    if (clause == 0) {
+        clause = v9x_ts20_clause(gen, V9X_TS_CLAUSE_VERTEX,
+                                 out->fetch_count);
+        if (clause == 0) {
+            return;
+        }
+    }
+    fetch = &out->fetch[out->fetch_count++];
+    fetch->op = V9X_TS_FETCH_VERTEX;
+    fetch->unit = V9X_TS_VS_CONST_BUFFER;
+    fetch->src = (v9x_u8)gen->a0;
+    fetch->dst = (v9x_u8)dst;
+    fetch->type = V9X_TS20_FLOAT4;
+    fetch->offset = (v9x_u16)(number * 16ul);
+    fetch->normalised = 0u;
+    for (c = 0ul; c < 4ul; ++c) {
+        fetch->sel[c] = 0u;
+    }
+    fetch->sel[0] = (v9x_u8)(src->rel_component & 3u);
+    ++clause->count;
+}
+
 /* Source n of an instruction as an operand, row registers on. The first
  * constant an instruction reads is read in place, and any other through
  * SOURCE + n. */
 static void v9x_ts20_source_at(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
                                v9x_u32 n, v9x_u32 row, V9X_TS20_VEC *vec)
 {
-    v9x_u32 constant = src->file == V9X_SM_FILE_CONST ||
+    v9x_u32 constant = (src->file == V9X_SM_FILE_CONST &&
+                        (gen->vs == 0ul || src->rel == 0u)) ||
                        (gen->sm3 != 0ul &&
                         src->file == V9X_SM_FILE_CONSTBOOL);
     v9x_u32 reg = V9X_TS20_NONE;
@@ -520,6 +600,10 @@ static void v9x_ts20_source_at(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
 
     if (gen->sm3 != 0ul && src->rel != 0u) {
         v9x_ts20_relative(gen, src, n, vec);
+    } else if (gen->vs != 0ul && src->rel != 0u) {
+        temp = v9x_ts20_temp(gen, V9X_TS20_TEMP_SOURCE + n);
+        v9x_ts20_indexed(gen, src, row, temp);
+        v9x_ts20_reg(vec, V9X_TS_SRC_GPR, temp, src->swizzle);
     } else {
         reg = v9x_ts20_source_reg(gen, src, row);
         if (reg == V9X_TS20_NONE) {
@@ -534,7 +618,7 @@ static void v9x_ts20_source_at(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
         v9x_ts20_negate(vec);
     } else if (src->mod != V9X_SM_SRC_NONE) {
         if ((src->mod == V9X_SM_SRC_ABS || src->mod == V9X_SM_SRC_ABSNEG)
-                ? gen->sm3 == 0ul : gen->ps1x == 0ul) {
+                ? (gen->sm3 | gen->vs) == 0ul : gen->ps1x == 0ul) {
             gen->unsupported = 1ul;
             return;
         }
@@ -564,6 +648,25 @@ static v9x_u32 v9x_ts20_destination(V9X_TS20_GEN *gen, const V9X_SM_REG *dst)
     }
     if (at != V9X_TS20_NONE) {
         return v9x_ts20_take(&gen->r[at], gen->out);
+    }
+    if (gen->vs != 0ul) {
+        v9x_u32 which = dst->file == V9X_SM_FILE_RASTOUT
+                            ? (dst->index == V9X_TS20_RAST_POS
+                                   ? V9X_TS_VS_OUT_POS :
+                               dst->index == V9X_TS20_RAST_FOG
+                                   ? V9X_TS_VS_OUT_FOG :
+                               dst->index == V9X_TS20_RAST_PTS
+                                   ? V9X_TS_VS_OUT_SIZE : V9X_TS20_NONE) :
+                        dst->file == V9X_SM_FILE_ATTROUT && dst->index < 2u
+                            ? V9X_TS_VS_OUT_COLOR + dst->index :
+                        dst->file == V9X_SM_FILE_OUTPUT &&
+                                dst->index < V9X_TS20_TEXCOORDS
+                            ? V9X_TS_VS_OUT_TEXTURE + dst->index
+                            : V9X_TS20_NONE;
+
+        return which != V9X_TS20_NONE
+                   ? v9x_ts20_take(&gen->vs_out[which], gen->out)
+                   : V9X_TS20_NONE;
     }
     if (dst->file == V9X_SM_FILE_COLOROUT && dst->index == 0u) {
         return v9x_ts20_take(&gen->oc, gen->out);
@@ -644,10 +747,28 @@ static void v9x_ts20_transform(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
     v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
     v9x_u32 columns;
     v9x_u32 rows = v9x_ts20_matrix(inst->op, &columns);
+    v9x_u32 indexed = gen->vs != 0ul && inst->src[1].rel != 0u;
     v9x_u32 row;
 
     v9x_ts20_source_at(gen, &inst->src[0], 0u, 0u, &a);
+    /* A matrix read through a0: its rows in one clause, then the sums. */
+    for (row = 0u; indexed != 0u && row < rows; ++row) {
+        v9x_ts20_indexed(gen, &inst->src[1], row,
+                         v9x_ts20_temp(gen, V9X_TS20_TEMP_ROWS + row));
+    }
     for (row = 0u; row < rows; ++row) {
+        if (indexed != 0u) {
+            v9x_ts20_reg(&b, V9X_TS_SRC_GPR,
+                         v9x_ts20_temp(gen, V9X_TS20_TEMP_ROWS + row),
+                         inst->src[1].swizzle);
+            if (inst->src[1].mod == V9X_SM_SRC_NEG) {
+                v9x_ts20_negate(&b);
+            } else if (inst->src[1].mod != V9X_SM_SRC_NONE) {
+                gen->unsupported = 1ul;
+            }
+            v9x_ts20_dot(gen, work, 1u << row, &a, &b, columns, 0u);
+            continue;
+        }
         /* A group each, so each may read a constant in place, unless the
          * vector is one already. */
         if (inst->src[0].file != V9X_SM_FILE_CONST) {
@@ -2367,7 +2488,7 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
                         &zero, 0, 0);
         }
     }
-    if (gen->ps1x == 0ul && colour != V9X_TS20_ALL) {
+    if (gen->ps1x == 0ul && gen->vs == 0ul && colour != V9X_TS20_ALL) {
         v9x_ts20_op(gen, V9X_TS_OP_MOV, v9x_ts20_take(&gen->oc, gen->out),
                     V9X_TS20_ALL, &zero, 0, 0);
     }
@@ -2454,6 +2575,9 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     gen.frames = 0ul;
     gen.loops = 0ul;
     gen.branches = 0ul;
+    gen.vs = 0ul;
+    gen.a0 = V9X_TS20_NONE;
+    out->vertex = 0ul;
     for (i = 0ul; i < V9X_TS20_INPUTS30; ++i) {
         gen.v_param[i] = V9X_TS20_NONE;
     }
@@ -2538,6 +2662,620 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     }
     return gen.overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
                                : V9X_STATUS_OK;
+}
+
+/* ---- Vertex shaders (ts_vs.h) ------------------------------------------ */
+
+/* One value, given as a kind for each channel in turn. */
+static void v9x_ts20_kinds(V9X_TS20_VEC *vec, v9x_u32 x, v9x_u32 y,
+                           v9x_u32 z, v9x_u32 w)
+{
+    v9x_ts20_value(vec, V9X_TS_SRC_ZERO, 0u);
+    vec->c[0].kind = (v9x_u8)x;
+    vec->c[1].kind = (v9x_u8)y;
+    vec->c[2].kind = (v9x_u8)z;
+    vec->c[3].kind = (v9x_u8)w;
+}
+
+/* mov a0 and mova: floor(x), or mova's nearest, floor(x + 1/2), as a whole
+ * number 256 up. */
+static void v9x_ts20_address(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC k;
+    v9x_u32 mask = inst->dst.mask;
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+
+    if (mask == 0u || inst->dst.index != 0u ||
+        (inst->op != V9X_SM_OP_MOV && inst->op != V9X_SM_OP_MOVA)) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    gen->constant = V9X_TS20_NONE;
+    v9x_ts20_source_at(gen, &inst->src[0], 0u, 0u, &x);
+    if (inst->op == V9X_SM_OP_MOVA) {
+        v9x_ts20_value(&k, V9X_TS_SRC_HALF, 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_ADD, work, mask, &x, &k, 0);
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, V9X_TS20_XYZW);
+    }
+    v9x_ts20_op(gen, V9X_TS_OP_FLOOR, work, mask, &x, 0, 0);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, V9X_TS20_XYZW);
+    v9x_ts20_value(&k, V9X_TS_SRC_LITERAL, 0u);
+    v9x_ts20_group(gen, V9X_TS_OP_ADD, work, mask, &x, &k, 0, 0u,
+                   V9X_TS20_A0_FLOAT);
+    v9x_ts20_op(gen, V9X_TS_OP_FLT_TO_INT, gen->a0, mask, &x, 0, 0);
+}
+
+/* The instructions only a vertex shader has, and the two whose unnamed
+ * channels are zero there, whole into WHOLE and then dst; 0 for any other. */
+static int v9x_ts20_compute_vs(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
+                               v9x_u32 dst)
+{
+    V9X_TS20_VEC s[2];
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC y;
+    V9X_TS20_VEC zero;
+    V9X_TS20_VEC one;
+    V9X_SM_INST part;
+    v9x_u32 mask = inst->dst.mask;
+    v9x_u32 whole;
+    v9x_u32 work;
+    v9x_u32 n;
+
+    switch (inst->op) {
+    case V9X_SM_OP_SLT:
+    case V9X_SM_OP_SGE:
+    case V9X_SM_OP_SGN:
+    case V9X_SM_OP_EXPP:
+    case V9X_SM_OP_LOGP:
+    case V9X_SM_OP_LIT:
+    case V9X_SM_OP_DST:
+        break;
+    case V9X_SM_OP_CRS:
+    case V9X_SM_OP_SINCOS:
+        /* w, and sincos's z, are zero (the reference's rule). */
+        n = inst->op == V9X_SM_OP_CRS ? 0x8u : 0xcu;
+        v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
+        if ((mask & ~n) != 0u) {
+            part = *inst;
+            part.dst.mask = (v9x_u8)(mask & ~n);
+            v9x_ts20_compute(gen, &part, dst, 0u);
+        }
+        if ((mask & n) != 0u) {
+            v9x_ts20_op(gen, V9X_TS_OP_MOV, dst, mask & n, &zero, 0, 0);
+        }
+        return 1;
+    default:
+        return 0;
+    }
+    if (mask == 0u) {
+        return 1;
+    }
+    gen->constant = V9X_TS20_NONE;
+    for (n = 0u; n < 2u && n < inst->sources; ++n) {
+        if (n == 0u || inst->op != V9X_SM_OP_SGN) {
+            v9x_ts20_source_at(gen, &inst->src[n], n, 0u, &s[n]);
+        }
+    }
+    v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
+    v9x_ts20_value(&one, V9X_TS_SRC_ONE, 0u);
+    work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+    whole = v9x_ts20_temp(gen, V9X_TS20_TEMP_WHOLE);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, V9X_TS20_XYZW);
+    switch (inst->op) {
+    case V9X_SM_OP_SLT:         /* a < b is b > a */
+        v9x_ts20_op(gen, V9X_TS_OP_SETGT, dst, mask, &s[1], &s[0], 0);
+        return 1;
+    case V9X_SM_OP_SGE:
+        v9x_ts20_op(gen, V9X_TS_OP_SETGE, dst, mask, &s[0], &s[1], 0);
+        return 1;
+    case V9X_SM_OP_LOGP:
+        v9x_ts20_magnitude(&s[0]);
+        v9x_ts20_scalar(gen, V9X_TS_OP_LOG_CLAMPED, dst, mask, &s[0], 0u);
+        return 1;
+    case V9X_SM_OP_SGN:         /* (a > 0) - (0 > a) */
+        v9x_ts20_op(gen, V9X_TS_OP_SETGT, work, mask, &s[0], &zero, 0);
+        v9x_ts20_op(gen, V9X_TS_OP_SETGT, whole, mask, &zero, &s[0], 0);
+        v9x_ts20_reg(&y, V9X_TS_SRC_GPR, whole, V9X_TS20_XYZW);
+        v9x_ts20_negate(&y);
+        v9x_ts20_op(gen, V9X_TS_OP_ADD, dst, mask, &x, &y, 0);
+        return 1;
+    case V9X_SM_OP_EXPP:        /* 2^floor(a), a - floor(a), 2^a, 1 */
+        v9x_ts20_reorder(&y, &s[0], 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_FLOOR, work, 0x1u, &y, 0, 0);
+        v9x_ts20_scalar(gen, V9X_TS_OP_EXP, whole, 0x1u, &x, 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_FRACT, whole, 0x2u, &y, 0, 0);
+        v9x_ts20_scalar(gen, V9X_TS_OP_EXP, whole, 0x4u, &y, 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, whole, 0x8u, &one, 0, 0);
+        break;
+    case V9X_SM_OP_DST:         /* 1, a.y b.y, a.z, b.w */
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, whole, 0x1u, &one, 0, 0);
+        v9x_ts20_op(gen, V9X_TS_OP_MUL, whole, 0x2u, &s[0], &s[1], 0);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, whole, 0x4u, &s[0], 0, 0);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, whole, 0x8u, &s[1], 0, 0);
+        break;
+    default:                    /* lit */
+        v9x_ts20_value(&y, V9X_TS_SRC_LITERAL, 0u);
+        v9x_ts20_reorder(&s[1], &s[0], 0xffu);
+        v9x_ts20_group(gen, V9X_TS_OP_MIN, work, 0x1u, &s[1], &y, 0, 0u,
+                       V9X_TS20_LIT_LIMIT);
+        v9x_ts20_negate(&y);
+        v9x_ts20_group(gen, V9X_TS_OP_MAX, work, 0x1u, &x, &y, 0, 0u,
+                       V9X_TS20_LIT_LIMIT);
+        /* |y| to that power: a negative y is dropped below, and has no
+         * logarithm. */
+        v9x_ts20_reorder(&s[1], &s[0], 0x55u);
+        y = s[1];
+        v9x_ts20_magnitude(&y);
+        v9x_ts20_scalar(gen, V9X_TS_OP_LOG_CLAMPED, work, 0x2u, &y, 0u);
+        v9x_ts20_reorder(&y, &x, 0x55u);
+        v9x_ts20_op(gen, V9X_TS_OP_MUL, work, 0x1u, &x, &y, 0);
+        v9x_ts20_scalar(gen, V9X_TS_OP_EXP, whole, 0x4u, &x, 0u);
+        /* It counts where x and y are both above zero. */
+        v9x_ts20_reorder(&y, &s[0], 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_MIN, work, 0x4u, &y, &s[1], 0);
+        v9x_ts20_reg(&y, V9X_TS_SRC_GPR, whole, V9X_TS20_XYZW);
+        v9x_ts20_op(gen, V9X_TS_OP_CNDGT, whole, 0x4u, &x, &y, &zero);
+        v9x_ts20_reorder(&y, &s[0], 0u);
+        v9x_ts20_op(gen, V9X_TS_OP_MAX, whole, 0x2u, &y, &zero, 0);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, whole, 0x9u, &one, 0, 0);
+        break;
+    }
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, whole, V9X_TS20_XYZW);
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, dst, mask, &y, 0, 0);
+    return 1;
+}
+
+/* What the program reads and writes: a register for each input it reads,
+ * outputs' channels written, and whether it uses a0. */
+static void v9x_ts20_survey(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program,
+                            v9x_u32 *written, struct v9x_ts_vs_info *info)
+{
+    v9x_u32 columns;
+    v9x_u32 rows;
+    v9x_u32 at;
+    v9x_u32 i;
+    v9x_u32 s;
+    v9x_u32 n;
+
+    for (i = 0ul; i < V9X_TS_VS_OUTPUTS; ++i) {
+        written[i] = 0ul;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (v9x_ts20_is_declaration(inst->op)) {
+            continue;
+        }
+        rows = v9x_ts20_matrix(inst->op, &columns);
+        for (s = 0ul; s < inst->sources && s < 3ul; ++s) {
+            const V9X_SM_REG *src = &inst->src[s];
+
+            if (src->rel != 0u) {
+                info->relative = 1ul;
+            }
+            for (n = 0ul; n == 0ul || (s == 1ul && n < rows); ++n) {
+                at = (v9x_u32)src->index + n;
+                if (src->file == V9X_SM_FILE_INPUT &&
+                    at < V9X_TS_VS_INPUTS) {
+                    info->inputs |= 1ul << at;
+                } else if (src->file == V9X_SM_FILE_CONST &&
+                           src->rel == 0u && at >= info->constants) {
+                    info->constants = at + 1ul;
+                }
+            }
+        }
+        if (inst->dst.file == V9X_SM_FILE_ADDR) {
+            info->relative = 1ul;
+        } else if (inst->dst.file == V9X_SM_FILE_RASTOUT) {
+            at = inst->dst.index == V9X_TS20_RAST_POS ? V9X_TS_VS_OUT_POS :
+                 inst->dst.index == V9X_TS20_RAST_FOG ? V9X_TS_VS_OUT_FOG
+                                                      : V9X_TS_VS_OUT_SIZE;
+            written[at] |= at == V9X_TS_VS_OUT_POS ? inst->dst.mask : 0x1ul;
+        } else if (inst->dst.file == V9X_SM_FILE_ATTROUT &&
+                   inst->dst.index < 2u) {
+            written[V9X_TS_VS_OUT_COLOR + inst->dst.index] |= inst->dst.mask;
+        } else if (inst->dst.file == V9X_SM_FILE_OUTPUT &&
+                   inst->dst.index < V9X_TS20_TEXCOORDS) {
+            written[V9X_TS_VS_OUT_TEXTURE + inst->dst.index] |=
+                inst->dst.mask;
+        }
+    }
+    for (i = 0ul; i < V9X_TS_VS_INPUTS; ++i) {
+        gen->vs_in[i] = (info->inputs & (1ul << i)) != 0ul
+                            ? gen->out->gprs++ : V9X_TS20_NONE;
+    }
+    if (info->relative != 0ul) {
+        gen->a0 = gen->out->gprs++;
+        info->constants = V9X_TS_VS_CONSTS;
+    }
+}
+
+/* What an output starts as, which an unwritten channel keeps. */
+static void v9x_ts20_start_value(v9x_u32 which, V9X_TS20_VEC *vec)
+{
+    if (which == V9X_TS_VS_OUT_COLOR) {
+        v9x_ts20_value(vec, V9X_TS_SRC_ONE, 0u);
+    } else if (which == V9X_TS_VS_OUT_FOG) {
+        v9x_ts20_kinds(vec, V9X_TS_SRC_ONE, V9X_TS_SRC_ZERO,
+                       V9X_TS_SRC_ZERO, V9X_TS_SRC_ZERO);
+    } else if (which >= V9X_TS_VS_OUT_TEXTURE &&
+               which < V9X_TS_VS_OUT_TEXTURE + V9X_TS20_TEXCOORDS) {
+        v9x_ts20_kinds(vec, V9X_TS_SRC_ZERO, V9X_TS_SRC_ZERO,
+                       V9X_TS_SRC_ZERO, V9X_TS_SRC_ONE);
+    } else {
+        v9x_ts20_value(vec, V9X_TS_SRC_ZERO, 0u);
+    }
+}
+
+/* The inputs from their streams, by the vertex's number, which for a point
+ * is the index over eight. One with no element is (0, 0, 0, 1). */
+static void v9x_ts20_streams(V9X_TS20_GEN *gen,
+                             const struct v9x_ts_vs_desc *desc,
+                             struct v9x_ts_vs_info *info)
+{
+    struct v9x_ts_program *out = gen->out;
+    struct v9x_ts_clause *clause = 0;
+    struct v9x_ts_fetch *fetch;
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC k;
+    v9x_u32 number = 0ul;
+    v9x_u32 n;
+    v9x_u32 c;
+
+    if (desc->points != 0ul) {
+        number = v9x_ts20_temp(gen, V9X_TS20_TEMP_ADDRESS);
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, 0ul, 0u);
+        v9x_ts20_value(&k, V9X_TS_SRC_LITERAL, 0u);
+        v9x_ts20_group(gen, V9X_TS_OP_LSHR_INT, number, 0x1u, &x, &k, 0, 0u,
+                       3ul);
+    }
+    for (n = 0ul; n < V9X_TS_VS_INPUTS; ++n) {
+        if (gen->vs_in[n] == V9X_TS20_NONE ||
+            (desc->defaulted & (1ul << n)) != 0ul) {
+            continue;
+        }
+        if (desc->type[n] >= V9X_TS_VS_TYPES ||
+            desc->stream[n] >= V9X_TS_VS_CONST_BUFFER ||
+            desc->offset[n] > 0xfffful) {
+            gen->unsupported = 1ul;
+            return;
+        }
+        if (clause == 0 || clause->count == V9X_TS20_CLAUSE_FETCHES) {
+            clause = v9x_ts20_clause(gen, V9X_TS_CLAUSE_VERTEX,
+                                     out->fetch_count);
+            if (clause == 0) {
+                return;
+            }
+        }
+        fetch = &out->fetch[out->fetch_count++];
+        fetch->op = V9X_TS_FETCH_VERTEX;
+        fetch->unit = (v9x_u8)desc->stream[n];
+        fetch->src = (v9x_u8)number;
+        fetch->dst = (v9x_u8)gen->vs_in[n];
+        fetch->type = (v9x_u8)desc->type[n];
+        fetch->offset = (v9x_u16)desc->offset[n];
+        fetch->normalised = 0u;
+        for (c = 0ul; c < 4ul; ++c) {
+            fetch->sel[c] = 0u;
+        }
+        ++clause->count;
+        info->streams |= 1ul << desc->stream[n];
+    }
+    for (n = 0ul; n < V9X_TS_VS_INPUTS; ++n) {
+        if (gen->vs_in[n] != V9X_TS20_NONE &&
+            (desc->defaulted & (1ul << n)) != 0ul) {
+            v9x_ts20_kinds(&x, V9X_TS_SRC_ZERO, V9X_TS_SRC_ZERO,
+                           V9X_TS_SRC_ZERO, V9X_TS_SRC_ONE);
+            v9x_ts20_op(gen, V9X_TS_OP_MOV, gen->vs_in[n], V9X_TS20_ALL, &x,
+                        0, 0);
+        }
+    }
+}
+
+/*
+ * A point's corner (vi_vs.h's rule, which GCN draws by): the index's bit 0
+ * is right and bit 1 is bottom. The size, oPts or the state's, held to its
+ * least and most, is the square's side in pixels, so half of it is size over
+ * the viewport's width in clip x, times w. With sprites every coordinate set
+ * is the corner's.
+ */
+static void v9x_ts20_corner(V9X_TS20_GEN *gen, v9x_u32 points)
+{
+    V9X_TS20_VEC index;
+    V9X_TS20_VEC k;
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC y;
+    V9X_TS20_VEC figures;
+    v9x_u32 pos = gen->vs_out[V9X_TS_VS_OUT_POS];
+    v9x_u32 size = gen->vs_out[V9X_TS_VS_OUT_SIZE];
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+    v9x_u32 corner = v9x_ts20_temp(gen, V9X_TS20_TEMP_WHOLE);
+    v9x_u32 n;
+
+    /* corner.x and y: 0 or 1, right and bottom. */
+    v9x_ts20_reg(&index, V9X_TS_SRC_GPR, 0ul, 0u);
+    v9x_ts20_value(&k, V9X_TS_SRC_LITERAL, 0u);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, V9X_TS20_XYZW);
+    for (n = 0ul; n < 2ul; ++n) {
+        v9x_ts20_group(gen, V9X_TS_OP_AND_INT, work, 0x1u, &index, &k, 0, 0u,
+                       n + 1ul);
+        v9x_ts20_scalar(gen, V9X_TS_OP_INT_TO_FLT, corner,
+                        (v9x_u32)1u << n, &x, 0u);
+    }
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, corner, V9X_TS20_XYZW);
+    v9x_ts20_value(&k, V9X_TS_SRC_HALF, 0u);
+    v9x_ts20_op(gen, V9X_TS_OP_MUL, corner, 0x2u, &y, &k, 0);
+
+    /* work.x: the size. */
+    v9x_ts20_reg(&figures, V9X_TS_SRC_CONST, V9X_TS_VS_SIZE, 0u);
+    if (size != V9X_TS20_NONE) {
+        v9x_ts20_reg(&figures, V9X_TS_SRC_GPR, size, 0u);
+    }
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, work, 0x1u, &figures, 0, 0);
+    v9x_ts20_reg(&figures, V9X_TS_SRC_CONST, V9X_TS_VS_POINT, 0xaau);
+    v9x_ts20_op(gen, V9X_TS_OP_MAX, work, 0x1u, &x, &figures, 0);
+    v9x_ts20_reg(&figures, V9X_TS_SRC_CONST, V9X_TS_VS_POINT, 0xffu);
+    v9x_ts20_op(gen, V9X_TS_OP_MIN, work, 0x1u, &x, &figures, 0);
+
+    /* corner.zw: 2 right - 1 and 1 - 2 bottom, clip y being up; times the
+     * size over the viewport, and w. */
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, corner, 0x40u);
+    y.c[3].neg = 1u;
+    v9x_ts20_value(&k, V9X_TS_SRC_LITERAL, 0u);
+    v9x_ts20_value(&figures, V9X_TS_SRC_ONE, 0u);
+    figures.c[2].neg = 1u;
+    v9x_ts20_group(gen, V9X_TS_OP_MULADD, corner, 0xcu, &y, &k, &figures, 0u,
+                   V9X_TS20_2_0);
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, corner, V9X_TS20_XYZW);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, 0u);
+    v9x_ts20_op(gen, V9X_TS_OP_MUL, corner, 0xcu, &y, &x, 0);
+    v9x_ts20_reg(&figures, V9X_TS_SRC_CONST, V9X_TS_VS_POINT, 0x40u);
+    v9x_ts20_op(gen, V9X_TS_OP_MUL, corner, 0xcu, &y, &figures, 0);
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, corner, 0x0eu);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, pos, 0xffu);
+    v9x_ts20_reg(&k, V9X_TS_SRC_GPR, pos, V9X_TS20_XYZW);
+    v9x_ts20_op(gen, V9X_TS_OP_MULADD, pos, 0x3u, &y, &x, &k);
+
+    if ((points & V9X_TS_VS_SPRITE) == 0ul) {
+        return;
+    }
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, corner, V9X_TS20_XYZW);
+    for (n = 0ul; n < V9X_TS20_TEXCOORDS; ++n) {
+        v9x_ts20_op(gen, V9X_TS_OP_MOV,
+                    gen->vs_out[V9X_TS_VS_OUT_TEXTURE + n], 0x3u, &y, 0, 0);
+    }
+}
+
+/* Table fog's factor from the position, in place of oFog (vi_vs.h). */
+static void v9x_ts20_table_fog(V9X_TS20_GEN *gen, v9x_u32 fog)
+{
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC y;
+    V9X_TS20_VEC k;
+    v9x_u32 pos = gen->vs_out[V9X_TS_VS_OUT_POS];
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+
+    /* work.x: w, or z over it. */
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, pos, 0xffu);
+    v9x_ts20_reg(&y, V9X_TS_SRC_GPR, work, 0u);
+    if ((fog & V9X_TS_VS_FOG_W) == 0ul) {
+        v9x_ts20_value(&k, V9X_TS_SRC_LITERAL, 0u);
+        v9x_ts20_group(gen, V9X_TS_OP_MAX, work, 0x1u, &x, &k, 0, 0u,
+                       V9X_TS20_LEAST_W);
+        v9x_ts20_scalar(gen, V9X_TS_OP_RECIP, work, 0x1u, &y, 0u);
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, pos, 0xaau);
+        v9x_ts20_op(gen, V9X_TS_OP_MUL, work, 0x1u, &y, &x, 0);
+        x = y;
+    }
+    /* b d, then a: two reads of one constant, but its two halves. */
+    v9x_ts20_reg(&k, V9X_TS_SRC_CONST, V9X_TS_VS_SIZE, 0xaau);
+    v9x_ts20_op(gen, V9X_TS_OP_MUL, work, 0x1u, &x, &k, 0);
+    v9x_ts20_reg(&k, V9X_TS_SRC_CONST, V9X_TS_VS_SIZE, 0x55u);
+    v9x_ts20_op(gen, V9X_TS_OP_ADD, work, 0x1u, &y, &k, 0);
+    if ((fog & V9X_TS_VS_FOG_MODE) == V9X_TS_VS_FOG_EXP2) {
+        x = y;
+        v9x_ts20_negate(&x);
+        v9x_ts20_op(gen, V9X_TS_OP_MUL, work, 0x1u, &x, &y, 0);
+    }
+    if ((fog & V9X_TS_VS_FOG_MODE) != V9X_TS_VS_FOG_LINEAR) {
+        v9x_ts20_scalar(gen, V9X_TS_OP_EXP, work, 0x1u, &y, 0u);
+    }
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, gen->vs_out[V9X_TS_VS_OUT_FOG], 0x1u, &y,
+                0, 0);
+}
+
+v9x_status v9x_ts_vs_build(const V9X_SM_PROGRAM *program,
+                           const struct v9x_ts_vs_desc *desc,
+                           struct v9x_ts_vs_info *info,
+                           struct v9x_ts_program *out)
+{
+    /* Each output's channels: its own, or what it is where unwritten. */
+    static const v9x_u32 own = 0x688ul;     /* x y z w */
+    V9X_TS20_GEN gen;
+    V9X_TS20_VEC x;
+    v9x_u32 written[V9X_TS_VS_OUTPUTS];
+    v9x_u32 i;
+    v9x_u32 n;
+
+    if (program == 0 || desc == 0 || info == 0 || out == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (program->pixel != 0ul ||
+        (program->major != 1ul && program->major != 2ul)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    for (i = 0ul; i < sizeof(gen); ++i) {
+        ((v9x_u8 *)&gen)[i] = 0u;
+    }
+    gen.out = out;
+    gen.vs = 1ul;
+    gen.oc = V9X_TS20_NONE;
+    gen.od = V9X_TS20_NONE;
+    gen.constant = V9X_TS20_NONE;
+    gen.a0 = V9X_TS20_NONE;
+    for (i = 0ul; i < V9X_TS20_TEMPS30; ++i) {
+        gen.r[i] = V9X_TS20_NONE;
+    }
+    for (i = 0ul; i < V9X_TS20_TEMP_COUNT; ++i) {
+        gen.temp[i] = V9X_TS20_NONE;
+    }
+    for (i = 0ul; i < V9X_TS_VS_OUTPUTS; ++i) {
+        gen.vs_out[i] = V9X_TS20_NONE;
+    }
+    out->input_count = 0ul;
+    out->gprs = 1ul;                /* register 0: the vertex's number */
+    out->colour = V9X_TS_NO_REGISTER;
+    out->depth = V9X_TS_NO_DEPTH;
+    out->kills = 0ul;
+    out->position = V9X_TS_NO_REGISTER;
+    out->face = V9X_TS_NO_REGISTER;
+    out->stack = 0ul;
+    out->vertex = 1ul;
+    out->slot_count = 0ul;
+    out->fetch_count = 0ul;
+    out->clause_count = 0ul;
+    info->inputs = 0ul;
+    info->streams = 0ul;
+    info->relative = 0ul;
+    info->constants = 0ul;
+
+    v9x_ts20_survey(&gen, program, written, info);
+    v9x_ts20_streams(&gen, desc, info);
+    if (gen.a0 != V9X_TS20_NONE) {
+        v9x_ts20_value(&x, V9X_TS_SRC_LITERAL, 0u);
+        v9x_ts20_group(&gen, V9X_TS_OP_MOV, gen.a0, V9X_TS20_ALL, &x, 0, 0,
+                       0u, V9X_TS20_A0_WHOLE);
+    }
+    /* What the end adds to is written whether the program does or not. */
+    written[V9X_TS_VS_OUT_POS] |= 0x10ul;
+    if (desc->fog != 0ul) {
+        written[V9X_TS_VS_OUT_FOG] |= 0x10ul;
+    }
+    for (n = 0ul; (desc->points & V9X_TS_VS_SPRITE) != 0ul &&
+                  n < V9X_TS20_TEXCOORDS; ++n) {
+        written[V9X_TS_VS_OUT_TEXTURE + n] |= 0x10ul;
+    }
+    for (i = 0ul; i < V9X_TS_VS_OUTPUTS; ++i) {
+        if (written[i] == 0ul) {
+            continue;
+        }
+        gen.vs_out[i] = out->gprs++;
+        n = i == V9X_TS_VS_OUT_FOG || i == V9X_TS_VS_OUT_SIZE ? 0x1ul
+                                                              : V9X_TS20_ALL;
+        if ((n & ~written[i]) != 0ul) {
+            v9x_ts20_start_value(i, &x);
+            v9x_ts20_op(&gen, V9X_TS_OP_MOV, gen.vs_out[i], n, &x, 0, 0);
+        }
+    }
+    v9x_ts20_clear(&gen, program);
+
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+        V9X_SM_INST one;
+        v9x_u32 dst;
+
+        if (v9x_ts20_is_declaration(inst->op) ||
+            inst->op == V9X_SM_OP_COMMENT || inst->op == V9X_SM_OP_END) {
+            continue;
+        }
+        /* Flow control is unrolled before a program comes here. */
+        if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u ||
+            (inst->op >= V9X_SM_OP_CALL && inst->op <= V9X_SM_OP_LABEL) ||
+            (inst->op >= V9X_SM_OP_REP && inst->op <= V9X_SM_OP_BREAKC)) {
+            gen.unsupported = 1ul;
+            continue;
+        }
+        if (inst->dst.file == V9X_SM_FILE_ADDR) {
+            v9x_ts20_address(&gen, inst);
+            continue;
+        }
+        /* oFog and oPts are one value, whatever the mask says. */
+        if (inst->dst.file == V9X_SM_FILE_RASTOUT &&
+            inst->dst.index != V9X_TS20_RAST_POS) {
+            one = *inst;
+            one.dst.mask = 0x1u;
+            inst = &one;
+        }
+        dst = v9x_ts20_destination(&gen, &inst->dst);
+        if (dst == V9X_TS20_NONE) {
+            gen.unsupported = 1ul;
+        } else if (!v9x_ts20_compute_vs(&gen, inst, dst)) {
+            v9x_ts20_compute(&gen, inst, dst, 0u);
+        }
+        /* No shader of these versions should ask for it; GCN's translation
+         * takes it. */
+        if (dst != V9X_TS20_NONE && (inst->dst.mod & V9X_SM_DST_SAT) != 0u) {
+            v9x_ts20_reg(&x, V9X_TS_SRC_GPR, dst, V9X_TS20_XYZW);
+            v9x_ts20_group(&gen, V9X_TS_OP_MOV, dst, inst->dst.mask, &x, 0,
+                           0, 1u, 0ul);
+        }
+    }
+
+    if (desc->points != 0ul) {
+        v9x_ts20_corner(&gen, desc->points);
+        info->constants = V9X_TS_VS_CONSTANTS;
+    }
+    if (desc->fog != 0ul) {
+        v9x_ts20_table_fog(&gen, desc->fog);
+        info->constants = V9X_TS_VS_CONSTANTS;
+    }
+    /* The colours and the fog factor are held to 0 to 1 before they are
+     * interpolated, as Direct3D's own vertex processing holds them. */
+    for (i = 0ul; i < V9X_TS_VS_OUTPUTS; ++i) {
+        n = i == V9X_TS_VS_OUT_FOG ? 0x1ul :
+            i == V9X_TS_VS_OUT_COLOR || i == V9X_TS_VS_OUT_COLOR + 1ul
+                ? V9X_TS20_ALL : 0ul;
+        if (n != 0ul && gen.vs_out[i] != V9X_TS20_NONE) {
+            v9x_ts20_reg(&x, V9X_TS_SRC_GPR, gen.vs_out[i], V9X_TS20_XYZW);
+            v9x_ts20_group(&gen, V9X_TS_OP_MOV, gen.vs_out[i], n, &x, 0, 0,
+                           1u, 0ul);
+        }
+    }
+
+    out->pos = gen.vs_out[V9X_TS_VS_OUT_POS];
+    for (i = 0ul; i < V9X_TS_PS20_PARAMS; ++i) {
+        /* The parameters come first in V9X_TS_VS_OUT_*. */
+        if (gen.vs_out[i] != V9X_TS20_NONE) {
+            out->param[i] = gen.vs_out[i];
+            out->param_sel[i] = i == V9X_TS_VS_OUT_FOG ? 0x920ul : own;
+        } else {
+            out->param[i] = 0ul;
+            out->param_sel[i] = i == V9X_TS_VS_OUT_COLOR ? 0xb6dul :
+                                i == V9X_TS_VS_OUT_COLOR + 1ul ? 0x924ul :
+                                i == V9X_TS_VS_OUT_FOG ? 0x925ul : 0xb24ul;
+        }
+    }
+    if (gen.unsupported != 0ul || out->gprs > V9X_TS_VS_GPRS_MAX) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    return gen.overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
+                               : V9X_STATUS_OK;
+}
+
+void v9x_ts_vs_constants(const V9X_SM_PROGRAM *program,
+                         const v9x_u32 (*c)[4], v9x_u32 c_count,
+                         v9x_u32 rows, v9x_u32 *table)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    if (rows > V9X_TS_VS_CONSTS) {
+        rows = V9X_TS_VS_CONSTS;
+    }
+    for (i = 0ul; i < rows; ++i) {
+        for (k = 0ul; k < 4ul; ++k) {
+            table[4ul * i + k] = i < c_count ? c[i][k] : 0ul;
+        }
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        for (k = 0ul; inst->op == V9X_SM_OP_DEF && inst->dst.index < rows &&
+                      k < 4ul; ++k) {
+            table[4ul * inst->dst.index + k] = inst->imm[k];
+        }
+    }
 }
 
 /* ---- The constant table ----------------------------------------------- */

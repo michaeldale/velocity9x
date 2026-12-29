@@ -8,7 +8,9 @@ done on the host
 [1.1 to 1.4](../decisions/2026-12-29-terascale-ps1x-in-dx9.md)); step 4 done on
 the HD 5450 ([record](../decisions/2026-12-29-terascale-ps20-draws-hd5450.md));
 step 5 done on the HD 5450
-([record](../decisions/2026-12-29-terascale-ps30.md)); step 6 not started.
+([record](../decisions/2026-12-29-terascale-ps30.md)); step 6 part done:
+3DMark03 and AquaMark 3 complete on the HD 5450
+([record](../decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)), no game has run.
 
 Follows [`ati-terascale-ps11.md`](ati-terascale-ps11.md), whose translator
 list, encoder, shader-core model and draw path this extends, and
@@ -22,7 +24,8 @@ the driver interface first, then the lowering on the host, then the draw.
 
 DirectX 9 programs get DDI 9 and pixel shaders 2.0, then 3.0, on the VLIW5
 cards: HD 5450, 5570, 5770, 6450, 7350, 7470 and 7570. The HD 5450 in W9QI0DAD
-is the test card. Vertices stay on the CPU. DirectX 8 programs stay at DDI 8.
+is the test card. Vertices stay on the CPU here; moving them to
+the card is [a plan of its own](ati-terascale-vertex.md). DirectX 8 programs stay at DDI 8.
 
 Not here: Trinity and R6xx/R7xx, which are parked in the 1.1 plan (Michael,
 2026-12-28), and hardware vertex processing.

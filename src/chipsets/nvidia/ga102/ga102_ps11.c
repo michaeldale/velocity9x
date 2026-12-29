@@ -389,8 +389,7 @@ static void v9x_ga102_ps11_lookup(V9X_GA102_PS11_GEN *gen, v9x_u32 stage,
     }
     /* live clear: a later fetch may take its coordinates, and so its level
      * of detail, from this one. */
-    v9x_ga102_sh_tex(sh, R(t), R(t + 2ul), R(t),
-                     shape == V9X_GA102_SH_TEX_2D ? RZ : R(t + 2ul), 0ul,
+    v9x_ga102_sh_tex(sh, R(t), R(t + 2ul), R(t), RZ, 0ul,
                      V9X_GA102_PS11_C_HANDLE + stage, shape,
                      V9X_GA102_SH_LOD_AUTO, 0xful, 0ul);
 }

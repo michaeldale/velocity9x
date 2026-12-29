@@ -11208,6 +11208,14 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     if (stride < 16ul || stride > 0x7fful || (stride & 3ul) != 0ul) {
         return V9X_D3D_HSW_FETCH_STRIDE;
     }
+    /* The setup removes clockwise triangles by calling the others the
+     * front (v9x_d3d_hsw_cull_of), which vFace and a two-sided stencil
+     * would then read the wrong way round: the core culls those. */
+    if (fetch->cull == V9X_R3D_CULL_CW &&
+        (shader->program->major == 3ul ||
+         draw->stencil.two_sided != 0ul)) {
+        return V9X_D3D_HSW_FETCH_STATE;
+    }
     corners = fetch->index_count != 0ul ? fetch->index_count
                                         : fetch->vertex_count;
     if (corners < 3ul) {
@@ -11328,6 +11336,7 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     p.d.vertex_count = vertex_count;
     p.d.indices = index_count != 0ul ? gfx + indices_at : 0ul;
     p.d.index_count = index_count;
+    p.d.cull = v9x_d3d_hsw_cull_of(fetch->cull);
     /* From here a failure is the draw's, not the CPU path's to repeat: the
      * submission may have been made. */
     reason = v9x_d3d_hsw_ps20_submit(&slot, &p, fetch->vertex_count);

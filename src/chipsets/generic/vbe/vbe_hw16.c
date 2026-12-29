@@ -110,8 +110,9 @@ const V9X_HW16_DEVICE v9x_vbe_device = {
      * attribute table (GitHub issue 25). */
     v9x_vbe_write_combine,
     /* No engine for GDI, and reads at 5-35 MB/s: the shadow's first home
-     * (docs\plans\vbe-shadow-framebuffer.md). */
-    V9X_HW16_SCREEN_SHADOW_COPY
+     * (docs\plans\vbe-shadow-framebuffer.md). The CPU draws the 3D as well,
+     * so with the RAM for it the first mode is a copied one too. */
+    V9X_HW16_SCREEN_SHADOW_COPY_FIRST
 };
 
 static const V9X_HW16_DEVICE * const v9x_vbe_devices[] = {

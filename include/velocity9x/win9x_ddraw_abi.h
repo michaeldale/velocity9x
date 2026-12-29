@@ -2474,6 +2474,9 @@ typedef struct v9x_ddhal_destroydriverdata {
 
 /* fb.flags */
 #define V9X_DD_FB_VALID          0x00000001ul
+/* Windows runs with SSE on (V9X_MTRR_CPU_OSFXSR, mtrr.h). Which SSE the CPU
+ * has is the HAL's own CPUID. */
+#define V9X_DD_FB_OS_SSE         0x00000002ul
 
 typedef struct v9x_dd_framebuffer {
     DWORD linear_base;      /* flat address of the mapped LFB           */

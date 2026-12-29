@@ -1,0 +1,30 @@
+samples 39896 in HAL 32175
+== eng_ga102_3d 54.6%
+    54.3%  v9x_ga102_3d_wait_  ['5F6:21605', '5FB:71']
+     0.2%  v9x_ga102_3d_ring_  ['82E:43', '845:43', '822:3', '7F9:1']
+     0.0%  v9x_ga102_3d_submit_  ['B28:8', 'B2B:6', 'B1C:4', 'ADA:1']
+     0.0%  v9x_ga102_3d_work_  ['B9E:3', 'BA8:1']
+     0.0%  v9x_ga102_3d_ready_  ['999:2']
+     0.0%  v9x_ga102_3d_idle_  ['B5E:1']
+== vga_scanout 10.4%
+    10.4%  v9x_vga_in_vblank_  ['27:4130', '30:8', '2F:2']
+     0.0%  v9x_write_crtc_  ['1F:2', '17:1']
+== d3d_core 4.5%
+     2.3%  v9x_d3d_texblt_chain_  ['E7D1:326', 'E7DC:307', 'E7DF:284', 'E7DD:2']
+     0.9%  v9x_d3d_exebuf_note_  ['2E21:122', '2E4C:117', '2E56:72', '2E28:52']
+     0.2%  v9x_d3d_ps9_corner_  ['11FFC:42', '11FF2:39', '11FF6:1', '11FE8:1']
+     0.1%  v9x_d3d_viewport_rect_  ['3519:18', '356A:3', '3572:2', '34E5:1']
+     0.1%  v9x_d3d_ps_triangle_  ['111AF:3', '1122A:3', '1121E:2', '111BF:2']
+     0.1%  v9x_d3d_corners_culled_  ['1117D:5', '11187:4', '1117B:4', '11190:3']
+== nv50_crtc 2.3%
+     2.3%  v9x_nv50_build_crtc_start_  ['120:645', '684:112', '698:94', 'B8:70']
+== d3d_handles 1.9%
+     1.9%  v9x_d3d_handles_drop_surface_  ['184:425', '193:167', '181:105', '186:55']
+     0.0%  v9x_d3d_handles_find_  ['53:4', '3F:1']
+== d3d_ga102 1.5%
+     1.0%  v9x_d3d_ga102_write_wide_  ['21A5:189', '218C:92', '219B:78', '21A0:13']
+     0.2%  v9x_d3d_ga102_guard_  ['17B1:12', '17B0:7', '17A5:7', '1788:6']
+     0.1%  v9x_d3d_ga102_send_batch_  ['18D7:4', '18CB:3', '18F8:3', '1910:3']
+     0.0%  v9x_d3d_ga102_guard_wide_  ['2105:4', '20F3:3', '210F:3', '20FE:2']
+     0.0%  v9x_d3d_ga102_batch_wide_  ['2233:5', '225C:2', '2228:2', '2207:1']
+     0.0%  v9x_d3d_ga102_map_stages_  ['1FDD:5', '1FCE:2', '1FE8:2', '1FFC:1']

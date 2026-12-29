@@ -83,6 +83,19 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_room_to_flip(v9x_u32 visible_bytes,
                                               v9x_u32 block_bytes);
 
 /*
+ * Whether the mode Windows started in is a copied one as well, where a row
+ * asks for that (V9X_HW16_SCREEN_SHADOW_COPY_FIRST). The CPU draws 3D about
+ * ten times as fast in system memory
+ * (docs\decisions\2026-12-29-copied-modes-software-3d-ten-times.md), but the
+ * block is then locked for as long as Windows runs, so only on a machine sold
+ * with 128 MiB or more. The bar is under that: Windows is told less RAM than is
+ * fitted, by some KiB for the BIOS and by MiB for a chipset's own video.
+ * ram_bytes of 0 means it could not be read.
+ */
+#define V9X_CONVERT_FIRST_MODE_RAM 0x07800000ul
+v9x_u16 V9X_LEAF_FAR v9x_convert_in_first_mode(v9x_u32 ram_bytes);
+
+/*
  * Whether what GDI drew into its own page, at offset 0, is on the screen.
  * hold and front are the HAL's (V9X_DD_SHARED.shadow_hold,
  * present_front_offset); redirect_page is v9x_shadow_redirect_draw's

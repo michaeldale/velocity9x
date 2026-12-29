@@ -24,6 +24,30 @@ build identifier so exact guest-tested binaries remain traceable.
     no run on either is reported. No game's picture has been compared on an
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
+- **`vbe` package: 3D in the mode Windows started in is drawn in system
+  memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
+  have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size
+  drew about ten times as fast, and showing a frame in a window fell from 11.6
+  to 0.13 ms
+  ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
+  No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
+  runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: specular highlights are drawn**, the shine on lit
+  surfaces. The same cards as below; measured with a test program on the same
+  PC, no game run ([record](docs/decisions/2026-12-30-software-d3d-specular.md)).
+- **Direct3D drawn on the CPU: fog is drawn.** 3DMark 2000's distant trees and
+  hills fade into the sky as on an HD 4600, where they stood out dark. The same
+  cards as below; seen on the same PC
+  ([record](docs/decisions/2026-12-29-software-d3d-fog.md)).
+- **Direct3D drawn on the CPU: every blend is offered.** 3DMark 2000's
+  landscape is lit as on an HD 4600, where it was one dark green, and glows no
+  longer stand in black boxes. The same cards as below; seen on the same PC
+  ([record](docs/decisions/2026-12-29-software-d3d-all-blends.md)).
+- **Direct3D drawn on the CPU: textures with see-through parts are cut out.**
+  3DMark 2000's trees stood in black boxes and its cockpit panels were solid
+  black. This is the `vbe` package, and cards without a 3D engine in the
+  `nvidia` and `vm` packages. Seen on an i5-4570 with the `vbe` package only
+  ([record](docs/decisions/2026-12-29-software-d3d-texture-alpha.md)).
 - **DirectX 8 games on cards offered DirectX 7: the sky no longer hides what
   is behind it.** Max Payne's first room had most of its walls missing on a
   GeForce RTX 3080 and is whole there now. The change is in code every such
@@ -50,10 +74,59 @@ build identifier so exact guest-tested binaries remain traceable.
   test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
   test needs, are new too
   ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
+- **`intel-gma` package, the same chips: pixel shaders 1.2 to 1.4 in DirectX 9
+  no longer lose their results.** Surfaces lit by such shaders came out smooth
+  or solid white. 3DMark03's Game Tests 2 and 3 now show their textures and bump maps
+  on a GMA 950
+  ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
-  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
-  there yet.
+  environment and DOT3 bump mapping, cube maps, border colours, 16x
+  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
+  Nature test included
+  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
+- **`nvidia` package, GeForce RTX 3080: stencil buffers, and alpha kept in
+  32-bit render targets.** Games use the first for shadows and mirrors. Tested
+  with our own test program and 3DMark 2001 SE; no game that draws shadows this
+  way has been run
+  ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
+  2.0.** New with it are volume textures, all five blend operations, blending
+  by a constant colour, two-sided stencil and textures up to 4096 pixels.
+  The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
+  but runs slowly, 19 to 28 frames a second through its opening at 1920x1080; no
+  other DirectX 9 game has run
+  ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
+  in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
+  A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
+  runs at 19 to 23. Other full-screen modes use the PC's memory and are as
+  before
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
+- **`nvidia` package, GeForce RTX 3080: games that clear the screen run
+  faster.** The card now does it where it draws, without copying the picture out
+  and in. 3DMark 2001 SE went from 7,116 to 8,645
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
+- **Cards with pixel shaders: no more dots where a surface is drawn in two
+  passes.** Max Payne showed white dots on a wall seen through a doorway. The
+  two passes were cut to the doorway by different code and ended up a hair
+  apart in depth. Seen right on a GeForce RTX 3080; no other card has run it
+  ([issue](docs/issues/2026-12-29-two-passes-cut-apart.md)).
+- **Cards with pixel shaders: surfaces facing away are no longer drawn.** Games
+  ask for that to be left out, and the driver ignored it for everything drawn
+  through a pixel shader, so a wall could cover the picture when the camera
+  stood inside it. 3DMark 2001 SE's archers are visible again. Tested on a
+  GeForce RTX 3080 and a GMA 950; not yet on an HD 4600 or a Radeon
+  ([issue](docs/issues/2026-12-29-rtx3080-dragothic-archers-covered.md)).
+- **All packages: 2D games that copy sprites with a transparent colour are much
+  faster.** The driver read each sprite from video memory one byte at a time. It
+  now reads whole blocks, and uses SSE4.1 where the processor and Windows have
+  it. Moorfrosch XXL on a Ryzen with Radeon graphics goes from a few frames a
+  second to about 35, and its owner calls it fluent. The same copies, and fills
+  done by the processor, no longer draw into the picture still on screen, which
+  could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
+  family has run it
+  ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
@@ -71,10 +144,20 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. Vertices are still worked out by the processor. The project's
-  DirectX 9 tests pass on an HD 5450; no DirectX 9 game has run, and nothing
-  has run on another card of the group
-  ([record](docs/decisions/2026-12-29-terascale-ps30.md)).
+  filtering. DirectX 9 programs also get hardware transform and lighting and
+  vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
+  DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
+  processor working out the vertices they gave 553 and 2,395. 3DMark03's
+  processor score fell from 191 to 125. The Far Cry demo's level draws, at 7
+  to 13 frames a second; nothing has run on another card of the group
+  ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
+- **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
+  of the picture,** on every card that draws them: the Far Cry demo's trees and
+  sea were missing. There is room for 1,024. On the same Radeons and on the GCN
+  ones, DirectX 9 fixed-function draws also get coordinates made from the
+  vertex's position, and texture matrices, which were ignored: the demo's
+  ground was flat. Run on an HD 5450 only
+  ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 
 ## 1.13.1 - 2026-12-29
 

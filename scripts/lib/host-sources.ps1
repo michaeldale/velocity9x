@@ -184,6 +184,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\ga102\ga102_3d.c',
         'src\chipsets\nvidia\ga102\ga102_d3d.c',
         'src\chipsets\nvidia\ga102\ga102_ps11.c',
+        'src\chipsets\nvidia\ga102\ga102_ps20.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
         'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GA102 3D start-up, its registers and memory given by the caller.
@@ -374,6 +375,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_chain.c',
         # Pure rasterizer arithmetic: no DDHAL, MMIO or assembly dependencies.
         'src\display32\d3d\d3d_raster.c',
+        'src\display32\d3d\d3d_soft_queue.c',
+        # The software renderer's batch counts (measurement builds only).
+        'src\common\soft_census.c',
         # Back-face culling decision; the core applies it, no DDHAL here.
         # The neutral render core: screen-space clipping, the list builder
         # and the cull decision, shared by the D3D core and the OpenGL ICD.
@@ -587,6 +591,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',
         'tests\host\test_d3d_raster.c',
+        'tests\host\test_d3d_soft_queue.c',
+        'tests\host\test_soft_census.c',
         'tests\host\test_r3d_clip.c',
         'tests\host\test_r3d_cull.c',
         'tests\host\test_r3d_line.c',
@@ -718,6 +724,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ts_sim.c',
         'tests\host\test_ts_ps11.c',
         'tests\host\test_ts_ps20.c',
+        'tests\host\test_ts_vs.c',
+        'tests\host\test_ga102_ps20.c',
         'tests\host\test_eg_3d.c',
         # V9XEG3D /ps11's draws, run in the model before a card.
         'tests\host\test_eg_ps11_draw.c',

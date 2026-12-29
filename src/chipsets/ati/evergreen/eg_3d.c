@@ -592,6 +592,8 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_TEX_SWIZZLE_ZYXW         ((2ul << 16) | (1ul << 19) | (0ul << 22) | (3ul << 25))
 /* DST_SEL_W 5: the constant 1 (SQ_SEL_1). */
 #define EG_TEX_SWIZZLE_XYZ1         ((0ul << 16) | (1ul << 19) | (2ul << 22) | (5ul << 25))
+/* L16: luminance in all three colours, alpha 1, in either order. */
+#define EG_TEX_SWIZZLE_XXX1         (5ul << 25)
 #define EG_TEX_VALID_TEXTURE        0x80000000ul /* TYPE(2) << 30 */
 #define EG_VTX_VALID_BUFFER         0xc0000000ul /* TYPE(3) << 30 */
 #define EG_VTX_SWIZZLE_XYZW         ((0ul << 3) | (1ul << 6) | (2ul << 9) | (3ul << 12))
@@ -928,7 +930,8 @@ v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
 static v9x_u32 v9x_eg_3d_texel_bytes(v9x_u32 format)
 {
     if (format == V9X_EG_COLOR_5_6_5 || format == V9X_EG_COLOR_1_5_5_5 ||
-        format == V9X_EG_COLOR_4_4_4_4 || format == V9X_EG_COLOR_8_8) {
+        format == V9X_EG_COLOR_4_4_4_4 || format == V9X_EG_COLOR_8_8 ||
+        format == V9X_EG_FORMAT_16) {
         return 2ul;
     }
     return format == V9X_EG_COLOR_8_8_8_8 ? 4ul : 0ul;
@@ -1257,11 +1260,33 @@ static int v9x_eg_3d_state_valid(const struct v9x_eg_3d_state *state)
           state->texture_format != V9X_EG_COLOR_1_5_5_5 &&
           state->texture_format != V9X_EG_COLOR_4_4_4_4 &&
           state->texture_format != V9X_EG_COLOR_8_8_8_8 &&
+          state->texture_format != V9X_EG_FORMAT_16 &&
           !V9X_EG_FORMAT_IS_BC(state->texture_format)))) {
         return 0;
     }
-    return state->vertex_stride != 0ul &&
-           state->vertex_bytes >= state->vertex_stride;
+    return state->own_vertices != 0ul ||
+           (state->vertex_stride != 0ul &&
+            state->vertex_bytes >= state->vertex_stride);
+}
+
+/* set_vtx_resource: vertex buffer n of the vertex shader. Word 2 has
+ * BASE_ADDRESS_HI in bits 7:0 beside the stride (evergreen_cs.c's
+ * SET_RESOURCE vertex check). */
+static void v9x_eg_3d_vertex_buffer(struct v9x_eg_pm4 *stream, v9x_u32 n,
+                                    v9x_u32 gpu_high, v9x_u32 gpu,
+                                    v9x_u32 bytes, v9x_u32 stride)
+{
+    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE, 9ul));
+    v9x_eg_pm4_put(stream, EG_VTX_RESOURCE_SLOT + 8ul * n);
+    v9x_eg_pm4_put(stream, gpu);
+    v9x_eg_pm4_put(stream, bytes - 1ul);
+    v9x_eg_pm4_put(stream, (stride << EG_VTX_STRIDE_SHIFT) |
+                           (gpu_high & EG_ADDRESS_HIGH_MASK));
+    v9x_eg_pm4_put(stream, EG_VTX_SWIZZLE_XYZW);
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, 0ul);
+    v9x_eg_pm4_put(stream, EG_VTX_VALID_BUFFER);
 }
 
 /* sampler's own border colour, when word0 says it has one. The registers
@@ -1388,7 +1413,9 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
          * under SRCALPHA, boot 21). An XRGB8888 texture's top byte is not
          * alpha either. A DXT block decodes red into x, where these
          * shaders have blue. */
-        v9x_eg_pm4_put(stream, V9X_EG_FORMAT_IS_BC(state->texture_format) ?
+        v9x_eg_pm4_put(stream, state->texture_format == V9X_EG_FORMAT_16 ?
+                               EG_TEX_SWIZZLE_XXX1 :
+                               V9X_EG_FORMAT_IS_BC(state->texture_format) ?
                                EG_TEX_SWIZZLE_ZYXW :
                                state->texture_format == V9X_EG_COLOR_5_6_5 ||
                                state->texture_opaque != 0ul ?
@@ -1519,24 +1546,16 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 
     /* set_vtx_resource, then the texture cache (Cedar has no vertex
      * cache) invalidated over the vertices. */
-    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE, 9ul));
-    v9x_eg_pm4_put(stream, EG_VTX_RESOURCE_SLOT);
-    v9x_eg_pm4_put(stream, state->vertex_gpu);
-    v9x_eg_pm4_put(stream, state->vertex_bytes - 1ul);
-    /* Word 2: BASE_ADDRESS_HI in bits 7:0 beside the stride
-     * (evergreen_cs.c's SET_RESOURCE vertex check). */
-    v9x_eg_pm4_put(stream, (state->vertex_stride << EG_VTX_STRIDE_SHIFT) |
-                           (state->gpu_high & EG_ADDRESS_HIGH_MASK));
-    v9x_eg_pm4_put(stream, EG_VTX_SWIZZLE_XYZW);
-    v9x_eg_pm4_put(stream, 0ul);
-    v9x_eg_pm4_put(stream, 0ul);
-    v9x_eg_pm4_put(stream, 0ul);
-    v9x_eg_pm4_put(stream, EG_VTX_VALID_BUFFER);
-    v9x_eg_pm4_surface_sync(stream, state->vertex_cache != 0ul ?
-                                    V9X_EG_SYNC_VC_ACTION :
-                                    V9X_EG_SYNC_TC_ACTION,
-                            state->vertex_bytes, state->gpu_high,
-                            state->vertex_gpu);
+    if (state->own_vertices == 0ul) {
+        v9x_eg_3d_vertex_buffer(stream, 0ul, state->gpu_high,
+                                state->vertex_gpu, state->vertex_bytes,
+                                state->vertex_stride);
+        v9x_eg_pm4_surface_sync(stream, state->vertex_cache != 0ul ?
+                                        V9X_EG_SYNC_VC_ACTION :
+                                        V9X_EG_SYNC_TC_ACTION,
+                                state->vertex_bytes, state->gpu_high,
+                                state->vertex_gpu);
+    }
     return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
                                    : V9X_STATUS_OK;
 }
@@ -1736,6 +1755,8 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                EG_TEX_SIGNED |
                                (texture->format == V9X_EG_COLOR_8_8 ?
                                 EG_TEX_SWIZZLE_XY01 : EG_TEX_SWIZZLE_XYZW) :
+                               texture->format == V9X_EG_FORMAT_16 ?
+                               EG_TEX_SWIZZLE_XXX1 :
                                V9X_EG_FORMAT_IS_BC(texture->format) ?
                                EG_TEX_SWIZZLE_XYZW :
                                texture->format == V9X_EG_COLOR_5_6_5 ||
@@ -1761,6 +1782,134 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
     }
     return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
                                    : V9X_STATUS_OK;
+}
+
+/* evergreend.h's again, and Mesa's evergreen_state.c for their use. */
+#define EG_SQ_ALU_CONST_BUFFER_SIZE_VS_0 0x28180ul
+#define EG_SQ_ALU_CONST_CACHE_VS_0       0x28980ul
+#define EG_PA_SC_VPORT_ZMIN_0       0x282d0ul
+#define EG_PA_CL_VPORT_XSCALE       0x2843cul
+#define EG_SPI_INTERP_CONTROL_0     0x286d4ul
+#define EG_SPI_FLAT_SHADE_ENA       0x00000001ul
+#define EG_SPI_PS_INPUT_FLAT        0x00000400ul
+#define EG_PA_CL_CLIP_CNTL          0x28810ul
+/* DX_CLIP_SPACE_DEF (z from 0 to w) and DX_LINEAR_ATTR_CLIP_ENA; then
+ * ZCLIP_NEAR_DISABLE and _FAR_DISABLE. CLIP_DISABLE, which the default
+ * state sets, is clear. */
+#define EG_CLIP_DIRECT3D            0x01080000ul
+#define EG_CLIP_NO_Z                0x0c000000ul
+/* PA_CL_VTE_CNTL: the six scales and offsets, and VTX_W0_FMT, the
+ * position's w being w and not one over it. */
+#define EG_VTE_VIEWPORT             0x0000043ful
+/* PA_SU_SC_MODE_CNTL's culls: the default state's FACE makes a clockwise
+ * triangle the front. */
+#define EG_SC_MODE_DEFAULT          0x00000004ul
+#define EG_SC_MODE_CULL_FRONT       0x00000001ul
+#define EG_SC_MODE_CULL_BACK        0x00000002ul
+#define EG_D3DCULL_CW               2ul
+#define EG_D3DCULL_CCW              3ul
+#define EG_FLAT_EXPORTS             2ul
+#define EG_DI_SRC_SEL_DMA           0ul
+
+v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
+                                  const struct v9x_eg_3d_ps11 *ps11,
+                                  const struct v9x_eg_3d_vertex *vertex,
+                                  struct v9x_eg_pm4 *stream)
+{
+    v9x_u32 n;
+
+    if (state == 0 || ps11 == 0 || vertex == 0 || stream == 0 ||
+        state->own_vertices == 0ul || state->perspective == 0ul ||
+        vertex->count == 0ul ||
+        vertex->primitive < V9X_EG_PRIM_LINE_LIST ||
+        vertex->primitive > V9X_EG_PRIM_TRIANGLE_STRIP ||
+        (vertex->indexed != 0ul && (vertex->index_gpu & 1ul) != 0ul) ||
+        (vertex->constants_gpu & (V9X_EG_CONSTANTS_ALIGN - 1ul)) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    for (n = 0ul; n < V9X_EG_VERTEX_BUFFERS; ++n) {
+        if ((vertex->buffers & (1ul << n)) != 0ul &&
+            ((vertex->buffer[n].gpu & 3ul) != 0ul ||
+             vertex->buffer[n].bytes == 0ul ||
+             vertex->buffer[n].stride > V9X_EG_VERTEX_STRIDE_MAX)) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    for (n = 0ul; n < V9X_EG_VERTEX_BUFFERS; ++n) {
+        if ((vertex->buffers & (1ul << n)) != 0ul) {
+            v9x_eg_3d_vertex_buffer(stream, n, state->gpu_high,
+                                    vertex->buffer[n].gpu,
+                                    vertex->buffer[n].bytes,
+                                    vertex->buffer[n].stride);
+        }
+    }
+    if (vertex->constants_bytes != 0ul) {
+        v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_VS_0,
+                                (vertex->constants_bytes +
+                                 V9X_EG_CONSTANTS_ALIGN - 1ul) /
+                                V9X_EG_CONSTANTS_ALIGN);
+        v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_CACHE_VS_0,
+                                v9x_eg_3d_base256(state->gpu_high,
+                                                  vertex->constants_gpu));
+    }
+    v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_SH_ACTION |
+                                    V9X_EG_SYNC_TC_ACTION |
+                                    (state->vertex_cache != 0ul ?
+                                     V9X_EG_SYNC_VC_ACTION : 0ul),
+                            EG_SYNC_ALL, 0ul, 0ul);
+
+    v9x_eg_pm4_set_context(stream, EG_PA_CL_VPORT_XSCALE, vertex->viewport,
+                           6ul);
+    v9x_eg_pm4_set_context(stream, EG_PA_SC_VPORT_ZMIN_0, vertex->z_range,
+                           2ul);
+    v9x_eg_pm4_set_context1(stream, EG_PA_CL_VTE_CNTL, EG_VTE_VIEWPORT);
+    v9x_eg_pm4_set_context1(stream, EG_PA_CL_CLIP_CNTL, EG_CLIP_DIRECT3D |
+                            (vertex->z_clip != 0ul ? 0ul : EG_CLIP_NO_Z));
+    v9x_eg_pm4_set_context1(stream, EG_PA_SU_SC_MODE_CNTL,
+                            (state->poly_offset != 0ul ?
+                             EG_SC_MODE_POLY_OFFSET : EG_SC_MODE_DEFAULT) |
+                            (vertex->cull == EG_D3DCULL_CW ?
+                             EG_SC_MODE_CULL_FRONT :
+                             vertex->cull == EG_D3DCULL_CCW ?
+                             EG_SC_MODE_CULL_BACK : 0ul));
+    if (vertex->flat != 0ul) {
+        v9x_eg_pm4_set_context1(stream, EG_SPI_INTERP_CONTROL_0,
+                                EG_SPI_FLAT_SHADE_ENA);
+        for (n = 0ul; n < ps11->input_count; ++n) {
+            if (ps11->input[n] < EG_FLAT_EXPORTS) {
+                v9x_eg_pm4_set_context1(
+                    stream, EG_SPI_PS_INPUT_CNTL_0 + 4ul * n,
+                    ps11->input[n] | EG_SPI_PS_INPUT_DEFAULT_1 |
+                    EG_SPI_PS_INPUT_FLAT);
+            }
+        }
+    }
+    return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
+                                   : V9X_STATUS_OK;
+}
+
+void v9x_eg_3d_draw_vertex(struct v9x_eg_pm4 *stream,
+                           const struct v9x_eg_3d_vertex *vertex,
+                           v9x_u32 gpu_high)
+{
+    v9x_eg_pm4_set_config1(stream, V9X_EG_VGT_PRIMITIVE_TYPE,
+                           vertex->primitive);
+    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_INDEX_TYPE, 1ul));
+    v9x_eg_pm4_put(stream, EG_DI_INDEX_SIZE_16_BIT);
+    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_NUM_INSTANCES, 1ul));
+    v9x_eg_pm4_put(stream, 1ul);
+    if (vertex->indexed != 0ul) {
+        v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_DRAW_INDEX, 4ul));
+        v9x_eg_pm4_put(stream, vertex->index_gpu);
+        v9x_eg_pm4_put(stream, gpu_high & EG_ADDRESS_HIGH_MASK);
+        v9x_eg_pm4_put(stream, vertex->count);
+        v9x_eg_pm4_put(stream, EG_DI_SRC_SEL_DMA);
+        return;
+    }
+    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_DRAW_INDEX_AUTO, 2ul));
+    v9x_eg_pm4_put(stream, vertex->count);
+    v9x_eg_pm4_put(stream, EG_DI_SRC_SEL_AUTO_INDEX);
 }
 
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count)

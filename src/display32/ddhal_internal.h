@@ -316,7 +316,13 @@ static DWORD v9x_cpuid1_edx(void);
 #pragma aux v9x_cpuid1_edx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
     value [edx] modify exact [eax ebx ecx edx];
 
+static DWORD v9x_cpuid1_ecx(void);
+#pragma aux v9x_cpuid1_ecx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
+    value [ecx] modify exact [eax ebx ecx edx];
+
 extern int v9x_hal_tsc;
+/* Nonzero where MOVNTDQA may be used (stream_read.h). */
+extern int v9x_hal_stream_read;
 
 #define V9X_TIME_D3D_CALLS     0u   /* the four D3D draw entry points   */
 #define V9X_TIME_ENGINE_DRAW   1u   /* Gen3 draw_triangles, whole       */
@@ -611,10 +617,15 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled
  * textures, and the slots for tiled targets and Z buffers
  * (docs\plans\nvidia-ga102-3d.md, Step 5). */
-#define V9X_GA102_VM_WINDOW        0x04000000ul
-#define V9X_GA102_VM_WINDOW_BYTES  0x04000000ul
-/* The card's own first 16 MiB, where a converted mode's screen is. */
-#define V9X_GA102_VM_SCREEN        0x03000000ul
+/* The window holds video memory, up to V9X_GA102_MAP_BYTES of it, or the
+ * block of system memory of a copied or converted mode, up to
+ * V9X_GA102_VM_BLOCK_BYTES, which is what its tables of small pages reach.
+ * Beside a block its end shows the card's own first 16 MiB, where such a
+ * mode's screen is. */
+#define V9X_GA102_VM_WINDOW        0x01000000ul
+#define V9X_GA102_VM_WINDOW_BYTES  0x07000000ul
+#define V9X_GA102_VM_BLOCK_BYTES   0x04000000ul
+#define V9X_GA102_VM_SCREEN        0x07000000ul
 #define V9X_GA102_VM_SCREEN_BYTES  0x01000000ul
 #define V9X_GA102_VM_POOL          0x09000000ul
 #define V9X_GA102_VM_POOL_BYTES    0x04000000ul
@@ -643,8 +654,15 @@ void v9x_d3d_ga102_target_written(DWORD offset);
  * the caller drains and converts. */
 int v9x_d3d_ga102_can_show(DWORD offset);
 int v9x_d3d_ga102_show(DWORD offset, DWORD front);
+/* mask is fill_masked's, 0 for the whole cell. */
+/* A Direct3D clear's rectangle of the target, which the application has as
+ * two or four bytes a pixel, drawn behind the draws before it; 0 when it was
+ * not, and the caller fills the surface. For d3d_core.c. */
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel);
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                             DWORD value);
+                             DWORD value, DWORD mask);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown

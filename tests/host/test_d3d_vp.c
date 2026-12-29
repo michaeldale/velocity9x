@@ -722,18 +722,9 @@ static void ff_element(V9X_VP_DECL *decl, v9x_u32 offset, v9x_u32 type,
     e->usage_index = (v9x_u8)index;
 }
 
-/* A TEXTURESTAGESTATE (16) entry: stage, state, value. */
-static void ff_stage_state(v9x_u32 stage, v9x_u32 tss, v9x_u32 value)
-{
-    rec_used = 0u;
-    put32(stage | (tss << 16));
-    put32(value);
-    VCHECK(v9x_vp_record(&vp_state, 16u, 1u, rec, rec_used) == V9X_VP_OK);
-}
-
 /*
  * Step 6's routing: which declarations are fixed-function vertex work,
- * the layout the key is made from, and the stage states that refuse it.
+ * the layout the key is made from, and the stage states the key takes.
  * The first declaration is the one Phase 0's FVF draw made (FLOAT3
  * POSITION, D3DCOLOR COLOR).
  */
@@ -741,6 +732,9 @@ static void test_ff_layout(void)
 {
     V9X_VP_DECL decl;
     V9X_D3D_TNL_LAYOUT layout;
+    V9X_R3D_TNL_KEY key;
+    static V9X_R3D_TNL_CONSTANTS constants;
+    v9x_u32 version;
 
     v9x_vp_state_init(&vp_state);
     memset(&decl, 0, sizeof(decl));
@@ -761,26 +755,33 @@ static void test_ff_layout(void)
     VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
     VCHECK(layout.normal == 16u && layout.specular == 28u);
     VCHECK(layout.sets == 2u);
+    VCHECK(layout.tex_floats[0] == 2u && layout.tex_floats[2] == 0u);
 
-    /* Generated coordinates on stage 5, a transform on stage 0, stage 1
-     * reading set 0: each refused; back to the default, taken. */
-    ff_stage_state(5u, 11u, 0x00010000u | 5u);  /* CAMERASPACENORMAL */
-    VCHECK(vp_state.tex_index[5] == 0x00010005u);
-    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
-           V9X_VP_UNSUPPORTED);
-    ff_stage_state(5u, 11u, 5u);
+    /* The Far Cry demo's ground: stage 0 made from the eye position
+     * (CAMERASPACEPOSITION) through a matrix (COUNT2). Taken, and in the
+     * key; the version moves with each change and not without one. */
+    version = vp_state.tnl_version;
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 11u, 0x00020000u);
+    VCHECK(vp_state.tnl_version != version);
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 24u, 2u);
+    version = vp_state.tnl_version;
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 24u, 2u);
+    VCHECK(vp_state.tnl_version == version);
+    /* A state the vertices do not depend on (COLOROP). */
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 1u, 4u);
+    VCHECK(vp_state.tnl_version == version);
     VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
-    ff_stage_state(0u, 24u, 2u);                /* COUNT2 */
-    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
-           V9X_VP_UNSUPPORTED);
-    ff_stage_state(0u, 24u, 0u);
-    ff_stage_state(1u, 11u, 0u);
-    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
-           V9X_VP_UNSUPPORTED);
-    /* A stage past the sets may read any set. */
-    ff_stage_state(1u, 11u, 1u);
-    ff_stage_state(2u, 11u, 0u);
-    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+    v9x_d3d_tnl_key(&vp_state.tnl, &layout, &key, &constants);
+    VCHECK(key.texture_gen == V9X_R3D_TNL_GEN_POSITION &&
+           key.texture_matrix == 1u);
+    /* A line strip's record, 16, is not a stage state. */
+    rec_used = 0u;
+    put32(0u | (24u << 16));
+    put32(0u);
+    (void)v9x_vp_record(&vp_state, 16u, 1u, rec, rec_used);
+    VCHECK(vp_state.tnl_version == version);
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 11u, 0u);
+    v9x_vp_tnl_stage_state(&vp_state, 0u, 24u, 0u);
 
     /* Blend weights: fixed function, not drawn here. */
     ff_element(&decl, 56u, 0u, 1u, 0u);

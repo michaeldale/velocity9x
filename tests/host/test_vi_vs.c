@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "gcn_sim.h"
+#include "ts_vs_check.h"
 #include "velocity9x/vi_vs.h"
 #include "velocity9x/cik_shader.h"
 #include "velocity9x/vi_fetch.h"
@@ -117,6 +118,7 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
 {
     struct v9x_vi_vs_desc desc;
     struct v9x_vi_vs_info info;
+    struct v9x_ts_vs_case ts;
     V9X_SM_CONSTANTS k;
     v9x_u32 where = 0u;
     v9x_u32 word3 = 0u;
@@ -197,6 +199,16 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
         }
         built = &flat;
     }
+
+    /* TeraScale's translation of it, held to the same. */
+    ts.defaulted = vs_defaulted;
+    ts.points = vs_points;
+    ts.corner = vs_corner;
+    ts.point_fig = vs_point_fig;
+    ts.fog = vs_fog;
+    ts.fog_fig = vs_fog_fig;
+    vs_failures += v9x_ts_check_vs(name, built, c, c_count, &input, &want,
+                                   &ts);
 
     for (n = 0u; n < V9X_VI_VS_INPUTS; ++n) {
         desc.offset[n] = 16u * n;

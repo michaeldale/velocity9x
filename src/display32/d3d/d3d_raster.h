@@ -197,10 +197,8 @@
  * all. It applies per channel, so it cannot use the scalar weight pair the
  * other factors share.
  *
- * Direct3D's describe_caps advertises exactly these five, and d3d_soft.c
- * refuses any other pair before it reaches this layer, so the picture and
- * the caps agree. The rasterizer itself has since taken the whole set,
- * below, for the render core's other client.
+ * The rasterizer has since taken the whole set, below, and Direct3D's caps
+ * claim it (d3d_soft.c); pairs of these five keep a shorter path.
  */
 #define V9X_D3D_RASTER_BLEND_SRC_ONE         2ul
 #define V9X_D3D_RASTER_BLEND_SRC_SRCALPHA    5ul
@@ -331,6 +329,11 @@ typedef struct v9x_d3d_raster_vertex {
      * eye-space depth to compute it from.
      */
     v9x_s32 fog;
+    /* The specular colour, 0..255, interpolated and clamped as the diffuse
+     * is, and read only by v9x_d3d_raster_triangle_rows with `specular`. */
+    v9x_s32 specular_red;
+    v9x_s32 specular_green;
+    v9x_s32 specular_blue;
 } V9X_D3D_RASTER_VERTEX;
 
 /*
@@ -636,6 +639,10 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
  * colour and depth cell of its rows, and keeps the batch's order on them.
  * The phases together write exactly what stride 1, phase 0 writes. Phase
  * must be below stride. The answer does not depend on the phase.
+ *
+ * Nonzero `specular` adds each vertex's specular colour, interpolated, to
+ * the pixel after the texture and before the fog, each channel held to 255
+ * and the alpha left alone. The calls above do not read it.
  */
 int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
                                  const V9X_D3D_RASTER_DEPTH *depth,
@@ -644,6 +651,7 @@ int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
                                  const V9X_D3D_RASTER_ALPHA *alpha,
                                  const V9X_D3D_RASTER_ALPHA_TEST *alpha_test,
                                  const V9X_D3D_RASTER_FOG *fog,
+                                 v9x_u32 specular,
                                  const V9X_D3D_RASTER_VERTEX *vertices,
                                  v9x_u32 stride, v9x_u32 phase);
 

@@ -63,6 +63,7 @@
 #define V9X_GA102_SH_OP_FMUL         0x020ul
 #define V9X_GA102_SH_OP_FADD         0x021ul
 #define V9X_GA102_SH_OP_FFMA         0x023ul
+#define V9X_GA102_SH_OP_FRND         0x107ul
 #define V9X_GA102_SH_OP_MUFU         0x108ul
 #define V9X_GA102_SH_OP_ALD          0x321ul
 #define V9X_GA102_SH_OP_AST          0x322ul
@@ -74,7 +75,10 @@
 
 /* Rounding, bits 79:78. */
 #define V9X_GA102_SH_ROUND_NEAREST   0ul
+#define V9X_GA102_SH_ROUND_DOWN      1ul
 #define V9X_GA102_SH_ROUND_ZERO      3ul
+/* An f32 where a size is a power of two of bytes. */
+#define V9X_GA102_SH_SIZE_F32        2ul
 
 /*
  * Latencies, in cycles. NAK's Ampere tables give a fixed-latency result
@@ -619,7 +623,8 @@ void v9x_ga102_sh_fadd(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
 /* emitFMUL: 84 holds the power of two the result is scaled by, biased by
  * 4. The third source is RZ, as NAK has it. */
 static void v9x_ga102_sh_fmul_round(struct v9x_ga102_sh *sh, v9x_u32 dst,
-                                    v9x_u32 a, v9x_u32 b, v9x_u32 round)
+                                    v9x_u32 a, v9x_u32 b, v9x_u32 round,
+                                    v9x_u32 zero_wins)
 {
     struct v9x_ga102_sh_insn insn;
 
@@ -628,6 +633,7 @@ static void v9x_ga102_sh_fmul_round(struct v9x_ga102_sh *sh, v9x_u32 dst,
     v9x_ga102_sh_only(sh, b, V9X_GA102_SH_NA);
     v9x_ga102_sh_dst(sh, &insn, dst, V9X_GA102_SH_MOD_SAT);
     v9x_ga102_sh_form(sh, &insn, a, b, V9X_GA102_SH_RZ, 1);
+    v9x_ga102_sh_field(insn.w, 76ul, 1ul, zero_wins);
     v9x_ga102_sh_field(insn.w, 77ul, 1ul,
                        (dst & V9X_GA102_SH_MOD_SAT) != 0ul);
     v9x_ga102_sh_field(insn.w, 78ul, 2ul, round);
@@ -638,13 +644,19 @@ static void v9x_ga102_sh_fmul_round(struct v9x_ga102_sh *sh, v9x_u32 dst,
 void v9x_ga102_sh_fmul(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                        v9x_u32 b)
 {
-    v9x_ga102_sh_fmul_round(sh, dst, a, b, V9X_GA102_SH_ROUND_NEAREST);
+    v9x_ga102_sh_fmul_round(sh, dst, a, b, V9X_GA102_SH_ROUND_NEAREST, 0ul);
 }
 
 void v9x_ga102_sh_fmul_rz(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                           v9x_u32 b)
 {
-    v9x_ga102_sh_fmul_round(sh, dst, a, b, V9X_GA102_SH_ROUND_ZERO);
+    v9x_ga102_sh_fmul_round(sh, dst, a, b, V9X_GA102_SH_ROUND_ZERO, 0ul);
+}
+
+void v9x_ga102_sh_fmul_dnz(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
+                           v9x_u32 b)
+{
+    v9x_ga102_sh_fmul_round(sh, dst, a, b, V9X_GA102_SH_ROUND_NEAREST, 1ul);
 }
 
 /* emitFFMA. */
@@ -730,29 +742,52 @@ void v9x_ga102_sh_sel(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
     v9x_ga102_sh_emit(sh, &insn, 0);
 }
 
-/* emitMUFU: its one source is in the middle field. */
+/* What mufu and frnd share: one source, in the middle field, and a result
+ * whose latency is not fixed. */
+static void v9x_ga102_sh_unary(struct v9x_ga102_sh *sh,
+                               struct v9x_ga102_sh_insn *insn, v9x_u32 dst,
+                               v9x_u32 src)
+{
+    v9x_u32 file = v9x_ga102_sh_file(src);
+    v9x_u32 form = V9X_GA102_SH_FORM_RRR;
+
+    v9x_ga102_sh_only(sh, src, V9X_GA102_SH_NA);
+    v9x_ga102_sh_dst(sh, insn, dst, 0ul);
+    if (file != V9X_GA102_SH_FILE_R) {
+        form = file == V9X_GA102_SH_FILE_C ? V9X_GA102_SH_FORM_RCR
+                                           : V9X_GA102_SH_FORM_RIR;
+    }
+    v9x_ga102_sh_middle(sh, insn, src);
+    v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_FORM, 3ul, form);
+    insn->variable = 1ul;
+}
+
+/* emitMUFU. */
 void v9x_ga102_sh_mufu(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 fn,
                        v9x_u32 src)
 {
     struct v9x_ga102_sh_insn insn;
-    v9x_u32 file = v9x_ga102_sh_file(src);
-    v9x_u32 form = V9X_GA102_SH_FORM_RRR;
 
     v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_MUFU);
     if (fn > V9X_GA102_SH_MUFU_SQRT) {
         sh->invalid = 1ul;
         return;
     }
-    v9x_ga102_sh_only(sh, src, V9X_GA102_SH_NA);
-    v9x_ga102_sh_dst(sh, &insn, dst, 0ul);
-    if (file != V9X_GA102_SH_FILE_R) {
-        form = file == V9X_GA102_SH_FILE_C ? V9X_GA102_SH_FORM_RCR
-                                           : V9X_GA102_SH_FORM_RIR;
-    }
-    v9x_ga102_sh_middle(sh, &insn, src);
-    v9x_ga102_sh_field(insn.w, V9X_GA102_SH_BIT_FORM, 3ul, form);
+    v9x_ga102_sh_unary(sh, &insn, dst, src);
     v9x_ga102_sh_field(insn.w, 74ul, 4ul, fn);
-    insn.variable = 1ul;
+    v9x_ga102_sh_emit(sh, &insn, 0);
+}
+
+/* emitFRND, OP_FLOOR: f32 to f32. */
+void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_FRND);
+    v9x_ga102_sh_unary(sh, &insn, dst, src);
+    v9x_ga102_sh_field(insn.w, 75ul, 2ul, V9X_GA102_SH_SIZE_F32);
+    v9x_ga102_sh_field(insn.w, 78ul, 2ul, V9X_GA102_SH_ROUND_DOWN);
+    v9x_ga102_sh_field(insn.w, 84ul, 2ul, V9X_GA102_SH_SIZE_F32);
     v9x_ga102_sh_emit(sh, &insn, 0);
 }
 
@@ -837,28 +872,30 @@ static v9x_u32 v9x_ga102_sh_bits(v9x_u32 mask)
     return count;
 }
 
-/* emitTEX, with the handle in a constant buffer. 84 is the cache priority
- * both encoders give an ordinary fetch. */
+/*
+ * emitTEX, with the handle in a constant buffer. 84 is the cache priority
+ * both encoders give an ordinary fetch.
+ *
+ * The first group is every coordinate, the second the bias or level, as
+ * both compilers group them (nak_nir_lower_tex.c; texConstraintGM107 in
+ * nv50_ir_ra.cpp). Until 2026-12-29 z was named in the second: the lookups
+ * that had one also kept it after y, where the first group reads it.
+ */
 void v9x_ga102_sh_tex(struct v9x_ga102_sh *sh, v9x_u32 rg, v9x_u32 ba,
-                      v9x_u32 xy, v9x_u32 rest, v9x_u32 buffer,
+                      v9x_u32 coords, v9x_u32 extra, v9x_u32 buffer,
                       v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
                       v9x_u32 mask, v9x_u32 live)
 {
     struct v9x_ga102_sh_insn insn;
     v9x_u32 parts = v9x_ga102_sh_bits(mask);
-    /* The second register group: z, then the bias. */
-    v9x_u32 extra = (shape == V9X_GA102_SH_TEX_2D ? 0ul : 1ul) +
-                    (lod == V9X_GA102_SH_LOD_BIAS ? 1ul : 0ul);
 
     v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_TEX);
-    /* A bias beside z has to go in a group of its own order (NAK puts the
-     * bias first); refused until something needs it. */
     if (shape < V9X_GA102_SH_TEX_2D || shape > V9X_GA102_SH_TEX_CUBE ||
-        lod > V9X_GA102_SH_LOD_BIAS || mask == 0ul || mask > 0xful ||
-        extra > 1ul || buffer > V9X_GA102_SH_BUFFER_MAX ||
-        handle >= 0x4000ul || live > 1ul || xy >= V9X_GA102_SH_RZ ||
+        lod > V9X_GA102_SH_LOD_LEVEL || mask == 0ul || mask > 0xful ||
+        buffer > V9X_GA102_SH_BUFFER_MAX ||
+        handle >= 0x4000ul || live > 1ul || coords >= V9X_GA102_SH_RZ ||
         rg >= V9X_GA102_SH_RZ ||
-        (extra != 0ul) != (rest != V9X_GA102_SH_RZ) ||
+        (lod >= V9X_GA102_SH_LOD_BIAS) != (extra != V9X_GA102_SH_RZ) ||
         (parts > 2ul) != (ba != V9X_GA102_SH_RZ)) {
         sh->invalid = 1ul;
         return;
@@ -867,8 +904,9 @@ void v9x_ga102_sh_tex(struct v9x_ga102_sh *sh, v9x_u32 rg, v9x_u32 ba,
                      parts > 1ul ? 2ul : 1ul, 1);
     v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC2, ba,
                      parts > 3ul ? 2ul : 1ul, 1);
-    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, xy, 2ul, 0);
-    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC1, rest, 1ul, 0);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, coords,
+                     shape == V9X_GA102_SH_TEX_2D ? 2ul : 3ul, 0);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC1, extra, 1ul, 0);
     v9x_ga102_sh_field(insn.w, 40ul, 14ul, handle);
     v9x_ga102_sh_field(insn.w, 54ul, 5ul, buffer);
     v9x_ga102_sh_field(insn.w, 61ul, 2ul, shape);

@@ -180,7 +180,6 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
 #define V9X_VP_FUNC_POOL    524288u
 #define V9X_VP_VS_CONSTANTS 256u
 #define V9X_VP_VS_INTS      16u
-#define V9X_VP_FF_STAGES    8u
 
 typedef struct v9x_vp_state {
     v9x_u32 stream_handle[V9X_VP_STREAMS];
@@ -235,11 +234,6 @@ typedef struct v9x_vp_state {
      * other state. */
     V9X_D3D_TNL_STATE tnl;
     v9x_u32 tnl_version;
-    /* TEXTURESTAGESTATE's TEXCOORDINDEX (whole, generation flags in the
-     * high word) and TEXTURETRANSFORMFLAGS of stages 0-7, which fixed
-     * function's coordinates depend on (v9x_vp_ff_layout). */
-    v9x_u32 tex_index[V9X_VP_FF_STAGES];
-    v9x_u32 tex_ttff[V9X_VP_FF_STAGES];
 } V9X_VP_STATE;
 
 /* The current vertex shader function's tokens, their count and serial;
@@ -266,16 +260,23 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
 void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
                              v9x_u32 value);
 
+/* A texture stage state likewise: TEXCOORDINDEX and
+ * TEXTURETRANSFORMFLAGS. Until 2026-12-30 these were looked for as records
+ * of v9x_vp_record's, under LINESTRIP's number, and so never came: the
+ * ground of the Far Cry demo, whose pattern is laid by the eye position,
+ * was flat. */
+void v9x_vp_tnl_stage_state(V9X_VP_STATE *state, v9x_u32 stage, v9x_u32 tss,
+                            v9x_u32 value);
+
 /*
  * Step 6: a fixed-function draw's T&L layout from its declaration, for
  * v9x_d3d_tnl_key: NORMAL0, COLOR0 (diffuse) and COLOR1 (specular) where
- * present, and the TEXCOORD sets 0, 1, ... up to the first missing.
+ * present, and the TEXCOORD sets 0, 1, ... up to the first missing, each
+ * with its count of components.
  * V9X_VP_EMPTY when the declaration is not one for fixed-function vertex
  * work: no POSITION0, or a POSITIONT (vertices the runtime transformed,
  * the CPU path's). V9X_VP_UNSUPPORTED for one this does not draw yet:
- * blend weights or indices, generated or transformed texture
- * coordinates, or a stage below the set count reading a set other than
- * its own (the program writes oT_n from set n).
+ * blend weights or indices.
  */
 v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
                          V9X_D3D_TNL_LAYOUT *layout);

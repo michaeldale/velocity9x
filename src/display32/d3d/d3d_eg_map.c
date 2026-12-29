@@ -171,20 +171,22 @@ static v9x_u32 v9x_d3d_eg_map_stencil(const V9X_R3D_DRAW *draw,
 }
 
 /*
- * Direct3D's blend factors to the CB's. Neither target holds alpha the
- * application put there (RGB565 has none, and an XRGB8888 target's top byte
- * is whatever was last written), so destination alpha is the 1 Direct3D
+ * Direct3D's blend factors to the CB's. An A8R8G8B8 target (alpha) keeps the
+ * alpha drawn into it. RGB565 has none, and an XRGB8888 target's top byte is
+ * whatever was last written, so there destination alpha is the 1 Direct3D
  * gives such a target. SRCALPHASAT is a source factor only, and BOTH* are
  * the caller's.
  */
-static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 *code)
+static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 alpha,
+                             v9x_u32 *code)
 {
     switch (factor) {
     case V9X_R3D_BLEND_DESTALPHA:
-        *code = V9X_EG_BLEND_ONE;
+        *code = alpha != 0ul ? V9X_EG_BLEND_DST_ALPHA : V9X_EG_BLEND_ONE;
         return 1;
     case V9X_R3D_BLEND_INVDESTALPHA:
-        *code = V9X_EG_BLEND_ZERO;
+        *code = alpha != 0ul ? V9X_EG_BLEND_ONE_MINUS_DST_ALPHA
+                             : V9X_EG_BLEND_ZERO;
         return 1;
     case V9X_R3D_BLEND_BLENDFACTOR:
         *code = V9X_EG_BLEND_CONSTANT;
@@ -226,6 +228,13 @@ static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 *code)
     return 0;
 }
 
+/* Whether the target is an A8R8G8B8, whose alpha is the application's. */
+static v9x_u32 v9x_d3d_eg_target_alpha(const V9X_R3D_DRAW *draw)
+{
+    return draw->target_alpha != 0ul &&
+           draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 1ul : 0ul;
+}
+
 /* The draw's blending. MIN and MAX take the two colours unscaled, so their
  * factors are ONE, as Mesa sets them; BOTHSRCALPHA and BOTHINVSRCALPHA as
  * the source set the destination's too (d3d9types.h). */
@@ -233,6 +242,7 @@ static int v9x_d3d_eg_map_blend(const V9X_R3D_DRAW *draw,
                                 struct v9x_eg_3d_state *state)
 {
     v9x_u32 comb = V9X_EG_COMB_ADD;
+    v9x_u32 alpha = v9x_d3d_eg_target_alpha(draw);
     v9x_u32 src;
     v9x_u32 dst;
 
@@ -242,8 +252,8 @@ static int v9x_d3d_eg_map_blend(const V9X_R3D_DRAW *draw,
     } else if (draw->src_blend == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
         src = V9X_EG_BLEND_ONE_MINUS_SRC_ALPHA;
         dst = V9X_EG_BLEND_SRC_ALPHA;
-    } else if (!v9x_d3d_eg_factor(draw->src_blend, 1, &src) ||
-               !v9x_d3d_eg_factor(draw->dst_blend, 0, &dst)) {
+    } else if (!v9x_d3d_eg_factor(draw->src_blend, 1, alpha, &src) ||
+               !v9x_d3d_eg_factor(draw->dst_blend, 0, alpha, &dst)) {
         return 0;
     }
     switch (draw->blend_op) {
@@ -643,7 +653,12 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
         }
     }
 
-    /* COLORWRITEENABLE's channels left alone. Alpha is never written. */
+    /* COLORWRITEENABLE's channels left alone. Alpha is written only to an
+     * A8R8G8B8 target. */
+    if (v9x_d3d_eg_target_alpha(draw) != 0ul &&
+        (draw->color_write_off & V9X_D3D_EG_WRITE_ALPHA) == 0ul) {
+        state->write_alpha = 1ul;
+    }
     if ((draw->color_write_off & V9X_D3D_EG_WRITE_RED) != 0ul) {
         state->masked_channels |= V9X_EG_CHANNEL_RED;
     }
@@ -724,6 +739,7 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
     /* rhw in w, perspective-correct; pixel centres at whole coordinates,
      * Direct3D's. */
     state->perspective = 1ul;
+    state->own_vertices = 0ul;
     state->pixel_centre_half = 0ul;
     return V9X_D3D_EG_REFUSE_NONE;
 }
@@ -795,11 +811,13 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
      * unless the core says the stage's alpha is the diffuse's; the
      * modulate slot multiplies all four, which is MODULATEALPHA (the
      * Oland's Nature leaves vanished so, docs\issues\2026-11-17-oland-
-     * nature-tree-leaves-missing-most-frames.md). Only the alpha test or
-     * a blend reads the alpha, so only those draws take the lit PS. */
+     * nature-tree-leaves-missing-most-frames.md). Only the alpha test, a
+     * blend or a target with alpha takes the alpha, so only those draws
+     * take the lit PS. */
     if (textured && draw->texture.op == V9X_R3D_TEXOP_MODULATE &&
         draw->texture.alpha_diffuse == 0ul && texture->has_alpha != 0ul &&
-        (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul)) {
+        (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul ||
+         state->write_alpha != 0ul)) {
         lit->op = V9X_EG_D3D_OP_MODULATE_RGB;
     }
     /* A decal stage the core stated (limits->color_input): the vertex's

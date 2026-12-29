@@ -656,6 +656,96 @@ static void test_stage0_alpha_diffuse(void)
     SCHECK(v9x_d3d_state_stage0_alpha_diffuse(&stage0) == 0ul);
 }
 
+/* Trees and cockpit panels of 3DMark 2000 were solid black on the CPU
+ * renderer, which never took a texel's alpha (2026-12-29). */
+static void test_texel_alpha(void)
+{
+    static const v9x_u32 replaces[] = {
+        V9X_R3D_TEXOP_DECAL, V9X_R3D_TEXOP_COPY, V9X_R3D_TEXOP_MODULATE
+    };
+    unsigned int index;
+
+    for (index = 0u; index < sizeof(replaces) / sizeof(replaces[0]); ++index) {
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 0ul, 1ul) ==
+               V9X_R3D_ABI_ALPHAOP_REPLACE);
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 0ul, 0ul) ==
+               V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+        /* The stage selects the vertex's. */
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 1ul, 1ul) ==
+               V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    }
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_MODULATEALPHA, 0ul, 1ul) ==
+           V9X_R3D_ABI_ALPHAOP_MODULATE);
+    /* A texture without alpha is opaque: the product is the vertex's. */
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_MODULATEALPHA, 0ul, 0ul) ==
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_DECALALPHA, 0ul, 1ul) ==
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+}
+
+static void test_blend_pair(void)
+{
+    v9x_u32 src;
+    v9x_u32 dst;
+    v9x_u32 a;
+    v9x_u32 b;
+
+    /* All eleven on either side, as they are: glows are ONE with ONE and
+     * SRCALPHA with ONE. */
+    for (a = V9X_R3D_BLEND_ZERO; a <= V9X_R3D_BLEND_SRCALPHASAT; ++a) {
+        for (b = V9X_R3D_BLEND_ZERO; b <= V9X_R3D_BLEND_SRCALPHASAT; ++b) {
+            src = 77ul;
+            dst = 77ul;
+            SCHECK(v9x_d3d_state_blend_pair(a, b, &src, &dst) == 1ul);
+            SCHECK(src == a && dst == b);
+        }
+    }
+    /* The shorthands, whatever the destination says. */
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHSRCALPHA,
+                                    V9X_R3D_BLEND_ZERO, &src, &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_SRCALPHA && dst == V9X_R3D_BLEND_INVSRCALPHA);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHINVSRCALPHA, 0ul, &src,
+                                    &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_INVSRCALPHA && dst == V9X_R3D_BLEND_SRCALPHA);
+
+    src = 77ul;
+    dst = 77ul;
+    SCHECK(v9x_d3d_state_blend_pair(0ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE, 0ul, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE,
+                                    V9X_R3D_BLEND_BOTHSRCALPHA, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(14ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(src == 77ul && dst == 77ul);
+}
+
+static void test_alpha_tests(void)
+{
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_GREATER) == 1ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_NEVER) == 1ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_ALWAYS) == 0ul);
+    SCHECK(v9x_d3d_state_alpha_tests(0ul, V9X_R3D_CMP_GREATER) == 0ul);
+    /* A context's function is 0 until the application sets one. */
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, 9ul) == 0ul);
+}
+
+static void test_fog_folds(void)
+{
+    /* An engine without fog has it in the vertex colour, or nowhere. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 0ul) == 1ul);
+    /* One that fogs each pixel would fog it a second time. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 1ul) == 0ul);
+    /* Table fog: the specular alpha is no factor yet. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 1ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 1ul) == 0ul);
+}
+
 /*
  * The census key: each state in its own bits, so two draws share a key
  * only when they share every state packed. 3DMark 2000's salmon terrain on
@@ -829,6 +919,10 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_modulate2x();
     test_stage2_fold();
     test_stage0_alpha_diffuse();
+    test_texel_alpha();
+    test_blend_pair();
+    test_alpha_tests();
+    test_fog_folds();
     test_values_match_d3dtypes();
     test_every_field_routes();
     test_stencil_needs_a_buffer();

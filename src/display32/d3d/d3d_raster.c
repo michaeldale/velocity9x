@@ -1278,11 +1278,14 @@ typedef struct V9X_D3D_RASTER_EDGE {
     /* 2 when unit 1's coordinates are walked too; with one unit they are
      * the caller's to leave unset, and are not read. */
     int units;
+    /* Nonzero when the specular colour is walked, on the same terms. */
+    v9x_u32 specular;
 } V9X_D3D_RASTER_EDGE;
 
 static int v9x_d3d_raster_edge_start(const V9X_D3D_RASTER_VERTEX *from,
                                   const V9X_D3D_RASTER_VERTEX *to,
                                   v9x_s32 sample, int units,
+                                  v9x_u32 specular,
                                   V9X_D3D_RASTER_EDGE *edge)
 {
     v9x_s32 span = to->y - from->y;
@@ -1319,6 +1322,12 @@ static int v9x_d3d_raster_edge_start(const V9X_D3D_RASTER_VERTEX *from,
         V9X_EDGE_START(u1);
         V9X_EDGE_START(v1);
     }
+    edge->specular = specular;
+    if (specular != 0ul) {
+        V9X_EDGE_START(specular_red);
+        V9X_EDGE_START(specular_green);
+        V9X_EDGE_START(specular_blue);
+    }
 #undef V9X_EDGE_START
     return 1;
 }
@@ -1349,6 +1358,11 @@ static void v9x_d3d_raster_edge_next(V9X_D3D_RASTER_EDGE *edge)
         V9X_EDGE_NEXT(u1);
         V9X_EDGE_NEXT(v1);
     }
+    if (edge->specular != 0ul) {
+        V9X_EDGE_NEXT(specular_red);
+        V9X_EDGE_NEXT(specular_green);
+        V9X_EDGE_NEXT(specular_blue);
+    }
 #undef V9X_EDGE_NEXT
     edge->value.y += V9X_D3D_RASTER_SUBPIXEL_ONE;
 }
@@ -1366,6 +1380,23 @@ static void v9x_d3d_raster_edge_next(V9X_D3D_RASTER_EDGE *edge)
     } else { \
         (channel) = (fog_value) - \
             V9X_D3D_RASTER_DIV255(((fog_value) - (channel)) * (factor) + 127l); \
+    } \
+} while (0)
+
+/*
+ * One channel's specular added, the sum held to 255. The value is formed from
+ * the column rather than stepped beside the other interpolants, so a span
+ * without specular pays one test a pixel and no additions. The product is
+ * bounded as every step's is (see the span): at most the channel's own
+ * difference across it.
+ */
+#define V9X_D3D_RASTER_SPECULAR_CHANNEL(channel, start, step) do { \
+    v9x_s32 added = ((start) + (step) * (column - first)) >> \
+                    V9X_D3D_RASTER_COLOUR_BITS; \
+    V9X_D3D_RASTER_CLAMP255(added); \
+    (channel) += added; \
+    if ((channel) > 255l) { \
+        (channel) = 255l; \
     } \
 } while (0)
 
@@ -1533,6 +1564,7 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                                 const V9X_D3D_RASTER_ALPHA *alpha,
                                 const V9X_D3D_RASTER_ALPHA_TEST *alpha_test,
                                 const V9X_D3D_RASTER_FOG *fog,
+                                v9x_u32 specular,
                                 int perspective,
                                 const V9X_D3D_RASTER_GRADIENTS *slopes,
                                 const V9X_D3D_RASTER_GRADIENTS *slopes1,
@@ -1559,6 +1591,14 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
     v9x_s32 u1 = 0l;
     v9x_s32 v1 = 0l;
     v9x_s32 lod1 = 0l;
+    /* The specular colour at the first pixel and its step to the next; read
+     * only with `specular`. */
+    v9x_s32 specular_red = 0l;
+    v9x_s32 specular_green = 0l;
+    v9x_s32 specular_blue = 0l;
+    v9x_s32 specular_red_step = 0l;
+    v9x_s32 specular_green_step = 0l;
+    v9x_s32 specular_blue_step = 0l;
     /* The level of detail, 16.16; on the affine path once per span, on the
      * perspective path per pixel from there. Only read when `slopes` is
      * set, which is when the sampler selects a level. */
@@ -1688,6 +1728,28 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
     q_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
     u1_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
     v1_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
+    if (specular != 0ul) {
+        if (width > 0l) {
+            specular_red_step = ((right->specular_red - left->specular_red) <<
+                                 V9X_D3D_RASTER_COLOUR_BITS) / width;
+            specular_green_step =
+                ((right->specular_green - left->specular_green) <<
+                 V9X_D3D_RASTER_COLOUR_BITS) / width;
+            specular_blue_step =
+                ((right->specular_blue - left->specular_blue) <<
+                 V9X_D3D_RASTER_COLOUR_BITS) / width;
+        }
+        specular_red = (left->specular_red << V9X_D3D_RASTER_COLOUR_BITS) +
+                       specular_red_step * offset;
+        specular_green =
+            (left->specular_green << V9X_D3D_RASTER_COLOUR_BITS) +
+            specular_green_step * offset;
+        specular_blue = (left->specular_blue << V9X_D3D_RASTER_COLOUR_BITS) +
+                        specular_blue_step * offset;
+        specular_red_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
+        specular_green_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
+        specular_blue_step <<= V9X_D3D_RASTER_SUBPIXEL_BITS;
+    }
 
     if (slopes != 0 && !perspective) {
         /* Affine: the derivatives are the same at every pixel of the span,
@@ -1960,6 +2022,17 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                 }
             }
 
+            if (specular != 0ul) {
+                /* After the texture, so a highlight shows on a dark texel,
+                 * and before the fog: Direct3D's order. */
+                V9X_D3D_RASTER_SPECULAR_CHANNEL(out_red, specular_red,
+                                                specular_red_step);
+                V9X_D3D_RASTER_SPECULAR_CHANNEL(out_green, specular_green,
+                                                specular_green_step);
+                V9X_D3D_RASTER_SPECULAR_CHANNEL(out_blue, specular_blue,
+                                                specular_blue_step);
+            }
+
             if (fog != 0) {
                 /* After the texture stage and before the alpha test and the
                  * blend, to colour only: where both APIs put fog. The factor
@@ -2148,7 +2221,7 @@ int v9x_d3d_raster_triangle2(const V9X_D3D_RASTER_TARGET *target,
                              const V9X_D3D_RASTER_VERTEX *vertices)
 {
     return v9x_d3d_raster_triangle_rows(target, depth, texture, texture1,
-                                        alpha, alpha_test, fog, vertices,
+                                        alpha, alpha_test, fog, 0ul, vertices,
                                         1ul, 0ul);
 }
 
@@ -2159,6 +2232,7 @@ int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
                                  const V9X_D3D_RASTER_ALPHA *alpha,
                                  const V9X_D3D_RASTER_ALPHA_TEST *alpha_test,
                                  const V9X_D3D_RASTER_FOG *fog,
+                                 v9x_u32 specular,
                                  const V9X_D3D_RASTER_VERTEX *vertices,
                                  v9x_u32 stride, v9x_u32 phase)
 {
@@ -2351,10 +2425,11 @@ int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
         v9x_s32 sample = (first_row << V9X_D3D_RASTER_SUBPIXEL_BITS) +
                          V9X_D3D_RASTER_SUBPIXEL_HALF;
         lower = sample >= middle->y;
-        if (!v9x_d3d_raster_edge_start(top, bottom, sample, units, &along) ||
+        if (!v9x_d3d_raster_edge_start(top, bottom, sample, units, specular,
+                                       &along) ||
             !v9x_d3d_raster_edge_start(lower ? middle : top,
                                        lower ? bottom : middle, sample, units,
-                                       &across)) {
+                                       specular, &across)) {
             return 1;
         }
     }
@@ -2365,12 +2440,12 @@ int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
             ;
         } else if (along.value.x <= across.value.x) {
             v9x_d3d_raster_span(target, depth, bound, bound1, alpha,
-                                alpha_test, fog, perspective, slopes, slopes1,
-                                row, &along.value, &across.value);
+                                alpha_test, fog, specular, perspective, slopes,
+                                slopes1, row,&along.value, &across.value);
         } else {
             v9x_d3d_raster_span(target, depth, bound, bound1, alpha,
-                                alpha_test, fog, perspective, slopes, slopes1,
-                                row, &across.value, &along.value);
+                                alpha_test, fog, specular, perspective, slopes,
+                                slopes1, row,&across.value, &along.value);
         }
         if (++turn == stride) {
             turn = 0ul;
@@ -2382,7 +2457,7 @@ int v9x_d3d_raster_triangle_rows(const V9X_D3D_RASTER_TARGET *target,
             if (!lower && along.value.y >= middle->y) {
                 lower = 1;
                 if (!v9x_d3d_raster_edge_start(middle, bottom, along.value.y,
-                                               units, &across)) {
+                                               units, specular, &across)) {
                     return 1;
                 }
             } else {

@@ -1,0 +1,83 @@
+/*
+ * DirectX 9 pixel shaders 2.0 for the GA102 (GeForce RTX 3080), and 1.1 to
+ * 1.4, which DirectX 9 hands over in the same tokens: slice 5 of
+ * docs\plans\nvidia-ga102-dx8-dx9.md. A program read by v9x_sm_parse
+ * (velocity9x\shader9.h) becomes a pixel program, header and all.
+ *
+ * What it does not take it refuses: 2.x and 3.0, a second colour target, a
+ * sampler that is not declared.
+ *
+ * Pure. Each program is run in a host model of the instructions and held to
+ * the reference interpreter (tests\host\test_ga102_ps20.c).
+ */
+#ifndef VELOCITY9X_GA102_PS20_H
+#define VELOCITY9X_GA102_PS20_H
+
+#include "velocity9x/ga102_3d.h"
+#include "velocity9x/shader9.h"
+#include "velocity9x/status.h"
+#include "velocity9x/types.h"
+
+/* The generic varyings, four floats each, as the wide vertex has them
+ * (d3d_ps9.h): v0 and v1, t0 to t7, then the fog factor in x. */
+#define V9X_GA102_PS20_IN_COLOUR     0ul
+#define V9X_GA102_PS20_IN_TEXTURE    2ul
+#define V9X_GA102_PS20_IN_FOG        10ul
+#define V9X_GA102_PS20_INPUTS        11ul
+
+#define V9X_GA102_PS20_CONSTANTS     32ul
+#define V9X_GA102_PS20_SAMPLERS      16ul
+
+/*
+ * Constant buffer 0, in words: c0 to c31; the fog colour; the sixteen
+ * samplers' texture handles. A 1.x program has c0 to c7 alone, and what it
+ * takes from the texture stages lies in the rest's place: stage N's matrix
+ * m00 m01 m10 m11 at BUMP + 4 N, its luminance scale and offset at LUMINANCE
+ * + 2 N. The caller writes the fog colour and the handles.
+ */
+#define V9X_GA102_PS20_C_CONST       0ul
+#define V9X_GA102_PS20_C_BUMP        32ul
+#define V9X_GA102_PS20_C_LUMINANCE   64ul
+#define V9X_GA102_PS20_C_FOG         128ul
+#define V9X_GA102_PS20_C_HANDLE      132ul
+#define V9X_GA102_PS20_C_WORDS       148ul
+
+/* What the draw binds. Bit N is sampler, or stage, N. */
+struct v9x_ga102_ps20_desc {
+    v9x_u32 unbound;        /* no texture: lookups read (0, 0, 0, 1)      */
+    v9x_u32 fog;            /* fog after the shader, by the fog factor    */
+    /* 1.x only: the stages that are cubes, those whose tex and texbem    */
+    /* divide by w (1.1 to 1.3), and PixelShader1xMaxValue's float bits,  */
+    /* 0 for 1.0.                                                         */
+    v9x_u32 cube;
+    v9x_u32 projected;
+    v9x_u32 max1x;
+};
+
+/* The samplers a program looks up; of those, the ones whose lookup wants a
+ * cube and a volume. A 1.x program declares none: cube is then the stages
+ * whose lookup takes three coordinates, volume none. */
+struct v9x_ga102_ps20_samplers {
+    v9x_u32 used;
+    v9x_u32 cube;
+    v9x_u32 volume;
+};
+void v9x_ga102_ps20_scan(const V9X_SM_PROGRAM *program,
+                         struct v9x_ga102_ps20_samplers *samplers);
+
+/* c0 to c31 over the application's c_count at c (fewer read as zero), the
+ * shader's own def over them. For a 1.x program also its stages (none when
+ * null), and the constants held to [-1, 1]. The rest of out is cleared. */
+void v9x_ga102_ps20_constants(const V9X_SM_PROGRAM *program,
+                              const float (*c)[4], v9x_u32 c_count,
+                              const V9X_SM_STAGES *stages,
+                              v9x_u32 out[V9X_GA102_PS20_C_WORDS]);
+
+/* V9X_STATUS_UNSUPPORTED for a program it does not take;
+ * V9X_STATUS_INSUFFICIENT_MEMORY past max words. */
+v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
+                                const V9X_SM_PROGRAM *program,
+                                const struct v9x_ga102_ps20_desc *desc,
+                                struct v9x_ga102_program *out);
+
+#endif

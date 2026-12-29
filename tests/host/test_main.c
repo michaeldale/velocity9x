@@ -160,6 +160,13 @@ unsigned int v9x_run_d3d_zfixed_tests(void);
  * refusals and its Gouraud interpolation, same convention. */
 unsigned int v9x_run_d3d_raster_tests(void);
 
+/* tests\host\test_d3d_soft_queue.c: its draws queued for several processors
+ * leave the bytes of drawing them in order. */
+unsigned int v9x_run_d3d_soft_queue_tests(void);
+
+/* tests\host\test_soft_census.c: the counts of a measurement build. */
+unsigned int v9x_run_soft_census_tests(void);
+
 /* tests\host\test_r3d_cull.c: which triangles D3DRENDERSTATE_CULLMODE
  * removes, in screen space where y grows down, and the caps gate. */
 unsigned int v9x_run_r3d_cull_tests(void);
@@ -659,6 +666,13 @@ unsigned int v9x_run_ts_ps11_tests(void);
 /* tests\host\test_ts_ps20.c: and pixel shader 2.0's, after
  * test_vi_ps20.c has handed it its corpus. */
 unsigned int v9x_run_ts_ps20_tests(void);
+
+/* tests\host\test_ts_vs.c: and vertex shaders 1.1 and 2.0, after
+ * test_vi_vs.c has handed it its programs. */
+unsigned int v9x_run_ts_vs_tests(void);
+
+/* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
+unsigned int v9x_run_ga102_ps20_tests(void);
 
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
@@ -1785,6 +1799,8 @@ int main(int argc, char **argv)
     puts("SKIP: ViRGE x87 depth conversion (requires Open Watcom)");
 #endif
     failures += v9x_run_d3d_raster_tests();
+    failures += v9x_run_d3d_soft_queue_tests();
+    failures += v9x_run_soft_census_tests();
     failures += v9x_run_r3d_cull_tests();
     failures += v9x_run_r3d_clip_tests();
     failures += v9x_run_r3d_line_tests();
@@ -1956,6 +1972,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_sim_tests();
     failures += v9x_run_ts_ps11_tests();
     failures += v9x_run_ts_ps20_tests();
+    failures += v9x_run_ts_vs_tests();
+    failures += v9x_run_ga102_ps20_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

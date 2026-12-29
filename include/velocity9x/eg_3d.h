@@ -103,6 +103,7 @@
 #define V9X_EG_P3_MODE_CONTROL      0x18ul
 #define V9X_EG_P3_CONTEXT_CONTROL   0x28ul
 #define V9X_EG_P3_INDEX_TYPE        0x2aul
+#define V9X_EG_P3_DRAW_INDEX        0x2bul
 #define V9X_EG_P3_DRAW_INDEX_AUTO   0x2dul
 #define V9X_EG_P3_NUM_INSTANCES     0x2ful
 #define V9X_EG_P3_SURFACE_SYNC      0x43ul
@@ -132,6 +133,7 @@
 
 /* Colour buffer and texture formats (V_028C70_COLOR_*; the texture's
  * FMT_ numbers are the same). */
+#define V9X_EG_FORMAT_16            0x05ul /* L16, sampled only */
 #define V9X_EG_COLOR_8_8            0x07ul /* sampled signed only */
 #define V9X_EG_COLOR_5_6_5          0x08ul
 #define V9X_EG_COLOR_1_5_5_5        0x0aul
@@ -405,6 +407,9 @@ struct v9x_eg_3d_state {
     /* Nonzero on a part with a vertex cache (Juniper): the vertices are
      * synced through it, as Linux 3.9's set_vtx_resource does. */
     v9x_u32 vertex_cache;
+    /* Nonzero: the vertices are v9x_eg_3d_build_vertex's, and vertex_gpu,
+     * _stride and _bytes unused. */
+    v9x_u32 own_vertices;
 };
 
 /* Register words. func is V9X_EG_FUNC_*; factors V9X_EG_BLEND_*. */
@@ -577,6 +582,49 @@ struct v9x_eg_3d_ps11 {
 v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                 const struct v9x_eg_3d_ps11 *ps11,
                                 struct v9x_eg_pm4 *stream);
+/*
+ * What an application's vertex shader (ts_vs.h) adds, sent last: its
+ * vertex buffers and constants, and the card's own clipping, division and
+ * viewport, which every other batch has off, its vertices being placed.
+ */
+#define V9X_EG_VERTEX_BUFFERS       17ul
+#define V9X_EG_VERTEX_STRIDE_MAX    2047ul
+#define V9X_EG_PRIM_LINE_LIST       2ul
+#define V9X_EG_PRIM_LINE_STRIP      3ul
+#define V9X_EG_PRIM_TRIANGLE_LIST   4ul
+#define V9X_EG_PRIM_TRIANGLE_FAN    5ul
+#define V9X_EG_PRIM_TRIANGLE_STRIP  6ul
+struct v9x_eg_3d_vertex {
+    v9x_u32 buffers;            /* bit n: buffer n is read */
+    struct {
+        v9x_u32 gpu;            /* dword aligned */
+        v9x_u32 stride;         /* bytes; 0 reads every vertex alike */
+        v9x_u32 bytes;
+    } buffer[V9X_EG_VERTEX_BUFFERS];
+    v9x_u32 constants_gpu;      /* 256-byte aligned */
+    v9x_u32 constants_bytes;    /* 0: it reads none */
+    /* Floats' bits: x's scale and offset, y's and z's, and z's range. */
+    v9x_u32 viewport[6];
+    v9x_u32 z_range[2];
+    v9x_u32 z_clip;             /* nonzero: cut at the near and far planes */
+    v9x_u32 cull;               /* D3DCULL: 2 clockwise, 3 the other */
+    v9x_u32 flat;               /* nonzero: exports 0 and 1 are the first
+                                 * vertex's */
+    v9x_u32 primitive;          /* V9X_EG_PRIM_* */
+    v9x_u32 count;              /* vertices, or indices */
+    v9x_u32 indexed;            /* nonzero: 16-bit ones, at index_gpu */
+    v9x_u32 index_gpu;
+};
+/* After v9x_eg_3d_build_ps11, with the same state and ps11.
+ * INVALID_ARGUMENT, with nothing written, for what the hardware cannot
+ * take. */
+v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
+                                  const struct v9x_eg_3d_ps11 *ps11,
+                                  const struct v9x_eg_3d_vertex *vertex,
+                                  struct v9x_eg_pm4 *stream);
+void v9x_eg_3d_draw_vertex(struct v9x_eg_pm4 *stream,
+                           const struct v9x_eg_3d_vertex *vertex,
+                           v9x_u32 gpu_high);
 /* A triangle list of vertex_count vertices from the bound buffer. */
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 /* The colour and depth caches flushed to memory, and the texture cache

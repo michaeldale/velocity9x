@@ -24,7 +24,7 @@
 #include "velocity9x/intel_gen3_3d.h"
 
 /* Register types beyond those intel_gen3_3d.h defines (R 0, T 1, CONST 2,
- * S 3, OC 4). OD is the depth output; U the four unpreserved temporaries,
+ * S 3, OC 4). OD is the depth output; U the three unpreserved temporaries,
  * which "do not retain their values between phases" (both sources). */
 #define V9X_I9XX_FS_REG_TYPE_OD          ((v9x_u32)5ul)
 #define V9X_I9XX_FS_REG_TYPE_U           ((v9x_u32)6ul)
@@ -32,11 +32,15 @@
 /* T10 carries the interpolated fog factor in w. */
 #define V9X_I9XX_FS_T_FOG                ((v9x_u32)10ul)
 
-/* Register counts: I915_MAX_TEMPORARY 16, 32 constants, T0-T10, U0-U3. */
+/* Register counts: I915_MAX_TEMPORARY 16, 32 constants, T0-T10, U0-U2.
+ * There is no U3, which this said until 2026-12-29: read by the very next
+ * instruction it gives what was written, and after any other it gave zero
+ * on a GMA 950 (V9XD9's Sets9Ps14Light, docs\decisions\
+ * 2026-12-29-gen3-has-three-u-registers.md). */
 #define V9X_I9XX_FS_R_COUNT              16u
 #define V9X_I9XX_FS_CONST_COUNT          32u
 #define V9X_I9XX_FS_T_COUNT              11u
-#define V9X_I9XX_FS_U_COUNT              4u
+#define V9X_I9XX_FS_U_COUNT              3u
 #define V9X_I9XX_FS_S_COUNT              16u
 
 /* Program limits, I915_MAX_ALU_INSN, _TEX_INSN, _DECL_INSN and

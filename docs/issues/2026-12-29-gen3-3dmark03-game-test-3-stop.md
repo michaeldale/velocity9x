@@ -61,6 +61,12 @@ What this leaves:
   `fe` is USB, "fatal exception 0E" with an address in `B04xxxxx` is
   Velocity9x's HAL.
 
+Later the same evening the machine stopped at a restart with the USB driver's
+`KeBugCheckEx FE`, this time photographed
+([issue](2026-11-13-netbook-usb-bugcheck-fe-at-idle.md)). That is a third
+stop of that kind here, and makes USB the likelier cause of this one too. It
+does not show it: this one's text was not recorded.
+
 ## Next
 
 1. The text, if anyone remembers it.

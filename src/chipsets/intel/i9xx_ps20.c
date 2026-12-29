@@ -43,13 +43,13 @@
 #define V9X_I9XX_PS20_TYPE_VOLUME 4ul
 
 /* The expansions' own temporaries (G3): U0-U2 for the working values,
- * U3 an oDepth result before it is replicated. A U register "does not
+ * U0 an oDepth result before it is replicated. A U register "does not
  * retain its value between phases"; no expansion has a texture
  * instruction inside it. */
 #define V9X_I9XX_PS20_U0        0ul
 #define V9X_I9XX_PS20_U1        1ul
 #define V9X_I9XX_PS20_U2        2ul
-#define V9X_I9XX_PS20_U_DEPTH   3ul
+#define V9X_I9XX_PS20_U_DEPTH   0ul
 #define V9X_I9XX_PS20_NO_UNIT   0xfffffffful
 
 /* 1.1-1.4 (G3b): 1.1 to 1.3's texture registers t0-t3, the pad rows
@@ -58,7 +58,10 @@
 #define V9X_I9XX_PS20_R_TR      6ul
 #define V9X_I9XX_PS20_R_PAD     10ul
 #define V9X_I9XX_PS20_R_HOLD    11ul
-#define V9X_I9XX_PS20_U_RESULT  3ul
+/* A 1.x arithmetic result until it is stored: R14, which only the texture
+ * instructions use besides, each for itself. Not a U register: the three
+ * hold the sources' modifiers, and there is no fourth (i9xx_fs.h). */
+#define V9X_I9XX_PS20_R_RESULT  14ul
 #define V9X_I9XX_PS20_STAGES    8ul
 
 typedef struct v9x_i9xx_ps20_gen {
@@ -424,7 +427,7 @@ static v9x_u32 v9x_i9xx_ps20_abs_x(V9X_I9XX_PS20_GEN *g, v9x_u32 src)
 /*
  * The last instruction of a lowering, into the shader's destination under
  * its mask and _sat. oDepth (G3) takes the result's x (the interpreter's
- * rule): the instruction goes to U3, and U3.x to every channel of OD,
+ * rule): the instruction goes to U0, and U0.x to every channel of OD,
  * since which channel the hardware takes the depth from is not settled
  * here.
  */
@@ -526,6 +529,15 @@ static void v9x_i9xx_ps20_u_op(V9X_I9XX_PS20_GEN *g, v9x_u32 opcode,
                                v9x_u32 src1, v9x_u32 src2)
 {
     v9x_i9xx_ps20_emit(g, opcode, V9X_I9XX_FS_REG_TYPE_U, u, mask,
+                       V9X_FALSE, src0, src1, src2);
+}
+
+/* The same into R nr. */
+static void v9x_i9xx_ps20_r_op(V9X_I9XX_PS20_GEN *g, v9x_u32 opcode,
+                               v9x_u32 nr, v9x_u32 mask, v9x_u32 src0,
+                               v9x_u32 src1, v9x_u32 src2)
+{
+    v9x_i9xx_ps20_emit(g, opcode, V9X_I9XX_FS_REG_TYPE_R, nr, mask,
                        V9X_FALSE, src0, src1, src2);
 }
 
@@ -911,7 +923,7 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
  *   - a source is swizzled, then modified (_bias, _bx2, 1-, _x2 and the
  *     negated forms), the modified value in U0-U2;
  *   - every arithmetic result is shifted (_x2 to _d8), then saturated or
- *     held to [-max1x, max1x], through U3;
+ *     held to [-max1x, max1x], through R14;
  *   - a co-issued pair reads its sources before either writes: the first
  *     result waits in R11 until the second is done;
  *   - a register read before any write reads zero;
@@ -1113,44 +1125,44 @@ static int v9x_i9xx_ps20_dest1x(V9X_I9XX_PS20_GEN *g, const V9X_SM_REG *dst,
     return 1;
 }
 
-/* U3, an arithmetic result, into the destination: shifted, then
+/* An arithmetic result (R_RESULT) into the destination: shifted, then
  * saturated or held to [-max1x, max1x] (C17's z and w). */
 static void v9x_i9xx_ps20_store1x(V9X_I9XX_PS20_GEN *g,
                                   const V9X_SM_INST *inst)
 {
-    v9x_u32 u3 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT);
+    v9x_u32 result = v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_RESULT);
     v9x_u32 factor = v9x_i9xx_ps20_shift(g, inst->dst.shift);
     v9x_u32 nr;
 
     if (factor != 0ul) {
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U_RESULT,
-                           V9X_I9XX_FS_MASK_XYZW, u3, factor, 0ul);
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_R_RESULT,
+                           V9X_I9XX_FS_MASK_XYZW, result, factor, 0ul);
     }
     if (!v9x_i9xx_ps20_dest1x(g, &inst->dst, &nr)) {
         return;
     }
     if ((inst->dst.mod & V9X_SM_DST_SAT) != 0u) {
         v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_R, nr,
-                           inst->dst.mask, V9X_TRUE, u3, 0ul, 0ul);
+                           inst->dst.mask, V9X_TRUE, result, 0ul, 0ul);
         return;
     }
-    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAX, V9X_I9XX_PS20_U_RESULT,
-                       V9X_I9XX_FS_MASK_XYZW, u3,
+    v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_MAX, V9X_I9XX_PS20_R_RESULT,
+                       V9X_I9XX_FS_MASK_XYZW, result,
                        v9x_i9xx_ps20_c(V9X_I9XX_PS20_C1X_FIXED2,
                                        V9X_I9XX_FS_SEL_W), 0ul);
     v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MIN, V9X_I9XX_FS_REG_TYPE_R, nr,
-                       inst->dst.mask, V9X_FALSE, u3,
+                       inst->dst.mask, V9X_FALSE, result,
                        v9x_i9xx_ps20_c(V9X_I9XX_PS20_C1X_FIXED2,
                                        V9X_I9XX_FS_SEL_Z), 0ul);
 }
 
-/* A 1.x arithmetic instruction into U3, then stored. */
+/* A 1.x arithmetic instruction into R_RESULT, then stored. */
 static void v9x_i9xx_ps20_arith1x(V9X_I9XX_PS20_GEN *g,
                                   const V9X_SM_INST *inst)
 {
     v9x_u32 s[3];
     v9x_u32 k;
-    v9x_u32 u3 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT);
+    v9x_u32 result = v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_RESULT);
     v9x_u32 neg = V9X_I9XX_FS_MASK_XYZW;
 
     for (k = 0ul; k < 3ul; ++k) {
@@ -1165,32 +1177,32 @@ static void v9x_i9xx_ps20_arith1x(V9X_I9XX_PS20_GEN *g,
     case V9X_SM_OP_DP3:
     case V9X_SM_OP_DP4:
     case V9X_SM_OP_CMP:
-        v9x_i9xx_ps20_u_op(g, v9x_i9xx_ps20_alu_opcode(inst->op),
-                           V9X_I9XX_PS20_U_RESULT, V9X_I9XX_FS_MASK_XYZW,
+        v9x_i9xx_ps20_r_op(g, v9x_i9xx_ps20_alu_opcode(inst->op),
+                           V9X_I9XX_PS20_R_RESULT, V9X_I9XX_FS_MASK_XYZW,
                            s[0], s[1], s[2]);
         break;
     case V9X_SM_OP_SUB:
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW, s[0],
                            v9x_i9xx_fs_negate(s[1], neg), 0ul);
         break;
     case V9X_SM_OP_LRP:
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW, s[1],
                            v9x_i9xx_fs_negate(s[2], neg), 0ul);
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U_RESULT,
-                           V9X_I9XX_FS_MASK_XYZW, s[0], u3, s[2]);
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_R_RESULT,
+                           V9X_I9XX_FS_MASK_XYZW, s[0], result, s[2]);
         break;
     /* cnd: src1 where src0 > 0.5, strictly: 0.5 - src0 >= 0 picks
      * src2. */
     case V9X_SM_OP_CND:
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW,
                            v9x_i9xx_fs_negate(s[0], neg),
                            v9x_i9xx_ps20_c(V9X_I9XX_PS20_C1X_FIXED,
                                            V9X_I9XX_FS_SEL_X), 0ul);
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_CMP, V9X_I9XX_PS20_U_RESULT,
-                           V9X_I9XX_FS_MASK_XYZW, u3, s[2], s[1]);
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_CMP, V9X_I9XX_PS20_R_RESULT,
+                           V9X_I9XX_FS_MASK_XYZW, result, s[2], s[1]);
         break;
     /* bem (1.4): src0 plus stage N's matrix times src1's r and g. */
     case V9X_SM_OP_BEM:
@@ -1199,14 +1211,14 @@ static void v9x_i9xx_ps20_arith1x(V9X_I9XX_PS20_GEN *g,
                                     V9X_I9XX_PS20_C1X_BUMP +
                                         (inst->dst.index & 7u));
 
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW,
                            v9x_i9xx_ps20_rep_x(s[1]),
                            v9x_i9xx_ps20_sw(m, V9X_I9XX_FS_SEL_X,
                                             V9X_I9XX_FS_SEL_Y,
                                             V9X_I9XX_FS_SEL_X,
                                             V9X_I9XX_FS_SEL_Y), s[0]);
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW,
                            v9x_i9xx_ps20_sw(s[1], V9X_I9XX_FS_SEL_Y,
                                             V9X_I9XX_FS_SEL_Y,
@@ -1215,7 +1227,7 @@ static void v9x_i9xx_ps20_arith1x(V9X_I9XX_PS20_GEN *g,
                            v9x_i9xx_ps20_sw(m, V9X_I9XX_FS_SEL_Z,
                                             V9X_I9XX_FS_SEL_W,
                                             V9X_I9XX_FS_SEL_Z,
-                                            V9X_I9XX_FS_SEL_W), u3);
+                                            V9X_I9XX_FS_SEL_W), result);
         break;
     }
     default:
@@ -1461,7 +1473,7 @@ static void v9x_i9xx_ps20_texture1x(V9X_I9XX_PS20_GEN *g,
     case V9X_SM_OP_TEXM3X2DEPTH:
         g->pads = 0ul;
         v9x_i9xx_ps20_row1x(g, stage, n, V9X_I9XX_FS_MASK_Y);
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_RCP, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_RCP, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW,
                            v9x_i9xx_ps20_sw(v9x_i9xx_ps20_r(pad),
                                             V9X_I9XX_FS_SEL_Y,
@@ -1472,7 +1484,7 @@ static void v9x_i9xx_ps20_texture1x(V9X_I9XX_PS20_GEN *g,
                            0ul, V9X_I9XX_FS_MASK_XYZW, V9X_FALSE,
                            v9x_i9xx_ps20_rep_x(v9x_i9xx_ps20_r(pad)),
                            v9x_i9xx_ps20_rep_x(
-                               v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT)),
+                               v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_RESULT)),
                            0ul);
         break;
     case V9X_SM_OP_TEXM3X3:
@@ -1687,7 +1699,7 @@ static void v9x_i9xx_ps20_texture14(V9X_I9XX_PS20_GEN *g,
      * done, the reciprocal's infinity here). */
     case V9X_SM_OP_TEXDEPTH:
         v9x_i9xx_ps20_define(g, 5ul);
-        v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_RCP, V9X_I9XX_PS20_U_RESULT,
+        v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_RCP, V9X_I9XX_PS20_R_RESULT,
                            V9X_I9XX_FS_MASK_XYZW,
                            v9x_i9xx_ps20_sw(v9x_i9xx_ps20_r(5ul),
                                             V9X_I9XX_FS_SEL_Y,
@@ -1698,7 +1710,7 @@ static void v9x_i9xx_ps20_texture14(V9X_I9XX_PS20_GEN *g,
                            0ul, V9X_I9XX_FS_MASK_XYZW, V9X_FALSE,
                            v9x_i9xx_ps20_rep_x(v9x_i9xx_ps20_r(5ul)),
                            v9x_i9xx_ps20_rep_x(
-                               v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT)),
+                               v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_RESULT)),
                            0ul);
         break;
 
@@ -1953,7 +1965,7 @@ static void v9x_i9xx_ps20_fog_declare(V9X_I9XX_PS20_GEN *g)
 static void v9x_i9xx_ps20_fog(V9X_I9XX_PS20_GEN *g)
 {
     v9x_u32 work = v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_WORK);
-    v9x_u32 u3 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT);
+    v9x_u32 result = v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_RESULT);
     v9x_u32 fog = v9x_i9xx_fs_swizzle(
         V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_CONST, g->fog_constant),
         V9X_I9XX_FS_SEL_X, V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Z,
@@ -1967,11 +1979,11 @@ static void v9x_i9xx_ps20_fog(V9X_I9XX_PS20_GEN *g)
     v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_R,
                        V9X_I9XX_PS20_R_WORK, V9X_I9XX_FS_MASK_XYZW, V9X_TRUE,
                        v9x_i9xx_ps20_r(g->fog_colour), 0ul, 0ul);
-    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U_RESULT,
+    v9x_i9xx_ps20_r_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_R_RESULT,
                        V9X_I9XX_FS_MASK_XYZW, work,
                        v9x_i9xx_fs_negate(fog, V9X_I9XX_FS_MASK_XYZW), 0ul);
     v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_FS_REG_TYPE_OC, 0ul,
-                       V9X_I9XX_FS_MASK_XYZW, V9X_FALSE, u3, factor, fog);
+                       V9X_I9XX_FS_MASK_XYZW, V9X_FALSE, result, factor, fog);
 }
 
 /* A 1.1-1.4 program's body, then r0 into oC, or into fog. */

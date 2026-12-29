@@ -22,6 +22,7 @@
 #endif
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/win9x_ddraw_abi.h"
+#include "velocity9x/mtrr.h"
 #include "velocity9x/probe_counts.h"
 #include "dd16.h"
 #include "debug16.h"
@@ -403,6 +404,8 @@ extern WORD v9x_dd_disable_count(void);
 
 /* enable16.c: VBE-reported VRAM, 0 unless the tier-0 path ran. */
 extern DWORD v9x_vbe_vram_bytes;
+/* enable16.c: the V9X_MTRR_CPU_* facts the mini-VDD read. */
+extern WORD v9x_minivdd_mtrr_flags;
 #ifdef V9X_CONVERT_16BPP
 /* ddi.c: the pitch the card scans out at. */
 extern WORD v9x_active_pitch;
@@ -819,6 +822,12 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
      * engine am I publishing for", and that is a capability question.
      */
     v9x_dd_stamp_engine_caps(v9x_dd_shared);
+    /* Here for the same reason: DriverInit decides how the HAL reads video
+     * memory from it. Set in the refresh, it reached only the second
+     * DirectDraw program after a boot (measured on the t630, 2026-12-29). */
+    if ((v9x_minivdd_mtrr_flags & V9X_MTRR_CPU_OSFXSR) != 0u) {
+        v9x_dd_shared->fb.flags |= V9X_DD_FB_OS_SSE;
+    }
     v9x_dd_trace_good("shared-ready");
     return v9x_dd_shared;
 }

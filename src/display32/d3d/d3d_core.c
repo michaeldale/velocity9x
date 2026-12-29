@@ -55,6 +55,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_handles.h"
 #include "d3d_sblock.h"
 #include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_ffvs.h"
@@ -6069,7 +6070,8 @@ static void v9x_d3d_apply_flat_shading(const V9X_D3D_CONTEXT *context,
     source[2].specular = source[0].specular;
 }
 
-static void v9x_d3d_apply_vertex_color(const V9X_D3D_CONTEXT *context,
+static void v9x_d3d_apply_vertex_color(const V9X_D3D_ENGINE_OPS *ops,
+                                       const V9X_D3D_CONTEXT *context,
                                        V9X_D3DTLVERTEX *vertex)
 {
     DWORD color = vertex->color;
@@ -6078,17 +6080,22 @@ static void v9x_d3d_apply_vertex_color(const V9X_D3D_CONTEXT *context,
     BYTE green = (BYTE)(color >> 8);
     BYTE blue = (BYTE)color;
 
-    if (context->specular_enable != 0ul) {
+    /* Left to an engine that adds it after the texture, as its fog is. */
+    if (context->specular_enable != 0ul &&
+        ops->limits->fog_per_pixel == 0ul) {
         red = v9x_d3d_saturating_add_byte(
-            red, (BYTE)(vertex->specular >> 16));
+            red,(BYTE)(vertex->specular >> 16));
         green = v9x_d3d_saturating_add_byte(
             green, (BYTE)(vertex->specular >> 8));
         blue = v9x_d3d_saturating_add_byte(blue, (BYTE)vertex->specular);
     }
     /* Under table fog the specular alpha is not a factor: the table's is
      * written at dispatch, and the engine fogs with that. */
-    if (context->fog_enable != 0ul &&
-        !v9x_d3d_fog_table_active(context->fog_enable, &context->fog_table)) {
+    if (v9x_d3d_state_fog_folds(
+            context->fog_enable,
+            v9x_d3d_fog_table_active(context->fog_enable,
+                                     &context->fog_table) ? 1ul : 0ul,
+            ops->limits->fog_per_pixel) != 0ul) {
         BYTE factor = (BYTE)(vertex->specular >> 24);
 
         red = v9x_d3d_fog_byte(red, (BYTE)(context->fog_color >> 16),
@@ -6326,10 +6333,16 @@ static DWORD v9x_d3d_render_primitive_body(
             if (v9x_d3d_triangle_culled(context, source)) {
                 continue;
             }
-            v9x_d3d_apply_vertex_color(context, &source[0]);
-            v9x_d3d_apply_vertex_color(context, &source[1]);
-            v9x_d3d_apply_vertex_color(context, &source[2]);
-            v9x_d3d_apply_flat_shading(context, source);
+            v9x_d3d_apply_vertex_color(ops, context, &source[0]);
+            v9x_d3d_apply_vertex_color(ops, context, &source[1]);
+            v9x_d3d_apply_vertex_color(ops, context, &source[2]);
+            /* Specular and fog left to the engine: the first vertex's
+             * specular, and each vertex keeps its own fog factor. */
+            if (ops->limits->fog_per_pixel == 0ul) {
+                v9x_d3d_apply_flat_shading(context, source);
+            } else if (context->shade_mode == V9X_D3DSHADE_FLAT) {
+                v9x_r3d_flat_triangle((V9X_R3D_VERTEX *)source);
+            }
             clipped_count = v9x_d3d_clip_triangle(context, source, clipped);
             if (clipped_count < 0) {
                 v9x_d3d_note_guard_drop((const V9X_R3D_VERTEX *)source);
@@ -8353,6 +8366,11 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
             }
         }
         (void)v9x_d3d_tnl_stage_state(&block->state, stage, state, value, 1);
+    }
+    /* And a DDI 8 or 9 context's vertex state, as its render states are. */
+    if (context->vp != 0 && context->pid == GetCurrentProcessId()) {
+        v9x_vp_tnl_stage_state((V9X_VP_STATE *)context->vp, stage, state,
+                               value);
     }
     /* What a state block's CAPTURE reads back (d3d_sblock.h). */
     if (context->sblock != 0) {
@@ -14027,6 +14045,7 @@ typedef struct v9x_d3d_ps_batch {
     V9X_R3D_SHADER shader;
     DWORD triangles;
     int table_fog;
+    unsigned long cull;     /* V9X_R3D_CULL_*, for the draw's triangles */
 } V9X_D3D_PS_BATCH;
 
 static V9X_D3D_PS_BATCH v9x_d3d_ps_batch;
@@ -14067,14 +14086,17 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
          * the CPU, the bulk of 3DMark03's game tests on the t630
          * (2026-12-21 profile). vi_ps20.c, hsw_ps20.c and i9xx_ps20.c run
          * 1.1 (tests\host\test_vi_ps20.c's, test_intel_hsw_ps20.c's and
-         * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. */
+         * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. And on
+         * one that runs vertex shaders (ts_ps20.c's Evergreen), whose
+         * draws under one look in the 2.0 table alone. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
              (entry[2] >= V9X_D3D_PS9_VERSION_12 &&
               entry[2] <= V9X_D3D_PS9_VERSION_14) ||
              (entry[2] == V9X_D3D_PS9_VERSION_11 &&
               v9x_d3d_engine() != 0 &&
-              v9x_d3d_engine()->draw_shader9_fetch != 0))) {
+              (v9x_d3d_engine()->draw_shader9_fetch != 0 ||
+               v9x_d3d_engine()->draw_shader9_vs != 0)))) {
             status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
                                         V9X_D3D_PS9_TABLE_SLOTS,
                                         v9x_d3d_ps9_pool, V9X_D3D_PS9_POOL,
@@ -14104,9 +14126,17 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
              * there (v9x_d3d_ddi8_draw), and the runtime's
              * transformed vertices keep the 2.0 table's in-place path.
              * 3DMark03's vertex shader test fell from 20.0 to 15.8 fps
-             * with every 1.1 draw on the 2.0 builder (2026-12-27). */
+             * with every 1.1 draw on the 2.0 builder (2026-12-27). And
+             * where the engine runs vertex shaders but draws nothing in
+             * place, for the runtime's transformed vertices, whose wide
+             * vertex is twice the 1.1 path's: 3DMark03's second processor
+             * test ran at 1.5 fps on the HD 5450 with those on the 2.0
+             * table and 1.9 here (2026-12-29). */
             if (entry[2] != V9X_D3D_PS9_VERSION_11 ||
-                v9x_d3d_engine() == 0 || v9x_d3d_engine()->draw_vs11 == 0) {
+                v9x_d3d_engine() == 0 ||
+                (v9x_d3d_engine()->draw_vs11 == 0 &&
+                 (v9x_d3d_engine()->draw_shader9_vs == 0 ||
+                  v9x_d3d_engine()->draw_shader9_fetch != 0))) {
                 at += 8ul + entry[1];
                 continue;
             }
@@ -14368,6 +14398,24 @@ static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
     }
 }
 
+/*
+ * Whether the draw's cull mode removes the triangle at three corners as the
+ * runtime left them: XYZRHW leads every layout v9x_dp2_fvf_layout accepts,
+ * so the screen position is each corner's first two floats. The walker
+ * hands every strip's triangles over with one winding. Asked before the
+ * wide vertices are built, which a back face then does not cost.
+ */
+static int v9x_d3d_corners_culled(unsigned long mode, const v9x_u8 *a,
+                                  const v9x_u8 *b, const v9x_u8 *c)
+{
+    const float *p = (const float *)a;
+    const float *q = (const float *)b;
+    const float *r = (const float *)c;
+
+    return mode != V9X_R3D_CULL_NONE &&
+           v9x_r3d_cull_triangle(mode, p[0], p[1], q[0], q[1], r[0], r[1]);
+}
+
 static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                                 const v9x_u8 *b, const v9x_u8 *c)
 {
@@ -14376,6 +14424,9 @@ static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                  batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
     DWORD index;
 
+    if (v9x_d3d_corners_culled(batch->cull, a, b, c)) {
+        return;
+    }
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, a,
                            out);
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, b,
@@ -14567,6 +14618,7 @@ static void v9x_d3d_ps_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->triangles = 0ul;
     batch->table_fog = v9x_d3d_fog_table_active(context->fog_enable,
                                                 &context->fog_table);
+    batch->cull = v9x_d3d_cull_mode(context);
     v9x_d3d_describe_draw(ops, context, &batch->draw);
     batch->shader.program = &shader->program;
     batch->shader.serial = shader->serial;
@@ -14859,6 +14911,7 @@ typedef struct v9x_d3d_ps9_batch {
     v9x_u32 sets[V9X_D3D_PS9_TEXCOORDS];
     DWORD triangles;
     int table_fog;
+    unsigned long cull;     /* V9X_R3D_CULL_*, for the draw's triangles */
 } V9X_D3D_PS9_BATCH;
 
 static V9X_D3D_PS9_BATCH v9x_d3d_ps9_batch;
@@ -15039,6 +15092,9 @@ static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
     float *out = v9x_d3d_ps9_vertices +
                  batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
 
+    if (v9x_d3d_corners_culled(batch->cull, a, b, c)) {
+        return;
+    }
     v9x_d3d_ps9_corner(batch, a, out);
     v9x_d3d_ps9_corner(batch, b, out + V9X_R3D_SHADER9_FLOATS);
     v9x_d3d_ps9_corner(batch, c, out + 2ul * V9X_R3D_SHADER9_FLOATS);
@@ -15206,6 +15262,7 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->triangles = 0ul;
     batch->table_fog = v9x_d3d_fog_table_active(context->fog_enable,
                                                 &context->fog_table);
+    batch->cull = v9x_d3d_cull_mode(context);
     v9x_d3d_describe_draw(ops, context, &batch->draw);
     batch->shader.program = &shader->program;
     batch->shader.serial = shader->serial;
@@ -15501,6 +15558,7 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
      * here, and draw a draw that left [0, 1] itself (docs\decisions\
      * 2026-12-21-gcn-3dmark03-where-the-frame-goes.md). */
     fetch.z_clip = v9x_d3d_depth_clipped(context) ? 1ul : 0ul;
+    fetch.cull = batch->cull;
 
     v9x_d3d_flip_guard(ops, batch->draw.target.offset);
     drawn = ops->draw_shader9_fetch(&batch->draw, &batch->shader, &fetch);
@@ -17383,10 +17441,12 @@ static V9X_SM_INST v9x_d3d_ff9_room[V9X_D3D_FF9_PROGRAMS]
                                    [V9X_D3D_FFVS_INSTS];
 static V9X_SM_PROGRAM v9x_d3d_ff9_program[V9X_D3D_FF9_PROGRAMS];
 static V9X_R3D_TNL_KEY v9x_d3d_ff9_keys[V9X_D3D_FF9_PROGRAMS];
+static V9X_D3D_FFVS_SETS v9x_d3d_ff9_key_sets[V9X_D3D_FF9_PROGRAMS];
 static DWORD v9x_d3d_ff9_serial[V9X_D3D_FF9_PROGRAMS];
 static DWORD v9x_d3d_ff9_next;
 static DWORD v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;
 static V9X_R3D_TNL_KEY v9x_d3d_ff9_key;
+static V9X_D3D_FFVS_SETS v9x_d3d_ff9_sets;
 static V9X_R3D_TNL_CONSTANTS v9x_d3d_ff9_tnl;
 static v9x_u32 v9x_d3d_ff9_block[V9X_VP_VS_CONSTANTS][4];
 static const void *v9x_d3d_ff9_block_owner;
@@ -17396,6 +17456,28 @@ static DWORD v9x_d3d_ff9_block_state;
 static DWORD v9x_d3d_ff9_block_pid;
 static V9X_D3D_TNL_LAYOUT v9x_d3d_ff9_block_layout;
 static DWORD v9x_d3d_ff9_block_version;
+
+/* The set each unit's stage names, into v9x_d3d_ff9_sets, and a unit that
+ * reads one of the vertex's counted in the key: a second stage often reads
+ * set 0 too, of a vertex with no other. */
+static void v9x_d3d_ff9_choose_sets(const V9X_VP_STATE *vp,
+                                    const V9X_D3D_TNL_LAYOUT *layout)
+{
+    DWORD unit;
+    DWORD set;
+
+    for (unit = 0ul; unit < V9X_R3D_TNL_MAX_TEXTURES; ++unit) {
+        set = vp->tnl.texcoord_index[unit] & 0xfffful;
+        v9x_d3d_ff9_sets.set[unit] = set;
+        v9x_d3d_ff9_sets.floats[unit] = 0ul;
+        if (set < 8ul && layout->tex[set] != V9X_D3D_TNL_ABSENT) {
+            v9x_d3d_ff9_sets.floats[unit] = layout->tex_floats[set];
+            if (v9x_d3d_ff9_key.texture_count < unit + 1ul) {
+                v9x_d3d_ff9_key.texture_count = unit + 1ul;
+            }
+        }
+    }
+}
 
 static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
                                                  const V9X_D3D_TNL_LAYOUT *
@@ -17414,6 +17496,7 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
         memcmp(&v9x_d3d_ff9_block_layout, layout, sizeof(*layout)) != 0) {
         v9x_d3d_tnl_key(&vp->tnl, layout, &v9x_d3d_ff9_key,
                         &v9x_d3d_ff9_tnl);
+        v9x_d3d_ff9_choose_sets(vp, layout);
         /* c0-c89; the rest of the block stays zero. */
         memcpy(v9x_d3d_ff9_block, &v9x_d3d_ff9_tnl,
                sizeof(v9x_d3d_ff9_tnl));
@@ -17432,7 +17515,9 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
     for (slot = 0ul; slot < V9X_D3D_FF9_PROGRAMS; ++slot) {
         if (v9x_d3d_ff9_serial[slot] != 0ul &&
             memcmp(&v9x_d3d_ff9_keys[slot], &v9x_d3d_ff9_key,
-                   sizeof(v9x_d3d_ff9_key)) == 0) {
+                   sizeof(v9x_d3d_ff9_key)) == 0 &&
+            memcmp(&v9x_d3d_ff9_key_sets[slot], &v9x_d3d_ff9_sets,
+                   sizeof(v9x_d3d_ff9_sets)) == 0) {
             vs->serial = v9x_d3d_ff9_serial[slot];
             return &v9x_d3d_ff9_program[slot];
         }
@@ -17444,10 +17529,12 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
     program->inst = v9x_d3d_ff9_room[slot];
     program->room = V9X_D3D_FFVS_INSTS;
     program->count = 0ul;
-    if (v9x_d3d_ffvs_build(&v9x_d3d_ff9_key, program) != V9X_STATUS_OK) {
+    if (v9x_d3d_ffvs_build(&v9x_d3d_ff9_key, &v9x_d3d_ff9_sets, program) !=
+        V9X_STATUS_OK) {
         return 0;
     }
     v9x_d3d_ff9_keys[slot] = v9x_d3d_ff9_key;
+    v9x_d3d_ff9_key_sets[slot] = v9x_d3d_ff9_sets;
     ++v9x_d3d_ff9_serials;
     if (v9x_d3d_ff9_serials == 0ul) {
         v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;
@@ -18919,10 +19006,11 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     /* A 1.1 program kept on both tables (v9x_d3d_ddi8_create_shaders):
      * untransformed vertices, a vertex shader's or the fixed function's,
      * take it from the 1.1 table, whose kernels the vertex stage draws
-     * them under; transformed ones stay on the 2.0 table's path. */
+     * them under; transformed ones stay on the 2.0 table's path, if
+     * that draws them in place. */
     if (shader9 != 0 && shader9->program.major == 1ul &&
         shader9->program.minor == 1ul &&
-        (vs_program != 0 ||
+        (vs_program != 0 || ops->draw_shader9_fetch == 0 ||
          (context->ddi8_fvf != 0ul &&
           (context->ddi8_fvf & 0x00eul) != 0x004ul /* XYZRHW */))) {
         shader = v9x_d3d_ps_find(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
@@ -20357,7 +20445,9 @@ DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
     }
     v9x_d3d_dp2_ring_entry = ring;
     v9x_d3d_vbres_call();
+    v9x_d3d_soft_census_call_begin();
     result = v9x_d3d_draw_primitives2_body(data);
+    v9x_d3d_soft_census_call_end();
     v9x_d3d_dp2_ring_entry = 0;
     if (ring != 0) {
         ring->records = v9x_hal->d3d_diagnostics.dp2_records - records_before;
@@ -23690,8 +23780,18 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
 
             if (x1 < x2 && y1 < y2) {
                 /* Haswell queues it on the render engine, behind the
-                 * frame's draws, and into the target's tiled shadow. */
-                filled = (v9x_d3d_engine_gen7() &&
+                 * frame's draws, and into the target's tiled shadow; the
+                 * RTX 3080 into the tiled copy it draws in. */
+                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
+                          context->target_format !=
+                              V9X_D3D_TARGET_FORMAT_XRGB1555 &&
+                          v9x_d3d_ga102_colour_fill(
+                              (const V9X_DD_SURFACE_LCL *)context->target,
+                              context->target_format ==
+                                      V9X_D3D_TARGET_FORMAT_XRGB8888
+                                  ? 4ul : 2ul,
+                              x1, y1, x2, y2, packed)) ||
+                         (v9x_d3d_engine_gen7() &&
                           v9x_d3d_hsw_color_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
                               context->target_format, x1, y1, x2, y2,

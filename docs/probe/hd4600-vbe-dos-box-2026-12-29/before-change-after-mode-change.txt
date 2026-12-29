@@ -1,0 +1,9 @@
+Request=00000000
+Status=00000007
+IgdId=04128086
+PfCtlA=80800000
+HtotalA=053F03FF
+VtotalA=032502FF
+SrcszBefore=03FF02FF
+SrcszAfter=03FF02FF
+Result=READ

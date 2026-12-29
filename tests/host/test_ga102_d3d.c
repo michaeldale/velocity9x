@@ -247,8 +247,32 @@ static void test_vertex_wide(void)
     struct v9x_ga102_program program;
     v9x_u32 index;
 
-    CHECK(v9x_ga102_d3d_vertex_program_wide(words, V9X_GA102_D3D_PROGRAM_WORDS,
-                                            &program) == V9X_STATUS_OK);
+    /* DirectX 9's: 48 inputs; position and 44 outputs. */
+    CHECK(v9x_ga102_d3d_vertex_program_wide(
+              words, V9X_GA102_D3D_PROGRAM_WORDS, V9X_GA102_D3D_WIDE9_VECTORS,
+              &program) == V9X_STATUS_OK);
+    CHECK(ga102_sh_hazard(words + 32, program.words - 32ul) == 0ul);
+    CHECK(words[6] == 0xfffffffful && words[7] == 0x0000fffful &&
+          words[8] == 0ul);
+    CHECK(words[13] == 0xfffff000ul && words[14] == 0x0ffffffful);
+    memset(&m, 0, sizeof m);
+    for (index = 0ul; index < 48ul; ++index) {
+        m.in[0x80 / 4 + index] = 0.03125f * (float)(long)(index + 1ul);
+    }
+    m.in[0x80 / 4 + 3] = 0.5f;
+    v9x_ga102_d3d_vertex_constants(m.constant, 640ul, 480ul, 0.5f);
+    run(&m, words + 32, program.words - 32ul);
+    CHECK(m.out[0x7c / 4] == 2.0f);
+    for (index = 0ul; index < 44ul; ++index) {
+        CHECK(m.out[0x80 / 4 + index] == m.in[0x90 / 4 + index]);
+    }
+    CHECK(v9x_ga102_d3d_vertex_program_wide(
+              words, V9X_GA102_D3D_PROGRAM_WORDS, 13ul, &program) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
+    CHECK(v9x_ga102_d3d_vertex_program_wide(
+              words, V9X_GA102_D3D_PROGRAM_WORDS, V9X_GA102_D3D_WIDE_VECTORS,
+              &program) == V9X_STATUS_OK);
     CHECK(ga102_sh_hazard(words + 32, program.words - 32ul) == 0ul);
     /* 28 inputs from the word at 80h; position and 24 outputs. */
     CHECK(words[6] == 0x0ffffffful && words[7] == 0ul);
@@ -271,7 +295,8 @@ static void test_vertex_wide(void)
     for (index = 0ul; index < 24ul; ++index) {
         CHECK(m.out[0x80 / 4 + index] == m.in[0x90 / 4 + index]);
     }
-    CHECK(v9x_ga102_d3d_vertex_program_wide(words, 40ul, &program) ==
+    CHECK(v9x_ga102_d3d_vertex_program_wide(
+              words, 40ul, V9X_GA102_D3D_WIDE_VECTORS, &program) ==
           V9X_STATUS_INSUFFICIENT_MEMORY);
 }
 
@@ -340,6 +365,8 @@ static void expect(const struct v9x_ga102_d3d_combine *c, float *rgba)
             case V9X_GA102_D3D_COLOR_MODULATE2X:
                 rgba[index] = at_most_one(2.0f * rgba[index] * t[index]);
                 break;
+            case V9X_GA102_D3D_COLOR_INPUT:
+                break;
             default:
                 rgba[index] = at_most_one(rgba[index] + t[index]);
                 break;
@@ -399,15 +426,15 @@ static int nth(v9x_u32 n, struct v9x_ga102_d3d_combine *c)
     }
     n -= 1ul;
     c->units = 1ul;
-    if (n >= 30ul) {
-        n -= 30ul;
+    if (n >= 36ul) {
+        n -= 36ul;
         c->units = 2ul;
     }
     c->key = n & 1ul;
     n >>= 1;
     for (unit = 0ul; unit < c->units; ++unit) {
-        c->color[unit] = n % 5ul;
-        n /= 5ul;
+        c->color[unit] = n % 6ul;
+        n /= 6ul;
         c->alpha[unit] = n % 3ul;
         n /= 3ul;
     }
@@ -468,7 +495,7 @@ static void test_pixel(void)
             return;
         }
     }
-    CHECK(count == 4ul * (1ul + 30ul + 450ul));
+    CHECK(count == 4ul * (1ul + 36ul + 648ul));
     c.units = 3ul;
     CHECK(v9x_ga102_d3d_pixel_program(words, V9X_GA102_D3D_PROGRAM_WORDS, &c,
                                       &program) ==
@@ -520,6 +547,54 @@ static void test_layout(void)
                                &total));
 }
 
+/* A cube's faces: each a chain, one after another at the step the sampler
+ * works out, level 0's block and no more. */
+static void test_cube(void)
+{
+    v9x_u32 offsets[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 blocks[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 total;
+    v9x_u32 step;
+
+    CHECK(v9x_ga102_d3d_cube(64ul, 7ul, 4ul, 1ul, offsets, blocks, &step));
+    CHECK(step == 24576ul && offsets[1] == 16384ul && offsets[2] == 20480ul &&
+          blocks[0] == 3ul && blocks[1] == 2ul);
+    /* A small one is not rounded up to a texture's page. */
+    CHECK(v9x_ga102_d3d_cube(16ul, 5ul, 4ul, 1ul, offsets, blocks, &step));
+    CHECK(step == 3072ul && offsets[1] == 1024ul);
+    CHECK(v9x_ga102_d3d_chain(16ul, 16ul, 5ul, 4ul, 1ul, offsets, blocks,
+                              &total) && total == 4096ul);
+    /* One level, and DXT: 16 bytes a block of 4 by 4. */
+    CHECK(v9x_ga102_d3d_cube(128ul, 1ul, 2ul, 1ul, offsets, blocks, &step) &&
+          step == 32768ul);
+    CHECK(v9x_ga102_d3d_cube(256ul, 1ul, 16ul, 4ul, offsets, blocks, &step) &&
+          step == 65536ul && blocks[0] == 3ul);
+    CHECK(!v9x_ga102_d3d_cube(0ul, 1ul, 4ul, 1ul, offsets, blocks, &step));
+}
+
+/* A volume: each slice a surface of 8-line blocks, end to end. */
+static void test_volume(void)
+{
+    v9x_u32 offsets[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 slices[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 total;
+
+    CHECK(v9x_ga102_d3d_volume(32ul, 20ul, 5ul, 6ul, 4ul, offsets, slices,
+                               &total));
+    /* 128 by 24, five; 64 by 16, two; then 64 by 8, one each. */
+    CHECK(slices[0] == 3072ul && offsets[1] == 15360ul &&
+          slices[1] == 1024ul && offsets[2] == 17408ul &&
+          slices[2] == 512ul && offsets[3] == 17920ul &&
+          offsets[5] == 18944ul && total == 20480ul);
+    /* The depth may be the longest side. */
+    CHECK(v9x_ga102_d3d_volume(4ul, 4ul, 16ul, 5ul, 2ul, offsets, slices,
+                               &total));
+    CHECK(!v9x_ga102_d3d_volume(4ul, 4ul, 16ul, 6ul, 2ul, offsets, slices,
+                                &total));
+    CHECK(!v9x_ga102_d3d_volume(4ul, 4ul, 0ul, 1ul, 2ul, offsets, slices,
+                                &total));
+}
+
 static void test_tables(void)
 {
     static const v9x_u32 linear[8] = {
@@ -558,6 +633,10 @@ static void test_tables(void)
     texture.format = V9X_GA102_D3D_TEX_V8U8;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x70d12498ul);
+    /* L16: one component three times, then one. */
+    texture.format = V9X_GA102_D3D_TEX_L16;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == 0x7492491bul);
     /* DXT only tiled. */
     texture.format = V9X_GA102_D3D_TEX_DXT5;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
@@ -568,6 +647,37 @@ static void test_tables(void)
     CHECK(header[0] == 0x58d24926ul && header[2] == 0x00600000ul &&
           header[3] == 0x60070010ul && header[4] == 0xe080003ful &&
           header[5] == 0x8000001ful && header[7] == 0x00000060ul);
+    /* A cube: type 3 in place of 1, square, and never linear. */
+    texture.cube = 1ul;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));     /* 64 by 32 */
+    texture.height = 64ul;
+    CHECK(v9x_ga102_d3d_header(header, &texture));
+    CHECK(header[0] == 0x58d24926ul && header[2] == 0x00600000ul &&
+          header[4] == 0xe180003ful && header[5] == 0x8000003ful &&
+          header[7] == 0x00000060ul);
+    texture.tiled = 0ul;
+    texture.format = V9X_GA102_D3D_TEX_A8R8G8B8;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));
+    texture.tiled = 1ul;
+    texture.cube = 0ul;
+    /* A volume: type 2, its slices less one over the height; blocks of one
+     * tile, and never linear or DXT. */
+    texture.depth = 16ul;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));     /* block 2 */
+    texture.block = 0ul;
+    CHECK(v9x_ga102_d3d_header(header, &texture));
+    CHECK(header[3] == 0x60070000ul && header[4] == 0xe100003ful &&
+          header[5] == 0x800f003ful && header[7] == 0x00000060ul);
+    texture.format = V9X_GA102_D3D_TEX_DXT5;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));
+    texture.format = V9X_GA102_D3D_TEX_A8R8G8B8;
+    texture.tiled = 0ul;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));
+    texture.tiled = 1ul;
+    texture.depth = 0ul;
+    texture.block = 2ul;
+    texture.height = 32ul;
+    texture.format = V9X_GA102_D3D_TEX_DXT5;
     texture.address += 32ul;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
     texture.address -= 32ul;
@@ -590,6 +700,59 @@ static void test_tables(void)
     sampler.wrap_v = V9X_GA102_D3D_MIRROR;
     v9x_ga102_d3d_sampler_words(header, &sampler);
     CHECK(header[0] == 0x0002608aul);
+
+    /* The border and one mirroring; the third axis follows the first. */
+    sampler.wrap_u = V9X_GA102_D3D_BORDER;
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR_ONCE;
+    sampler.border[0] = 0x3f800000ul;
+    sampler.border[3] = 0x3f000000ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x000260ebul && header[4] == 0x3f800000ul &&
+          header[5] == 0ul && header[6] == 0ul && header[7] == 0x3f000000ul);
+
+    /* Anisotropy: the ratio's code, its own minifying filter and nvk's
+     * trilinear hint; a ratio of one is none. */
+    sampler.wrap_u = V9X_GA102_D3D_WRAP;
+    sampler.wrap_v = V9X_GA102_D3D_WRAP;
+    sampler.anisotropy = 1ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00026000ul && header[1] == 0x000002e2ul);
+    sampler.anisotropy = 2ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00126000ul && header[1] == 0x100002f2ul);
+    sampler.anisotropy = 8ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00426000ul && header[1] == 0x180002f2ul);
+    sampler.anisotropy = 12ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00626000ul && header[1] == 0x000002f2ul);
+    sampler.anisotropy = 16ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00726000ul && header[1] == 0x000002f2ul);
+
+    /* The bias, 5.8 signed at bit 12, from a float's bits. */
+    sampler.anisotropy = 0ul;
+    sampler.lod_bias = 0x3f800000ul;    /* 1 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x001002e2ul);
+    sampler.lod_bias = 0xbf000000ul;    /* -0.5 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x01f802e2ul);
+    sampler.lod_bias = 0xc1800000ul;    /* -16, the least */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x010002e2ul);
+    sampler.lod_bias = 0x42c80000ul;    /* 100: the most, 15 and 255/256 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x00fff2e2ul);
+    sampler.lod_bias = 0xff800000ul;    /* minus infinity */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x010002e2ul);
+    sampler.lod_bias = 0x7fc00000ul;    /* not a number: none */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x000002e2ul);
+    sampler.lod_bias = 0x3a000000ul;    /* under a 256th */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x000002e2ul);
 }
 
 /* ---- Methods. ---- */
@@ -694,6 +857,10 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x0e04ul) == 0x02800000ul);
     CHECK(once(&push, 0ul, 0x0e08ul) == 0x01e00000ul);
     CHECK(once(&push, 0ul, 0x1538ul) == 0ul);       /* no Z buffer */
+    CHECK(once(&push, 0ul, 0x1380ul) == 0ul);       /* no stencil */
+    CHECK(once(&push, 0ul, 0x0dc8ul) == 0ul);       /* no depth bias */
+    (void)value_of(&push, 0ul, 0x15bcul, &times);
+    CHECK(times == 0ul);
     CHECK(once(&push, 0ul, 0x12ccul) == 0ul);
     CHECK(once(&push, 0ul, 0x12ecul) == 0ul);
     CHECK(once(&push, 0ul, 0x1360ul) == 0ul);
@@ -725,7 +892,13 @@ static void test_draw(void)
     state.zeta_bytes = 4ul;
     state.depth_func = 4ul;
     state.depth_write = 1ul;
+    state.depth_offset = 1ul;
+    state.depth_units = float_bits(-4.0f);
+    state.depth_slope = float_bits(1.5f);
     state.blend = 1ul;
+    state.blend_op = V9X_GA102_D3D_BLEND_OP_REVSUBTRACT;
+    state.blend_color[0] = float_bits(0.25f);
+    state.blend_color[3] = float_bits(0.75f);
     state.blend_src = V9X_GA102_D3D_BLEND_SRC_ALPHA;
     state.blend_dst = V9X_GA102_D3D_BLEND_INV_SRC_ALPHA;
     state.alpha_test = 1ul;
@@ -738,7 +911,9 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x18000000ul);
-    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x0aul);
+    /* S8Z24: depth the low 24 bits, stencil the top byte. */
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x16ul);
+    CHECK(once(&push, 0ul, 0x1380ul) == 0ul);
     CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
     CHECK(once(&push, 0ul, 0x1538ul) == 1ul);
     CHECK(once(&push, 0ul, 0x130cul) == 4ul);
@@ -749,7 +924,15 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x1314ul) == 5ul);
     CHECK(once(&push, 0ul, 0x12e4ul) == 0ul);
     CHECK(once(&push, 0ul, 0x1360ul) == 1ul);
-    CHECK(once(&push, 0ul, 0x1340ul) == 0x8006ul);
+    CHECK(once(&push, 0ul, 0x0dc8ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1110ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x15bcul) == float_bits(-4.0f));
+    CHECK(once(&push, 0ul, 0x156cul) == float_bits(1.5f));
+    CHECK(once(&push, 0ul, 0x187cul) == 0ul);
+    CHECK(once(&push, 0ul, 0x131cul) == float_bits(0.25f));
+    CHECK(once(&push, 0ul, 0x1328ul) == float_bits(0.75f));
+    CHECK(once(&push, 0ul, 0x1340ul) == 0x800bul);
+    CHECK(once(&push, 0ul, 0x134cul) == 0x800bul);
     CHECK(once(&push, 0ul, 0x1344ul) == 0x4302ul);
     CHECK(once(&push, 0ul, 0x1348ul) == 0x4303ul);
     CHECK(once(&push, 0ul, 0x1350ul) == 0x4302ul);
@@ -766,7 +949,7 @@ static void test_draw(void)
     /* A shader draw: seven vectors of one stream, four tables, and the
      * translator's constants. */
     state.combine.units = 0ul;
-    parts.wide = 1ul;
+    parts.wide = V9X_GA102_D3D_WIDE_VECTORS;
     parts.tables = 4ul;
     parts.constant_bytes = 256ul;
     v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
@@ -775,11 +958,88 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x1160ul) == 0x38200000ul);
     CHECK(once(&push, 0ul, 0x1164ul) == 0x38200800ul);
     CHECK(once(&push, 0ul, 0x1178ul) == 0x38203000ul);
+    CHECK(once(&push, 0ul, 0x117cul) == 0x38200040ul);
     CHECK(once(&push, 0ul, 0x1c00ul) == 0x1070ul);
     CHECK(once(&push, 0ul, 0x0604ul) == 6ul * 112ul);
     CHECK(once(&push, 0ul, 0x1c10ul) == 0ul);
     CHECK(once(&push, 0ul, 0x157cul) == 3ul);
     CHECK(value_of(&push, 0ul, 0x2380ul, &times) == 256ul && times == 2ul);
+    /* DirectX 9's: twelve vectors, sixteen tables. */
+    parts.wide = V9X_GA102_D3D_WIDE9_VECTORS;
+    parts.tables = 16ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x118cul) == 0x38205800ul);
+    CHECK(once(&push, 0ul, 0x1c00ul) == 0x10c0ul);
+    CHECK(once(&push, 0ul, 0x157cul) == 15ul);
+    parts.wide = 13ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    parts.wide = V9X_GA102_D3D_WIDE9_VECTORS;
+    /* A stencil on both sides, the longest draw there is: clockwise is
+     * the front, so the back's methods are Direct3D's CCW states. */
+    state.stencil.enable = 1ul;
+    state.stencil.two_sided = 1ul;
+    state.stencil.front.fail = 1ul;
+    state.stencil.front.zfail = 7ul;
+    state.stencil.front.pass = 3ul;
+    state.stencil.front.func = 8ul;
+    state.stencil.back.fail = 2ul;
+    state.stencil.back.zfail = 8ul;
+    state.stencil.back.pass = 6ul;
+    state.stencil.back.func = 4ul;
+    state.stencil.ref = 0x12ul;
+    state.stencil.mask = 0x34ul;
+    state.stencil.write_mask = 0x56ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1380ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1384ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1388ul) == 7ul);
+    CHECK(once(&push, 0ul, 0x138cul) == 3ul);
+    CHECK(once(&push, 0ul, 0x1390ul) == 8ul);
+    CHECK(once(&push, 0ul, 0x1394ul) == 0x12ul);
+    CHECK(once(&push, 0ul, 0x1398ul) == 0x34ul);
+    CHECK(once(&push, 0ul, 0x139cul) == 0x56ul);
+    CHECK(once(&push, 0ul, 0x1594ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x191cul) == 0x900ul);
+    CHECK(once(&push, 0ul, 0x1598ul) == 2ul);
+    CHECK(once(&push, 0ul, 0x159cul) == 8ul);
+    CHECK(once(&push, 0ul, 0x15a0ul) == 6ul);
+    CHECK(once(&push, 0ul, 0x15a4ul) == 4ul);
+    CHECK(once(&push, 0ul, 0x0f54ul) == 0x12ul);
+    CHECK(once(&push, 0ul, 0x0f58ul) == 0x56ul);
+    CHECK(once(&push, 0ul, 0x0f5cul) == 0x34ul);
+    /* One side: the other's test is off, not left as it was. */
+    state.stencil.two_sided = 0ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1594ul) == 0ul);
+    /* The stencil without the depth test: the buffer is bound still. */
+    state.depth_func = 0ul;
+    state.depth_write = 0ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1538ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x12ccul) == 0ul);
+    CHECK(once(&push, 0ul, 0x12e8ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x1380ul) == 1ul);
+    state.depth_func = 4ul;
+    state.depth_write = 1ul;
+    /* Not without a buffer that has one. */
+    state.has_zeta = 0ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.has_zeta = 1ul;
+    state.zeta_bytes = 2ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.zeta_bytes = 4ul;
+    state.stencil.enable = 0ul;
     /* No texture bound: no tables. */
     parts.tables = 0ul;
     v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
@@ -845,6 +1105,61 @@ static void test_draw(void)
           V9X_STATUS_INSUFFICIENT_MEMORY);
 }
 
+/* A colour clear: the target, no Z buffer, its rectangle, and all four
+ * channels; the clear's own switch is off again after. */
+static void test_clear_colour(void)
+{
+    static const v9x_u32 rgba[4] = {
+        0x3f800000ul, 0x3f000000ul, 0ul, 0x3e800000ul
+    };
+    static v9x_u32 buffer[96];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_d3d_state state;
+    struct v9x_ga102_rect rect;
+    v9x_u32 times;
+
+    base_state(&state);
+    rect.x0 = 10ul;
+    rect.y0 = 20ul;
+    rect.x1 = 110ul;
+    rect.y1 = 70ul;
+    v9x_ga102_push_init(&push, buffer, 96ul);
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 2ul, &rect,
+                                          rgba) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0ff4ul) == 0x02800000ul);
+    CHECK(once(&push, 0ul, 0x0804ul) == 0x10000000ul);
+    CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
+    CHECK(once(&push, 0ul, 0x0810ul) == 0xe8ul);
+    CHECK(once(&push, 0ul, 0x121cul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1538ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x0d6cul) == 0x006e000aul);
+    CHECK(once(&push, 0ul, 0x0d70ul) == 0x00460014ul);
+    CHECK(once(&push, 0ul, 0x0d80ul) == rgba[0]);
+    CHECK(once(&push, 0ul, 0x0d84ul) == rgba[1]);
+    CHECK(once(&push, 0ul, 0x0d8cul) == rgba[3]);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 0x3cul);
+    CHECK(value_of(&push, 0ul, 0x10f8ul, &times) == 0ul && times == 2ul);
+    state.target.pitch = 2560ul;
+    v9x_ga102_push_init(&push, buffer, 96ul);
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
+    CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
+    rect.y1 = 481ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    rect.y1 = 20ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    rect.y1 = 70ul;
+    state.target.tiled = 0ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_clear_copy(void)
 {
     static v9x_u32 buffer[128];
@@ -861,24 +1176,49 @@ static void test_clear_copy(void)
     rect.x1 = 110ul;
     rect.y1 = 70ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
-                                     0x3f800000ul) == V9X_STATUS_OK);
-    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x0aul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x16ul);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x10000000ul);
     CHECK(once(&push, 0ul, 0x121cul) == 0ul);
     CHECK(once(&push, 0ul, 0x0d6cul) == 0x006e000aul);
     CHECK(once(&push, 0ul, 0x0d70ul) == 0x00460014ul);
     CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
     CHECK(once(&push, 0ul, 0x19d0ul) == 1ul);
+    /* The stencil alone, and both. */
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0da0ul) == 0x5aul);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 2ul);
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect,
+              V9X_GA102_D3D_CLEAR_DEPTH | V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
+    CHECK(once(&push, 0ul, 0x0da0ul) == 0x5aul);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 3ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, 0ul, 0ul, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
     rect.x1 = 641ul;
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
-                                     0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0ul, 0ul) == V9X_STATUS_INVALID_ARGUMENT);
     /* The same of a 16-bit one; the value is a float's bits still. */
     rect.x1 = 110ul;
     state.target.pitch = 1280ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 2ul, &rect,
-                                     0x3f800000ul) == V9X_STATUS_OK);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 2ul, &rect, V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 2ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0x3f800000ul, 0ul) == V9X_STATUS_OK);
     CHECK(once(&push, 0ul, 0x0fe8ul) == 0x13ul);
     CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
@@ -1037,10 +1377,13 @@ unsigned int v9x_run_ga102_d3d_tests(void)
     test_vertex();
     test_vertex_wide();
     test_store();
+    test_cube();
+    test_volume();
     test_pixel();
     test_layout();
     test_tables();
     test_draw();
+    test_clear_colour();
     test_clear_copy();
     return failures;
 }

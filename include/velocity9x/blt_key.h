@@ -22,16 +22,25 @@
 
 #include "velocity9x/types.h"
 
+typedef void (*v9x_blt_key_reader)(v9x_u8 *to, const v9x_u8 *from,
+                                   v9x_u32 blocks);
+
 /*
  * Copy width x height pixels of bytes_per_pixel (1 to 4) from source to
  * destination, skipping source pixels equal to key. Pitches are in bytes.
  * Source and destination may overlap inside one buffer: rows and pixels
  * are walked in the order that reads each source pixel before it is
  * overwritten, as a plain overlapping copy is.
+ *
+ * reader copies the source out of video memory before it is compared:
+ * `blocks` of 16 bytes, both ends on a 16-byte boundary. 0 reads by aligned
+ * DWORDs, which every CPU can do. Either may read a few bytes beside the
+ * rectangle, never past the 16-byte block they share with it.
  */
 void v9x_blt_key_copy(v9x_u8 *destination, v9x_s32 destination_pitch,
                       const v9x_u8 *source, v9x_s32 source_pitch,
                       v9x_u32 width, v9x_u32 height,
-                      v9x_u32 bytes_per_pixel, v9x_u32 key);
+                      v9x_u32 bytes_per_pixel, v9x_u32 key,
+                      v9x_blt_key_reader reader);
 
 #endif

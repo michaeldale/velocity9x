@@ -2844,6 +2844,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     /* The fetch VS's position is in clip space; the PA cuts the depth. */
     state.clip_space = 1ul;
     state.z_clip = fetch->z_clip != 0ul ? 1ul : 0ul;
+    state.cull = fetch->cull;
     state.no_fence = 1ul;
     synced = v9x_vi_cp_sync_due();
     state.no_cache_sync = synced ? 0ul : 1ul;

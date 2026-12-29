@@ -129,8 +129,9 @@ static void v9x_soft_rows_catch_up(V9X_SOFT_ROWS_PART *part)
         (void)v9x_d3d_raster_triangle_rows(
             job->use.target, job->use.depth, job->use.texture,
             job->use.texture1, job->use.alpha, job->use.alpha_test,
-            job->use.fog, job->triangle[part->drawn & (V9X_ROWS_QUEUE - 1ul)],
-            job->stride, part->phase);
+            job->use.fog, job->use.specular,
+            job->triangle[part->drawn & (V9X_ROWS_QUEUE - 1ul)], job->stride,
+            part->phase);
         (void)vcAdd(&part->drawn, 1ul);
     }
 }
@@ -580,6 +581,7 @@ V9X_SOFT_ROWS *v9x_soft_rows_begin(const V9X_SOFT_ROWS_STATE *state,
         job->fog = *state->fog;
         job->use.fog = &job->fog;
     }
+    job->use.specular = state->specular;
     /* The spare may start before vcSubmit returns, but reads the stride only
      * once a triangle is ready. */
     job->stride = rows->helpers + 1ul;
@@ -618,8 +620,8 @@ int v9x_soft_rows_draw(V9X_SOFT_ROWS *rows)
     }
     return v9x_d3d_raster_triangle_rows(
         job->use.target, job->use.depth, job->use.texture, job->use.texture1,
-        job->use.alpha, job->use.alpha_test, job->use.fog, triangle, stride,
-        0ul);
+        job->use.alpha, job->use.alpha_test, job->use.fog, job->use.specular,
+        triangle, stride, 0ul);
 }
 
 void v9x_soft_rows_end(V9X_SOFT_ROWS *rows)

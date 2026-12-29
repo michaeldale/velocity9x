@@ -193,9 +193,10 @@ static void test_surface_fits(void)
     CHECK(v9x_ga102_surface_fits(0x011ffffful, 2ul) == 0u);
     /* A 1920x1080x32 back buffer at each end of the heap. */
     CHECK(v9x_ga102_surface_fits(0x01200000ul, 0x007e9000ul) != 0u);
-    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9000ul) != 0u);
-    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9001ul) == 0u);
-    CHECK(v9x_ga102_surface_fits(0x04000000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9001ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x06817000ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x06817000ul, 0x007e9001ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x07000000ul, 4ul) == 0u);
     CHECK(v9x_ga102_surface_fits(0x01200000ul, 0xfffffffful) == 0u);
     CHECK(v9x_ga102_surface_fits(0x01200000ul, 0ul) == 0u);
 }
