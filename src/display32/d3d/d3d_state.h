@@ -162,6 +162,17 @@ v9x_u32 v9x_d3d_state_stage2_fold(V9X_D3D_STATE_STAGE *stage0,
 v9x_u32 v9x_d3d_state_stage0_alpha_diffuse(const V9X_D3D_STATE_STAGE *stage0);
 
 /*
+ * 1 when stage 0 samples the texture for its colour and wants an alpha the
+ * DX5 blend that draws that colour does not give: DECAL gives the texel's;
+ * MODULATE, or MODULATE2X, the texel's, the two multiplied, or, where the
+ * draw says so (above), the vertex's; DECALALPHA the vertex's. DECAL with
+ * the vertex's alpha counts, since not every engine reads alpha_diffuse
+ * there. MODULATE with its alpha disabled is left as it is drawn. Only a
+ * draw that blends or tests its alpha is wrong for it.
+ */
+int v9x_d3d_state_stage0_alpha_lost(const V9X_D3D_STATE_STAGE *stage0);
+
+/*
  * A draw's states packed into one word for the state census (V9XTRACE
  * Census*): texture op 3:0 and textured 4 (op 0 when untextured),
  * alpha_diffuse 5, blend enable 6, source 10:7 and destination 14:11, fog

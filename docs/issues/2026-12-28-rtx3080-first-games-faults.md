@@ -5,7 +5,9 @@
 the game's sound loading, not ours. 6 fixed by measurement
 (boot 51), the owner's look owed. 7 open: the green background. 8 (Max
 Payne) walls fixed, confirmed by the owner. 9 (Hitman 2) still wrong by the
-owner's look. 10 to 13 new from the owner's list of 2026-12-29.** By the owner of M-Y594FB in the remote-help
+owner's look on `rt8-2`; one fault found since. 10 (Max Payne's health figure
+and black comic strips) fixed on boot 62. 11 to 13 new from the owner's list
+of 2026-12-29.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -309,3 +311,52 @@ Pixel shaders and DirectX 8 (slice 2 of
 also give the core a program for any texture stage setting, where DirectX 7's
 two-stage path approximates some. That may be items 9 and 10; it is a guess
 until the build has run.
+
+## 10, and part of 9: stage 0's alpha was dropped (boots 60 to 62)
+
+**DirectX 8 alone did not fix them.** Boot 60 is the first with pixel shaders
+(build `ps11-1`): V9XD32 passes with every shader program it has
+([report](../probe/ga102-dx8-2026-12-29/boot60-V9XD32.txt)), but Max Payne's
+figure still stood in the cutscenes
+([picture](../probe/ga102-dx8-2026-12-29/boot60-max-payne-figure.png)) and the
+comic strip was black
+([picture](../probe/ga102-dx8-2026-12-29/boot60-max-payne-strip.png)).
+
+**Cause, read from the draws.** The draw log now records each draw's stage
+settings (`tools/diag/drawlog.py --stages`). Boot 61:
+
+- The figure is the texture's colour with **alpha = texture x vertex** and a
+  vertex alpha of 0, so nothing should show
+  ([frame, draw 214](../probe/ga102-dx8-2026-12-29/boot61-max-payne-figure-frame.txt)).
+- The strip is drawn, then covered by a shade whose **alpha is the vertex's
+  alone**, over a texture that has none
+  ([frame, draw 8](../probe/ga102-dx8-2026-12-29/boot61-max-payne-strip-frame.txt)).
+
+A single stage is drawn as DirectX 5's texture blend. Its decal takes the
+texture's alpha and can state neither of these, so the figure showed and the
+shade was opaque.
+
+Ruled out: the texture factor, suspected first, already goes to a program
+(`v9x_d3d_ps_fixed_needs`); and refused draws, 2 in the whole run.
+
+**Fix, in the front end every card shares.** Where a blend or the alpha test
+reads an alpha the DirectX 5 blend cannot state, stage 0 is drawn by its own
+pixel shader program (`v9x_d3d_state_stage0_alpha_lost`). It reaches every
+engine that runs pixel shaders. Not covered: engines without them, draws with
+a colour key, and MODULATE with its alpha op disabled. The RTX 3080's map also
+reads the vertex-alpha flag for a decal now, which it had ignored.
+
+**Boot 62** (build `ps11-3`):
+
+- Max Payne: no figure in the cutscene
+  ([picture](../probe/ga102-dx8-2026-12-29/boot62-max-payne-cutscene.png)) and
+  the first comic strip draws
+  ([picture](../probe/ga102-dx8-2026-12-29/boot62-max-payne-strip.png)).
+- Hitman 2: the faint rectangle around "Io-Interactive"
+  ([before](../probe/ga102-dx8-2026-12-29/boot60-hitman2-text-box.png)) is
+  gone ([after](../probe/ga102-dx8-2026-12-29/boot62-hitman2-text.png)). Its
+  menu fog and the "Anathema" save were not reached.
+- Hitman: Codename 47's green text background (7) may be the same; not tried.
+
+The HD 4600 (i5-4570) passes its 11 release probe runs with the fix, DirectX 9
+included. No other card has run it.
