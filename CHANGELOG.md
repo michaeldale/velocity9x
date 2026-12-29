@@ -27,6 +27,10 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: every blend is offered.** 3DMark 2000's
+  landscape is lit as on an HD 4600, where it was one dark green, and glows no
+  longer stand in black boxes. The same cards as below; seen on the same PC
+  ([record](docs/decisions/2026-12-29-software-d3d-all-blends.md)).
 - **Direct3D drawn on the CPU: textures with see-through parts are cut out.**
   3DMark 2000's trees stood in black boxes and its cockpit panels were solid
   black. This is the `vbe` package, and cards without a 3D engine in the

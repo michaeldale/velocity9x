@@ -34,6 +34,7 @@ without an engine.
 ## Left
 
 - A muzzle flash is still in a black box in one frame. Probably an additive blend: the
-  rasterizer has it, and this engine offers Direct3D five factors only. Not traced.
+  rasterizer has it, and this engine offers Direct3D five factors only. All are offered since later that
+  evening ([record](2026-12-29-software-d3d-all-blends.md)).
 - The frames come from memory, not from a display.
 - Speed was not measured again. No game was run, and no other card.

@@ -628,9 +628,8 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     /*
      * Source and destination blend: all the rasterizer has, on either side,
      * and Direct3D's two shorthands on the source's
-     * (v9x_d3d_state_blend_pair). Five were claimed until 2026-12-29, and a
-     * program that asked for an additive one drew 3DMark 2000's muzzle flash
-     * as a box. The alpha is the vertex colour's top byte, the texel's or
+     * (v9x_d3d_state_blend_pair). Five were claimed until 2026-12-29, and
+     * 3DMark 2000 then drew its landscape without the light pass. The alpha is the vertex colour's top byte, the texel's or
      * their product (v9x_d3d_state_texel_alpha); a target's own reads as 1.
      */
     shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps =
