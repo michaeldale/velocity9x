@@ -1,0 +1,150 @@
+2026-12-29 18:21:33 b530 screenshot-helper-start
+2026-12-29 18:21:33 b530 cmd t=0001 rid=859228693 len=12
+2026-12-29 18:21:33 b530 cmd t=0026 rid=859228694 len=25
+2026-12-29 18:21:33 b530 file-read-open C:\V9XDIAG\V9XGRAB3.BMP
+2026-12-29 18:21:34 b530 client-connected
+2026-12-29 18:21:35 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:21:35 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:21:35 b530 client-disconnected
+2026-12-29 18:21:36 b530 file-read-complete C:\V9XDIAG\V9XGRAB3.BMP sz=1769526 crc=2607656640
+2026-12-29 18:21:36 b530 screenshot-complete
+2026-12-29 18:21:36 b530 client-disconnected
+2026-12-29 18:21:36 b530 cmd t=0026 rid=1724390335 len=30
+2026-12-29 18:21:36 b530 file-read-open C:\V9XREMOTE\TEMP\SCREEN.BMP
+2026-12-29 18:21:36 b530 file-read-complete C:\V9XREMOTE\TEMP\SCREEN.BMP sz=6970 crc=3323447326
+2026-12-29 18:21:36 b530 client-disconnected
+2026-12-29 18:21:36 b530 client-connected
+2026-12-29 18:21:37 b530 cmd t=0001 rid=919947573 len=12
+2026-12-29 18:21:37 b530 cmd t=0026 rid=919947574 len=25
+2026-12-29 18:21:37 b530 file-read-open C:\V9XDIAG\V9XGRAB4.BMP
+2026-12-29 18:21:39 b530 file-read-complete C:\V9XDIAG\V9XGRAB4.BMP sz=1769526 crc=3440399633
+2026-12-29 18:21:39 b530 client-disconnected
+2026-12-29 18:21:40 b530 client-connected
+2026-12-29 18:21:40 b530 mdns-socket-lost
+2026-12-29 18:21:40 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:21:40 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:21:41 b530 client-disconnected
+2026-12-29 18:21:46 b530 client-connected
+2026-12-29 18:21:46 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:21:46 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:21:46 b530 client-disconnected
+2026-12-29 18:21:48 b530 client-connected
+2026-12-29 18:21:48 b530 cmd t=0001 rid=1032826838 len=12
+2026-12-29 18:21:48 b530 cmd t=0050 rid=1032826839 len=54
+2026-12-29 18:21:48 b530 screenshot-helper-start
+2026-12-29 18:21:50 b530 screenshot-complete
+2026-12-29 18:21:50 b530 cmd t=0026 rid=1032826840 len=30
+2026-12-29 18:21:50 b530 file-read-open C:\V9XREMOTE\TEMP\SCREEN.BMP
+2026-12-29 18:21:50 b530 file-read-complete C:\V9XREMOTE\TEMP\SCREEN.BMP sz=6970 crc=3323447326
+2026-12-29 18:21:51 b530 client-disconnected
+2026-12-29 18:21:51 b530 client-connected
+2026-12-29 18:21:51 b530 client-connected
+2026-12-29 18:21:52 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:21:52 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:21:52 b530 cmd t=0001 rid=897399847 len=12
+2026-12-29 18:21:52 b530 client-disconnected
+2026-12-29 18:21:52 b530 cmd t=0062 rid=897399848 len=0
+2026-12-29 18:21:52 b530 client-disconnected
+2026-12-29 18:21:53 b530 client-connected
+2026-12-29 18:21:54 b530 cmd t=0001 rid=1163134759 len=12
+2026-12-29 18:21:54 b530 cmd t=0010 rid=1163134760 len=62
+2026-12-29 18:21:54 b530 exec-start rid=1163134760 mode=0 cmd=C:\V9XREL\V9XTRACE.EXE
+2026-12-29 18:21:57 b530 client-connected
+2026-12-29 18:21:57 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:21:58 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:21:58 b530 client-disconnected
+2026-12-29 18:22:03 b530 client-connected
+2026-12-29 18:22:03 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:03 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:03 b530 client-disconnected
+2026-12-29 18:22:04 b530 client-connected
+2026-12-29 18:22:05 b530 cmd t=0001 rid=893876902 len=12
+2026-12-29 18:22:05 b530 cmd t=0050 rid=893876903 len=54
+2026-12-29 18:22:05 b530 client-disconnected
+2026-12-29 18:22:08 b530 client-connected
+2026-12-29 18:22:09 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:09 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:09 b530 client-disconnected
+2026-12-29 18:22:10 b530 mdns-active W9QI2BE2-01c5ae56
+2026-12-29 18:22:14 b530 client-connected
+2026-12-29 18:22:15 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:15 b530 mdns-socket-lost
+2026-12-29 18:22:15 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:15 b530 client-disconnected
+2026-12-29 18:22:16 b530 client-connected
+2026-12-29 18:22:17 b530 cmd t=0001 rid=239786324 len=12
+2026-12-29 18:22:17 b530 cmd t=0050 rid=239786325 len=54
+2026-12-29 18:22:17 b530 client-disconnected
+2026-12-29 18:22:20 b530 client-connected
+2026-12-29 18:22:20 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:20 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:20 b530 client-disconnected
+2026-12-29 18:22:21 b530 exec-complete rid=1163134760 result=0 exit=0 ms=26874 out=0 err=0 flags=48
+2026-12-29 18:22:21 b530 client-disconnected
+2026-12-29 18:22:25 b530 client-connected
+2026-12-29 18:22:26 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:26 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:26 b530 client-disconnected
+2026-12-29 18:22:29 b530 client-connected
+2026-12-29 18:22:29 b530 cmd t=0001 rid=1917263522 len=12
+2026-12-29 18:22:29 b530 cmd t=0050 rid=1917263523 len=54
+2026-12-29 18:22:29 b530 screenshot-helper-start
+2026-12-29 18:22:31 b530 client-connected
+2026-12-29 18:22:32 b530 screenshot-complete
+2026-12-29 18:22:32 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:32 b530 cmd t=0026 rid=1917263524 len=30
+2026-12-29 18:22:32 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:32 b530 file-read-open C:\V9XREMOTE\TEMP\SCREEN.BMP
+2026-12-29 18:22:32 b530 client-disconnected
+2026-12-29 18:22:34 b530 file-read-complete C:\V9XREMOTE\TEMP\SCREEN.BMP sz=1769526 crc=2610970337
+2026-12-29 18:22:34 b530 client-disconnected
+2026-12-29 18:22:37 b530 client-connected
+2026-12-29 18:22:37 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:38 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:38 b530 client-disconnected
+2026-12-29 18:22:43 b530 client-connected
+2026-12-29 18:22:43 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:43 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:43 b530 client-disconnected
+2026-12-29 18:22:45 b530 mdns-active W9QI2BE2-01c5ae56
+2026-12-29 18:22:45 b530 client-connected
+2026-12-29 18:22:46 b530 cmd t=0001 rid=873066301 len=12
+2026-12-29 18:22:46 b530 cmd t=0050 rid=873066302 len=54
+2026-12-29 18:22:46 b530 screenshot-helper-start
+2026-12-29 18:22:48 b530 client-connected
+2026-12-29 18:22:49 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:49 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:49 b530 screenshot-complete
+2026-12-29 18:22:50 b530 client-disconnected
+2026-12-29 18:22:50 b530 cmd t=0026 rid=873066303 len=30
+2026-12-29 18:22:50 b530 file-read-open C:\V9XREMOTE\TEMP\SCREEN.BMP
+2026-12-29 18:22:50 b530 mdns-socket-lost
+2026-12-29 18:22:51 b530 file-read-complete C:\V9XREMOTE\TEMP\SCREEN.BMP sz=1769526 crc=852853248
+2026-12-29 18:22:52 b530 client-disconnected
+2026-12-29 18:22:52 b530 client-connected
+2026-12-29 18:22:53 b530 cmd t=0001 rid=1089977060 len=12
+2026-12-29 18:22:53 b530 cmd t=0062 rid=1089977061 len=0
+2026-12-29 18:22:53 b530 client-disconnected
+2026-12-29 18:22:54 b530 client-connected
+2026-12-29 18:22:55 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:22:55 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:22:55 b530 client-disconnected
+2026-12-29 18:23:00 b530 client-connected
+2026-12-29 18:23:00 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:23:01 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:23:01 b530 client-disconnected
+2026-12-29 18:23:05 b530 client-connected
+2026-12-29 18:23:06 b530 cmd t=0001 rid=1011243469 len=12
+2026-12-29 18:23:06 b530 client-connected
+2026-12-29 18:23:06 b530 cmd t=0050 rid=1011243470 len=54
+2026-12-29 18:23:06 b530 screenshot-helper-start
+2026-12-29 18:23:06 b530 cmd t=0001 rid=1 len=13
+2026-12-29 18:23:06 b530 cmd t=0030 rid=2 len=4
+2026-12-29 18:23:06 b530 client-disconnected
+2026-12-29 18:23:07 b530 client-connected
+2026-12-29 18:23:07 b530 cmd t=0001 rid=970548223 len=12
+2026-12-29 18:23:08 b530 screenshot-complete
+2026-12-29 18:23:08 b530 cmd t=0026 rid=970548224 len=25
+2026-12-29 18:23:08 b530 cmd t=0026 rid=1011243471 len=30
+2026-12-29 18:23:08 b530 file-read-open C:\V9XDIAG\V9XGRAB0.BMP
+2026-12-29 18:23:08 b530 file-read-open C:\V9XREMOTE\TEMP\SCREEN.BMP

@@ -7,7 +7,8 @@ boot 530, 3DMark03 at 1024 x 576 x 32, `VSync=2`. Driver: the code of
 built before the merge was committed.
 Evidence: [`../probe/gen3-3dmark03-merged-2026-12-29/`](../probe/gen3-3dmark03-merged-2026-12-29/).
 
-**Status: open, cause unknown. Seen once.**
+**Status: open, cause unknown. Seen once in two runs; see the second run
+at the end.**
 
 ## Seen
 
@@ -15,8 +16,7 @@ Evidence: [`../probe/gen3-3dmark03-merged-2026-12-29/`](../probe/gen3-3dmark03-m
 - The last good screenshot was at 18:28:58. The next, begun about 11 seconds
   later, never came, and from then on the agent and ping were both silent.
   Other machines on the network answered.
-- The screen has not been looked at yet, so a hang, a blue screen and a lost
-  network adapter are all possible.
+- Michael found a blue screen and power-cycled it. Its text is not recorded.
 
 Earlier drivers got through Game Test 3 on this machine (boots 495 to 503,
 2026-12-22 and 23) and stopped only at Game Test 4's out-of-memory message.
@@ -34,8 +34,32 @@ Earlier drivers got through Game Test 3 on this machine (boots 495 to 503,
 - This machine has also stopped at an idle desktop from its USB network
   adapter, twice ([issue](2026-11-13-netbook-usb-bugcheck-fe-at-idle.md)).
 
+## Second run, the same day (boot 531)
+
+The same installed driver, 3DMark03 with the same settings, no frame grab and
+no network traffic from 18:40:30, while Game Test 1 was loading, to 18:48:02.
+**Game Tests 1 to 3 ran through**, and it ended at Game Test 4's
+out-of-video-memory message, as every earlier driver does.
+
+The agent's log from the first run (`AGENT.LOG`, boot 530) ends at 18:23:08 on
+the machine's clock with two downloads opened in the same second,
+`V9XGRAB0.BMP` and a screenshot, 1.7 MB each, over the USB wifi adapter. That
+is about when it stopped. Two downloads had overlapped earlier on that boot,
+between tests, without harm.
+
+What this leaves:
+
+- The driver alone does not stop the machine every time. One clean run does
+  not clear it.
+- The transfers over USB under 3D load are as good a suspect. This machine's
+  two earlier stops were `KeBugCheckEx FE`, the USB driver's
+  ([issue](2026-11-13-netbook-usb-bugcheck-fe-at-idle.md)).
+- The blue screen's text would mostly settle it: `KEBUGCHECKEX` with code
+  `fe` is USB, "fatal exception 0E" with an address in `B04xxxxx` is
+  Velocity9x's HAL.
+
 ## Next
 
-1. What the screen shows, before the power cycle.
-2. Game Test 3 alone, same driver, no grab. If it passes, the grab or chance.
-3. If it stops again, the four state groups one at a time.
+1. The text, if anyone remembers it.
+2. Do not download from this machine while a 3D test runs. If it stops
+   without traffic, the four state groups one at a time.

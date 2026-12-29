@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-29 GMA 950: the netbook stopped answering in 3DMark03's Game Test 3, on the first driver with DirectX 9's blending, biases, sampler and volumes; seen once, cause unknown, the screen not yet looked at](2026-12-29-gen3-3dmark03-game-test-3-stop.md)
+- [2026-12-29 GMA 950: the netbook stopped answering in 3DMark03's Game Test 3, on the first driver with DirectX 9's blending, biases, sampler and volumes; a blue screen, text not recorded; the same test then ran through without downloads over the USB wifi; cause unknown](2026-12-29-gen3-3dmark03-game-test-3-stop.md)
 - [2026-12-29 GMA 950: the small mip levels of a DXT cube map come out wrong, in 1.13.0 too; found by a V9XD32 row from 2026-12-28; cause open](2026-12-29-gen3-dxt-cube-mips.md)
 - [2026-12-29 HD 4600 (GitHub issue 99): the desktop "appears to have only 16 or 256 colours"; no version, depth or files given; not the scanout on our HD 4600 (8 bits a channel, the stale 256-colour table is not used at 16 and 32 bpp); closed by the reporter: right from the second start on; why the first start was short of colours is not established](2026-12-29-github-99-hd4600-few-colours.md)
 - [2026-12-28 HD 4600: colour-keyed texels drawn after any DirectX 8 or 9 program, because a DDI 8 texture's copy is made before the program sets its key; released in 1.13.0; fixed and measured on the M4800, and the release checks run V9XD32 again after the other probes; it does not show on the i5-4570, where nothing changed](2026-12-28-hd4600-colour-key-after-ddi8.md)
