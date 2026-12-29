@@ -60,6 +60,10 @@ refused: with that alone, 195 host checks failed.
 - The black sky and stream seen on boot 532 are gone. That screenshot had no
   status bar. Whether it was an unfinished frame or this fault was not
   separated.
+- The merge with main, `a617d60b7`, built clean, on boot 542: nine of nine files
+  match, V9XD9's verdicts are boot 539's, and V9XD32's are 1.13.1's with main's
+  new T26 passing at DDI 6. V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS and V9XFBCMP
+  pass. 3DMark03 and the games were not run again on it.
 
 ## Not covered
 
