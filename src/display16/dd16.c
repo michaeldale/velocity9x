@@ -822,6 +822,12 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
      * engine am I publishing for", and that is a capability question.
      */
     v9x_dd_stamp_engine_caps(v9x_dd_shared);
+    /* Here for the same reason: DriverInit decides how the HAL reads video
+     * memory from it. Set in the refresh, it reached only the second
+     * DirectDraw program after a boot (measured on the t630, 2026-12-29). */
+    if ((v9x_minivdd_mtrr_flags & V9X_MTRR_CPU_OSFXSR) != 0u) {
+        v9x_dd_shared->fb.flags |= V9X_DD_FB_OS_SSE;
+    }
     v9x_dd_trace_good("shared-ready");
     return v9x_dd_shared;
 }
@@ -914,9 +920,6 @@ static void v9x_dd_refresh_framebuffer(void)
     }
 #endif
     shared->fb.flags |= V9X_DD_FB_VALID;
-    if ((v9x_minivdd_mtrr_flags & V9X_MTRR_CPU_OSFXSR) != 0u) {
-        shared->fb.flags |= V9X_DD_FB_OS_SSE;
-    }
 
     /* V9xHardwareEnable maps the complete 64-MiB ViRGE linear aperture.
      * New-MMIO is a 64-KiB window at BAR + 16 MiB; register offsets such as
