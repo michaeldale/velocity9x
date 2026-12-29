@@ -6070,7 +6070,8 @@ static void v9x_d3d_apply_flat_shading(const V9X_D3D_CONTEXT *context,
     source[2].specular = source[0].specular;
 }
 
-static void v9x_d3d_apply_vertex_color(const V9X_D3D_CONTEXT *context,
+static void v9x_d3d_apply_vertex_color(const V9X_D3D_ENGINE_OPS *ops,
+                                       const V9X_D3D_CONTEXT *context,
                                        V9X_D3DTLVERTEX *vertex)
 {
     DWORD color = vertex->color;
@@ -6088,8 +6089,11 @@ static void v9x_d3d_apply_vertex_color(const V9X_D3D_CONTEXT *context,
     }
     /* Under table fog the specular alpha is not a factor: the table's is
      * written at dispatch, and the engine fogs with that. */
-    if (context->fog_enable != 0ul &&
-        !v9x_d3d_fog_table_active(context->fog_enable, &context->fog_table)) {
+    if (v9x_d3d_state_fog_folds(
+            context->fog_enable,
+            v9x_d3d_fog_table_active(context->fog_enable,
+                                     &context->fog_table) ? 1ul : 0ul,
+            ops->limits->fog_per_pixel) != 0ul) {
         BYTE factor = (BYTE)(vertex->specular >> 24);
 
         red = v9x_d3d_fog_byte(red, (BYTE)(context->fog_color >> 16),
@@ -6327,10 +6331,15 @@ static DWORD v9x_d3d_render_primitive_body(
             if (v9x_d3d_triangle_culled(context, source)) {
                 continue;
             }
-            v9x_d3d_apply_vertex_color(context, &source[0]);
-            v9x_d3d_apply_vertex_color(context, &source[1]);
-            v9x_d3d_apply_vertex_color(context, &source[2]);
-            v9x_d3d_apply_flat_shading(context, source);
+            v9x_d3d_apply_vertex_color(ops, context, &source[0]);
+            v9x_d3d_apply_vertex_color(ops, context, &source[1]);
+            v9x_d3d_apply_vertex_color(ops, context, &source[2]);
+            /* Fog left to the engine: each vertex keeps its own factor. */
+            if (ops->limits->fog_per_pixel == 0ul) {
+                v9x_d3d_apply_flat_shading(context, source);
+            } else if (context->shade_mode == V9X_D3DSHADE_FLAT) {
+                v9x_r3d_flat_triangle((V9X_R3D_VERTEX *)source);
+            }
             clipped_count = v9x_d3d_clip_triangle(context, source, clipped);
             if (clipped_count < 0) {
                 v9x_d3d_note_guard_drop((const V9X_R3D_VERTEX *)source);

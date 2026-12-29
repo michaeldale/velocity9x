@@ -256,4 +256,13 @@ v9x_u32 v9x_d3d_state_blend_pair(v9x_u32 src, v9x_u32 dst, v9x_u32 *src_out,
  * defines (1 to 8) that is not ALWAYS. */
 v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func);
 
+/*
+ * Whether RenderPrimitive mixes vertex fog into the vertex colour. Not for an
+ * engine that fogs each pixel (V9X_D3D_ENGINE_LIMITS.fog_per_pixel), which
+ * would fog it again, and not under table fog, whose factors are written into
+ * the specular alpha later (d3d_fog.h).
+ */
+v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
+                                v9x_u32 fog_per_pixel);
+
 #endif

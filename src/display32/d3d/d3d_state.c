@@ -223,6 +223,13 @@ v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func)
            func < V9X_R3D_CMP_ALWAYS ? 1ul : 0ul;
 }
 
+v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
+                                v9x_u32 fog_per_pixel)
+{
+    return fog_enable != 0ul && table_active == 0ul &&
+           fog_per_pixel == 0ul ? 1ul : 0ul;
+}
+
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
                                    v9x_u32 depth_pitch)
 {

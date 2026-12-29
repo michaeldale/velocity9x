@@ -880,6 +880,15 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD max_anisotropy;
     /*
+     * Nonzero when the engine fogs each pixel from the specular alpha and
+     * RenderPrimitive must leave vertex fog to it (v9x_d3d_state_fog_folds):
+     * the CPU's. The hardware engines that fog leave it zero, unmeasured on
+     * that path (docs\issues\2026-12-29-execute-buffers-fold-fog-an-engine-
+     * draws-again.md). Appended 2026-12-29; an initialiser that stops short
+     * leaves it zero.
+     */
+    DWORD fog_per_pixel;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-29 Software Direct3D draws fog: 3DMark 2000's far trees fade into the sky as on the HD 4600, and V9XD32 and V9XDDP pass their fog checks on the i5-4570; the execute-buffer path was not run, no game run](2026-12-29-software-d3d-fog.md)
 - [2026-12-29 Software Direct3D offers every blend the CPU renderer has: 3DMark 2000's landscape is lit as the HD 4600 draws it, where it was one dark green, and its black boxes are gone from 20 frames; compared by eye, no game run](2026-12-29-software-d3d-all-blends.md)
 - [2026-12-29 RTX 3080: DirectX 9 with pixel shaders 2.0, volumes and the rest of its states pass V9XD9; the depth bias counts in steps of 1/65536 and 1/16777216 and is not to be doubled as NVIDIA's own driver does; no DirectX 9 game run](2026-12-29-ga102-directx9.md)
 - [2026-12-29 Software Direct3D takes a texture's alpha: 3DMark 2000's trees and cockpit panels, solid black before, are cut out right on the i5-4570's vbe package; a muzzle flash is still in a black box; frames from memory, no game run](2026-12-29-software-d3d-texture-alpha.md)

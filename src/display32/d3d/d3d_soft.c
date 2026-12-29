@@ -192,7 +192,32 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_soft_limits = {
     0ul,                        /* depth_tiled            */
     /* XRGB8888 on a 32 bpp desktop, at the same widest row in pixels as
      * the 16 bpp pitch limit above allows. */
-    0x00001ff0ul                /* target_pitch_max_xrgb8888 */
+    0x00001ff0ul,               /* target_pitch_max_xrgb8888 */
+    0ul,                        /* depth32_bits           */
+    0ul,                        /* centre_in_engine       */
+    0ul,                        /* texture_stages         */
+    0ul,                        /* guard_band_ddi6        */
+    0ul,                        /* dxt_textures           */
+    0ul,                        /* modulate2x             */
+    0ul,                        /* bump_luminance         */
+    0ul,                        /* batch_triangles        */
+    0ul,                        /* indexed_pool_vertices  */
+    0ul,                        /* indexed_two_units      */
+    0ul,                        /* stencil_bits           */
+    0ul,                        /* dx9_features           */
+    0ul,                        /* alpha_targets          */
+    0ul,                        /* luminance16            */
+    0ul,                        /* depth32_shift          */
+    0ul,                        /* color_input            */
+    0ul,                        /* specular_fog_program   */
+    0ul,                        /* cube_textures_off      */
+    0ul,                        /* pool_targets           */
+    0ul,                        /* flip_waits_itself      */
+    0ul,                        /* float_textures         */
+    0ul,                        /* float_targets          */
+    0ul,                        /* float_four_channel     */
+    0ul,                        /* max_anisotropy         */
+    1ul                         /* fog_per_pixel          */
 };
 
 /*
@@ -555,10 +580,6 @@ static int v9x_d3d_soft_ready(void)
  *     surface is accepted and its top level sampled.
  *   - D3DPTEXTURECAPS_PERSPECTIVE. Interpolation is linear in screen space.
  *   - D3DPTBLENDCAPS_COPY. Distinguished from DECAL only by alpha.
- *   - The fog caps. The core folds fog into the vertex colour before the
- *     engine sees it, so a flat-shaded fogged triangle already comes out
- *     right - but the probe's fog rung is the only evidence for that, and it
- *     is one rung. It goes in when there is a ladder behind it.
  *
  * Published and each held to a measured pixel: RGB colour model, float TL
  * vertices, execute buffers from system memory, texturing from device memory,
@@ -615,8 +636,12 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_global.hwCaps.dpcTriCaps.dwSize = sizeof(V9X_D3DPRIMCAPS);
     shared->d3d_global.hwCaps.dpcTriCaps.dwMiscCaps =
         V9X_D3DPMISCCAPS_CULLNONE;
+    /* Vertex fog, each pixel mixed after its texture by the interpolated
+     * specular alpha, and table fog as a factor the core writes there for
+     * each vertex (d3d_fog.h). */
     shared->d3d_global.hwCaps.dpcTriCaps.dwRasterCaps =
-        V9X_D3DPRASTERCAPS_ZTEST | V9X_D3DPRASTERCAPS_SUBPIXEL;
+        V9X_D3DPRASTERCAPS_ZTEST | V9X_D3DPRASTERCAPS_SUBPIXEL |
+        V9X_D3DPRASTERCAPS_FOGVERTEX | V9X_D3DPRASTERCAPS_FOGTABLE;
     shared->d3d_global.hwCaps.dpcTriCaps.dwZCmpCaps =
         V9X_D3DPCMPCAPS_NEVER | V9X_D3DPCMPCAPS_LESS |
         V9X_D3DPCMPCAPS_EQUAL | V9X_D3DPCMPCAPS_LESSEQUAL |
@@ -648,10 +673,11 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
         /*
          * Specular. The core folds the specular contribution into the vertex
          * colour before draw_triangles sees it, so this engine got it without
-         * a line being written for it - and unlike the fog caps below, it has
-         * a measured pixel: D3DSpecularGouraudOk on the Trio64, 2026-09-01.
+         * a line being written for it, and it has a measured pixel:
+         * D3DSpecularGouraudOk on the Trio64, 2026-09-01.
          */
         V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
+        V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD |
         /*
          * Alpha flat and Gouraud. The alpha channel is interpolated across the
          * triangle by the same lerp the colour channels use, so a triangle
@@ -1021,8 +1047,8 @@ static void v9x_d3d_soft_normalise(V9X_D3D_RASTER_VERTEX *triangle)
 /*
  * One DDHAL vertex as the rasterizer wants it.
  *
- * The colour is 0x00RRGGBB - the core has already folded the specular and fog
- * contributions into it - and is unpacked into separate channels because each
+ * The colour is 0x00RRGGBB - with the specular already folded in on the
+ * RenderPrimitive path - and is unpacked into separate channels because each
  * one is interpolated independently. Packing to RGB565 happens per pixel, at
  * the far end of the interpolation, not here.
  */
@@ -1047,9 +1073,8 @@ static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
      * D3DPTEXTURECAPS_PERSPECTIVE, and feeding the vertex's rhw here is a
      * Direct3D behaviour change that gets its own gate. */
     result->q = V9X_D3D_RASTER_Q_ONE;
-    /* Unfogged, and the draw carries no fog colour: the core has folded
-     * fog into the vertex colour already on the path that fogs at all. */
-    result->fog = 255l;
+    /* The fog factor, 255 for none; read only when the draw is fogged. */
+    result->fog = (v9x_s32)(source->specular >> 24);
 }
 
 /*
@@ -1347,8 +1372,7 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
                texture.address == V9X_D3D_RASTER_ADDRESS_WRAP;
 
     /* The alpha test, on both paths: the reference is the low byte, as on
-     * every engine. Fog for explicit draws only: Direct3D's is in the vertex
-     * colour already. */
+     * every engine. */
     if (explicit_draw ? draw->alpha_test_enable != 0ul
                       : v9x_d3d_state_alpha_tests(draw->alpha_test_enable,
                                                   draw->alpha_func) != 0ul) {
@@ -1356,7 +1380,7 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         alpha_test.reference = (v9x_s32)(draw->alpha_ref & 0xfful);
         alpha_test_arg = &alpha_test;
     }
-    if (explicit_draw && draw->fog_enable != 0ul) {
+    if (draw->fog_enable != 0ul) {
         fog.red = (v9x_s32)((draw->fog_color >> 16) & 0xfful);
         fog.green = (v9x_s32)((draw->fog_color >> 8) & 0xfful);
         fog.blue = (v9x_s32)(draw->fog_color & 0xfful);
@@ -1384,10 +1408,6 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
             const V9X_R3D_VERTEX *source = &vertices[index * 3ul + corner];
 
             v9x_d3d_soft_vertex(source, draw, wrapping, &triangle[corner]);
-            /* An explicit draw's fog factor is specular's alpha. */
-            if (explicit_draw) {
-                triangle[corner].fog = (v9x_s32)(source->specular >> 24);
-            }
             if (texture1_arg != 0) {
                 const float *tex1 =
                     &draw->texcoords1[(index * 3ul + corner) * 2ul];
@@ -1469,12 +1489,6 @@ static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
     if (draw->blend_enable != 0ul &&
         !v9x_d3d_state_blend_pair(draw->src_blend, draw->dst_blend, &src,
                                   &dst)) {
-        return 0;
-    }
-    /* D3D's execute-buffer front end may already have folded fog into the
-     * vertex colour, but a neutral caller setting this bit asks for the
-     * post-texture operation. This adapter does not pass one yet. */
-    if (draw->fog_enable != 0ul) {
         return 0;
     }
     if (draw->texture.object != 0) {

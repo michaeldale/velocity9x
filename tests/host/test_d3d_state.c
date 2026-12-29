@@ -733,6 +733,19 @@ static void test_alpha_tests(void)
     SCHECK(v9x_d3d_state_alpha_tests(1ul, 9ul) == 0ul);
 }
 
+static void test_fog_folds(void)
+{
+    /* An engine without fog has it in the vertex colour, or nowhere. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 0ul) == 1ul);
+    /* One that fogs each pixel would fog it a second time. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 1ul) == 0ul);
+    /* Table fog: the specular alpha is no factor yet. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 1ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 1ul) == 0ul);
+}
+
 /*
  * The census key: each state in its own bits, so two draws share a key
  * only when they share every state packed. 3DMark 2000's salmon terrain on
@@ -909,6 +922,7 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_texel_alpha();
     test_blend_pair();
     test_alpha_tests();
+    test_fog_folds();
     test_values_match_d3dtypes();
     test_every_field_routes();
     test_stencil_needs_a_buffer();
