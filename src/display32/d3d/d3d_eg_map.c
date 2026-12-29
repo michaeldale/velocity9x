@@ -739,6 +739,7 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
     /* rhw in w, perspective-correct; pixel centres at whole coordinates,
      * Direct3D's. */
     state->perspective = 1ul;
+    state->own_vertices = 0ul;
     state->pixel_centre_half = 0ul;
     return V9X_D3D_EG_REFUSE_NONE;
 }

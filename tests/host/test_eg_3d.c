@@ -1097,6 +1097,118 @@ static void test_state9(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* What a vertex shader adds: its buffers in the vertex shader's slots, its
+ * constants, and the card's clipping, division, viewport and culling. */
+static void test_vertex(void)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    struct v9x_eg_3d_vertex vertex;
+    struct v9x_eg_pm4 stream;
+    v9x_u32 at;
+    v9x_u32 n;
+
+    fill_state(&state);
+    state.gpu_high = 0xful;
+    state.vertex_stride = 0ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.own_vertices = 1ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    /* No vertex buffer from the state itself. */
+    for (at = 0ul; at + 1ul < stream.count; ++at) {
+        CHECK(buffer[at] != 0xc0086d00ul || buffer[at + 1ul] != 0x580ul);
+    }
+
+    memset(&ps11, 0, sizeof(ps11));
+    ps11.input_count = 3ul;
+    ps11.input[0] = 5u;
+    ps11.input[1] = 1u;
+    ps11.input[2] = 0u;
+    memset(&vertex, 0, sizeof(vertex));
+    vertex.buffers = 0x10002ul;
+    vertex.buffer[1].gpu = 0x0f200404ul;
+    vertex.buffer[1].stride = 36ul;
+    vertex.buffer[1].bytes = 3600ul;
+    vertex.buffer[16].gpu = 0x0f1ff000ul;
+    vertex.buffer[16].stride = 16ul;
+    vertex.buffer[16].bytes = 8192ul;
+    vertex.constants_gpu = 0x0f200000ul;
+    vertex.constants_bytes = 272ul;
+    for (n = 0ul; n < 6ul; ++n) {
+        vertex.viewport[n] = 0x40ul + n;
+    }
+    vertex.z_range[1] = 0x3f800000ul;
+    vertex.z_clip = 1ul;
+    vertex.cull = 2ul;
+    vertex.flat = 1ul;
+    vertex.primitive = V9X_EG_PRIM_TRIANGLE_STRIP;
+    vertex.count = 9ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count));
+    CHECK(buffer[0] == 0xc0086d00ul && buffer[1] == 0x588ul &&
+          buffer[2] == 0x0f200404ul && buffer[3] == 3599ul &&
+          buffer[4] == ((36ul << 8) | 0xful) && buffer[9] == 0xc0000000ul);
+    CHECK(buffer[10] == 0xc0086d00ul && buffer[11] == 0x600ul &&
+          buffer[12] == 0x0f1ff000ul);
+    CHECK(reg_value(buffer, stream.count, 0x28180ul) == 2ul &&
+          reg_value(buffer, stream.count, 0x28980ul) == 0x0f0f2000ul);
+    for (n = 0ul; n < 6ul; ++n) {
+        CHECK(reg_value(buffer, stream.count, 0x2843cul + 4ul * n) ==
+              0x40ul + n);
+    }
+    CHECK(reg_value(buffer, stream.count, 0x282d4ul) == 0x3f800000ul &&
+          reg_value(buffer, stream.count, 0x28818ul) == 0x43ful &&
+          reg_value(buffer, stream.count, 0x28810ul) == 0x01080000ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x286d4ul) == 1ul);
+    CHECK(find_reg(buffer, stream.count, 0x28644ul) == stream.count &&
+          reg_value(buffer, stream.count, 0x28648ul) == 0x501ul &&
+          reg_value(buffer, stream.count, 0x2864cul) == 0x500ul);
+
+    vertex.z_clip = 0ul;
+    vertex.cull = 3ul;
+    vertex.flat = 0ul;
+    state.poly_offset = 1ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(reg_value(buffer, stream.count, 0x28810ul) == 0x0d080000ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 0x1806ul &&
+          find_reg(buffer, stream.count, 0x286d4ul) == stream.count);
+
+    /* The draw, from the vertices in order and by indices. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_draw_vertex(&stream, &vertex, 0xful);
+    CHECK(walks(buffer, stream.count) && buffer[2] == 6ul &&
+          buffer[7] == 0xc0012d00ul && buffer[8] == 9ul &&
+          buffer[9] == 2ul);
+    vertex.indexed = 1ul;
+    vertex.index_gpu = 0x0f200802ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_draw_vertex(&stream, &vertex, 0xful);
+    CHECK(walks(buffer, stream.count) && buffer[7] == 0xc0032b00ul &&
+          buffer[8] == 0x0f200802ul && buffer[9] == 0xful &&
+          buffer[10] == 9ul && buffer[11] == 0ul);
+
+    /* What the hardware cannot take writes nothing. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    vertex.buffer[1].stride = 2048ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    vertex.buffer[1].stride = 36ul;
+    vertex.primitive = 1ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    vertex.primitive = V9X_EG_PRIM_TRIANGLE_LIST;
+    state.own_vertices = 0ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT && stream.count == 0ul);
+}
+
 /* A volume: 8888 rows on 256 bytes, each level's slices together. */
 static void test_volume(void)
 {
@@ -1128,6 +1240,7 @@ unsigned int v9x_run_eg_3d_tests(void)
 {
     failures = 0u;
     test_state9();
+    test_vertex();
     test_volume();
     test_packets();
     test_cp_streams();

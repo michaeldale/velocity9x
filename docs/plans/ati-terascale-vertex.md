@@ -1,7 +1,7 @@
 # TeraScale hardware vertex processing: vertices on the Evergreen Radeons
 
-**Status 2026-12-29: started. Step 1 is done on the host; nothing has run on
-a card.** Asked for by Michael after 3DMark03 and AquaMark 3 ran on the
+**Status 2026-12-29: steps 1 to 3 done; it draws on the HD 5450, where every
+vertex row of V9XD9 passes (boot 199). Step 4 is next.** Asked for by Michael after 3DMark03 and AquaMark 3 ran on the
 HD 5450 with every vertex shaded by the processor
 ([the record](../decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)).
 
@@ -36,10 +36,12 @@ missing is this engine's half.
    reference. Done.
 2. **Draw**: the state, the vertex buffers, the indices, the program cache,
    and `draw_shader9_vs`, checked in the model from the batch's own words,
-   then on the HD 5450 with V9XD9 against the processor's vertices.
+   then on the HD 5450 with V9XD9 against the processor's vertices. Done,
+   but for the model running a batch's own words: the state is checked
+   register by register instead (`test_eg_3d.c`).
 3. **Fixed function**: DirectX 7 and 8's transform and lighting comes
    through the same call, so this is a check of the older tests and the
-   claim, not new code.
+   claim, not new code. Done with step 2.
 4. **Benchmarks**: 3DMark03 and AquaMark 3 again, and the record.
 
 ## Not here

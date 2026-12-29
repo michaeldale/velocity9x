@@ -14067,14 +14067,17 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
          * the CPU, the bulk of 3DMark03's game tests on the t630
          * (2026-12-21 profile). vi_ps20.c, hsw_ps20.c and i9xx_ps20.c run
          * 1.1 (tests\host\test_vi_ps20.c's, test_intel_hsw_ps20.c's and
-         * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. */
+         * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. And on
+         * one that runs vertex shaders (ts_ps20.c's Evergreen), whose
+         * draws look in the 2.0 table alone. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
              (entry[2] >= V9X_D3D_PS9_VERSION_12 &&
               entry[2] <= V9X_D3D_PS9_VERSION_14) ||
              (entry[2] == V9X_D3D_PS9_VERSION_11 &&
               v9x_d3d_engine() != 0 &&
-              v9x_d3d_engine()->draw_shader9_fetch != 0))) {
+              (v9x_d3d_engine()->draw_shader9_fetch != 0 ||
+               v9x_d3d_engine()->draw_shader9_vs != 0)))) {
             status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
                                         V9X_D3D_PS9_TABLE_SLOTS,
                                         v9x_d3d_ps9_pool, V9X_D3D_PS9_POOL,
