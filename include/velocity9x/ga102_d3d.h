@@ -336,6 +336,11 @@ v9x_status v9x_ga102_d3d_push_clear_zeta(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *zeta,
     v9x_u32 bytes, const struct v9x_ga102_rect *rect, v9x_u32 parts,
     v9x_u32 z, v9x_u32 stencil);
+/* Sets every channel of a rectangle of a tiled target, of bytes 2 or 4 a
+ * pixel, to rgba, floats' bits. */
+v9x_status v9x_ga102_d3d_push_clear_colour(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *target,
+    v9x_u32 bytes, const struct v9x_ga102_rect *rect, const v9x_u32 *rgba);
 /* Copies the top left width by height, once everything before is drawn.
  * Pixels of bytes 2 or 4 become ones of dest_bytes, the same or wider: 2 to
  * 4 is 5:6:5 to 8:8:8:8. Either side may be tiled. */

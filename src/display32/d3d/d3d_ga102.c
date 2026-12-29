@@ -84,7 +84,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
     1ul,            /* color_input */
     0ul,            /* specular_fog_program */
-    0ul             /* cube_textures_off */
+    0ul,            /* cube_textures_off */
+    0ul,            /* pool_targets */
+    /* flip_waits_itself: draws go to a tiled copy, never on the screen. The
+     * copy back into the page waits (v9x_d3d_ga102_flush). */
+    1ul
 };
 
 /* As d3d_nv50.c's, whose measurement was on another chip: a triangle with
@@ -983,6 +987,15 @@ static int v9x_d3d_ga102_flush(V9X_D3D_GA102_SLOT *slot)
     if (slot->dirty == 0ul) {
         return 1;
     }
+    /* Not into the page a pending flip is still taking off the screen. One
+     * that never ends goes ahead, as v9x_d3d_flip_guard. */
+    if (slot->owner == v9x_present_retiring_offset() &&
+        v9x_flip_pending()) {
+        ++v9x_hal->d3d_diagnostics.draws_flip_waited;
+        if (v9x_flip_wait_done() == V9X_FLIP_WAIT_TIMEOUT) {
+            ++v9x_hal->d3d_diagnostics.draws_flip_wait_timeouts;
+        }
+    }
     slot->dirty = 0ul;
     /* Drawn into a texture's level: its tiled copy is stale. */
     v9x_d3d_ga102_mip_written(slot->owner);
@@ -1083,25 +1096,26 @@ void v9x_d3d_ga102_target_written(DWORD offset)
 }
 
 /*
- * The slot for a draw's target: the one that holds it, else the one longest
- * unused, given back and loaded. view gets its tiled surface.
+ * The slot for a target of bytes a pixel: the one that holds it, else the one
+ * longest unused, given back and, unless all of it is about to be cleared,
+ * loaded.
  */
-static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(const V9X_R3D_DRAW *draw)
+static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(
+    const V9X_R3D_SURFACE *target, DWORD bytes, int load)
 {
-    V9X_D3D_GA102_SLOT *slot = v9x_d3d_ga102_slot_of(draw->target.offset);
-    DWORD bytes = draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 4ul : 2ul;
+    V9X_D3D_GA102_SLOT *slot = v9x_d3d_ga102_slot_of(target->offset);
     v9x_u32 total;
     DWORD index;
 
     if (slot != 0) {
-        if (slot->linear.width == draw->target.width &&
-            slot->linear.height == draw->target.height &&
-            slot->linear.pitch == draw->target.pitch &&
+        if (slot->linear.width == target->width &&
+            slot->linear.height == target->height &&
+            slot->linear.pitch == target->pitch &&
             slot->bytes == bytes) {
             slot->stamp = ++v9x_d3d_ga102_stamp;
             return slot;
         }
-        v9x_d3d_ga102_target_written(draw->target.offset);
+        v9x_d3d_ga102_target_written(target->offset);
     }
     slot = &v9x_d3d_ga102_slots[0];
     for (index = 0ul; index < V9X_GA102_VM_SLOTS; ++index) {
@@ -1119,10 +1133,10 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(const V9X_R3D_DRAW *draw)
     }
     slot->owner = V9X_D3D_GA102_NONE;
     slot->bytes = bytes;
-    slot->linear.address = V9X_GA102_VM_WINDOW + draw->target.offset;
-    slot->linear.pitch = draw->target.pitch;
-    slot->linear.width = draw->target.width;
-    slot->linear.height = draw->target.height;
+    slot->linear.address = V9X_GA102_VM_WINDOW + target->offset;
+    slot->linear.pitch = target->pitch;
+    slot->linear.width = target->width;
+    slot->linear.height = target->height;
     slot->linear.tiled = 0ul;
     slot->linear.block = 0ul;
     slot->tiled = slot->linear;
@@ -1132,13 +1146,71 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(const V9X_R3D_DRAW *draw)
     v9x_ga102_d3d_tiled(slot->tiled.width, slot->tiled.height, bytes,
                         &slot->tiled.pitch, &slot->tiled.block, &total);
     if (total > V9X_GA102_VM_SLOT_BYTES ||
-        !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes, bytes,
-                            slot->linear.width, slot->linear.height)) {
+        (load &&
+         !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes, bytes,
+                             slot->linear.width, slot->linear.height))) {
         return 0;
     }
-    slot->owner = draw->target.offset;
+    slot->owner = target->offset;
     slot->stamp = ++v9x_d3d_ga102_stamp;
     return slot;
+}
+
+/* ddhal_internal.h. The copy engine's fill, which this comes before, had
+ * what was drawn written back, waited for, and loaded again by the next
+ * draw, up to three passes over the target a clear. */
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel)
+{
+    v9x_u32 words[96];
+    v9x_u32 rgba[4];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_rect rect;
+    V9X_R3D_SURFACE target;
+    V9X_D3D_GA102_SLOT *slot;
+
+    if (surface == 0 || surface->lpGbl == 0 || x1 < 0l || y1 < 0l ||
+        x2 <= x1 || y2 <= y1 || surface->lpGbl->lPitch <= 0l) {
+        return 0;
+    }
+    target.offset = v9x_surface_offset(surface);
+    target.pitch = (DWORD)surface->lpGbl->lPitch;
+    target.width = (DWORD)surface->lpGbl->wWidth;
+    target.height = (DWORD)surface->lpGbl->wHeight;
+    /* One the engine could not copy back is not taken. */
+    if (target.offset == V9X_D3D_GA102_NONE ||
+        ((target.offset | target.pitch) &
+         (V9X_D3D_GA102_TARGET_ALIGN - 1ul)) != 0ul ||
+        target.width > V9X_D3D_GA102_TARGET_SIDE_MAX ||
+        target.height > V9X_D3D_GA102_TARGET_SIDE_MAX ||
+        target.pitch < target.width * bytes || (DWORD)x2 > target.width ||
+        (DWORD)y2 > target.height || !v9x_d3d_ga102_ready() ||
+        !v9x_d3d_ga102_begin()) {
+        return 0;
+    }
+    rect.x0 = (v9x_u32)x1;
+    rect.y0 = (v9x_u32)y1;
+    rect.x1 = (v9x_u32)x2;
+    rect.y1 = (v9x_u32)y2;
+    slot = v9x_d3d_ga102_take_slot(&target, bytes,
+                                   rect.x0 != 0ul || rect.y0 != 0ul ||
+                                   rect.x1 != target.width ||
+                                   rect.y1 != target.height);
+    if (slot == 0) {
+        return 0;
+    }
+    v9x_d3d_ga102_clear_colour(pixel, bytes, rgba);
+    v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
+    if (v9x_ga102_d3d_push_clear_colour(&push, &slot->tiled, bytes, &rect,
+                                        rgba) != V9X_STATUS_OK ||
+        !v9x_d3d_ga102_send(&push, 0)) {
+        /* It may hold nothing: what was in it is given back first. */
+        v9x_d3d_ga102_target_written(target.offset);
+        return 0;
+    }
+    slot->dirty = 1ul;
+    return 1;
 }
 
 static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_depth_at(DWORD offset)
@@ -1592,7 +1664,9 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_view(const V9X_R3D_DRAW *draw,
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_STATE);
         return 0;
     }
-    slot = v9x_d3d_ga102_take_slot(draw);
+    slot = v9x_d3d_ga102_take_slot(
+        &draw->target,
+        draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 4ul : 2ul, 1);
     if (slot == 0) {
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_TARGET);
         return 0;

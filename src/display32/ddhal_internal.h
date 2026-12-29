@@ -650,6 +650,12 @@ void v9x_d3d_ga102_target_written(DWORD offset);
 int v9x_d3d_ga102_can_show(DWORD offset);
 int v9x_d3d_ga102_show(DWORD offset, DWORD front);
 /* mask is fill_masked's, 0 for the whole cell. */
+/* A Direct3D clear's rectangle of the target, which the application has as
+ * two or four bytes a pixel, drawn behind the draws before it; 0 when it was
+ * not, and the caller fills the surface. For d3d_core.c. */
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel);
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                              DWORD value, DWORD mask);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;

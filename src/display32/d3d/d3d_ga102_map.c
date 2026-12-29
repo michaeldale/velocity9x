@@ -255,6 +255,18 @@ static void v9x_d3d_ga102_color(v9x_u32 color, v9x_u32 *out)
     out[3] = v9x_d3d_ga102_part((color >> 24) & 0xfful, 255ul);
 }
 
+void v9x_d3d_ga102_clear_colour(v9x_u32 pixel, v9x_u32 bytes, v9x_u32 *rgba)
+{
+    if (bytes == 4ul) {
+        v9x_d3d_ga102_color(pixel, rgba);
+        return;
+    }
+    rgba[0] = v9x_d3d_ga102_part((pixel >> 11) & 31ul, 31ul);
+    rgba[1] = v9x_d3d_ga102_part((pixel >> 5) & 63ul, 63ul);
+    rgba[2] = v9x_d3d_ga102_part(pixel & 31ul, 31ul);
+    rgba[3] = v9x_d3d_ga102_part(1ul, 1ul);
+}
+
 /* The blend's equation, factors and constant. BOTH* as the source states
  * both factors, whatever the destination's says. */
 static int v9x_d3d_ga102_blend(const V9X_R3D_DRAW *draw, v9x_u32 alpha,

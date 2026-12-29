@@ -302,6 +302,23 @@ static void test_fill_parts(void)
     CHECK(v9x_d3d_ga102_fill_parts(0xff000000ul, 2ul) == 0ul);
 }
 
+/* A clear's pixel, in either layout, as the floats that give it back. */
+static void test_clear_pixel(void)
+{
+    v9x_u32 rgba[4];
+
+    v9x_d3d_ga102_clear_colour(0x80ff3300ul, 4ul, rgba);
+    CHECK(rgba[0] == float_bits(1.0f) && rgba[1] == float_bits(0.2f) &&
+          rgba[2] == 0ul &&
+          rgba[3] == float_bits((float)(128.0 / 255.0)));
+    v9x_d3d_ga102_clear_colour(0xf81ful, 2ul, rgba);
+    CHECK(rgba[0] == float_bits(1.0f) && rgba[1] == 0ul &&
+          rgba[2] == float_bits(1.0f));
+    v9x_d3d_ga102_clear_colour(21ul << 5, 2ul, rgba);
+    CHECK(rgba[0] == 0ul &&
+          rgba[1] == float_bits((float)(21.0 / 63.0)) && rgba[2] == 0ul);
+}
+
 static void test_blend(void)
 {
     static const v9x_u32 codes[12] = {
@@ -886,6 +903,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_depth();
     test_stencil();
     test_fill_parts();
+    test_clear_pixel();
     test_blend();
     test_blend9();
     test_depth_bias();

@@ -1105,6 +1105,61 @@ static void test_draw(void)
           V9X_STATUS_INSUFFICIENT_MEMORY);
 }
 
+/* A colour clear: the target, no Z buffer, its rectangle, and all four
+ * channels; the clear's own switch is off again after. */
+static void test_clear_colour(void)
+{
+    static const v9x_u32 rgba[4] = {
+        0x3f800000ul, 0x3f000000ul, 0ul, 0x3e800000ul
+    };
+    static v9x_u32 buffer[96];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_d3d_state state;
+    struct v9x_ga102_rect rect;
+    v9x_u32 times;
+
+    base_state(&state);
+    rect.x0 = 10ul;
+    rect.y0 = 20ul;
+    rect.x1 = 110ul;
+    rect.y1 = 70ul;
+    v9x_ga102_push_init(&push, buffer, 96ul);
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 2ul, &rect,
+                                          rgba) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0ff4ul) == 0x02800000ul);
+    CHECK(once(&push, 0ul, 0x0804ul) == 0x10000000ul);
+    CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
+    CHECK(once(&push, 0ul, 0x0810ul) == 0xe8ul);
+    CHECK(once(&push, 0ul, 0x121cul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1538ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x0d6cul) == 0x006e000aul);
+    CHECK(once(&push, 0ul, 0x0d70ul) == 0x00460014ul);
+    CHECK(once(&push, 0ul, 0x0d80ul) == rgba[0]);
+    CHECK(once(&push, 0ul, 0x0d84ul) == rgba[1]);
+    CHECK(once(&push, 0ul, 0x0d8cul) == rgba[3]);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 0x3cul);
+    CHECK(value_of(&push, 0ul, 0x10f8ul, &times) == 0ul && times == 2ul);
+    state.target.pitch = 2560ul;
+    v9x_ga102_push_init(&push, buffer, 96ul);
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
+    CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
+    rect.y1 = 481ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    rect.y1 = 20ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    rect.y1 = 70ul;
+    state.target.tiled = 0ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+                                          rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_clear_copy(void)
 {
     static v9x_u32 buffer[128];
@@ -1328,6 +1383,7 @@ unsigned int v9x_run_ga102_d3d_tests(void)
     test_layout();
     test_tables();
     test_draw();
+    test_clear_colour();
     test_clear_copy();
     return failures;
 }
