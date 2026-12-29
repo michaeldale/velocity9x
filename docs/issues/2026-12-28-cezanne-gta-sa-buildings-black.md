@@ -2,7 +2,8 @@
 
 Date: 2026-12-28. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: a cause that draws exactly this is found, reproduced on the HP t630
+Status: FIXED in 1.13.0, confirmed by the owner in the game on 2026-12-29.
+A cause that draws exactly this is found, reproduced on the HP t630
 and fixed in the source. On M-VEYK4N the table did run full in the session
 where the buildings turned black. The fixed driver is installed there since
 boot 355. There every person in the game was invisible,
@@ -114,3 +115,11 @@ The owner's 42 minutes released 9,380 surfaces.
   (boot 355, all nine files match the build). If buildings still turn black:
   V9XTRACE, from `C:\WINDOWS\SYSTEM`, before the menu or Alt+Tab. The copy
   in `C:\V9XDIAG` on that PC is older and reads `abi-mismatch`.
+
+## Closed, 2026-12-29
+
+The owner installed 1.13.0 by hand on 2026-12-28 and played a long session:
+"The black buildings and streets are gone. All persons are visible" (chat,
+2026-12-29 00:51 UTC). No snapshot of that session was found, so
+`D3dTextureTableFull` was not read after it. The game crashed once at the end of
+the session: [its own record](2026-12-29-cezanne-gta-sa-crash-after-long-play.md).
