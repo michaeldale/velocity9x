@@ -88,6 +88,9 @@ $sources = @(
     # Masked 32-bit fills, depth- or stencil-only clears of a D24S8 cell:
     # pure, and host-tested in tests\host\test_blt_mask.c.
     "src\common\blt_mask.c",
+    # Which copies the Blt callback takes, a window's frames among them;
+    # pure, and host-tested in tests\host\test_blt_present.c.
+    "src\common\blt_present.c",
     # PE32 export-by-ordinal walk, as arithmetic over a bounded byte range:
     # pure, and host-tested in tests\host\test_pe_export.c. The HAL uses it
     # to reach KERNEL32's Win16-mutex ordinals, which GetProcAddress refuses.

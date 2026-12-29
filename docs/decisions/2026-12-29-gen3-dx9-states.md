@@ -117,7 +117,8 @@ was read again with it and still sends none. UT2004 was not.
   [white areas](../issues/2026-12-22-gen3-3dmark03-white-areas.md), and the
   netbook then
   [stopped answering in Game Test 3](../issues/2026-12-29-gen3-3dmark03-game-test-3-stop.md),
-  cause unknown.
+  cause unknown; a second run without downloads over its USB wifi got through
+  Game Tests 1 to 3.
 - V9XD9's `Ps20MathSincosTurns`, new from main, fails on that build: an angle
   of three turns. Not looked into.
 - No DirectX 9 game has been run on it. `Sampler9`'s anisotropy case is not

@@ -238,6 +238,10 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDBLT_KEYSRCOVERRIDE     0x00010000ul
 #define V9X_DDBLT_WAIT               0x01000000ul
 #define V9X_DDBLT_DONOTWAIT          0x08000000ul
+/* DirectX 8's ddraw.h, set by the runtime alone, from DDI 8 on: a copy that
+ * shows a frame, and the frame's last (velocity9x\blt_present.h). */
+#define V9X_DDBLT_PRESENTATION       0x10000000ul
+#define V9X_DDBLT_LAST_PRESENTATION  0x20000000ul
 #define V9X_DDROP_SRCCOPY            0x00cc0020ul
 #define V9X_DDLOCK_WAIT              0x00000001ul
 #define V9X_DDLOCK_DONOTWAIT         0x00004000ul

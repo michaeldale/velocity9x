@@ -19,6 +19,7 @@
 #include "velocity9x/vsync.h"
 #include "velocity9x/texfmt.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/blt_present.h"
 #include "velocity9x/convert16.h"
 
 #ifndef V9X_BUILD_ID
@@ -3253,11 +3254,15 @@ static int v9x_blt_engine_shows(const V9X_DDHAL_BLTDATA *data,
            v9x_d3d_ga102_show(source_offset, destination_offset);
 }
 
+/* blt_present.h's flags are the DirectDraw ones. */
+typedef char v9x_blt_assert_copy_flags[
+    V9X_BLT_COPY_FLAGS ==
+    (V9X_DDBLT_ASYNC | V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE |
+     V9X_DDBLT_ROP | V9X_DDBLT_WAIT | V9X_DDBLT_DONOTWAIT |
+     V9X_DDBLT_PRESENTATION | V9X_DDBLT_LAST_PRESENTATION) ? 1 : -1];
+
 static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
 {
-    const DWORD allowed = V9X_DDBLT_ROP | V9X_DDBLT_WAIT |
-                          V9X_DDBLT_DONOTWAIT | V9X_DDBLT_ASYNC |
-                          V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE;
     DWORD bytes_per_pixel;
     DWORD source_offset;
     DWORD destination_offset;
@@ -3269,7 +3274,8 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     const BYTE *source_base;
 
     data->ddRVal = V9X_DD_OK;
-    if ((data->dwFlags & ~allowed) != 0ul ||
+    if (!v9x_blt_copy_accepted(data->dwFlags, data->IsClipped,
+                               data->dwRectCnt) ||
         ((data->dwFlags & V9X_DDBLT_ROP) != 0ul &&
          data->bltFX.dwROP != V9X_DDROP_SRCCOPY) ||
         v9x_hal == 0 || (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
@@ -3319,6 +3325,11 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         int sampled;
         V9X_D3D_BLT_FLIP_RECORD record;
 
+        /* No frame waits behind another in the card (blt_present.h). */
+        if (v9x_blt_copy_ends_frame(data->dwFlags) && !v9x_blt_drain(wait)) {
+            data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
         sampled = v9x_note_engine_blt_flip_pending(&record, V9X_D3D_BLT_COPY,
                                                    destination_offset,
                                                    source_offset);

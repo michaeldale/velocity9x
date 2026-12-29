@@ -856,6 +856,9 @@ v9x_status v9x_i9xx_build_vertex_run(
 #define V9X_I9XX_MAPSURF_32BIT_XRGB8888  ((v9x_u32)0x00000190ul)
 #define V9X_I9XX_MAPSURF_32BIT_QWVU8888  ((v9x_u32)0x000001a0ul)
 #define V9X_I9XX_MAPSURF_16BIT_88DVDU    ((v9x_u32)0x00000128ul)
+/* MT_16BIT_L16 (8 << 3, i915_reg.h): one 16-bit luminance read into red,
+ * green and blue, alpha one. 3DMark03's volumes. */
+#define V9X_I9XX_MAPSURF_16BIT_L16       ((v9x_u32)0x00000140ul)
 /*
  * The two bump formats with a luminance, for BUMPENVMAPLUMINANCE:
  * MAPSURF_16BIT with MT_16BIT_BUMP_655LDVDU (6) and MAPSURF_32BIT with
