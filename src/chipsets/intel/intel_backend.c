@@ -77,7 +77,8 @@ v9x_status v9x_intel_gma_probe(struct v9x_backend_state *state,
          pci->device_id != V9X_PCI_DEVICE_HD4000M_IVB &&
          pci->device_id != V9X_PCI_DEVICE_HD2500_IVB &&
          pci->device_id != V9X_PCI_DEVICE_HD3000_SNB &&
-         pci->device_id != V9X_PCI_DEVICE_HD3000_SNB_0122)) {
+         pci->device_id != V9X_PCI_DEVICE_HD3000_SNB_0122 &&
+         pci->device_id != V9X_PCI_DEVICE_HD3000_SNB_0126)) {
         return V9X_STATUS_UNSUPPORTED;
     }
     state->pci = *pci;

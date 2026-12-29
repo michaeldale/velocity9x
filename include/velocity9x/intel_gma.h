@@ -120,6 +120,9 @@
  * INTEL_SNB_D_GT2_IDS), claimed without a survey:
  * docs\decisions\2026-11-20-bus-siblings-claimed-unrun.md. */
 #define V9X_PCI_DEVICE_HD3000_SNB_0122   ((v9x_u16)0x0122u)
+/* Its mobile alias, claimed from GitHub issue 96 and not run:
+ * docs\decisions\2026-12-29-hd3000-mobile-0126-claimed-unrun.md. */
+#define V9X_PCI_DEVICE_HD3000_SNB_0126   ((v9x_u16)0x0126u)
 
 #define V9X_I9XX_MMIO_BYTES              ((v9x_u32)0x00080000ul)
 #define V9X_I9XX_GTT_BYTES               ((v9x_u32)0x00040000ul)

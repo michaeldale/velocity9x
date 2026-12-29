@@ -38,6 +38,7 @@ extern const V9X_HW16_DEVICE v9x_ivb_hd4000_mobile_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd2500_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_0122_device;
+extern const V9X_HW16_DEVICE v9x_snb_hd3000_0126_device;
 extern unsigned long v9x_gma950_reserve_video_memory(
     unsigned long usable_bytes, unsigned long visible_bytes);
 extern const char *v9x_hsw_engine_status_text(void);
@@ -70,7 +71,8 @@ static int v9x_intel_is_gen7(void)
            device == &v9x_ivb_hd4000_mobile_device ||
            device == &v9x_ivb_hd2500_device ||
            device == &v9x_snb_hd3000_device ||
-           device == &v9x_snb_hd3000_0122_device;
+           device == &v9x_snb_hd3000_0122_device ||
+           device == &v9x_snb_hd3000_0126_device;
 }
 
 /*
@@ -118,7 +120,8 @@ static const V9X_HW16_DEVICE * const v9x_intel_devices[] = {
     &v9x_ivb_hd4000_mobile_device,
     &v9x_ivb_hd2500_device,
     &v9x_snb_hd3000_device,
-    &v9x_snb_hd3000_0122_device
+    &v9x_snb_hd3000_0122_device,
+    &v9x_snb_hd3000_0126_device
 };
 
 /*
@@ -322,7 +325,8 @@ const V9X_HW16_OPS v9x_hw16 = {
      * the 0042's alias 8086:0046,
      * the 0412's aliases 8086:041E, 8086:0416 and 8086:0A0E, the 0162's
      * aliases 8086:0166 and
-     * 8086:0152, 8086:0112 and its alias 8086:0122 are claimed. */
+     * 8086:0152, 8086:0112 and its aliases 8086:0122 and 8086:0126 are
+     * claimed. */
     0u,
     0,
     v9x_intel_reserve_video_memory,
