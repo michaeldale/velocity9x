@@ -15,9 +15,11 @@ v9x_u32 ga102_sh_hazard(const v9x_u32 *words, v9x_u32 count);
 #define GA102_SIM_CONSTANTS 1024ul
 
 /* A lookup: the handle's word index in constant buffer 0, the shape
- * (V9X_GA102_SH_TEX_*) and its coordinates, two or three. */
+ * (V9X_GA102_SH_TEX_*) and its coordinates, two or three, then the bias or
+ * level at [3] and which of them it is (V9X_GA102_SH_LOD_*). */
 typedef void (*ga102_sim_texel_fn)(v9x_u32 handle, v9x_u32 shape,
-                                   const float *coords, float rgba[4]);
+                                   v9x_u32 lod, const float *coords,
+                                   float rgba[4]);
 
 /* One fragment. The caller sets in and c and clears the rest, or fills reg
  * with something that shows when it is read before it is written. */

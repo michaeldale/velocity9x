@@ -66,7 +66,13 @@
 #define V9X_TS_OP_PRED_SETGT 26u
 #define V9X_TS_OP_PRED_SETGE 27u
 #define V9X_TS_OP_PRED_SETNE 28u
-#define V9X_TS_OP_COUNT     29u
+/* A vertex shader's (ts_vs.h): on whole numbers, but for the float one of
+ * the two conversions takes and the other gives. */
+#define V9X_TS_OP_FLT_TO_INT 29u
+#define V9X_TS_OP_INT_TO_FLT 30u /* scalar */
+#define V9X_TS_OP_LSHR_INT  31u
+#define V9X_TS_OP_AND_INT   32u
+#define V9X_TS_OP_COUNT     33u
 
 /* Where a source comes from. */
 #define V9X_TS_SRC_GPR      0u
@@ -110,8 +116,10 @@ struct v9x_ts_fetch {
     v9x_u8 src;
     v9x_u8 dst;
     v9x_u8 normalised;      /* bit c: coordinate c runs 0 to 1 */
-    v9x_u8 sel[4];
+    v9x_u8 sel[4];          /* a vertex fetch's index: sel[0] */
     v9x_u8 op;              /* V9X_TS_FETCH_* */
+    v9x_u8 type;            /* a vertex fetch's D3DDECLTYPE */
+    v9x_u16 offset;         /* and its bytes into the vertex */
 };
 
 /* What a fetch does: a lookup, its last coordinate added to the level, or
@@ -127,6 +135,10 @@ struct v9x_ts_fetch {
 #define V9X_TS_FETCH_SET_H     6u
 #define V9X_TS_FETCH_SET_V     7u
 
+/* In a VERTEX clause: element type at offset of the vertex src's channel
+ * sel[0] numbers, from buffer unit. */
+#define V9X_TS_FETCH_VERTEX    8u
+
 #define V9X_TS_CLAUSE_ALU     0u
 #define V9X_TS_CLAUSE_TEXTURE 1u
 /* Flow control, a clause of nothing each. target is the clause a jump goes
@@ -140,6 +152,7 @@ struct v9x_ts_fetch {
 #define V9X_TS_CLAUSE_PUSH       6u
 #define V9X_TS_CLAUSE_ELSE       7u
 #define V9X_TS_CLAUSE_POP        8u
+#define V9X_TS_CLAUSE_VERTEX     9u     /* as TEXTURE, of vertex fetches */
 #define V9X_TS_NO_TARGET         0xffffu
 
 struct v9x_ts_clause {
@@ -193,6 +206,14 @@ struct v9x_ts_program {
     v9x_u32 position;
     v9x_u32 face;
     v9x_u32 stack;
+    /* Nonzero for a vertex shader, whose register 0 has the vertex's number
+     * in x and which has no inputs or colour: the register its position is
+     * exported from, and for each parameter its register and what of it goes
+     * in each channel, three bits each: 0 to 3 its own, 4 zero, 5 one. */
+    v9x_u32 vertex;
+    v9x_u32 pos;
+    v9x_u32 param[V9X_TS_INPUTS_MAX];
+    v9x_u32 param_sel[V9X_TS_INPUTS_MAX];
     v9x_u32 slot_count;
     v9x_u32 fetch_count;
     v9x_u32 clause_count;

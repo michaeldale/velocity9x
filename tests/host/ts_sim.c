@@ -81,6 +81,10 @@
 #define TS_RECIP_IEEE       0x86ul
 #define TS_RSQ_CLAMPED      0x87ul
 #define TS_RSQ_IEEE         0x89ul
+#define TS_LSHR_INT         0x16ul
+#define TS_AND_INT          0x30ul
+#define TS_FLT_TO_INT       0x50ul
+#define TS_INT_TO_FLT       0x9bul
 #define TS_SIN              0x8dul
 #define TS_COS              0x8eul
 #define TS_DOT4             0xbeul
@@ -230,7 +234,10 @@ static v9x_u32 ts_op_slots(v9x_u32 op, v9x_u32 *sources)
     case TS_KILLGT:
     case TS_KILLGE:
     case TS_KILLNE:
+    case TS_LSHR_INT:
+    case TS_AND_INT:
         return TS_SLOT_ANY;
+    case TS_FLT_TO_INT:
     case TS_FRACT:
     case TS_FLOOR:
     case TS_MOV:
@@ -243,6 +250,7 @@ static v9x_u32 ts_op_slots(v9x_u32 op, v9x_u32 *sources)
     case TS_RSQ_IEEE:
     case TS_SIN:
     case TS_COS:
+    case TS_INT_TO_FLT:
         *sources = 1ul;
         return TS_SLOT_SCALAR;
     case TS_DOT4:
@@ -659,6 +667,30 @@ static int ts_interp(struct v9x_ts_sim *sim, struct ts_slot *const unit[5],
     return 1;
 }
 
+/* The instructions on whole numbers, a register's bits. */
+static float ts_whole(const struct ts_slot *slot)
+{
+    v9x_u32 a;
+    v9x_u32 b;
+
+    memcpy(&a, &slot->value[0], sizeof(a));
+    memcpy(&b, &slot->value[1], sizeof(b));
+    switch (slot->op) {
+    case TS_LSHR_INT:   return ts_float(a >> (b & 31ul));
+    case TS_AND_INT:    return ts_float(a & b);
+    case TS_INT_TO_FLT: return (float)(long)a;
+    default:            break;
+    }
+    /* FLT_TO_INT truncates, and holds what does not fit to the ends. */
+    if (slot->value[0] >= 2147483648.0f) {
+        return ts_float(0x7ffffffful);
+    }
+    if (slot->value[0] <= -2147483648.0f) {
+        return ts_float(0x80000000ul);
+    }
+    return ts_float((v9x_u32)(long)slot->value[0]);
+}
+
 static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
 {
     float a = slot->value[0];
@@ -688,6 +720,10 @@ static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
         return kill ? 1.0f : 0.0f;
     case TS_FRACT:      return a - (float)floor(a);
     case TS_MOV:        return a;
+    case TS_LSHR_INT:
+    case TS_AND_INT:
+    case TS_INT_TO_FLT:
+    case TS_FLT_TO_INT: return ts_whole(slot);
     case TS_MULADD:     return ts_mul(a, b) + c;
     case TS_CNDE:       return a == 0.0f ? b : c;
     case TS_CNDGT:      return a > 0.0f ? b : c;
@@ -937,48 +973,146 @@ static int ts_run_sample(struct v9x_ts_sim *sim, const v9x_u32 *word,
     return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, rgba);
 }
 
+/* A format's channel: its first bit and its bits (evergreend.h's FMT_*, the
+ * first named in the lowest bits). */
+struct ts_vertex_format {
+    v9x_u32 format;
+    v9x_u32 bytes;
+    v9x_u32 bits[4];
+    v9x_u32 floats;
+};
+
+static const struct ts_vertex_format ts_vertex_formats[] = {
+    { 0x0eul,  4ul, { 32ul,  0ul,  0ul,  0ul }, 1ul },  /* 32_FLOAT */
+    { 0x1eul,  8ul, { 32ul, 32ul,  0ul,  0ul }, 1ul },
+    { 0x30ul, 12ul, { 32ul, 32ul, 32ul,  0ul }, 1ul },
+    { 0x23ul, 16ul, { 32ul, 32ul, 32ul, 32ul }, 1ul },
+    { 0x10ul,  4ul, { 16ul, 16ul,  0ul,  0ul }, 1ul },
+    { 0x20ul,  8ul, { 16ul, 16ul, 16ul, 16ul }, 1ul },
+    { 0x0ful,  4ul, { 16ul, 16ul,  0ul,  0ul }, 0ul },
+    { 0x1ful,  8ul, { 16ul, 16ul, 16ul, 16ul }, 0ul },
+    { 0x1aul,  4ul, {  8ul,  8ul,  8ul,  8ul }, 0ul },
+    { 0x19ul,  4ul, { 10ul, 10ul, 10ul,  2ul }, 0ul }
+};
+
+/* A half: no infinity or NaN asked of it. */
+static float ts_half(v9x_u32 bits)
+{
+    double value = (double)(long)(bits & 0x3fful);
+    long exponent = (long)((bits >> 10) & 31ul);
+
+    value = exponent == 0L ? value * pow(2.0, -24.0)
+                           : (value + 1024.0) *
+                                 pow(2.0, (double)(exponent - 25L));
+    return (float)((bits & 0x8000ul) != 0ul ? -value : value);
+}
+
 static int ts_run_vertex(struct v9x_ts_sim *sim, const v9x_u32 *word,
                          v9x_u32 at)
 {
-    float data[4];
+    const struct ts_vertex_format *format = NULL;
+    const v9x_u8 *data;
+    float value[4];
     float index;
+    double most;
+    v9x_u32 record;
+    v9x_u32 buffer = FIELD(word[0], 8, 8);
     v9x_u32 offset = FIELD(word[2], 0, 16);
-    v9x_u32 format = FIELD(word[1], 22, 6);
     v9x_u32 numeric = FIELD(word[1], 28, 2);
-    v9x_u32 floats = 0ul;
-    v9x_u32 bytes;
+    v9x_u32 is_signed = FIELD(word[1], 30, 1);
+    v9x_u32 size;
+    v9x_u32 stride = 0ul;
+    v9x_u32 raw;
+    v9x_u32 bit = 0ul;
     v9x_u32 n;
+    long whole;
 
-    if (FIELD(word[0], 0, 7) != 0ul || FIELD(word[0], 8, 8) != 0ul ||
-        FIELD(word[1], 21, 1) != 0ul) {
+    /* FETCH_TYPE 0, a vertex, or 2, no index offset. */
+    if (FIELD(word[0], 0, 5) != 0ul || FIELD(word[0], 7, 1) != 0ul ||
+        (FIELD(word[0], 5, 2) & 1ul) != 0ul || buffer >= V9X_TS_SIM_STREAMS ||
+        FIELD(word[1], 21, 1) != 0ul || numeric == 3ul || word[3] != 0ul) {
         return ts_fail(sim, at, "vertex fetch not modelled");
     }
     if (!ts_read(sim, FIELD(word[0], 16, 7), FIELD(word[0], 24, 2), at,
                  &index)) {
         return 0;
     }
-    if (format == 0x1eul) {
-        floats = 2ul;
-    } else if (format == 0x23ul) {
-        floats = 4ul;
-    } else if (format != 0x1aul || numeric != 0ul ||
-               FIELD(word[1], 30, 1) != 0ul) {
-        return ts_fail(sim, at, "vertex format not modelled");
-    }
-    bytes = floats != 0ul ? floats * 4ul : 4ul;
-    if (FIELD(word[0], 26, 6) + 1ul < bytes ||
-        offset + bytes > sim->vertex_bytes) {
-        return ts_fail(sim, at, "vertex fetch past its bytes");
-    }
-    for (n = 0ul; n < 4ul; ++n) {
-        data[n] = 0.0f;
-        if (n < floats) {
-            memcpy(&data[n], sim->vertex + offset + n * 4ul, sizeof(float));
-        } else if (floats == 0ul) {
-            data[n] = (float)sim->vertex[offset + n] / 255.0f;
+    memcpy(&record, &index, sizeof(record));
+    for (n = 0ul; n < sizeof(ts_vertex_formats) /
+                          sizeof(ts_vertex_formats[0]); ++n) {
+        if (ts_vertex_formats[n].format == FIELD(word[1], 22, 6)) {
+            format = &ts_vertex_formats[n];
         }
     }
-    return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, data);
+    /* NUM_FORMAT says nothing of a float: Linux's blit has it 2. */
+    if (format == NULL) {
+        return ts_fail(sim, at, "vertex format not modelled");
+    }
+    if (sim->vertex != NULL) {
+        if (buffer != 0ul) {
+            return ts_fail(sim, at, "no such vertex buffer");
+        }
+        data = sim->vertex;
+        size = sim->vertex_bytes;
+        record = 0ul;
+    } else {
+        data = sim->stream[buffer].data;
+        size = sim->stream[buffer].bytes;
+        stride = sim->stream[buffer].stride;
+    }
+    if (data == NULL) {
+        return ts_fail(sim, at, "no such vertex buffer");
+    }
+    if (FIELD(word[0], 26, 6) + 1ul < format->bytes ||
+        (offset & 3ul) != 0ul) {
+        return ts_fail(sim, at, "vertex fetch past its bytes");
+    }
+    if (record > 0xfffful ||
+        record * stride + offset + format->bytes > size) {
+        if (sim->stream[buffer].forgives == 0ul) {
+            return ts_fail(sim, at, "vertex fetch past its bytes");
+        }
+        memset(value, 0, sizeof(value));
+        return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, value);
+    }
+    data += record * stride + offset;
+    for (n = 0ul; n < 4ul; ++n) {
+        value[n] = 0.0f;
+        if (format->bits[n] == 0ul) {
+            continue;
+        }
+        memcpy(&raw, data + (bit >> 5) * 4ul, sizeof(raw));
+        raw >>= bit & 31ul;
+        if (format->bits[n] < 32ul) {
+            raw &= (1ul << format->bits[n]) - 1ul;
+        }
+        bit += format->bits[n];
+        if (format->bits[n] == 32ul) {
+            value[n] = ts_float(raw);
+            continue;
+        }
+        if (format->floats != 0ul) {
+            value[n] = ts_half(raw);
+            continue;
+        }
+        whole = (long)raw;
+        most = (double)(long)((1ul << format->bits[n]) - 1ul);
+        if (is_signed != 0ul) {
+            most = (double)(long)((1ul << (format->bits[n] - 1ul)) - 1ul);
+            if ((raw >> (format->bits[n] - 1ul)) != 0ul) {
+                whole -= (long)(1ul << format->bits[n]);
+            }
+        }
+        if (numeric == 1ul) {
+            return ts_fail(sim, at, "vertex format not modelled");
+        }
+        value[n] = numeric == 2ul ? (float)whole
+                                  : (float)((double)whole / most);
+        if (numeric == 0ul && value[n] < -1.0f) {
+            value[n] = -1.0f;
+        }
+    }
+    return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, value);
 }
 
 /* GET_GRADIENTS and SET_GRADIENTS. The first reads all four lanes, those a
@@ -1062,7 +1196,8 @@ static int ts_run_fetches(struct v9x_ts_sim *lane, v9x_u32 lanes,
         /* A fetch does not see what another in its clause returns. The
          * shipped vertex shaders overwrite R0, the index, in the middle
          * of theirs and draw correctly, so that is held to samples. */
-        if (!vertex && written[FIELD(code[at], 16, 7)] != 0u) {
+        if ((!vertex || sim->vertex == NULL) &&
+            written[FIELD(code[at], 16, 7)] != 0u) {
             return ts_fail(sim, at, "fetch depends on its own clause");
         }
         /* A mega-fetch brings up to 64 bytes; a mini-fetch after it reads

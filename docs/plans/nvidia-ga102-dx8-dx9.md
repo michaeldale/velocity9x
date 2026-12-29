@@ -1,9 +1,9 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: slices 1 to 4 run on the card: V9XD32 passes with
-every pixel shader program it offers a format for, cubes among them, and with
-stencil and alpha targets, and 3DMark 2001 SE runs whole, Nature included.
-Slice 5, DirectX 9, is next and not started.
+Date: 2026-12-29. Status: slices 1 to 5 run on the card: V9XD32 and V9XD9
+pass, the second with pixel shader 2.0 claimed, and 3DMark 2001 SE runs whole,
+Nature included. No DirectX 9 game has run. Slice 6, pixel shaders 3.0, is next
+and not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -24,13 +24,14 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 | Cube maps | yes | yes, boot 64 | 3 |
 | Signed bump formats Q8W8V8U8, V8U8 | yes | yes, boot 60 | 2 |
 | L6V5U5 (BUMPENVMAPLUMINANCE) | yes | no: read all unsigned | 3 |
-| L16 | yes | written, DirectX 9 only, not run | 3, 5 |
+| L16 | yes | yes, DirectX 9 only, boot 69 | 3, 5 |
 | Border colour, mirror-once, anisotropy, level bias | yes | yes, boot 64 | 3 |
 | Stencil (D24S8) | yes | yes, boot 67 | 4 |
-| Two-sided stencil, DirectX 9 only | yes | written, not run | 4, 5 |
+| Two-sided stencil, DirectX 9 only | yes | yes, boot 69 | 4, 5 |
 | Destination alpha in A8R8G8B8 targets | yes | yes, boot 67 | 4 |
-| Pixel shaders 1.4 and 2.0, DirectX 9 device (DDI 9) | yes | no | 5 |
-| Volume textures | yes | no | 5 |
+| Pixel shaders 1.4 and 2.0, DirectX 9 device (DDI 9) | yes | yes, boot 69 | 5 |
+| Blend operations, depth bias, decal stage, 4096-texel textures | yes | yes, boot 70 | 5 |
+| Volume textures | yes | yes, boot 69 | 5 |
 | Pixel shaders 3.0 | yes | no | 6 |
 | Float textures and targets | yes | no | 7 |
 | Indexed draws, vertex shaders and T&L on the chip | yes | on the CPU | 8 |
@@ -85,6 +86,9 @@ decides.
 5. **DirectX 9 with pixel shaders 2.0.** Encoder additions first, each held to
    both Mesa encoders: fraction, derivatives, explicit level and bias beside a
    third coordinate, depth output. Then 1.4 and 2.0, volumes, `ddi9`.
+   **Done 2026-12-29, boot 70**
+   ([record](../decisions/2026-12-29-ga102-directx9.md)): V9XD9 passes whole.
+   Derivatives and an explicit level are 3.0's and wait for slice 6.
 6. **Pixel shaders 3.0.** Branches in the encoder, or the shader's flow
    control turned into predicates; vPos and vFace.
 7. **Float formats.** Textures and targets, 16 and 32 bits a channel.
@@ -97,5 +101,4 @@ decides.
   GeForce 210's does not. The translator divides, which is right either way.
 - How a program store that starts over behaves under a game that makes more
   shaders than it holds.
-- What the 3D engine makes of a depth written by a program: no program of
-  ours has written one yet.
+- How a DirectX 9 game does: none has run.

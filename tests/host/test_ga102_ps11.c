@@ -143,9 +143,10 @@ static void interpreter_texel(void *user, v9x_u32 stage, v9x_u32 count,
 
 /* The model's sampler: a cube's direction taken as it comes, so a program
  * that did not divide it would be caught (test_nv50_ps11.c says why). */
-static void sim_texel(v9x_u32 handle, v9x_u32 shape, const float *coords,
-                      float rgba[4])
+static void sim_texel(v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
+                      const float *coords, float rgba[4])
 {
+    CHECK(lod == V9X_GA102_SH_LOD_AUTO);
     CHECK(handle < 4ul);
     CHECK((shape == V9X_GA102_SH_TEX_CUBE) ==
           ((cube_stages & (1ul << handle)) != 0ul));

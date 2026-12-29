@@ -220,6 +220,7 @@ $sources = @(
     "src\chipsets\nvidia\ga102\ga102_d3d.c",
     # DirectX 8 pixel shaders as its programs, host-tested.
     "src\chipsets\nvidia\ga102\ga102_ps11.c",
+    "src\chipsets\nvidia\ga102\ga102_ps20.c",
     "src\display32\d3d\d3d_ga102_map.c",
     "src\display32\d3d\d3d_ga102.c",
     "src\display32\d3d\d3d_nv50_map.c",

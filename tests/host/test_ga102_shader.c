@@ -52,6 +52,12 @@ static void encode(const struct ga102_sh_vector *v)
     case GA102_VEC_FMULRZ:
         v9x_ga102_sh_fmul_rz(&sh, a[0], a[1], a[2]);
         break;
+    case GA102_VEC_FMULDNZ:
+        v9x_ga102_sh_fmul_dnz(&sh, a[0], a[1], a[2]);
+        break;
+    case GA102_VEC_FLOOR:
+        v9x_ga102_sh_floor(&sh, a[0], a[1]);
+        break;
     case GA102_VEC_FMAD:
         v9x_ga102_sh_fmad(&sh, a[0], a[1], a[2], a[3]);
         break;
@@ -204,7 +210,7 @@ static void random_instruction(void)
     v9x_u32 d = pick(12ul);
     v9x_u32 a = pick(12ul);
     v9x_u32 b = pick(12ul);
-    v9x_u32 op = pick(12ul);
+    v9x_u32 op = pick(14ul);
 
     if (pick(5ul) == 0ul) {
         v9x_ga102_sh_predicate(&sh, pick(3ul) | (pick(2ul) << 3));
@@ -242,6 +248,15 @@ static void random_instruction(void)
         break;
     case 10:
         v9x_ga102_sh_ipa(&sh, d, 0x80ul, V9X_GA102_SH_IPA_PASS);
+        break;
+    case 11:
+        v9x_ga102_sh_floor(&sh, d, a);
+        break;
+    case 12:
+        /* Three coordinates, and a bias of their own. */
+        v9x_ga102_sh_tex(&sh, d & 2ul, 4ul + (d & 2ul), a & ~3ul, b, 0ul,
+                         3ul, V9X_GA102_SH_TEX_CUBE, V9X_GA102_SH_LOD_BIAS,
+                         0xful, 0ul);
         break;
     default:
         /* Colour in one half of the registers, coordinates anywhere. */
@@ -322,6 +337,18 @@ static void test_refusals(void)
     CHECK(refused());
     v9x_ga102_sh_predicate(&sh, 0ul);
     v9x_ga102_sh_exit(&sh);
+    CHECK(refused());
+    /* Three coordinates start on a multiple of 4; a bias needs a register,
+     * and only a bias or a level has one. */
+    v9x_ga102_sh_tex(&sh, 0ul, 2ul, 6ul, V9X_GA102_SH_RZ, 0ul, 3ul,
+                     V9X_GA102_SH_TEX_CUBE, V9X_GA102_SH_LOD_AUTO, 0xful,
+                     0ul);
+    CHECK(refused());
+    v9x_ga102_sh_tex(&sh, 0ul, 2ul, 4ul, V9X_GA102_SH_RZ, 0ul, 3ul,
+                     V9X_GA102_SH_TEX_2D, V9X_GA102_SH_LOD_BIAS, 0xful, 0ul);
+    CHECK(refused());
+    v9x_ga102_sh_tex(&sh, 0ul, 2ul, 4ul, 8ul, 0ul, 3ul, V9X_GA102_SH_TEX_3D,
+                     V9X_GA102_SH_LOD_AUTO, 0xful, 0ul);
     CHECK(refused());
 
     v9x_ga102_sh_exit(&sh);
