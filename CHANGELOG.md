@@ -27,6 +27,15 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
   Hitman 2 uses it throughout, and those surfaces were drawn at half the
   brightness.
+- **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
+  New are all five blend operations, blending by a constant colour, depth
+  bias, mip level bias, border and mirror-once textures, anisotropic filtering
+  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games'
+  depth bias, which keeps decals from flickering into the wall behind them, is
+  drawn now too.
+  - Tested with our own test program on a GMA 950. No game has been compared,
+    and the other three chips have not run it
+    ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
 
 ## 1.13.1 - 2026-12-29
 

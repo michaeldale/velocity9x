@@ -14,6 +14,7 @@
 #include "velocity9x/intel_gen3_3d.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/i9xx_vbuf.h"
+#include "velocity9x/i9xx_dx9.h"
 
 /*
  * The guard band and the measurement-only inset rectangle, read in the
@@ -261,6 +262,7 @@ void v9x_i9xx_decode_limits_clear(
 #define V9X_I9XX_DECODE_OP_DCL     0x19ul
 /* The cube sample type (D0 bits 22-23 = 1). */
 #define V9X_I9XX_DECODE_SAMPLE_CUBE 0x00400000ul
+#define V9X_I9XX_DECODE_SAMPLE_VOLUME 0x00800000ul
 /* A texture instruction's T0 and T1 fields: opcode, destination type
  * and number, sampler; address type and number. */
 #define V9X_I9XX_DECODE_T0_FIELDS  0x1f3fc00ful
@@ -395,7 +397,11 @@ static v9x_u32 v9x_i9xx_decode_shader_program(
                               (dest_type << V9X_I9XX_FS_TYPE_SHIFT) |
                               (dest_nr << V9X_I9XX_FS_NR_SHIFT) |
                               ((shader->cubes & (1ul << dest_nr)) != 0ul
-                                   ? V9X_I9XX_DECODE_SAMPLE_CUBE : 0ul))) {
+                                   ? V9X_I9XX_DECODE_SAMPLE_CUBE
+                                   : ((shader->volumes &
+                                       (1ul << dest_nr)) != 0ul
+                                          ? V9X_I9XX_DECODE_SAMPLE_VOLUME
+                                          : 0ul)))) {
                 declared_s |= 1ul << dest_nr;
             } else {
                 return at;
@@ -517,30 +523,53 @@ static v9x_u16 v9x_i9xx_decode_map_entry(const v9x_u32 *entry,
                ? V9X_TRUE : V9X_FALSE;
 }
 
-/* One unit's SAMPLER_STATE entry - SS2, SS3, SS4 - naming map `index`. */
+/* One unit's SAMPLER_STATE entry - SS2, SS3, SS4 - naming map `index`,
+ * as `dx9` changes it where that is declared (i9xx_dx9.h). */
 static v9x_u16 v9x_i9xx_decode_sampler_entry(const v9x_u32 *entry,
                                              v9x_u32 min_linear,
                                              v9x_u32 mag_linear,
                                              v9x_u32 mip_filter,
-                                             v9x_u32 wrap, v9x_u32 index)
+                                             v9x_u32 wrap, v9x_u32 index,
+                                             const struct
+                                             v9x_i9xx_dx9_sampler *dx9)
 {
     v9x_u32 mode;
+    v9x_u32 plain[3];
+    v9x_u32 words[3];
 
     if (!V9X_I9XX_MIPFILTER_KNOWN(mip_filter) ||
         !V9X_I9XX_ADDRESS_KNOWN(wrap)) {
         return V9X_FALSE;
     }
     mode = V9X_I9XX_ADDRESS_TEXCOORDMODE(wrap);
-    return (entry[0] == (v9x_i9xx_sampler_filter_word(min_linear,
-                                                      mag_linear) |
-                         V9X_I9XX_SS2_MIP(mip_filter)) &&
-            entry[1] == (V9X_I9XX_SS3_NORMALIZED_COORDS |
-                         (mode << V9X_I9XX_SS3_TCX_SHIFT) |
-                         (mode << V9X_I9XX_SS3_TCY_SHIFT) |
-                         (mode << V9X_I9XX_SS3_TCZ_SHIFT) |
-                         (index << V9X_I9XX_SS3_MAP_INDEX_SHIFT)) &&
-            entry[2] == V9X_I9XX_SS4_BORDER_COLOR)
-               ? V9X_TRUE : V9X_FALSE;
+    plain[0] = v9x_i9xx_sampler_filter_word(min_linear, mag_linear) |
+               V9X_I9XX_SS2_MIP(mip_filter);
+    plain[1] = V9X_I9XX_SS3_NORMALIZED_COORDS |
+               (mode << V9X_I9XX_SS3_TCX_SHIFT) |
+               (mode << V9X_I9XX_SS3_TCY_SHIFT) |
+               (mode << V9X_I9XX_SS3_TCZ_SHIFT) |
+               (index << V9X_I9XX_SS3_MAP_INDEX_SHIFT);
+    plain[2] = V9X_I9XX_SS4_BORDER_COLOR;
+    if (dx9 != 0) {
+        if (v9x_i9xx_dx9_sampler_known(dx9) == V9X_FALSE) {
+            return V9X_FALSE;
+        }
+        v9x_i9xx_dx9_sampler_words(dx9, plain, words);
+        plain[0] = words[0];
+        plain[1] = words[1];
+        plain[2] = words[2];
+    }
+    return entry[0] == plain[0] && entry[1] == plain[1] &&
+           entry[2] == plain[2] ? V9X_TRUE : V9X_FALSE;
+}
+
+/* The DirectX 9 sampler declared for a unit, or null for the plain form. */
+static const struct v9x_i9xx_dx9_sampler *v9x_i9xx_decode_dx9_sampler(
+    const struct v9x_i9xx_decode_limits *limits, v9x_u32 unit)
+{
+    return limits->dx9_samplers != 0 &&
+           limits->dx9_samplers[unit].set != 0ul
+               ? &limits->dx9_samplers[unit] : 0;
 }
 
 /*
@@ -740,6 +769,9 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
     v9x_u16 saw_stencil_modes4 = V9X_FALSE;
     v9x_u16 saw_stencil_backface = V9X_FALSE;
     v9x_u16 saw_vertex_buffer = V9X_FALSE;
+    v9x_u16 saw_blend_colour = V9X_FALSE;
+    v9x_u16 saw_offset_scale = V9X_FALSE;
+    v9x_u16 saw_offset_constant = V9X_FALSE;
 #endif
     /* One bit per texture quadrant painted, so the four can be required to be
      * four DIFFERENT ones rather than four of anything. */
@@ -898,6 +930,19 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
         V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
     }
 #endif
+#if V9X_I9XX_TWO_UNITS
+    /* DirectX 9's states: a runtime stream's alone, every field one the
+     * passes emit, and nothing for a blend or depth test it has not got. */
+    if ((limits->dx9 != 0 || limits->dx9_samplers != 0) &&
+        limits->kind != V9X_I9XX_SCENE_RUNTIME) {
+        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
+    }
+    if (limits->dx9 != 0 &&
+        v9x_i9xx_dx9_state_known(limits->dx9, limits->blend_src,
+                                 depth_bytes) == V9X_FALSE) {
+        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
+    }
+#endif
     /*
      * The rectangle as FLOATS, for the runtime coordinate checks. Converted
      * through the same helper the builder uses, so the decoder's edge and the
@@ -935,7 +980,8 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             limits->texture_cylinder != 0ul ||
             (shader->units & ~((1ul << V9X_I9XX_SHADER_STAGES) - 1ul)) !=
                 0ul ||
-            (shader->cubes & ~shader->units) != 0ul ||
+            ((shader->cubes | shader->volumes) & ~shader->units) != 0ul ||
+            (shader->cubes & shader->volumes) != 0ul ||
             shader->sets > V9X_I9XX_SHADER_STAGES ||
             shader->constants > V9X_I9XX_SHADER_CONSTANTS_MAX) {
             V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, 0ul);
@@ -1177,9 +1223,12 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                 for (stage = 0ul; stage < V9X_I9XX_SHADER_STAGES; ++stage) {
                     const struct v9x_i9xx_decode_unit1 *unit =
                         &shader->maps[stage];
+                    const struct v9x_i9xx_dx9_sampler *dx9 =
+                        v9x_i9xx_decode_dx9_sampler(limits, stage);
                     v9x_u32 cube = (shader->cubes & (1ul << stage)) != 0ul
                                        ? V9X_I9XX_MS4_CUBE_FACE_ENA_ALL
                                        : 0ul;
+                    v9x_u32 depth = dx9 != 0 ? dx9->depth : 0ul;
 
                     if ((shader->units & (1ul << stage)) == 0ul) {
                         continue;
@@ -1190,9 +1239,15 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                         plain[0] = stream[entry];
                         plain[1] = stream[entry + 1ul];
                         plain[2] = stream[entry + 2ul] &
-                                   ~V9X_I9XX_MS4_CUBE_FACE_ENA_ALL;
-                        if ((stream[entry + 2ul] &
+                                   ~(V9X_I9XX_MS4_CUBE_FACE_ENA_ALL |
+                                     V9X_I9XX_MS4_VOLUME_DEPTH_MASK);
+                        /* Only a volume has slices. */
+                        if ((depth != 0ul &&
+                             (shader->volumes & (1ul << stage)) == 0ul) ||
+                            (stream[entry + 2ul] &
                              V9X_I9XX_MS4_CUBE_FACE_ENA_ALL) != cube ||
+                            (stream[entry + 2ul] &
+                             V9X_I9XX_MS4_VOLUME_DEPTH_MASK) != depth ||
                             v9x_i9xx_decode_map_entry(
                                 plain, unit->offset, unit->width,
                                 unit->height, unit->pitch, unit->format,
@@ -1200,11 +1255,19 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                             V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE,
                                             entry);
                         }
-                    } else if ((cube != 0ul && unit->wrap != 0ul) ||
+                    } else if ((cube != 0ul &&
+                                (unit->wrap != 0ul ||
+                                 (dx9 != 0 &&
+                                  (dx9->mode_u !=
+                                       V9X_I9XX_TEXCOORDMODE_CLAMP_EDGE ||
+                                   dx9->mode_v !=
+                                       V9X_I9XX_TEXCOORDMODE_CLAMP_EDGE ||
+                                   dx9->mode_w !=
+                                       V9X_I9XX_TEXCOORDMODE_CLAMP_EDGE)))) ||
                                v9x_i9xx_decode_sampler_entry(
                                    stream + entry, unit->min_linear,
                                    unit->mag_linear, unit->mip_filter,
-                                   unit->wrap, stage) == V9X_FALSE) {
+                                   unit->wrap, stage, dx9) == V9X_FALSE) {
                         V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, entry);
                     }
                     entry += 3ul;
@@ -1260,12 +1323,14 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                          stream + index + 2ul, limits->texture_min_linear,
                          limits->texture_mag_linear,
                          limits->texture_mip_filter, limits->texture_wrap,
-                         0ul) == V9X_FALSE ||
+                         0ul, v9x_i9xx_decode_dx9_sampler(limits, 0ul)) ==
+                         V9X_FALSE ||
                      v9x_i9xx_decode_sampler_entry(
                          stream + index + 5ul, unit1->min_linear,
                          unit1->mag_linear,
-                         unit1->mip_filter, unit1->wrap,
-                         1ul) == V9X_FALSE)) {
+                         unit1->mip_filter, unit1->wrap, 1ul,
+                         v9x_i9xx_decode_dx9_sampler(limits, 1ul)) ==
+                         V9X_FALSE)) {
                     V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, index + 2ul);
                 }
                 if (map != V9X_FALSE) {
@@ -1448,6 +1513,26 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                         v9x_u32 ss2 = V9X_I9XX_SS2_NEAREST_NO_MIP;
                         v9x_u32 mode = V9X_I9XX_TEXCOORDMODE_CLAMP_EDGE;
 
+#if V9X_I9XX_TWO_UNITS
+                        if (v9x_i9xx_decode_dx9_sampler(limits, 0ul) != 0) {
+                            /* DirectX 9's form, held whole as the two-unit
+                             * and shader entries are. */
+                            if (v9x_i9xx_decode_sampler_entry(
+                                    stream + index + 2ul,
+                                    limits->texture_min_linear,
+                                    limits->texture_mag_linear,
+                                    limits->texture_mip_filter,
+                                    limits->texture_wrap, 0ul,
+                                    v9x_i9xx_decode_dx9_sampler(
+                                        limits, 0ul)) == V9X_FALSE) {
+                                V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE,
+                                                index + 2ul);
+                            }
+                            saw_sampler_state = V9X_TRUE;
+                            index += payload + 1ul;
+                            continue;
+                        }
+#endif
                         if (limits->kind == V9X_I9XX_SCENE_RUNTIME) {
                             /* And the mip filter, from the same macro the
                              * builder ORs in; an undefined one is refused. */
@@ -1532,6 +1617,18 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                 continue;
             }
 #endif
+#if V9X_I9XX_TWO_UNITS
+            /* S7 alone, the depth offset's constant, as declared. */
+            if (command == V9X_I9XX_LOAD_S7_DWORD) {
+                if (limits->dx9 == 0 || limits->dx9->offset_set == 0ul ||
+                    stream[index + 1ul] != limits->dx9->offset_constant) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_DEPTH_FORBIDDEN, index);
+                }
+                saw_offset_constant = V9X_TRUE;
+                index += 2ul;
+                continue;
+            }
+#endif
             /* Phase 5 loads exactly S2..S6 in one packet; any other selection
              * is a stream this decoder was not written for. */
             if (command != (V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
@@ -1600,15 +1697,22 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             /* S5 in the flat decoder: zero, or for an ARGB8888 target the
              * alpha writes disabled, so the X byte is never written -
              * unless the target keeps its alpha (A8R8G8B8, target_alpha),
-             * where they stay on; with exactly the declared stencil fields
-             * beside either. The 16-bit decoder has never checked S5. */
+             * where they stay on; with exactly the declared stencil fields,
+             * DirectX 9 write disables and depth offset beside either. The
+             * 16-bit decoder has never checked S5. */
             if (stream[index + 4ul] !=
                     (((limits->target_format & V9X_I9XX_COLR_BUF_MASK) ==
                               V9X_I9XX_COLR_BUF_ARGB8888 &&
                       limits->target_alpha == 0ul
                           ? V9X_I9XX_S5_WRITEDISABLE_ALPHA
                           : V9X_I9XX_S5_PHASE5) |
-                     limits->stencil_s5)) {
+                     limits->stencil_s5 |
+                     (limits->dx9 != 0
+                          ? limits->dx9->write_disable |
+                                (limits->dx9->offset_set != 0ul
+                                     ? V9X_I9XX_S5_DEPTH_OFFSET_ENABLE
+                                     : 0ul)
+                          : 0ul))) {
                 V9X_I9XX_REJECT(V9X_I9XX_P5_FORMAT, index + 4ul);
             }
 #endif
@@ -1662,6 +1766,12 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                                     V9X_I9XX_S6_SRC_FACTOR_SHIFT) |
                                (limits->blend_dst <<
                                     V9X_I9XX_S6_DST_FACTOR_SHIFT);
+#if V9X_I9XX_TWO_UNITS
+                    if (limits->dx9 != 0) {
+                        want_s6 |= limits->dx9->blend_func <<
+                                   V9X_I9XX_S6_BLEND_FUNC_SHIFT;
+                    }
+#endif
                 }
                 if (limits->kind == V9X_I9XX_SCENE_BLEND) {
                     want_s6 |= V9X_I9XX_S6_BLEND_ENABLE |
@@ -2172,6 +2282,29 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             }
             saw_stencil_backface = V9X_TRUE;
             index += 1ul;
+
+        } else if (command == V9X_I9XX_3DSTATE_CONST_BLEND ||
+                   command == V9X_I9XX_3DSTATE_DEPTH_SCALE) {
+            /* The constant blend colour and the depth offset's slope
+             * factor (i9xx_dx9.h), only as declared. */
+            int colour = command == V9X_I9XX_3DSTATE_CONST_BLEND;
+
+            if (dword_count - index < 2ul) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, index);
+            }
+            if (limits->dx9 == 0 ||
+                (colour ? limits->dx9->blend_colour_set
+                        : limits->dx9->offset_set) == 0ul ||
+                stream[index + 1ul] != (colour ? limits->dx9->blend_colour
+                                               : limits->dx9->offset_scale)) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, index);
+            }
+            if (colour) {
+                saw_blend_colour = V9X_TRUE;
+            } else {
+                saw_offset_scale = V9X_TRUE;
+            }
+            index += 2ul;
 #endif
 
         } else if (command == V9X_I9XX_MI_NOOP ||
@@ -2266,6 +2399,15 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             if (limits->stencil_s5 != 0ul &&
                 (saw_stencil_modes4 == V9X_FALSE ||
                  saw_stencil_backface == V9X_FALSE)) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_MISSING_PACKET, index);
+            }
+            /* The same for a constant colour or a depth offset. */
+            if (limits->dx9 != 0 &&
+                ((limits->dx9->blend_colour_set != 0ul &&
+                  saw_blend_colour == V9X_FALSE) ||
+                 (limits->dx9->offset_set != 0ul &&
+                  (saw_offset_scale == V9X_FALSE ||
+                   saw_offset_constant == V9X_FALSE)))) {
                 V9X_I9XX_REJECT(V9X_I9XX_P5_MISSING_PACKET, index);
             }
 #endif

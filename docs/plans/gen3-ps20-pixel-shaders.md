@@ -154,12 +154,17 @@ step, and a commit on main.
   **Paused for the next release** (Michael, 2026-12-07); G5 is paused with
   it.
 
+- 2026-12-29: four of the 5f groups, outside this plan.
+  [`2026-12-29-gen3-dx9-states.md`](../decisions/2026-12-29-gen3-dx9-states.md).
+  - Blending, biases, sampler (4x anisotropy) and volumes claimed at DDI 9;
+    V9XD9's Blend9, Bias9, Sampler9 and Volume9 pass on the netbook.
+  - Not claimed: two-sided stencil, point size and sprites, sizes over 2048.
+
 ## Not in this plan
 
 - PS 2.0a/2.b, PS 3.0, vertex shaders, Gen4.
-- The 5f caps (blend op, depth bias, stencil two-sided and the rest):
-  PS 3.0's list, not 2.0's. Each could follow on Gen3 as its own small
-  step.
+- The rest of the 5f caps (two-sided stencil, points, sizes): PS 3.0's
+  list, not 2.0's. Each could follow on Gen3 as its own small step.
 
 ## Risks
 

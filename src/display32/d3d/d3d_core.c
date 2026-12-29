@@ -21375,7 +21375,10 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 caps.dx8.RasterCaps |= V9X_D3DPRASTERCAPS_ANISOTROPY;
                 caps.dx8.TextureFilterCaps |=
                     V9X_D3DPTFILTERCAPS_MINFANISOTROPIC;
-                caps.dx8.MaxAnisotropy = V9X_D3D_CAPS9_MAX_ANISOTROPY;
+                caps.dx8.MaxAnisotropy =
+                    ops->limits->max_anisotropy != 0ul
+                        ? ops->limits->max_anisotropy
+                        : V9X_D3D_CAPS9_MAX_ANISOTROPY;
                 caps.dx8.TextureAddressCaps |=
                     V9X_D3DPTADDRESSCAPS_BORDER |
                     V9X_D3DPTADDRESSCAPS_INDEPENDENTUV |

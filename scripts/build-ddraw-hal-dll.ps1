@@ -514,6 +514,8 @@ $sources = @(
     "src\display32\velcore_check.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"
+    # DirectX 9's states and volumes in Gen3's terms, likewise.
+    "src\display32\d3d\d3d_i9xx_dx9.c"
     # The Gen3 stream builders and the allowlist, shared verbatim with
     # the 16-bit driver and the host suite. One HAL binary carries every
     # engine, so these link here for the same reason the ViRGE's do -
@@ -530,6 +532,8 @@ $sources = @(
     "src\chipsets\intel\i9xx_multitex.c"
     # Vertices from a buffer: the packets, the copy and the arena. HAL only.
     "src\chipsets\intel\i9xx_vbuf.c"
+    # DirectX 9's states over a built block. HAL only, likewise.
+    "src\chipsets\intel\i9xx_dx9.c"
     "src\chipsets\intel\i9xx_arena.c"
     # Pixel shaders (docs\plans\gen3-ps11-pixel-shaders.md): the fragment
     # program encoder, the PS 1.1 translator, and the shader stream's

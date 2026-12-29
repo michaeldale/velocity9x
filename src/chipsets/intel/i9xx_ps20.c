@@ -1232,6 +1232,13 @@ static v9x_u32 v9x_i9xx_ps20_stage_cube(const V9X_I9XX_PS20_GEN *g,
     return (g->desc->cube & (1ul << stage)) != 0ul;
 }
 
+/* Whether stage N's map takes three coordinates: a cube or a volume. */
+static v9x_u32 v9x_i9xx_ps20_stage_solid(const V9X_I9XX_PS20_GEN *g,
+                                         v9x_u32 stage)
+{
+    return ((g->desc->cube | g->desc->volume) & (1ul << stage)) != 0ul;
+}
+
 /* x, y and z of src with w one, into R14, and the four-channel TEXKILL
  * on it. */
 static void v9x_i9xx_ps20_kill1x(V9X_I9XX_PS20_GEN *g, v9x_u32 src)
@@ -1287,7 +1294,7 @@ static void v9x_i9xx_ps20_texture1x(V9X_I9XX_PS20_GEN *g,
     v9x_u32 n = 0ul;
     v9x_u32 neg = V9X_I9XX_FS_MASK_XYZW;
     int projected = (g->desc->projected & (1ul << stage)) != 0ul &&
-                    !v9x_i9xx_ps20_stage_cube(g, stage);
+                    !v9x_i9xx_ps20_stage_solid(g, stage);
 
     if (stage >= 4u || inst->dst.file != V9X_SM_FILE_TEXTURE) {
         v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
@@ -1328,7 +1335,7 @@ static void v9x_i9xx_ps20_texture1x(V9X_I9XX_PS20_GEN *g,
                                     V9X_I9XX_PS20_C1X_BUMP + stage);
         v9x_u32 base = set;
 
-        if (v9x_i9xx_ps20_stage_cube(g, stage)) {
+        if (v9x_i9xx_ps20_stage_solid(g, stage)) {
             v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
             return;
         }
@@ -1702,8 +1709,8 @@ static void v9x_i9xx_ps20_texture14(V9X_I9XX_PS20_GEN *g,
 }
 
 /* Each stage's sampler type from what samples it: 0 for none. A stage
- * asked for two types, or a two-coordinate lookup on a cube, is
- * refused. */
+ * asked for two types, or a two-coordinate lookup on a cube or a volume,
+ * is refused. */
 static void v9x_i9xx_ps20_declare1x(V9X_I9XX_PS20_GEN *g)
 {
     v9x_u32 types[V9X_I9XX_PS20_STAGES];
@@ -1753,8 +1760,10 @@ static void v9x_i9xx_ps20_declare1x(V9X_I9XX_PS20_GEN *g)
         } else if (inst->op == V9X_SM_OP_TEX ||
                    inst->op == V9X_SM_OP_TEXREG2RGB) {
             want = cube ? V9X_I9XX_FS_D0_SAMPLE_CUBE
-                        : V9X_I9XX_FS_D0_SAMPLE_2D;
-        } else if (cube) {
+                 : v9x_i9xx_ps20_stage_solid(g, stage)
+                       ? V9X_I9XX_FS_D0_SAMPLE_VOLUME
+                       : V9X_I9XX_FS_D0_SAMPLE_2D;
+        } else if (v9x_i9xx_ps20_stage_solid(g, stage)) {
             v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
             return;
         } else {

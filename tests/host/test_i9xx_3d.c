@@ -513,6 +513,8 @@ static void v9x_test_limits(struct v9x_i9xx_decode_limits *limits,
     limits->vertex_bytes = 0ul;
     limits->vertex_count = 0ul;
     limits->cull = 0ul;
+    limits->dx9 = 0;
+    limits->dx9_samplers = 0;
 }
 
 static void test_decoder_accepts_golden(void)
@@ -6032,8 +6034,9 @@ static void test_runtime_blend_pairs(void)
         CHECK(v9x_i9xx_blend_factor_known(codes[s]) != V9X_FALSE);
     }
     /* DST_ALPHA (7) and INV_DST_ALPHA (8), the 32-bit side's since
-     * framebuffer alpha (an A8R8G8B8 target). Anything past INV_DST_COLR
-     * stays excluded; 0 is "off" and never a factor. */
+     * framebuffer alpha (an A8R8G8B8 target); SRC_ALPHA_SATURATE (11) and
+     * the constant colour (12, 13) since DirectX 9's blending. The constant
+     * alpha pair past them stays excluded; 0 is "off" and never a factor. */
     CHECK(v9x_i9xx_blend_factor_known(0ul) == V9X_FALSE);
     CHECK(v9x_i9xx_blend_factor_known(V9X_I9XX_BLENDFACT_DST_ALPHA) !=
           V9X_FALSE);
@@ -6041,7 +6044,17 @@ static void test_runtime_blend_pairs(void)
           V9X_FALSE);
     CHECK(v9x_i9xx_blend_factor_known(7ul) != V9X_FALSE &&
           v9x_i9xx_blend_factor_known(8ul) != V9X_FALSE);
-    CHECK(v9x_i9xx_blend_factor_known(11ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_blend_factor_known(11ul) != V9X_FALSE &&
+          v9x_i9xx_blend_factor_known(12ul) != V9X_FALSE &&
+          v9x_i9xx_blend_factor_known(13ul) != V9X_FALSE);
+    CHECK(v9x_i9xx_blend_factor_known(14ul) == V9X_FALSE);
+    /* min(As, 1 - Ad) with no alpha to read is zero. */
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT,
+                                           V9X_FALSE) ==
+          V9X_I9XX_BLENDFACT_ZERO);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT,
+                                           V9X_TRUE) ==
+          V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT);
     /* On a target with no alpha (565, X8R8G8B8) the destination's alpha
      * is one, as Mesa's i915 rewrites it: DST_ALPHA becomes ONE and
      * INV_DST_ALPHA ZERO. With alpha, and for every other factor,
@@ -6098,7 +6111,7 @@ static void test_runtime_blend_pairs(void)
           V9X_STATUS_OK);
     CHECK(v9x_i9xx_build_runtime_state(0x00200000ul, 1024ul, 512ul, 384ul,
                                        0, 0ul, 0ul, 0ul, V9X_I9XX_COMPAREFUNC_LESS,
-                                       V9X_I9XX_BLENDFACT_SRC_ALPHA, 11ul,
+                                       V9X_I9XX_BLENDFACT_SRC_ALPHA, 14ul,
                                        0ul, 0ul, stream, 64ul, &produced) !=
           V9X_STATUS_OK);
 }

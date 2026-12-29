@@ -359,6 +359,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_fog.c',
         'src\chipsets\intel\i9xx_multitex.c',
         'src\chipsets\intel\i9xx_vbuf.c',
+        'src\chipsets\intel\i9xx_dx9.c',
         'src\chipsets\intel\i9xx_arena.c',
         'src\chipsets\intel\i9xx_vertex.c',
         'src\chipsets\intel\i9xx_3d_stream.c',
@@ -539,7 +540,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_hsw_map.c',
         'src\display32\d3d\d3d_mga_map.c',
         'tests\host\test_d3d_mga_map.c',
-        'src\display32\d3d\d3d_i9xx_target.c'
+        'src\display32\d3d\d3d_i9xx_target.c',
+        'src\display32\d3d\d3d_i9xx_dx9.c'
     ) + $backendSourceNames + @(
         'src\display16\display_component.c',
         'src\minivdd32\minivdd_component.c',
@@ -621,6 +623,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_surface_range.c',
         'tests\host\test_i9xx_pool.c',
         'tests\host\test_i9xx_vbuf.c',
+        'tests\host\test_i9xx_dx9.c',
         'tests\host\test_frame_grab.c',
         'tests\host\test_blt_key.c',
         'tests\host\test_blt_mask.c',
