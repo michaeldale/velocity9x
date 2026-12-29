@@ -84,6 +84,15 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
                                v9x_u32 *headers, v9x_u32 *samplers);
 
 /*
+ * One texture alone, a pixel shader's stage: sampler's state and the
+ * surface resolved as texture, into their two table entries. The signed
+ * formats are taken here only. A V9X_D3D_GA102_REFUSE_* reason.
+ */
+v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
+                                  const V9X_D3D_GA102_TEXTURE *texture,
+                                  v9x_u32 *header, v9x_u32 *words);
+
+/*
  * One triangle as the engine should get it. width and height are unit 0's
  * texture when it is point-sampled, else 0. Only a triangle whose corners
  * share one 1/w is changed: 1/w becomes 1, and a coordinate that starts and

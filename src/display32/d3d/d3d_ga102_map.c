@@ -210,7 +210,8 @@ static int v9x_d3d_ga102_address(v9x_u32 address, v9x_u32 *wrap)
 static v9x_u32 v9x_d3d_ga102_bytes_per_texel(v9x_u32 format)
 {
     return format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
-           format == V9X_GA102_D3D_TEX_X8R8G8B8 ? 4ul : 2ul;
+           format == V9X_GA102_D3D_TEX_X8R8G8B8 ||
+           format == V9X_GA102_D3D_TEX_Q8W8V8U8 ? 4ul : 2ul;
 }
 
 static int v9x_d3d_ga102_format_alpha(v9x_u32 format)
@@ -220,10 +221,16 @@ static int v9x_d3d_ga102_format_alpha(v9x_u32 format)
            format == V9X_GA102_D3D_TEX_A4R4G4B4;
 }
 
-/* sampler's texture, resolved as texture, into its two table entries. */
-static v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
-                                         const V9X_D3D_GA102_TEXTURE *texture,
-                                         v9x_u32 *header, v9x_u32 *words)
+/* A signed bump format, which no fixed-function combine reads. */
+static int v9x_d3d_ga102_format_signed(v9x_u32 format)
+{
+    return format == V9X_GA102_D3D_TEX_Q8W8V8U8 ||
+           format == V9X_GA102_D3D_TEX_V8U8;
+}
+
+v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
+                                  const V9X_D3D_GA102_TEXTURE *texture,
+                                  v9x_u32 *header, v9x_u32 *words)
 {
     struct v9x_ga102_d3d_texture view;
     struct v9x_ga102_d3d_sampler state;
@@ -432,6 +439,10 @@ static v9x_u32 v9x_d3d_ga102_map_units(const V9X_R3D_DRAW *draw,
     }
     for (index = 0ul; index < state->combine.units; ++index) {
         unit = index == 0ul ? &draw->texture : &draw->texture1;
+        if (texture != 0 &&
+            v9x_d3d_ga102_format_signed(texture[index].format)) {
+            return V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT;
+        }
         reason = v9x_d3d_ga102_map_texture(
             unit, texture != 0 ? &texture[index] : 0,
             headers + index * V9X_GA102_TABLE_WORDS,

@@ -1,7 +1,7 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: started. Slice 1 is done on the host; nothing here
-has run on the card.
+Date: 2026-12-29. Status: started. Slices 1 and 2 are written and pass on the
+host; nothing here has run on the card.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -17,10 +17,11 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 
 | Feature | HD 4600 | RTX 3080 | Slice |
 |---|---|---|---|
-| Pixel shaders 1.0 to 1.3 | yes | program builder on the host | 1, 2 |
-| DirectX 8 device (DDI 8) | yes | no | 2 |
+| Pixel shaders 1.0 to 1.3 | yes | written, not run | 1, 2 |
+| DirectX 8 device (DDI 8) | yes | written, not run | 2 |
 | Cube maps | yes | no | 3 |
-| Signed bump formats, L6V5U5, L16 | yes | no | 3 |
+| Signed bump formats Q8W8V8U8, V8U8 | yes | written, not run | 2 |
+| L6V5U5, L16 | yes | no | 3 |
 | Border colour, anisotropy, level bias | yes | no | 3 |
 | Stencil (D24S8) | yes | no | 4 |
 | Destination alpha in A8R8G8B8 targets | yes | no | 4 |
@@ -51,13 +52,16 @@ decides.
    in a model of the instructions, and inside the chip's scheduling rules.
    **Done 2026-12-29**: 26 programs, the largest 852 words.
 2. **`draw_shader` and DDI 8.** A vertex program for the 28-float vertex, four
-   textures, and a program store that takes programs of any size: the present
-   one has fixed 2 KiB places, and slice 1's largest program is 3.4 KiB. Then
-   the DDI 8 bit. The core claims cube maps with `draw_shader`, so
-   `cube_textures_off` stays set until slice 3. Gate: `V9XD32` on the card,
-   then 3DMark 2001 SE.
-3. **Texture kinds.** Cubes tiled as six layers, the signed formats, L16,
-   border colour, anisotropy and level bias.
+   textures, and a program store that takes programs of any size: the one
+   before had fixed 2 KiB places, and slice 1's largest program is 3.4 KiB.
+   Then the DDI 8 bit. The core publishes Q8W8V8U8 and V8U8 with
+   `draw_shader`, so those are here too. It would claim cube maps as well, so
+   `cube_textures_off` is set until slice 3. Gate: `V9XD32` on the card,
+   3DMark 2001 SE, then Max Payne and Hitman 2 as the owner
+   [describes them](../issues/2026-12-28-rtx3080-first-games-faults.md).
+   **Written 2026-12-29, host gates only.**
+3. **Texture kinds.** Cubes tiled as six layers, L6V5U5, L16, border colour,
+   anisotropy and level bias.
 4. **Stencil and alpha targets.** Z24S8 in place of the float Z for a 32-bit
    buffer, stencil state, two-sided stencil; alpha kept in a 32-bit target.
 5. **DirectX 9 with pixel shaders 2.0.** Encoder additions first, each held to

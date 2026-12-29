@@ -4,8 +4,8 @@
 (boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
 the game's sound loading, not ours. 6 fixed by measurement
 (boot 51), the owner's look owed. 7 open: the green background. 8 (Max
-Payne) fixed on the card. 9 (Hitman 2) its missing blend is drawn, the
-owner's look owed.** By the owner of M-Y594FB in the remote-help
+Payne) walls fixed, confirmed by the owner. 9 (Hitman 2) still wrong by the
+owner's look. 10 to 13 new from the owner's list of 2026-12-29.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
 Machine: GeForce RTX 3080 `10DE:2216`, Windows 98 SE, `nvidia` driver from
@@ -274,3 +274,38 @@ Nine of nine files by hash. V9XD32 passes at 32 bpp, 32 bpp with Z24 and
 Kombat 4 to the opponent ladder, Tarzan's menu and cutscenes, and the save
 above draw as expected, and the desktop comes back. A fight, Tarzan's levels
 and full-screen DOS were not run on this build.
+
+## The owner's list of 2026-12-29 (build `rt8-2`)
+
+From a file on the PC's desktop the owner pointed to in the chat. The driver
+offered DirectX 7 throughout. Nothing below has been traced yet.
+
+- **8, Max Payne:** the sky no longer shows through the walls. Item 10 is new.
+- **9, Hitman 2: still wrong.** The fog over the main menu's picture is
+  divided into areas of different brightness with hard edges, where it should
+  be smooth. The load game list's first save from the bottom, "Anathema",
+  opens with a cutscene whose brightness and sky are wrong at once.
+- **7, Hitman: Codename 47:** the green background is also behind the chosen
+  weapon's name in the selection menu. The game finds no Direct3D device at
+  1920x1080 full screen; 1024x768 and 1280x1024 work.
+- **10, Max Payne: the health bar and the exclamation mark are always shown,**
+  in cutscenes too, **and the comic strips are black,** with only their
+  buttons visible. To see both: start a new game; the first strip follows the
+  first cutscene.
+- **11, Syberia 2:** plays, but its films (Bink) stick and stutter.
+- **12, 3DMark:** 99 Max 14,704, emboss bump mapping in one pass "not
+  supported"; 2001 SE 5,115, with Nature, environment bump mapping, DOT3 and
+  the pixel shader "not supported".
+- **13, Tomb Raider's installer (DOS, full screen):** lines in the top sixth
+  of the screen and the rest blank.
+
+Half-Life's OpenGL is refused, as expected: the driver has no OpenGL for this
+card. Without a fault by the same list: KGEN98, Hercules, Road Rash, Mortal
+Kombat Trilogy, Claw, Riven, Mortal Kombat 4, Tarzan, FIFA 2000, Half-Life
+(Direct3D) and Syberia.
+
+Pixel shaders and DirectX 8 (slice 2 of
+[the plan](../plans/nvidia-ga102-dx8-dx9.md)) answer most of item 12. They
+also give the core a program for any texture stage setting, where DirectX 7's
+two-stage path approximates some. That may be items 9 and 10; it is a guess
+until the build has run.
