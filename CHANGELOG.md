@@ -6,6 +6,20 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.14.0 - not yet released
 
+- **`intel-gma` package, HD 2500 and HD 4000 (Ivy Bridge): faster Direct3D,
+  and DirectX 9 with shader model 3.0.** From sdz (GitHub PR 97). These chips
+  now draw most of Direct3D the way the HD 4600 does. New on them are hardware
+  T&L, vertex shaders, stencil buffers, four-channel float textures and
+  textures up to 4096 pixels.
+  - Measured by sdz on a desktop i7-3770K's HD 4000, with vsync off: 3DMark
+    2001 SE went from 7744 to 25827, 3DMark 2000 from 13963 to 26282 and
+    3DMark 99 from 24442 to 43560. 3DMark03's game tests now run, at 3369. The
+    HD 4600's scores did not change.
+  - The HD 2500 and the laptop HD 4000 (`8086:0166`) take the same path, and
+    no run on either is reported. No game's picture has been compared on an
+    HD 4000 for flicker, which the HD 4600 showed at high thread counts before
+    its fix.
+
 ## 1.13.1 - 2026-12-29
 
 - **`intel-gma` package, HD 2500 to HD 4600 class on a monitor above 165 MHz,
