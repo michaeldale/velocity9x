@@ -42,3 +42,18 @@ key goes into this process's copies of that surface
 On the M4800, V9XD32 T20 passes after V9XD32 and after V9XD9 (it failed
 after both before). The release checks now run V9XD32 once more after the
 other probes.
+
+## 2026-12-29: on the desktop HD 4600
+
+The fault does not show on the i5-4570 (HD 4600, `8086:0412`). On 1.13.0
+itself T20 passes there after all the release probes, and also after a reset
+followed by V9XD9, V9XD32 and V9XD32 again. Why the M4800 differs was not
+looked into, so the fix rests on sdz's measurement there.
+
+With the fix T20 still passes in all five runs, and every verdict of the
+release probes is what 1.13.0 gave. The code is shared by every Direct3D
+engine; the HD 7570 has run it too, with V9XD32 T20 passing after the other
+probes and V9XD9's verdicts unchanged.
+
+Changed on merging (GitHub PR 98): the key goes into the copy before the
+driver's table of keys is found full, since Haswell does not read that table.

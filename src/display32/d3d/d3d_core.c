@@ -1044,6 +1044,9 @@ void v9x_d3d_color_key_set(const V9X_DD_SURFACE_LCL *surface, DWORD flags,
             }
         }
     }
+    /* Before the table: an engine that reads the key from the surface needs
+     * it in the copy whether or not the table has room. */
+    v9x_d3d_held_key(surface, low, high);
     if (entry == 0) {
         return;                              /* table full: key not honoured */
     }
@@ -1051,7 +1054,6 @@ void v9x_d3d_color_key_set(const V9X_DD_SURFACE_LCL *surface, DWORD flags,
     entry->low = low;
     entry->high = high;
     entry->dirty = 1ul;
-    v9x_d3d_held_key(surface, low, high);
 }
 
 void v9x_d3d_color_key_touch(const V9X_DD_SURFACE_LCL *surface)

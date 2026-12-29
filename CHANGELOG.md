@@ -14,6 +14,12 @@ build identifier so exact guest-tested binaries remain traceable.
   needs the replacement (GitHub issue 81) loses the larger sizes for one start,
   then has them again. Tested without hardware only
   ([record](docs/decisions/2026-12-29-hd4000-sizes-over-165-mhz.md)).
+- **`intel-gma` package, HD 4600 class: textures with a transparent colour stay
+  right after a DirectX 8 or 9 program has run.** Their transparent parts were
+  drawn until the next restart. Contributed by sdz (GitHub PR 98), who measured
+  it on a Dell Precision M4800; on an i5-4570 the fault does not appear and
+  nothing changed
+  ([issue](docs/issues/2026-12-28-hd4600-colour-key-after-ddi8.md)).
 
 ## 1.13.0 - 2026-12-28
 
