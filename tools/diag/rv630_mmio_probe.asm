@@ -56,6 +56,9 @@ RV_DEVICE_RS880M        equ 9712h
 ; R7xx keeps R6xx's CONFIG_MEMSIZE and BAR2 but moves the memory
 ; controller's frame buffer location to 2024h (radeon_reg.h).
 RV_DEVICE_RV730         equ 9490h
+; The Mobility Radeon HD 4570 (M92, an RV710), 2026-12-29, read for its
+; survey: R7xx as the RV730.
+RV_DEVICE_M92           equ 9553h
 RV_CFG_BAR2            equ 18h
 RV_CFG_BAR2_HIGH        equ 1ch
 RV_MMIO_BYTES           equ 00010000h
@@ -333,6 +336,8 @@ BeginProc RV_Capture
     cmp     ax, RV_DEVICE_RS880M
     je      short RV_Capture_Check_Base
     cmp     ax, RV_DEVICE_RV730
+    je      short RV_Capture_Check_Base
+    cmp     ax, RV_DEVICE_M92
     je      short RV_Capture_Check_Base
     or     RVResult[4], RV_ST_NOT_ACCEPTED
     jmp     RV_Capture_Done

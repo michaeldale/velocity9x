@@ -461,13 +461,13 @@ static v9x_u32 v9x_d3d_r6_map(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_r6_map_draw(draw, &texture, heap_gpu,
                                  v9x_d3d_r6_depth_bytes(draw), state, vs_slot,
                                  ps_slot, lit);
-    /* The RV610 has no vertex cache: its vertex buffers are synced through
-     * the texture cache (r6_3d.c's build_state, xf86's
+    /* The RV610 and RV710 have no vertex cache: their vertex buffers are
+     * synced through the texture cache (r6_3d.c's build_state, xf86's
      * r600_set_vtx_resource). */
-    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV610) {
+    if (V9X_R6_CHIP_HAS_NO_VC(v9x_r6_cp_chip())) {
         state->vertex_cache = 0ul;
     }
-    state->r7xx = v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 ? 1ul : 0ul;
+    state->r7xx = V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip()) ? 1ul : 0ul;
     return reason;
 }
 

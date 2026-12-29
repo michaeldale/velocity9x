@@ -1,0 +1,19 @@
+{
+    "Name":  "hd4570m",
+    "Family":  "ati",
+    "Baseline":  true,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.21.0",
+    "Boot":  41,
+    "Desktop":  true,
+    "AnswerSeconds":  5,
+    "ThreeDMark":  "finished in 6.2 min, last FlipHandled 7954",
+    "Counters":  "draws +477115, into presented +0, refused batches +0, engine stalls +0, FilterMagSeen 0x6",
+    "CounterFlags":  "",
+    "Adapter":  "1002:9553",
+    "AdapterMismatch":  false
+}
