@@ -230,6 +230,62 @@ v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
            fog_per_pixel == 0ul ? 1ul : 0ul;
 }
 
+/* An IEEE single's exponent field, and the exponents from which every value is
+ * whole (2^23) and below which none but zero is (2^0). */
+#define V9X_D3D_STATE_FLOAT_EXPONENT 0x7f800000ul
+#define V9X_D3D_STATE_FLOAT_MANTISSA 0x007ffffful
+#define V9X_D3D_STATE_FLOAT_BIAS     127ul
+#define V9X_D3D_STATE_FLOAT_WHOLE    150ul
+
+typedef union v9x_d3d_state_float {
+    float value;
+    v9x_u32 bits;
+} V9X_D3D_STATE_FLOAT;
+
+/* From the bits throughout: there is no runtime to floor with, and Open
+ * Watcom's float compares do not see a NaN. */
+float v9x_d3d_state_repeat_base(float a, float b, float c)
+{
+    V9X_D3D_STATE_FLOAT least;
+    V9X_D3D_STATE_FLOAT corner[3];
+    v9x_u32 exponent;
+    v9x_u32 fraction;
+    v9x_u32 index;
+
+    corner[0].value = a;
+    corner[1].value = b;
+    corner[2].value = c;
+    for (index = 0ul; index < 3ul; ++index) {
+        if ((corner[index].bits & V9X_D3D_STATE_FLOAT_EXPONENT) ==
+            V9X_D3D_STATE_FLOAT_EXPONENT) {
+            return 0.0f;
+        }
+    }
+    least = corner[0];
+    if (corner[1].value < least.value) {
+        least = corner[1];
+    }
+    if (corner[2].value < least.value) {
+        least = corner[2];
+    }
+
+    exponent = (least.bits & V9X_D3D_STATE_FLOAT_EXPONENT) >> 23;
+    if (exponent >= V9X_D3D_STATE_FLOAT_WHOLE) {
+        return least.value;
+    }
+    if (exponent < V9X_D3D_STATE_FLOAT_BIAS) {
+        return least.value < 0.0f ? -1.0f : 0.0f;
+    }
+    fraction = V9X_D3D_STATE_FLOAT_MANTISSA >>
+               (exponent - V9X_D3D_STATE_FLOAT_BIAS);
+    if ((least.bits & fraction) == 0ul) {
+        return least.value;
+    }
+    /* Cut toward zero, which below zero is one too high. */
+    least.bits &= ~fraction;
+    return least.value < 0.0f ? least.value - 1.0f : least.value;
+}
+
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
                                    v9x_u32 depth_pitch)
 {

@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-30 Half-Life in Direct3D uses Microsoft's software renderer on the vbe package, though ours is offered; suspects are the perspective and square-only claims, untested](2026-12-30-half-life-passes-over-software-d3d.md)
+- [2026-12-30 CPU rasterizer: a triangle spanning more than 32 texture repeats has its pattern shrunk; seen in V9XDDP on the i5-4570, in no game](2026-12-30-cpu-rasterizer-32-repeats-a-triangle.md)
 - [2026-12-30 Software Direct3D: a dotted line one pixel wide along a corner of Ballance's sky, clean on the HD 4600; cause unknown](2026-12-30-software-d3d-line-along-sky-corner.md)
 - [2026-12-30 CPU rasterizer: a flat surface cut into other triangles gets another depth, so a second pass misses 3 to 32 % of its pixels; in a host program, seen in no game](2026-12-30-cpu-rasterizer-depth-depends-on-the-cut.md)
 - [2026-12-30 HD 5450: one bush of solid blue in the Far Cry demo after a swim; not known to be ours](2026-12-30-far-cry-blue-bush-after-water.md)
@@ -239,6 +239,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 Half-Life in Direct3D used Microsoft's software renderer on the vbe package; it wants perspective textures, claimed and drawn since the same day](2026-12-30-half-life-passes-over-software-d3d.md)
 - [2026-12-29 Software Direct3D claimed specular highlights and drew none on DrawPrimitive; fixed 2026-12-30, V9XDDP's two checks read 1 on the i5-4570's vbe package, no game run](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Every family: colour-keyed blits were done by the CPU reading video memory one byte at a time, and did not wait for a pending flip; Moorfrosch XXL on the Cezanne (M-VEYK4N) from under 4 to 35 flips a second and no flicker, confirmed by the owner; fixed in `930bc2df4`, run on the t630 and the Cezanne only](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)
 - [2026-12-22 GMA 950: white areas in 3DMark03's Game Tests 2 and 3; closed 2026-12-29: DirectX 9 states not claimed, then shader results kept in a register the part does not have](2026-12-22-gen3-3dmark03-white-areas.md)

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-30 Software Direct3D draws textures in perspective, and Half-Life takes the device: 29.7 fps in a 400x300 window on the i5-4570, its picture nearer the HD 4600's than Microsoft's renderer; textures far from their origin no longer smear](2026-12-30-software-d3d-perspective.md)
 - [2026-12-30 The first games on software Direct3D, i5-4570: Ballance runs on our renderer at 15.6 fps and looks as on the HD 4600 but for a dotted line in its sky; Half-Life passes our device over for Microsoft's renderer; menu only, no level played](2026-12-30-software-d3d-first-games.md)
 - [2026-12-30 Software Direct3D draws specular highlights, added after the texture and before the fog: V9XDDP's two checks go from 0 to 1 on the i5-4570; none seen in 3DMark 2000's frames, no game run](2026-12-30-software-d3d-specular.md)
 - [2026-12-30 The Far Cry demo on the HD 5450: its trees, sea and ground were missing for want of room for its 345 pixel shaders and for two stage states looked for under the wrong number; both fixed, it draws at 7 to 13 fps](2026-12-30-hd5450-far-cry-demo.md)

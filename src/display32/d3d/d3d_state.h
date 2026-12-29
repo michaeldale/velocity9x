@@ -265,4 +265,13 @@ v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func);
 v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
                                 v9x_u32 fog_per_pixel);
 
+/*
+ * The whole repeats to take from one axis of a wrapped triangle's texture
+ * coordinates so that the least of the three lands in [0, 1): its floor. The
+ * same shift for all three samples the same texels. Taken while they are
+ * floats, a surface may lie any number of repeats from the origin; Half-Life's
+ * walls do. 0 when a corner is infinite or NaN.
+ */
+float v9x_d3d_state_repeat_base(float a, float b, float c);
+
 #endif

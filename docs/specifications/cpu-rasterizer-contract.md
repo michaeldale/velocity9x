@@ -78,7 +78,12 @@ Where this document says "tested", the test is named. Where it says
   (`test_perspective_equal_q_is_affine`). When they differ, u * q, v * q
   and q are interpolated linearly and each textured pixel divides them
   back: perspective correction, which OpenGL 1.1 requires for texture
-  coordinates and which Direct3D's software engine does not yet claim.
+  coordinates and which Direct3D's software engine claims since 2026-12-30.
+  - The engine takes a wrapped triangle's whole repeats off first, as floats
+    (`v9x_d3d_state_repeat_base`, `test_repeat_base`), so a surface may lie
+    any distance from the texture's origin. One spanning more than 32
+    repeats is pulled back to 32
+    (`docs/issues/2026-12-30-cpu-rasterizer-32-repeats-a-triangle.md`).
   - `q` is the reciprocal of the homogeneous w as 1.16, normalised by the
     caller so the triangle's nearest vertex is `V9X_D3D_RASTER_Q_ONE` and
     no vertex is below 1 - only ratios within one triangle matter. A

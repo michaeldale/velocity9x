@@ -152,6 +152,7 @@
 #define D3DRENDERSTATE_ZFUNC 23ul
 #define D3DRENDERSTATE_DITHERENABLE 26ul
 #define D3DRENDERSTATE_TEXTUREHANDLE 1ul
+#define D3DRENDERSTATE_TEXTUREPERSPECTIVE 4ul
 #define D3DRENDERSTATE_TEXTUREMAG 17ul
 #define D3DRENDERSTATE_TEXTUREMIN 18ul
 #define D3DRENDERSTATE_SRCBLEND 19ul
@@ -295,6 +296,7 @@ typedef struct d32_object { void **vtbl; } D32_OBJECT;
 #define D3DPRASTERCAPS_FOGVERTEX 0x00000080ul
 #define D3DPRASTERCAPS_WBUFFER 0x00040000ul
 #define D3DZB_USEW 2ul
+#define D3DPTEXTURECAPS_PERSPECTIVE 0x00000001ul
 #define D3DPTEXTURECAPS_TRANSPARENCY 0x00000008ul
 #define D3DPTFILTERCAPS_MIPNEAREST 0x00000004ul
 #define D3DPTBLENDCAPS_DECALALPHA 0x00000004ul
@@ -1608,6 +1610,16 @@ static DWORD d32_texture(D32_OBJECT *ddraw, D32_OBJECT *device,
  *                   Published as T20ModAlphaOk (1 = right), not in T20's
  *                   verdict: it was added on 2026-11-17 for a fault several
  *                   back ends still have.
+ *   Perspective x 400, y 240: T6's quadrant texture, DECAL, rhw 1 at the
+ *                   left edge and 0.25 at the right. In perspective the
+ *                   texture's middle lands 0.8 of the way across: red still
+ *                   at column 31 of 48 (0.66), green by column 43. Drawn
+ *                   flat, column 31 is green already.
+ *   FarRepeat x 456, y 240: the same texture, flat, tu from 40 to 41 - red
+ *                   then green, as from 0 to 1. The CPU engine held tu to 16
+ *                   until 2026-12-30 and smeared Half-Life's walls. Published
+ *                   as T20FarRepeatOk, not in the verdict: a device may limit
+ *                   its repeats, and most have not run it.
  *
  * A device that refuses one of these draws leaves the band's clear colour
  * there, which fails.
@@ -1616,6 +1628,10 @@ static DWORD d32_texture(D32_OBJECT *ddraw, D32_OBJECT *device,
 #define D32_T20_SIZE 48.0f
 #define D32_T20_ALPHA_X 288.0f
 #define D32_T20_MODALPHA_X 344.0f
+#define D32_T20_PERSPECTIVE_X 400.0f
+#define D32_T20_FAR_X 456.0f
+/* Those two's distance below the band, clear of T22's quads. */
+#define D32_T20_LOWER 144.0f
 
 typedef HRESULT (WINAPI *d32_set_color_key_fn)(D32_OBJECT *, DWORD,
                                                DWORD *);
@@ -1779,6 +1795,28 @@ static void d32_t20_draw(D32_OBJECT *ddraw, D32_OBJECT *device,
     d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, 0ul);
     d32_state(device, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_DECAL);
 
+    /* Perspective, the right edge four times as far away, and a texture
+     * forty repeats from its origin. */
+    if (t6_handle != 0ul) {
+        d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, t6_handle);
+        d32_state(device, D3DRENDERSTATE_TEXTUREPERSPECTIVE, 1ul);
+        d32_t20_quad(v, D32_T20_PERSPECTIVE_X, 0xfffffffful, 0ul);
+        for (index = 0ul; index < 6ul; ++index) {
+            v[index].sy += D32_T20_LOWER;
+        }
+        v[1].rhw = 0.25f;
+        v[3].rhw = 0.25f;
+        v[4].rhw = 0.25f;
+        d32_hx("T20PerspectiveHr", (DWORD)d32_draw(device, v, 6ul));
+        d32_t20_quad(v, D32_T20_FAR_X, 0xfffffffful, 0ul);
+        for (index = 0ul; index < 6ul; ++index) {
+            v[index].sy += D32_T20_LOWER;
+            v[index].tu += 40.0f;
+        }
+        d32_hx("T20FarRepeatHr", (DWORD)d32_draw(device, v, 6ul));
+        d32_state(device, D3DRENDERSTATE_TEXTUREHANDLE, 0ul);
+    }
+
     /* The W-buffer (2026-12-20), where the device publishes one: at
      * (320, 300), green at w 2 with sz 0.9, then red at w 4 with sz 0.1,
      * LESS. Ordered by w, green stays; by z, red would cover it. The
@@ -1843,11 +1881,16 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     ok |= d32_t20_point(desc, "AlphaHoleG", 300ul, 132ul, 0x00404040ul) << 14;
     ok |= d32_t20_point(desc, "AlphaGreen", 324ul, 132ul, 0x00008000ul) << 15;
     ok |= d32_t20_point(desc, "WBuffer", 336ul, 316ul, 0x0000ff00ul) << 16;
+    ok |= d32_t20_point(desc, "PerspectiveNear", 431ul, 252ul, 0x00ff0000ul)
+          << 17;
+    ok |= d32_t20_point(desc, "PerspectiveFar", 443ul, 252ul, 0x0000ff00ul)
+          << 18;
     d32_hx("T20Ok", ok);
 
     /* Only the parts the device advertises count: fog bits 0-1, ADD 2-3,
      * DECALALPHA 4-7, the colour key 8-11, the alpha test with its
-     * ZERO/SRCCOLOR lightmap pass 12-15. T20Ok still shows them all. */
+     * ZERO/SRCCOLOR lightmap pass 12-15, the W-buffer 16, perspective
+     * 17-18. T20Ok still shows them all. */
     if ((d32_tri_raster_caps & D3DPRASTERCAPS_FOGVERTEX) != 0ul) {
         expected |= 0x003ul;
     }
@@ -1867,9 +1910,16 @@ static DWORD d32_t20_judge(const D32_SURFACE_DESC *desc)
     if ((d32_tri_raster_caps & D3DPRASTERCAPS_WBUFFER) != 0ul) {
         expected |= 0x10000ul;
     }
+    if ((d32_tri_texture_caps & D3DPTEXTURECAPS_PERSPECTIVE) != 0ul) {
+        expected |= 0x60000ul;
+    }
     d32_hx("T20Expected", expected);
 
-    /* ModAlpha, outside the verdict (see the block comment). */
+    /* FarRepeat and ModAlpha, outside the verdict (see the block comment). */
+    d32_hx("T20FarRepeatOk",
+           d32_t20_point(desc, "FarRepeatRed", 468ul, 252ul, 0x00ff0000ul) &
+               d32_t20_point(desc, "FarRepeatGreen", 492ul, 252ul,
+                             0x0000ff00ul));
     d32_hx("T20ModAlphaOk",
            d32_t20_point(desc, "ModAlphaHole", 356ul, 108ul, 0x00808080ul) &
                d32_t20_point(desc, "ModAlphaRed", 380ul, 108ul,

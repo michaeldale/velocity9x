@@ -113,10 +113,9 @@
  * thirty-three repeats that is 1,140,850,688, which leaves most of a bit
  * spare.
  *
- * Thirty-three and not thirty-two because the engine normalises: it clamps a
- * float coordinate to plus or minus sixteen repeats, so a triangle can span
- * thirty-two of them, and shifting the smallest corner into the first repeat
- * leaves the largest just short of the thirty-third. See
+ * Thirty-three and not thirty-two because the engine moves a triangle's
+ * smallest corner into the first repeat and then lets the largest reach
+ * thirty-two, which is inside the thirty-third. See
  * V9X_D3D_SOFT_TEXCOORD_LIMIT in d3d_soft.c, which is the other half of this
  * number.
  */

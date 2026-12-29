@@ -72,17 +72,17 @@ typedef char v9x_assert_soft_subpixel[
 #define V9X_D3D_SOFT_TEXCOORD_SCALE 65536.0f
 
 /*
- * How far outside the first repeat a coordinate is allowed to reach, in
- * repeats, before the conversion clamps it.
+ * How far a wrapped triangle's coordinates may reach, in repeats, once its
+ * least corner has been moved into the first (v9x_d3d_state_repeat_base).
  *
- * Sixteen either way, so a triangle can span thirty-two repeats, and after
- * normalisation its largest corner sits just short of the thirty-third - which
- * is V9X_D3D_RASTER_TEXCOORD_REPEATS and the assertion below holds the two
+ * Thirty-two, so the largest coordinate is inside the thirty-third repeat -
+ * V9X_D3D_RASTER_TEXCOORD_REPEATS, and the assertion below holds the two
  * numbers together. A limit is needed at all because tu is a float from an
  * application and may be anything; without one the scaled value would overflow
- * before the rasterizer ever saw it.
+ * before the rasterizer ever saw it. Until 2026-12-30 it was sixteen either
+ * way of the origin, before the move, and a wall further out was smeared.
  */
-#define V9X_D3D_SOFT_TEXCOORD_LIMIT 16.0f
+#define V9X_D3D_SOFT_TEXCOORD_LIMIT 32.0f
 
 typedef char v9x_assert_soft_texcoord_limit[
     (V9X_D3D_RASTER_TEXCOORD_REPEATS == 33l) ? 1 : -1];
@@ -578,7 +578,6 @@ static int v9x_d3d_soft_ready(void)
  *     CLAMP is published because clamping is what it actually does.
  *   - The four mip filter caps. Nothing selects a mip level; a mipmapped
  *     surface is accepted and its top level sampled.
- *   - D3DPTEXTURECAPS_PERSPECTIVE. Interpolation is linear in screen space.
  *   - D3DPTBLENDCAPS_COPY. Distinguished from DECAL only by alpha.
  *
  * Published and each held to a measured pixel: RGB colour model, float TL
@@ -687,7 +686,10 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
          */
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
+    /* Perspective whatever TEXTUREPERSPECTIVE says, as on every engine: the
+     * core does not carry that state. */
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureCaps =
+        V9X_D3DPTEXTURECAPS_PERSPECTIVE |
         V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY |
         V9X_D3DPTEXTURECAPS_ALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureFilterCaps =
@@ -922,14 +924,10 @@ static v9x_s32 v9x_d3d_soft_depth(float value)
 }
 
 /*
- * A texture coordinate, scaled into the sampler's 0..65535 range.
- *
- * Clamped to one repeat rather than wrapped, because the range holds exactly
- * one - see V9X_D3D_RASTER_TEXCOORD_MAX for the arithmetic, and note that
- * describe_caps therefore publishes CLAMP and not WRAP. An application that
- * asks for tiling gets the edge texel stretched instead, which is wrong but
- * visibly wrong, where wrapping a coordinate the interpolator cannot carry
- * would put a seam in the middle of every triangle.
+ * A texture coordinate as the sampler's 16.16: one repeat under CLAMP, up to
+ * V9X_D3D_SOFT_TEXCOORD_LIMIT under WRAP, where `value` has had its triangle's
+ * whole repeats taken off, so that nothing here is below zero but a corner
+ * beside a NaN. The rasterizer refuses a negative coordinate.
  *
  * NaN resolves to zero in both modes, found from its bits as the depth
  * conversion above finds it. Left to the comparisons, a negative NaN reached
@@ -940,107 +938,17 @@ static v9x_s32 v9x_d3d_soft_texcoord(float value, int wrapping)
     if (v9x_d3d_soft_is_nan(value)) {
         return 0l;
     }
+    if (!(value > 0.0f)) {
+        return 0l;
+    }
     if (!wrapping) {
         if (value >= 1.0f) {
             return V9X_D3D_RASTER_TEXCOORD_ONE - 1l;
         }
-        if (!(value > 0.0f)) {
-            return 0l;
-        }
-        return (v9x_s32)v9x_float_to_long(value *
-                                          V9X_D3D_SOFT_TEXCOORD_SCALE);
-    }
-
-    /* Wrapping: negative is meaningful and the caller shifts the triangle
-     * into range afterwards, so only the magnitude is bounded here. */
-    if (value > V9X_D3D_SOFT_TEXCOORD_LIMIT) {
+    } else if (value > V9X_D3D_SOFT_TEXCOORD_LIMIT) {
         value = V9X_D3D_SOFT_TEXCOORD_LIMIT;
     }
-    if (value < -V9X_D3D_SOFT_TEXCOORD_LIMIT) {
-        value = -V9X_D3D_SOFT_TEXCOORD_LIMIT;
-    }
     return (v9x_s32)v9x_float_to_long(value * V9X_D3D_SOFT_TEXCOORD_SCALE);
-}
-
-/*
- * The whole number of repeats at or below a coordinate, as a coordinate.
- *
- * Written as a division and a correction rather than as a mask, although the
- * repeat is a power of two: masking a negative value assumes two's complement
- * and C89 does not promise it, and this is exactly the kind of assumption that
- * holds on every compiler anyone tries until it does not.
- */
-static v9x_s32 v9x_d3d_soft_repeat_base(v9x_s32 value)
-{
-    v9x_s32 whole = value / V9X_D3D_RASTER_TEXCOORD_ONE;
-
-    if (value < 0l && (value % V9X_D3D_RASTER_TEXCOORD_ONE) != 0l) {
-        whole -= 1l;
-    }
-    return whole * V9X_D3D_RASTER_TEXCOORD_ONE;
-}
-
-/*
- * Shift a triangle's texture coordinates into the rasterizer's range without
- * changing which texels it samples.
- *
- * Under WRAP the sampled texel depends only on the coordinate modulo one
- * repeat, so subtracting a whole number of repeats from all three vertices at
- * once leaves the picture identical and moves the triangle to where the
- * rasterizer will accept it - which it must, because the rasterizer refuses a
- * negative coordinate outright rather than wrapping it, and a shift that was
- * not the same for all three would shear the texture across the triangle.
- *
- * The smallest corner lands in the first repeat, so the largest lands below
- * V9X_D3D_SOFT_TEXCOORD_LIMIT * 2 + 1 repeats. That is the number
- * V9X_D3D_RASTER_TEXCOORD_REPEATS is set to.
- */
-/* The same shift for one axis of three corners: unit 1's coordinates,
- * which wrap or clamp by unit 1's own address mode. */
-static void v9x_d3d_soft_normalise_axis(v9x_s32 *a, v9x_s32 *b, v9x_s32 *c)
-{
-    v9x_s32 base = *a;
-
-    if (*b < base) {
-        base = *b;
-    }
-    if (*c < base) {
-        base = *c;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    *a -= base;
-    *b -= base;
-    *c -= base;
-}
-
-static void v9x_d3d_soft_normalise(V9X_D3D_RASTER_VERTEX *triangle)
-{
-    v9x_s32 base;
-    DWORD corner;
-
-    base = triangle[0].u;
-    if (triangle[1].u < base) {
-        base = triangle[1].u;
-    }
-    if (triangle[2].u < base) {
-        base = triangle[2].u;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    for (corner = 0ul; corner < 3ul; ++corner) {
-        triangle[corner].u -= base;
-    }
-
-    base = triangle[0].v;
-    if (triangle[1].v < base) {
-        base = triangle[1].v;
-    }
-    if (triangle[2].v < base) {
-        base = triangle[2].v;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    for (corner = 0ul; corner < 3ul; ++corner) {
-        triangle[corner].v -= base;
-    }
 }
 
 /*
@@ -1049,17 +957,20 @@ static void v9x_d3d_soft_normalise(V9X_D3D_RASTER_VERTEX *triangle)
  * The colour is 0x00RRGGBB and is unpacked into separate channels because each
  * one is interpolated independently. Packing to RGB565 happens per pixel, at
  * the far end of the interpolation, not here.
+ *
+ * base_u and base_v are the whole repeats the triangle is moved by, the same
+ * for its three vertices or the texture would shear across it; 0 under CLAMP.
  */
 static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
                                 const V9X_R3D_DRAW *draw,
-                                int wrapping,
+                                int wrapping, float base_u, float base_v,
                                 V9X_D3D_RASTER_VERTEX *result)
 {
     result->x = v9x_d3d_soft_coordinate(source->sx, draw->target.width);
     result->y = v9x_d3d_soft_coordinate(source->sy, draw->target.height);
     result->z = v9x_d3d_soft_depth(source->sz);
-    result->u = v9x_d3d_soft_texcoord(source->tu, wrapping);
-    result->v = v9x_d3d_soft_texcoord(source->tv, wrapping);
+    result->u = v9x_d3d_soft_texcoord(source->tu - base_u, wrapping);
+    result->v = v9x_d3d_soft_texcoord(source->tv - base_v, wrapping);
     result->red = (v9x_s32)((source->color >> 16) & 0xfful);
     result->green = (v9x_s32)((source->color >> 8) & 0xfful);
     result->blue = (v9x_s32)(source->color & 0xfful);
@@ -1067,9 +978,7 @@ static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
      * with no blend ignores it, and reading it only when blending is enabled
      * would make the vertex mean two different things. */
     result->alpha = (v9x_s32)((source->color >> 24) & 0xfful);
-    /* Affine, as this engine has always drawn: its caps do not claim
-     * D3DPTEXTURECAPS_PERSPECTIVE, and feeding the vertex's rhw here is a
-     * Direct3D behaviour change that gets its own gate. */
+    /* Affine until v9x_d3d_soft_perspective sets a textured triangle's. */
     result->q = V9X_D3D_RASTER_Q_ONE;
     /* The fog factor, 255 for none; read only when the draw is fogged. */
     result->fog = (v9x_s32)(source->specular >> 24);
@@ -1146,7 +1055,7 @@ static int v9x_d3d_soft_texture_levels(const V9X_R3D_TEXTURE *source,
 }
 
 /*
- * Perspective for an explicit triangle: q is each vertex's rhw over the
+ * Perspective for a textured triangle: q is each vertex's rhw over the
  * triangle's largest, as 1.16 (the rasterizer's V9X_D3D_RASTER_VERTEX.q),
  * never below 1. Equal rhw gives equal q and the affine path. A triangle
  * with a non-positive or non-finite rhw stays affine rather than divide by
@@ -1410,36 +1319,49 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         V9X_D3D_RASTER_VERTEX own[3];
         V9X_D3D_RASTER_VERTEX *triangle =
             rows != 0 ? v9x_soft_rows_next(rows) : own;
+        float base_u = 0.0f;
+        float base_v = 0.0f;
+        float base_u1 = 0.0f;
+        float base_v1 = 0.0f;
         DWORD corner;
 #ifdef V9X_SOFT_CENSUS_BUILD
         DWORD census_at = v9x_rdtsc_low();
 #endif
 
+        if (wrapping) {
+            const V9X_R3D_VERTEX *source = &vertices[index * 3ul];
+
+            base_u = v9x_d3d_state_repeat_base(source[0].tu, source[1].tu,
+                                               source[2].tu);
+            base_v = v9x_d3d_state_repeat_base(source[0].tv, source[1].tv,
+                                               source[2].tv);
+        }
+        /* Unit 1 wraps or clamps by its own address mode. */
+        if (wrapping1) {
+            const float *tex1 = &draw->texcoords1[index * 6ul];
+
+            base_u1 = v9x_d3d_state_repeat_base(tex1[0], tex1[2], tex1[4]);
+            base_v1 = v9x_d3d_state_repeat_base(tex1[1], tex1[3], tex1[5]);
+        }
         for (corner = 0ul; corner < 3ul; ++corner) {
             const V9X_R3D_VERTEX *source = &vertices[index * 3ul + corner];
 
-            v9x_d3d_soft_vertex(source, draw, wrapping, &triangle[corner]);
+            v9x_d3d_soft_vertex(source, draw, wrapping, base_u, base_v,
+                                &triangle[corner]);
             if (texture1_arg != 0) {
                 const float *tex1 =
                     &draw->texcoords1[(index * 3ul + corner) * 2ul];
 
-                triangle[corner].u1 = v9x_d3d_soft_texcoord(tex1[0],
-                                                            wrapping1);
-                triangle[corner].v1 = v9x_d3d_soft_texcoord(tex1[1],
-                                                            wrapping1);
+                triangle[corner].u1 = v9x_d3d_soft_texcoord(
+                    tex1[0] - base_u1, wrapping1);
+                triangle[corner].v1 = v9x_d3d_soft_texcoord(
+                    tex1[1] - base_v1, wrapping1);
             }
         }
-        if (explicit_draw && texture_arg != 0) {
+        /* Direct3D's too since 2026-12-30; it drew flat before, while the
+         * core's clipper already cut its triangles in perspective. */
+        if (texture_arg != 0) {
             v9x_d3d_soft_perspective(&vertices[index * 3ul], triangle);
-        }
-        if (wrapping) {
-            v9x_d3d_soft_normalise(triangle);
-        }
-        if (wrapping1) {
-            v9x_d3d_soft_normalise_axis(&triangle[0].u1, &triangle[1].u1,
-                                        &triangle[2].u1);
-            v9x_d3d_soft_normalise_axis(&triangle[0].v1, &triangle[1].v1,
-                                        &triangle[2].v1);
         }
 #ifdef V9X_SOFT_CENSUS_BUILD
         census_convert += v9x_rdtsc_low() - census_at;

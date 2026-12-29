@@ -746,6 +746,44 @@ static void test_fog_folds(void)
     SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 1ul) == 0ul);
 }
 
+static float state_float(v9x_u32 bits)
+{
+    union {
+        v9x_u32 bits;
+        float value;
+    } stored;
+
+    stored.bits = bits;
+    return stored.value;
+}
+
+static void test_repeat_base(void)
+{
+    /* The least corner's floor, whichever corner it is. */
+    SCHECK(v9x_d3d_state_repeat_base(40.25f, 41.0f, 47.5f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(47.5f, 40.25f, 41.0f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(41.0f, 47.5f, 40.25f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-300.5f, -299.0f, 2.0f) == -301.0f);
+    /* Whole numbers are their own floor. */
+    SCHECK(v9x_d3d_state_repeat_base(-64.0f, -63.5f, -60.0f) == -64.0f);
+    SCHECK(v9x_d3d_state_repeat_base(1.0f, 1.5f, 2.0f) == 1.0f);
+    /* Inside the first repeat nothing moves; just below zero, one does. */
+    SCHECK(v9x_d3d_state_repeat_base(0.0f, 0.5f, 1.0f) == 0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(0.999f, 0.5f, 3.0f) == 0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-0.001f, 0.5f, 1.0f) == -1.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-0.0f, 0.5f, 1.0f) == 0.0f);
+    /* Past 2^23 every float is whole. */
+    SCHECK(v9x_d3d_state_repeat_base(1.0e9f, 1.0e9f, 1.0e9f) == 1.0e9f);
+    SCHECK(v9x_d3d_state_repeat_base(-1.0e9f, 0.0f, 0.0f) == -1.0e9f);
+    /* Infinity and NaN of either sign, in any corner. */
+    SCHECK(v9x_d3d_state_repeat_base(state_float(0x7f800000ul), 5.5f, 6.0f) ==
+           0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(5.5f, state_float(0xffc00000ul), 6.0f) ==
+           0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(5.5f, 6.0f, state_float(0x7fc00000ul)) ==
+           0.0f);
+}
+
 /*
  * The census key: each state in its own bits, so two draws share a key
  * only when they share every state packed. 3DMark 2000's salmon terrain on
@@ -923,6 +961,7 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_blend_pair();
     test_alpha_tests();
     test_fog_folds();
+    test_repeat_base();
     test_values_match_d3dtypes();
     test_every_field_routes();
     test_stencil_needs_a_buffer();

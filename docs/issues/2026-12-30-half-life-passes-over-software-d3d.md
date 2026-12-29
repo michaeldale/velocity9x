@@ -1,7 +1,9 @@
 # Half-Life in Direct3D uses Microsoft's software renderer instead of ours
 
-Date: 2026-12-30. Machine: i5-4570, `vbe` package at `347d8083b`, boot 698. Status: open,
-cause unknown.
+Date: 2026-12-30. Machine: i5-4570, `vbe` package at `347d8083b`, boot 698. Status: FIXED
+2026-12-30: the game wants `D3DPTEXTURECAPS_PERSPECTIVE`, now claimed and drawn
+([record](../decisions/2026-12-30-software-d3d-perspective.md)). 57 % of its time is in our
+rasterizer since.
 Record: [the first games](../decisions/2026-12-30-software-d3d-first-games.md).
 
 Half-Life 1.1.1.0 with `-d3d` starts and plays, but V9XPROF puts its time in D3DIM.DLL
