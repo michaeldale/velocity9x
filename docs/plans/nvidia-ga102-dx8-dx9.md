@@ -2,8 +2,9 @@
 
 Date: 2026-12-29. Status: slices 1 to 5 run on the card: V9XD32 and V9XD9
 pass, the second with pixel shader 2.0 claimed, and 3DMark 2001 SE runs whole,
-Nature included. No DirectX 9 game has run. Slice 6, pixel shaders 3.0, is next
-and not started.
+Nature included. Half-Life 2 draws right, at 15 frames a second, held back by
+[waits for the card](../issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
+and not by vertices. Slice 6, pixel shaders 3.0, is next and not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -101,4 +102,4 @@ decides.
   GeForce 210's does not. The translator divides, which is right either way.
 - How a program store that starts over behaves under a game that makes more
   shaders than it holds.
-- How a DirectX 9 game does: none has run.
+- How DirectX 9 games beyond Half-Life 2 do.
