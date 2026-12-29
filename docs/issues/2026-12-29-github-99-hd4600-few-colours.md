@@ -31,7 +31,8 @@ between them. Register names and bits are the i915 driver's.
   this (no `load_gamma` in the `intel-gma` family), so a BIOS that left bit 30
   set would show wrong colours, not merely few.
 
-Not covered: a DVI output, and the reporter's BIOS.
+Not covered: a DVI output, and the reporter's BIOS. Evidence:
+[`hd4600-colour-table-2026-12-29/`](../probe/hd4600-colour-table-2026-12-29/).
 
 ## What fits the report best: a desktop that is at 256 colours
 
