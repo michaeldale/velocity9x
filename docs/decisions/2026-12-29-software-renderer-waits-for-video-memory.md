@@ -56,13 +56,22 @@ The four-core record said drawing straight into video memory multiplies, and so
 need not move. It multiplies, but four cores then share out a wait that need not
 be there. The plan before it had this right.
 
+## Where it already does not apply
+
+This PC ran the `intel-gma` package with `Direct3D=2`, which is nobody's default.
+The `vbe` package draws in system memory already in full-screen modes other than
+the one Windows started in
+([copied modes](2026-12-27-copied-modes-for-cards-without-flips.md)), which this
+record first overlooked. What is left to do is in
+[the plan](../plans/software-d3d-in-system-memory.md).
+
 ## Not shown
 
 - One PC. On the netbook or a PCI card the numbers will differ; the direction
   should not, since reads across a bus are slow everywhere.
 - `D3DSoftSysMem` only allows such textures; DirectDraw did not use it for Final
   Reality ([2026-09-11](2026-09-11-d3dsoftsysmem-buys-final-reality-nothing.md)).
-  The driver would have to place textures itself, or keep copies.
+  Outside copied modes the driver would have to place textures itself.
 - Copying a texture back from video memory at 17.6 MB/s takes about 7 ms for
   256x256 at 16 bits, so copies made that way must be rare.
 
