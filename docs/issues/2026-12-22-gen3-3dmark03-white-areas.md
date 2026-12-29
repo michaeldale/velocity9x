@@ -18,6 +18,21 @@ Evidence:
 - The record of 2026-12-07 called Game Test 1 "mostly white and dark grey".
   Game Test 1 no longer looks so; whether that was this fault is not known.
 
+## 2026-12-29: the white is gone
+
+With DirectX 9's blending, biases, sampler and volumes claimed
+([record](../decisions/2026-12-29-gen3-dx9-states.md)), Game Test 2 draws
+coloured light and shadow where it drew flat white, in five screenshots, and
+Game Test 3 light through a window on shelves and floor, in one
+([`frames`](../probe/gen3-3dmark03-merged-2026-12-29/)). Which of the four
+does it was not tried.
+
+Still open: most surfaces show no texture detail, and one Game Test 3
+screenshot has a white patch behind a door. Most of the Game Test 2 ones carry
+3DMark's status bar, so they are probably finished frames. The machine then
+stopped
+([issue](2026-12-29-gen3-3dmark03-game-test-3-stop.md)).
+
 ## Not known
 
 - Which pass draws the white. Both tests light a scene in several passes

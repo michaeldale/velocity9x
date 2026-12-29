@@ -112,6 +112,14 @@ was read again with it and still sends none. UT2004 was not.
 
 ## Not covered
 
+- 3DMark03 is the one DirectX 9 program run on it, on the merge with main
+  (boot 530): Game Tests 2 and 3 lose their
+  [white areas](../issues/2026-12-22-gen3-3dmark03-white-areas.md), and the
+  netbook then
+  [stopped answering in Game Test 3](../issues/2026-12-29-gen3-3dmark03-game-test-3-stop.md),
+  cause unknown.
+- V9XD9's `Ps20MathSincosTurns`, new from main, fails on that build: an angle
+  of three turns. Not looked into.
 - No DirectX 9 game has been run on it. `Sampler9`'s anisotropy case is not
   oblique, so it shows that the setting draws, not what it does to a floor.
 - The GMA 900, 3100 and 3150 take the same code and none has run it. The 915's
