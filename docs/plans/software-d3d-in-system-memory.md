@@ -2,7 +2,9 @@
 
 Status: step 1 done 2026-12-29: a copied mode draws 3DMark 2000 about ten times as
 fast ([record](../decisions/2026-12-29-copied-modes-software-3d-ten-times.md)).
-Nothing coded. Step 2 waits for a decision.
+Step 2 done the same day, as B: the starting mode is as fast on the i5-4570
+([record](../decisions/2026-12-29-vbe-first-mode-in-system-memory.md)). Its picture
+has not been looked at on a monitor.
 
 ## Why
 
@@ -90,7 +92,8 @@ slower. The RTX 3080 keeps its engine and its present rule.
 
 ### 3. Room for textures
 
-Only if step 1 or 2 shows creations failing. Raise the limit for PCs with the
+Only if creations are seen to fail; neither step 1 nor 2 read that. The desktop now
+has 16 MiB for surfaces where the i5-4570's BIOS reports 32. Raise the limit for PCs with the
 RAM for it; `nvidia` already sets 64 MiB. The quarter-of-RAM rule stays.
 
 ### 4. The other packages
@@ -126,5 +129,5 @@ the card's. Left out: it serves a setting few use, and those PCs have little RAM
 
 ## Decisions owed
 
-1. Step 2: A, B or C, and the RAM bar for B.
+1. Step 2: taken by Michael 2026-12-29, B from 128 MB.
 2. Step 4: whether the GT 630 may give up hardware flips.

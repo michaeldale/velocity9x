@@ -20,11 +20,13 @@ build identifier so exact guest-tested binaries remain traceable.
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
 - **`vbe` package: 3D in the mode Windows started in is drawn in system
-  memory**, on a PC with 128 MB of RAM or more. Other full-screen modes have
-  been since 1.13.0, where 3DMark 2000 ran about ten times as fast on an
-  i5-4570
-  ([record](docs/decisions/2026-12-29-copied-modes-software-3d-ten-times.md)).
-  It keeps up to 16 MB of RAM for as long as Windows runs.
+  memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
+  have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size
+  drew about ten times as fast, and showing a frame in a window fell from 11.6
+  to 0.13 ms
+  ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
+  No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
+  runs, and that is then all the memory programs get for surfaces.
 - **DirectX 8 games on cards offered DirectX 7: the sky no longer hides what
   is behind it.** Max Payne's first room had most of its walls missing on a
   GeForce RTX 3080 and is whole there now. The change is in code every such
