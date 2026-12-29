@@ -940,10 +940,6 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
 #define V9X_VP_OP_CREATEFUNC        74u
 #define V9X_VP_OP_DELETEFUNC        75u
 #define V9X_VP_OP_SETFUNC           76u
-#define V9X_VP_OP_TEXTURESTAGESTATE 16u
-/* D3DTEXTURESTAGESTATETYPE (d3d9types.h). */
-#define V9X_VP_TSS_TEXCOORDINDEX          11u
-#define V9X_VP_TSS_TEXTURETRANSFORMFLAGS  24u
 /* CREATEVERTEXSHADERFUNC's {handle, size}; SETVERTEXSHADERCONST's
  * {register, count}. */
 #define V9X_VP_FUNC_HEAD  8u
@@ -1039,11 +1035,6 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
     }
     v9x_d3d_tnl_init(&state->tnl);
     state->tnl_version = v9x_vp_next_serial();
-    /* Direct3D's defaults: stage n reads set n, nothing transformed. */
-    for (index = 0u; index < V9X_VP_FF_STAGES; ++index) {
-        state->tex_index[index] = index;
-        state->tex_ttff[index] = 0u;
-    }
 }
 
 /* D3DDECLUSAGE (d3d9types.h). */
@@ -1054,6 +1045,17 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
 #define V9X_VP_USAGE_TEXCOORD     5u
 #define V9X_VP_USAGE_POSITIONT    9u
 #define V9X_VP_USAGE_COLOR        10u
+
+/* The components a coordinate set of a D3DDECLTYPE has: FLOAT1 to FLOAT4,
+ * then those of the packed types. */
+static v9x_u32 v9x_vp_set_floats(v9x_u32 type)
+{
+    static const v9x_u8 floats[17] = {
+        1u, 2u, 3u, 4u, 4u, 4u, 2u, 4u, 4u, 2u, 4u, 2u, 4u, 3u, 3u, 2u, 4u
+    };
+
+    return type < sizeof(floats) ? floats[type] : 4u;
+}
 
 v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
                          V9X_D3D_TNL_LAYOUT *layout)
@@ -1105,6 +1107,8 @@ v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
         case V9X_VP_USAGE_TEXCOORD:
             if (e->usage_index < 8u) {
                 layout->tex[e->usage_index] = e->offset;
+                layout->tex_floats[e->usage_index] =
+                    v9x_vp_set_floats(e->type);
             }
             break;
         default:
@@ -1118,20 +1122,7 @@ v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
         ++sets;
     }
     layout->sets = sets;
-    if (blended != 0u) {
-        return V9X_VP_UNSUPPORTED;
-    }
-    /* Coordinates the program does not make: generated (the high word
-     * of TEXCOORDINDEX), transformed, or a stage among the sets reading
-     * another set. */
-    for (i = 0u; i < V9X_VP_FF_STAGES; ++i) {
-        if ((state->tex_index[i] & 0xFFFF0000ul) != 0ul ||
-            state->tex_ttff[i] != 0u ||
-            (i < sets && (state->tex_index[i] & 0xFFFFul) != i)) {
-            return V9X_VP_UNSUPPORTED;
-        }
-    }
-    return V9X_VP_OK;
+    return blended != 0u ? V9X_VP_UNSUPPORTED : V9X_VP_OK;
 }
 
 /* The next version of a counter that is never 0. */
@@ -1144,6 +1135,15 @@ void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
                              v9x_u32 value)
 {
     if (state != 0 && v9x_d3d_tnl_render_state(&state->tnl, rs, value, 1)) {
+        v9x_vp_tnl_moved(state);
+    }
+}
+
+void v9x_vp_tnl_stage_state(V9X_VP_STATE *state, v9x_u32 stage, v9x_u32 tss,
+                            v9x_u32 value)
+{
+    if (state != 0 &&
+        v9x_d3d_tnl_stage_state(&state->tnl, stage, tss, value, 1)) {
         v9x_vp_tnl_moved(state);
     }
 }
@@ -1550,28 +1550,6 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
 
     if (state == 0 || (payload == 0 && count != 0u)) {
         return V9X_VP_INVALID;
-    }
-
-    /* TEXTURESTAGESTATE: wStage, TSState (WORDs), dwValue; the two the
-     * fixed-function coordinates read. The software path's handling of
-     * the record is its own. */
-    if (op == V9X_VP_OP_TEXTURESTAGESTATE) {
-        for (entry = 0u; entry < count && (entry + 1u) * 8u <= bytes;
-             ++entry) {
-            const v9x_u8 *at = payload + entry * 8u;
-            v9x_u32 stage = (v9x_u32)at[0] | ((v9x_u32)at[1] << 8);
-            v9x_u32 tss = (v9x_u32)at[2] | ((v9x_u32)at[3] << 8);
-
-            if (stage >= V9X_VP_FF_STAGES) {
-                continue;
-            }
-            if (tss == V9X_VP_TSS_TEXCOORDINDEX) {
-                state->tex_index[stage] = v9x_vp_read32(at + 4u);
-            } else if (tss == V9X_VP_TSS_TEXTURETRANSFORMFLAGS) {
-                state->tex_ttff[stage] = v9x_vp_read32(at + 4u);
-            }
-        }
-        return V9X_VP_OK;
     }
 
     /* The T&L device's records: kept as the DDI 7 device keeps them. */

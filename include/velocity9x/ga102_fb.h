@@ -38,9 +38,13 @@ unsigned long V9X_LEAF_FAR v9x_ga102_region_start(
  * (docs\decisions\2026-12-27-ga102-copy-engine.md). It was the space between
  * the screen and the region above, 5.7 MiB under a 1920x1080x32 desktop,
  * where a back buffer of the desktop's own size does not fit (docs\
- * decisions\2026-12-28-ga102-hitman-memory.md).
+ * decisions\2026-12-28-ga102-hitman-memory.md), then 46 MiB: at that size
+ * four pages, targets and depth buffers take 32, and Half-Life 2 uploaded its
+ * textures again every frame for want of the rest (docs\issues\
+ * 2026-12-29-rtx3080-half-life-2-waits-for-the-card.md). 94 MiB now, as far
+ * as the graphics channel's addresses go round (ddhal_internal.h).
  */
-#define V9X_GA102_MAP_BYTES     0x04000000ul
+#define V9X_GA102_MAP_BYTES     0x07000000ul
 #define V9X_GA102_HEAP_START    0x01200000ul
 #define V9X_GA102_HEAP_BYTES    (V9X_GA102_MAP_BYTES - V9X_GA102_HEAP_START)
 

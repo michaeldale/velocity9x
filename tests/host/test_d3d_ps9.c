@@ -355,7 +355,7 @@ static void capacity_tests(void)
     v9x_u32 n;
 
     CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS, core_pool,
-                             V9X_D3D_PS9_POOL, &serial, &owner, 1000ul,
+                             V9X_D3D_PS9_POOL, &serial, &owner, 100000ul,
                              movs_tokens, movs(V9X_D3D_PS9_PROGRAM_MAX)) ==
           V9X_SM_OK);
     for (n = 1ul; n <= 63ul; ++n) {
@@ -387,6 +387,28 @@ static void capacity_tests(void)
  * anything after a reset are not.
  */
 static V9X_D3D_PS9_CACHE cache;
+
+static void far_cry_tests(void)
+{
+    static V9X_D3D_PS9_SHADER core_table[V9X_D3D_PS9_TABLE_SLOTS];
+    static V9X_SM_INST core_pool[V9X_D3D_PS9_POOL];
+    static const int owner = 5;
+    v9x_u32 serial = 0ul;
+    v9x_u32 lost = 0ul;
+    v9x_u32 n;
+
+    /* The Far Cry demo names pixel shaders up to 345 (V9XD7.LOG's dx9-lost
+     * on the HD 5450, 2026-12-30), and lost every draw under those from 265
+     * on to a table of 256. All live at once, at forty entries each. */
+    for (n = 1ul; n <= 345ul; ++n) {
+        if (v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS,
+                               core_pool, V9X_D3D_PS9_POOL, &serial, &owner,
+                               n, movs_tokens, movs(40ul)) != V9X_SM_OK) {
+            ++lost;
+        }
+    }
+    CHECK(lost == 0ul);
+}
 
 static void cache_tests(void)
 {
@@ -438,5 +460,6 @@ unsigned int v9x_run_d3d_ps9_tests(void)
     table_tests();
     pool_tests();
     capacity_tests();
+    far_cry_tests();
     return failures;
 }

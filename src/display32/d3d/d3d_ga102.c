@@ -687,8 +687,10 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
  * As d3d_nv50.c's pool, in memory of its own: a record is known by its
  * level 0's offset, the levels stay where DirectDraw writes them, and any
  * write to one makes the copy stale. Blocks are taken first fit. A texture
- * that finds no room is drawn from level 0, a DXT one not at all. A row of
- * DXT blocks is copied as A8R8G8B8 pixels of the same bytes.
+ * that finds no room is drawn from level 0; a DXT one could not be drawn at
+ * all, so its creation fails for want of memory, and the runtime throws
+ * another out. A row of DXT blocks is copied as A8R8G8B8 pixels of the same
+ * bytes.
  *
  * A cube is six records in a row, a face each, whose copies lie side by side
  * in one piece of the pool as the sampler wants them
@@ -701,7 +703,8 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
  * in one block with the top, and the record is where the core's TEXBLT finds
  * them (v9x_d3d_ga102_texture_level).
  */
-#define V9X_D3D_GA102_MIPS           512ul
+/* As many as fill 94 MiB at 94 KiB each. */
+#define V9X_D3D_GA102_MIPS           1024ul
 #define V9X_D3D_GA102_POOL_ALIGN     0x2000ul   /* a block 16 tiles tall */
 #define V9X_D3D_GA102_COPY_CELL      4ul
 #define V9X_D3D_GA102_TILE_PITCH     64ul
@@ -950,19 +953,6 @@ static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_room(
     }
     slot->cube = 0ul;
     return slot;
-}
-
-/* A chain of several levels, or any DXT texture, just placed. */
-static void v9x_d3d_ga102_mip_create(V9X_DDHAL_CREATESURFACEDATA *data,
-                                     DWORD bytes, DWORD edge)
-{
-    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
-    V9X_D3D_GA102_MIP *slot = v9x_d3d_ga102_mip_room(list[0], data->dwSCnt,
-                                                     bytes, edge);
-
-    if (slot != 0) {
-        v9x_d3d_ga102_mip_fill(slot, list, data->dwSCnt, bytes, edge);
-    }
 }
 
 /* ---- The colour slots. ---- */
@@ -2576,8 +2566,9 @@ static DWORD v9x_d3d_ga102_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
 }
 
 /* The top of a DirectX 9 chain with its other levels after it in one block.
- * 0, having placed nothing, for any other surface and when the block or the
- * pool has no room: it is then placed as its top alone. */
+ * 0, having placed nothing, for any other surface. Without room for the block
+ * or its tiled copy that is the answer: the runtime throws another texture
+ * out, where one placed as its top alone would be drawn without its levels. */
 static int v9x_d3d_ga102_create_chain(V9X_DDHAL_CREATESURFACEDATA *data,
                                       DWORD bytes, DWORD edge)
 {
@@ -2592,13 +2583,15 @@ static int v9x_d3d_ga102_create_chain(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD total = 0ul;
     DWORD level;
     DWORD base;
+    DWORD reason;
 
     if (levels < 2ul) {
         return 0;
     }
     slot = v9x_d3d_ga102_mip_room(top, levels, bytes, edge);
     if (slot == 0) {
-        return 0;
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return 1;
     }
     for (level = 0ul; level < levels; ++level) {
         pitches[level] = v9x_d3d_ga102_pitch((width + edge - 1ul) / edge *
@@ -2610,8 +2603,13 @@ static int v9x_d3d_ga102_create_chain(V9X_DDHAL_CREATESURFACEDATA *data,
         width = width > 1ul ? width >> 1 : 1ul;
         height = height > 1ul ? height >> 1 : 1ul;
     }
-    if (v9x_d3d_place_chain(data, V9X_D3D_GA102_SURFACE_ALIGN, total, offsets,
-                            pitches, &base) != 0ul) {
+    reason = v9x_d3d_place_chain(data, V9X_D3D_GA102_SURFACE_ALIGN, total,
+                                 offsets, pitches, &base);
+    if (reason == V9X_D3D_PLACE_ALLOC) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return 1;
+    }
+    if (reason != 0ul) {
         return 0;
     }
     base = v9x_surface_sample_offset(top);
@@ -2666,6 +2664,7 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_DD_SURFACE_LCL **list;
     V9X_DD_SURFACE_LCL *surface;
     V9X_D3D_GA102_DEPTH *depth = 0;
+    V9X_D3D_GA102_MIP *slot = 0;
     v9x_u32 pitches[V9X_GA102_D3D_LEVELS_MAX];
     v9x_u32 rows[V9X_GA102_D3D_LEVELS_MAX];
     DWORD bytes = 0ul;
@@ -2761,6 +2760,14 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                                              bytes);
         rows[level] = (height + edge - 1ul) / edge;
     }
+    /* Its tiled copy's place first: a DXT texture is nothing without. */
+    if (texture && (data->dwSCnt > 1ul || edge > 1ul)) {
+        slot = v9x_d3d_ga102_mip_room(surface, data->dwSCnt, bytes, edge);
+        if (slot == 0 && edge > 1ul) {
+            data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
+    }
     reason = v9x_d3d_place_each(data, V9X_D3D_GA102_SURFACE_ALIGN, pitches,
                                 rows);
     if (reason == V9X_D3D_PLACE_ALLOC && texture) {
@@ -2783,8 +2790,8 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         depth->offset = width;
         depth->used = 1ul;
     }
-    if (texture && (data->dwSCnt > 1ul || edge > 1ul)) {
-        v9x_d3d_ga102_mip_create(data, bytes, edge);
+    if (slot != 0) {
+        v9x_d3d_ga102_mip_fill(slot, list, data->dwSCnt, bytes, edge);
     }
     ++v9x_hal->d3d_diagnostics.texture_placed;
     data->ddRVal = V9X_DD_OK;

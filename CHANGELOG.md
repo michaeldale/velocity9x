@@ -89,9 +89,15 @@ build identifier so exact guest-tested binaries remain traceable.
   2.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
   The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
-  but runs slowly at 1920x1080, 20 to 28 frames a second in the parts of its
-  opening measured and 2 in the heaviest; no other DirectX 9 game has run
+  but runs slowly, 19 to 28 frames a second through its opening at 1920x1080; no
+  other DirectX 9 game has run
   ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
+  in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
+  A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
+  runs at 19 to 23. Other full-screen modes use the PC's memory and are as
+  before
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
 - **`nvidia` package, GeForce RTX 3080: games that clear the screen run
   faster.** The card now does it where it draws, without copying the picture out
   and in. 3DMark 2001 SE went from 7,116 to 8,645
@@ -137,9 +143,16 @@ build identifier so exact guest-tested binaries remain traceable.
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
   DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
-  processor score fell from 191 to 125. No DirectX 9 game has run, and nothing
-  has run on another card of the group
+  processor score fell from 191 to 125. The Far Cry demo's level draws, at 7
+  to 13 frames a second; nothing has run on another card of the group
   ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
+- **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
+  of the picture,** on every card that draws them: the Far Cry demo's trees and
+  sea were missing. There is room for 1,024. On the same Radeons and on the GCN
+  ones, DirectX 9 fixed-function draws also get coordinates made from the
+  vertex's position, and texture matrices, which were ignored: the demo's
+  ground was flat. Run on an HD 5450 only
+  ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 
 ## 1.13.1 - 2026-12-29
 
