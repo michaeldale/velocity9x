@@ -373,6 +373,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_chain.c',
         # Pure rasterizer arithmetic: no DDHAL, MMIO or assembly dependencies.
         'src\display32\d3d\d3d_raster.c',
+        'src\display32\d3d\d3d_soft_queue.c',
         # Back-face culling decision; the core applies it, no DDHAL here.
         # The neutral render core: screen-space clipping, the list builder
         # and the cull decision, shared by the D3D core and the OpenGL ICD.
@@ -586,6 +587,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',
         'tests\host\test_d3d_raster.c',
+        'tests\host\test_d3d_soft_queue.c',
         'tests\host\test_r3d_clip.c',
         'tests\host\test_r3d_cull.c',
         'tests\host\test_r3d_line.c',
