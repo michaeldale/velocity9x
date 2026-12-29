@@ -520,6 +520,31 @@ static void test_layout(void)
                                &total));
 }
 
+/* A cube's faces: each a chain, one after another at the step the sampler
+ * works out, level 0's block and no more. */
+static void test_cube(void)
+{
+    v9x_u32 offsets[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 blocks[V9X_GA102_D3D_LEVELS_MAX];
+    v9x_u32 total;
+    v9x_u32 step;
+
+    CHECK(v9x_ga102_d3d_cube(64ul, 7ul, 4ul, 1ul, offsets, blocks, &step));
+    CHECK(step == 24576ul && offsets[1] == 16384ul && offsets[2] == 20480ul &&
+          blocks[0] == 3ul && blocks[1] == 2ul);
+    /* A small one is not rounded up to a texture's page. */
+    CHECK(v9x_ga102_d3d_cube(16ul, 5ul, 4ul, 1ul, offsets, blocks, &step));
+    CHECK(step == 3072ul && offsets[1] == 1024ul);
+    CHECK(v9x_ga102_d3d_chain(16ul, 16ul, 5ul, 4ul, 1ul, offsets, blocks,
+                              &total) && total == 4096ul);
+    /* One level, and DXT: 16 bytes a block of 4 by 4. */
+    CHECK(v9x_ga102_d3d_cube(128ul, 1ul, 2ul, 1ul, offsets, blocks, &step) &&
+          step == 32768ul);
+    CHECK(v9x_ga102_d3d_cube(256ul, 1ul, 16ul, 4ul, offsets, blocks, &step) &&
+          step == 65536ul && blocks[0] == 3ul);
+    CHECK(!v9x_ga102_d3d_cube(0ul, 1ul, 4ul, 1ul, offsets, blocks, &step));
+}
+
 static void test_tables(void)
 {
     static const v9x_u32 linear[8] = {
@@ -558,6 +583,10 @@ static void test_tables(void)
     texture.format = V9X_GA102_D3D_TEX_V8U8;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x70d12498ul);
+    /* L16: one component three times, then one. */
+    texture.format = V9X_GA102_D3D_TEX_L16;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == 0x7492491bul);
     /* DXT only tiled. */
     texture.format = V9X_GA102_D3D_TEX_DXT5;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
@@ -568,6 +597,21 @@ static void test_tables(void)
     CHECK(header[0] == 0x58d24926ul && header[2] == 0x00600000ul &&
           header[3] == 0x60070010ul && header[4] == 0xe080003ful &&
           header[5] == 0x8000001ful && header[7] == 0x00000060ul);
+    /* A cube: type 3 in place of 1, square, and never linear. */
+    texture.cube = 1ul;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));     /* 64 by 32 */
+    texture.height = 64ul;
+    CHECK(v9x_ga102_d3d_header(header, &texture));
+    CHECK(header[0] == 0x58d24926ul && header[2] == 0x00600000ul &&
+          header[4] == 0xe180003ful && header[5] == 0x8000003ful &&
+          header[7] == 0x00000060ul);
+    texture.tiled = 0ul;
+    texture.format = V9X_GA102_D3D_TEX_A8R8G8B8;
+    CHECK(!v9x_ga102_d3d_header(header, &texture));
+    texture.tiled = 1ul;
+    texture.cube = 0ul;
+    texture.height = 32ul;
+    texture.format = V9X_GA102_D3D_TEX_DXT5;
     texture.address += 32ul;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
     texture.address -= 32ul;
@@ -590,6 +634,59 @@ static void test_tables(void)
     sampler.wrap_v = V9X_GA102_D3D_MIRROR;
     v9x_ga102_d3d_sampler_words(header, &sampler);
     CHECK(header[0] == 0x0002608aul);
+
+    /* The border and one mirroring; the third axis follows the first. */
+    sampler.wrap_u = V9X_GA102_D3D_BORDER;
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR_ONCE;
+    sampler.border[0] = 0x3f800000ul;
+    sampler.border[3] = 0x3f000000ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x000260ebul && header[4] == 0x3f800000ul &&
+          header[5] == 0ul && header[6] == 0ul && header[7] == 0x3f000000ul);
+
+    /* Anisotropy: the ratio's code, its own minifying filter and nvk's
+     * trilinear hint; a ratio of one is none. */
+    sampler.wrap_u = V9X_GA102_D3D_WRAP;
+    sampler.wrap_v = V9X_GA102_D3D_WRAP;
+    sampler.anisotropy = 1ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00026000ul && header[1] == 0x000002e2ul);
+    sampler.anisotropy = 2ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00126000ul && header[1] == 0x100002f2ul);
+    sampler.anisotropy = 8ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00426000ul && header[1] == 0x180002f2ul);
+    sampler.anisotropy = 12ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00626000ul && header[1] == 0x000002f2ul);
+    sampler.anisotropy = 16ul;
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[0] == 0x00726000ul && header[1] == 0x000002f2ul);
+
+    /* The bias, 5.8 signed at bit 12, from a float's bits. */
+    sampler.anisotropy = 0ul;
+    sampler.lod_bias = 0x3f800000ul;    /* 1 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x001002e2ul);
+    sampler.lod_bias = 0xbf000000ul;    /* -0.5 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x01f802e2ul);
+    sampler.lod_bias = 0xc1800000ul;    /* -16, the least */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x010002e2ul);
+    sampler.lod_bias = 0x42c80000ul;    /* 100: the most, 15 and 255/256 */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x00fff2e2ul);
+    sampler.lod_bias = 0xff800000ul;    /* minus infinity */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x010002e2ul);
+    sampler.lod_bias = 0x7fc00000ul;    /* not a number: none */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x000002e2ul);
+    sampler.lod_bias = 0x3a000000ul;    /* under a 256th */
+    v9x_ga102_d3d_sampler_words(header, &sampler);
+    CHECK(header[1] == 0x000002e2ul);
 }
 
 /* ---- Methods. ---- */
@@ -1037,6 +1134,7 @@ unsigned int v9x_run_ga102_d3d_tests(void)
     test_vertex();
     test_vertex_wide();
     test_store();
+    test_cube();
     test_pixel();
     test_layout();
     test_tables();

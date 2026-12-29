@@ -47,6 +47,18 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
                         v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
                         v9x_u32 *blocks, v9x_u32 *total);
 
+/*
+ * One face of a tiled cube of side texels, as above; the six lie *step bytes
+ * apart, +X -X +Y -Y +Z -Z. The step is not given to the sampler, which
+ * works it out: the chain rounded up to level 0's block (nil's array
+ * stride), where a texture alone is rounded to a page as well.
+ */
+#define V9X_GA102_D3D_CUBE_FACES     6ul
+
+int v9x_ga102_d3d_cube(v9x_u32 side, v9x_u32 levels, v9x_u32 bytes,
+                       v9x_u32 edge, v9x_u32 *offsets, v9x_u32 *blocks,
+                       v9x_u32 *step);
+
 /* ---- The texture and sampler tables, V9X_GA102_TABLE_WORDS each. ---- */
 
 #define V9X_GA102_D3D_TEX_NONE       0ul
@@ -61,6 +73,7 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 /* Signed, U in the low byte: for pixel shaders alone. */
 #define V9X_GA102_D3D_TEX_Q8W8V8U8   9ul
 #define V9X_GA102_D3D_TEX_V8U8       10ul
+#define V9X_GA102_D3D_TEX_L16        11ul
 #define V9X_GA102_D3D_TEX_IS_DXT(format) \
     ((format) >= V9X_GA102_D3D_TEX_DXT1 && (format) <= V9X_GA102_D3D_TEX_DXT5)
 
@@ -73,11 +86,14 @@ struct v9x_ga102_d3d_texture {
     v9x_u32 tiled;
     v9x_u32 block;           /* level 0's */
     v9x_u32 levels;          /* tiled only */
+    v9x_u32 cube;            /* six faces, v9x_ga102_d3d_cube's; tiled only */
 };
 
 #define V9X_GA102_D3D_WRAP           0ul
 #define V9X_GA102_D3D_MIRROR         1ul
 #define V9X_GA102_D3D_CLAMP          2ul   /* to the edge texel */
+#define V9X_GA102_D3D_BORDER         3ul
+#define V9X_GA102_D3D_MIRROR_ONCE    5ul   /* then to the edge texel */
 
 #define V9X_GA102_D3D_MIP_NONE       0ul
 #define V9X_GA102_D3D_MIP_NEAREST    1ul
@@ -90,6 +106,9 @@ struct v9x_ga102_d3d_sampler {
     v9x_u32 min_linear;
     v9x_u32 mip;
     v9x_u32 levels;
+    v9x_u32 anisotropy;      /* the ratio; 0 or 1 for none */
+    v9x_u32 lod_bias;        /* a float's bits */
+    v9x_u32 border[4];       /* red, green, blue, alpha, floats' bits */
 };
 
 int v9x_ga102_d3d_header(v9x_u32 *header,

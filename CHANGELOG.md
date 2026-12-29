@@ -46,24 +46,40 @@ build identifier so exact guest-tested binaries remain traceable.
     Tournament's detail textures use depth bias, and they look the same
     without it. The other three chips have not run any of this
     ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
+- **`intel-gma` package, the same chips: a depth buffer no longer runs out of
+  video memory while there is room elsewhere.** 3DMark03 stopped at Game Test
+  4 with "Could not create render target depth-stencil surface". It asked for
+  640x480, a width the driver only tried in the chip's own small memory. That
+  test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
+  test needs, are new too
+  ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
-  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
-  there yet.
+  environment and DOT3 bump mapping, cube maps, border colours, 16x
+  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
+  Nature test included. Stencil buffers are not there yet
+  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
+- **Cards offered DirectX 8 or 9: games in a window show their frames through
+  the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
+  Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
+  all of the UT2004 demo's frames now go through the card; the gain there is not
+  measured, and no other card has run the change
+  ([issue](docs/issues/2026-12-29-ddi8-windowed-presents-by-the-cpu.md)).
 - **Cards with pixel shaders: pictures meant to fade or be hidden do so.** Max
   Payne's health figure stood in its cutscenes and its comic strips were
-  black, and Hitman 2's opening text had a faint box around it. All three are
-  right on the RTX 3080. The HD 4600 has run its checks with the change; no
+  black; Hitman 2's fog, shadows and sky were wrong and its credits invisible;
+  and Hitman: Codename 47 had green behind its texts. The owner of an RTX 3080
+  confirms all of them right. The HD 4600 has run its checks with the change; no
   other card has
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. Vertices are still worked out by the processor. The project's
-  DirectX 9 tests pass on an HD 5450; no DirectX 9 game has run, and nothing
-  has run on another card of the group
-  ([record](docs/decisions/2026-12-29-terascale-ps30.md)).
+  filtering. Vertices are still worked out by the processor. On an
+  HD 5450 the project's DirectX 9 tests pass and 3DMark03 and AquaMark 3
+  complete; no DirectX 9 game has run, and nothing has run on another card of
+  the group ([record](docs/decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)).
 
 ## 1.13.1 - 2026-12-29
 

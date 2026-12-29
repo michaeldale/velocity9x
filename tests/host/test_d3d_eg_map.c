@@ -1145,6 +1145,29 @@ static void test_blend9(void)
     draw.dst_blend = V9X_R3D_BLEND_INVDESTALPHA;
     CHECK(map(&draw, 0, 0ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE &&
           state.blend_control == 0x40010001ul);
+    /* An A8R8G8B8 target keeps its alpha: written, read, and left alone
+     * when the mask says so. RGB565 has none whatever is said. */
+    CHECK(state.write_alpha == 0ul);
+    draw.target_alpha = 1ul;
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    draw.target.pitch = 2560ul;
+    CHECK(map(&draw, 0, 0ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE &&
+          state.write_alpha == 1ul &&
+          state.blend_control == 0x47060706ul);
+    draw.color_write_off = 8ul;
+    CHECK(map(&draw, 0, 0ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE &&
+          state.write_alpha == 0ul && state.masked_channels == 0ul &&
+          state.blend_control == 0x47060706ul);
+    base_draw(&draw);
+    draw.blend_enable = 1ul;
+    draw.src_blend = V9X_R3D_BLEND_DESTALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_INVDESTALPHA;
+    draw.target_alpha = 1ul;
+    draw.target.format = V9X_R3D_FORMAT_RGB565;
+    draw.target.pitch = 1280ul;
+    CHECK(map(&draw, 0, 0ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE &&
+          state.write_alpha == 0ul && state.blend_control == 0x40010001ul);
+    draw.target_alpha = 0ul;
     /* BOTH* set the destination's too, whatever it says. */
     draw.src_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
     CHECK(map(&draw, 0, 0ul, &state, &vs, &ps) == V9X_D3D_EG_REFUSE_NONE &&

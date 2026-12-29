@@ -211,6 +211,55 @@ int v9x_d3d_place_raw(DWORD lpDD, DWORD row_bytes, DWORD rows, DWORD align,
     return 1;
 }
 
+/* Whether stolen memory has a block of `rows` rows of `row_bytes`: taken
+ * and given straight back. */
+int v9x_d3d_place_room(DWORD lpDD, DWORD row_bytes, DWORD rows)
+{
+    DWORD block;
+
+    if (v9x_hal == 0 || lpDD == 0ul || row_bytes == 0ul || rows == 0ul ||
+        !v9x_d3d_place_vidmem_resolve()) {
+        return 0;
+    }
+    block = v9x_d3d_place_vidmem_alloc(lpDD, V9X_D3D_PLACE_HEAP_STOLEN,
+                                       row_bytes, rows);
+    if (block == 0ul) {
+        return 0;
+    }
+    v9x_d3d_place_vidmem_free(lpDD, V9X_D3D_PLACE_HEAP_STOLEN, block);
+    return 1;
+}
+
+/* The largest block a heap can still give, in bytes to the page, found by
+ * halving. For a log line when something was refused. */
+DWORD v9x_d3d_place_largest(DWORD lpDD, int heap)
+{
+    DWORD low = 0ul;
+    DWORD high;
+
+    if (v9x_hal == 0 || lpDD == 0ul || !v9x_d3d_place_vidmem_resolve() ||
+        (heap == V9X_D3D_PLACE_HEAP_POOL &&
+         v9x_hal->engine.pool_bytes == 0ul)) {
+        return 0ul;
+    }
+    high = (heap == V9X_D3D_PLACE_HEAP_POOL ? v9x_hal->engine.pool_bytes
+                                            : v9x_hal->fb.vram_bytes) /
+               0x1000ul + 1ul;
+    while (high - low > 1ul) {
+        DWORD middle = (low + high) / 2ul;
+        DWORD block = v9x_d3d_place_vidmem_alloc(lpDD, heap, 0x1000ul,
+                                                 middle);
+
+        if (block != 0ul) {
+            v9x_d3d_place_vidmem_free(lpDD, heap, block);
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return low * 0x1000ul;
+}
+
 /*
  * A block of `bytes` from the texture pool (heap 1), for the driver's own
  * use: the Haswell engine's copies of static vertex buffers (2026-12-18),

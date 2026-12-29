@@ -85,6 +85,7 @@ function Get-V9xHostSourceNames {
         # Masked 32-bit fills, the CPU path behind depth- or stencil-only
         # clears of a D24S8 cell.
         'src\common\blt_mask.c',
+        'src\common\blt_present.c',
         # Haswell config-space decode: stolen, GTT, BARs, aperture, PTE.
         'src\chipsets\intel\hsw_config.c',
         # Haswell EU instruction encoder and 3D packet/state builders.
@@ -635,6 +636,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_frame_grab.c',
         'tests\host\test_blt_key.c',
         'tests\host\test_blt_mask.c',
+        'tests\host\test_blt_present.c',
         'tests\host\test_i9xx_mmio.c',
         'tests\host\test_i9xx_gtt.c',
         'tests\host\test_intel_hsw.c',

@@ -7685,6 +7685,390 @@ static DWORD d32_t19_program(D32_OBJECT *device, DWORD program,
 }
 
 /* T19 itself; the count it adds to the run's failures, 0 or 1. */
+/*
+ * T19 Sampler (2026-12-29): what a stage's sampler does past a filter, in
+ * fixed function, each part only where its cap or format is offered.
+ *
+ *   Border   a 4 by 4 texture over -1 to 2 on both axes, point sampled:
+ *            BORDER and WRAP, WRAP and MIRRORONCE, MIRRORONCE and BORDER.
+ *            MIRRORONCE is the coordinate's size, held to the last texel.
+ *   Bias     a 64 by 64 chain, each level one colour, the nearest level
+ *            taken: MIPMAPLODBIAS up from level 0 and down from level 2.
+ *   Aniso    the same chain over 64 by 8 pixels: eight texels to a pixel
+ *            one way is level 3, and anisotropy keeps it at 1 or less.
+ *
+ * L16 is not here: Direct3D 8 refuses the format (INVALIDCALL).
+ */
+#define D32_D3DTSS_BORDERCOLOR   15ul
+#define D32_D3DTSS_MIPMAPLODBIAS 19ul
+#define D32_D3DTSS_MAXANISOTROPY 21ul
+#define D32_D3DTEXF_ANISOTROPIC  3ul
+#define D32_D3DTADDRESS_WRAP       1ul
+#define D32_D3DTADDRESS_BORDER     4ul
+#define D32_D3DTADDRESS_MIRRORONCE 5ul
+#define D32_D3DCAPS8_RASTER_CAPS          9
+#define D32_D3DCAPS8_TEXTURE_ADDRESS_CAPS 19
+#define D32_RASTERCAPS_MIPMAPLODBIAS 0x00002000ul
+#define D32_RASTERCAPS_ANISOTROPY    0x00020000ul
+/* BORDER, INDEPENDENTUV and MIRRORONCE. */
+#define D32_ADDRESSCAPS_SAMPLER      0x00000038ul
+#define D32_T19_SAMPLER_BORDER 0xff3366ccul
+#define D32_T19_SAMPLER_WIDE   48ul
+#define D32_T19_SAMPLER_SIDE   4l
+#define D32_T19_SAMPLER_CHAIN  64ul
+#define D32_T19_SAMPLER_LEVELS 7u
+
+static DWORD d32_t19_raster_caps;
+static DWORD d32_t19_address_caps;
+static DWORD d32_t19_sampler_want[D32_T19_SIDE * D32_T19_SIDE];
+
+static DWORD d32_t19_sampler_texel(long x, long y)
+{
+    return ((DWORD)(x * 64l + 32l) << 16) | ((DWORD)(y * 64l + 32l) << 8) |
+           (((x + y) & 1l) != 0l ? 0xd0ul : 0x20ul);
+}
+
+static DWORD d32_t19_sampler_level(DWORD level)
+{
+    return ((level * 36ul + 16ul) << 16) | ((240ul - level * 32ul) << 8) |
+           ((level & 1ul) != 0ul ? 0xe0ul : 0x10ul);
+}
+
+/* The texel a coordinate names by D3DTADDRESS_*, or -1 for the border.
+ * pixel is 16 to a turn, the first turn at -1. */
+static long d32_t19_sampler_index(DWORD address, long pixel)
+{
+    long texel = pixel / 4l - D32_T19_SAMPLER_SIDE;
+
+    if (address == D32_D3DTADDRESS_WRAP) {
+        return (texel + D32_T19_SAMPLER_SIDE) % D32_T19_SAMPLER_SIDE;
+    }
+    if (address == D32_D3DTADDRESS_BORDER) {
+        return texel >= 0l && texel < D32_T19_SAMPLER_SIDE ? texel : -1l;
+    }
+    if (texel < 0l) {
+        texel = -1l - texel;
+    }
+    return texel < D32_T19_SAMPLER_SIDE ? texel : D32_T19_SAMPLER_SIDE - 1l;
+}
+
+/* The 4 by 4 texture, or the chain of flat levels. */
+static HRESULT d32_t19_sampler_texture(D32_OBJECT *device, DWORD chain,
+                                       D32_OBJECT **texture)
+{
+    DWORD side = chain != 0ul ? D32_T19_SAMPLER_CHAIN
+                              : (DWORD)D32_T19_SAMPLER_SIDE;
+    UINT levels = chain != 0ul ? D32_T19_SAMPLER_LEVELS : 1u;
+    D32_D3DLOCKED_RECT locked;
+    HRESULT hr;
+    UINT level;
+    DWORD x;
+    DWORD y;
+
+    *texture = 0;
+    hr = ((d32_d3d8_create_texture_fn)device->vtbl[D3DDEV8_CREATE_TEXTURE])(
+        device, (UINT)side, (UINT)side, levels, 0ul,
+        D32_D3DFMT_A8R8G8B8, D32_D3DPOOL_MANAGED, texture);
+    if (hr != 0 || *texture == 0) {
+        *texture = 0;
+        return hr != 0 ? hr : (HRESULT)0x80004005ul;
+    }
+    for (level = 0u; level < levels; ++level) {
+        d32_zero(&locked, sizeof(locked));
+        hr = ((d32_d3d8_tex_lock_fn)(*texture)->vtbl[D3DTEX8_LOCK_RECT])(
+            *texture, level, &locked, 0, 0ul);
+        if (hr != 0 || locked.pBits == 0) {
+            return hr != 0 ? hr : (HRESULT)0x80004005ul;
+        }
+        for (y = 0ul; y < side; ++y) {
+            BYTE *row = (BYTE *)locked.pBits + (long)y * locked.Pitch;
+
+            for (x = 0ul; x < side; ++x) {
+                ((DWORD *)row)[x] = 0xff000000ul |
+                    (chain != 0ul ? d32_t19_sampler_level((DWORD)level)
+                                  : d32_t19_sampler_texel((long)x, (long)y));
+            }
+        }
+        hr = ((d32_d3d8_tex_unlock_fn)
+              (*texture)->vtbl[D3DTEX8_UNLOCK_RECT])(*texture, level);
+        if (hr != 0) {
+            return hr;
+        }
+        side >>= 1;
+    }
+    return 0;
+}
+
+/* The bound texture from low to high over wide by high pixels of the
+ * corner, against d32_t19_sampler_want; the wrong pixels, the first and the
+ * middle one reported under name. */
+static DWORD d32_t19_sampler_draw(D32_OBJECT *device, const char *name,
+                                  DWORD wide, DWORD tall, float low,
+                                  float high, DWORD format, DWORD *middle)
+{
+    static const BYTE right[6] = { 0, 1, 0, 1, 1, 0 };
+    static const BYTE down[6] = { 0, 0, 1, 0, 1, 1 };
+    static D32_T19_VERTEX vertex[6];
+    D32_D3DLOCKED_RECT locked;
+    D32_OBJECT *back = 0;
+    HRESULT hr;
+    HRESULT lock_hr = (HRESULT)0x80004005ul;
+    char key[64];
+    DWORD bad = 0ul;
+    DWORD got;
+    DWORD want;
+    DWORD x;
+    DWORD y;
+    DWORD k;
+
+    d32_zero(vertex, sizeof(vertex));
+    for (k = 0ul; k < 6ul; ++k) {
+        vertex[k].sx = (right[k] != 0u ? (float)(long)wide : 0.0f) - 0.5f;
+        vertex[k].sy = (down[k] != 0u ? (float)(long)tall : 0.0f) - 0.5f;
+        vertex[k].sz = 0.5f;
+        vertex[k].rhw = 1.0f;
+        vertex[k].diffuse = 0xfffffffful;
+        vertex[k].tc[0][0] = right[k] != 0u ? high : low;
+        vertex[k].tc[0][1] = down[k] != 0u ? high : low;
+        vertex[k].tc[0][3] = 1.0f;
+    }
+    ((d32_clear7_fn)device->vtbl[D3DDEV8_CLEAR])(
+        device, 0ul, 0, D32_D3DCLEAR_TARGET, D32_T19_GUARD, 1.0f, 0ul);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_BEGIN_SCENE])(device);
+    hr = ((d32_d3d8_draw_up_fn)device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+        device, D3DPT_TRIANGLELIST, 2u, vertex,
+        (UINT)sizeof(D32_T19_VERTEX));
+    ((d32_scene_fn)device->vtbl[D3DDEV8_END_SCENE])(device);
+    d32_zero(&locked, sizeof(locked));
+    if (((d32_d3d8_back_buffer_fn)device->vtbl[D3DDEV8_GET_BACK_BUFFER])(
+            device, 0u, D32_D3DBACKBUFFER_TYPE_MONO, &back) == 0 &&
+        back != 0) {
+        lock_hr = ((d32_d3d8_surf_lock_fn)back->vtbl[D3DSURF8_LOCK_RECT])(
+            back, &locked, 0, D32_D3DLOCK_READONLY);
+    }
+    *middle = 0xfffffffful;
+    if (hr != 0 || lock_hr != 0 || locked.pBits == 0) {
+        bad = wide * tall;
+    } else {
+        *middle = d32_t19_pixel((const BYTE *)locked.pBits,
+                                (DWORD)locked.Pitch, format, wide / 2ul,
+                                tall / 2ul);
+        for (k = 0ul; k < wide * tall; ++k) {
+            x = k % wide;
+            y = k / wide;
+            want = d32_t19_sampler_want[y * D32_T19_SIDE + x];
+            got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                (DWORD)locked.Pitch, format, x, y);
+            if (d32_t19_near(got, want, format)) {
+                continue;
+            }
+            if (bad++ == 0ul) {
+                wsprintfA(key, "%sFirstBadYX", name);
+                d32_hx(key, (y << 16) | x);
+                wsprintfA(key, "%sFirstBadGot", name);
+                d32_hx(key, got);
+                wsprintfA(key, "%sFirstBadWant", name);
+                d32_hx(key, want & 0x00fffffful);
+            }
+        }
+    }
+    wsprintfA(key, "%sBad", name);
+    d32_hx(key, bad);
+    if (lock_hr == 0) {
+        ((d32_d3d8_surf_unlock_fn)back->vtbl[D3DSURF8_UNLOCK_RECT])(back);
+    }
+    if (back != 0) {
+        ((d32_release_fn)back->vtbl[COM_RELEASE])(back);
+    }
+    return bad;
+}
+
+static void d32_t19_sampler_flat(DWORD colour)
+{
+    DWORD k;
+
+    for (k = 0ul; k < D32_T19_SIDE * D32_T19_SIDE; ++k) {
+        d32_t19_sampler_want[k] = colour;
+    }
+}
+
+static DWORD d32_t19_sampler_borders(D32_OBJECT *device, DWORD format)
+{
+    static const DWORD modes[3][2] = {
+        { D32_D3DTADDRESS_BORDER, D32_D3DTADDRESS_WRAP },
+        { D32_D3DTADDRESS_WRAP, D32_D3DTADDRESS_MIRRORONCE },
+        { D32_D3DTADDRESS_MIRRORONCE, D32_D3DTADDRESS_BORDER }
+    };
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    char name[40];
+    DWORD bad = 0ul;
+    DWORD middle;
+    DWORD run;
+    DWORD x;
+    DWORD y;
+    long u;
+    long v;
+
+    tss(device, 0ul, D32_D3DTSS_BORDERCOLOR, D32_T19_SAMPLER_BORDER);
+    for (run = 0ul; run < 3ul; ++run) {
+        tss(device, 0ul, D32_D3DTSS_ADDRESSU, modes[run][0]);
+        tss(device, 0ul, D32_D3DTSS_ADDRESSV, modes[run][1]);
+        for (y = 0ul; y < D32_T19_SAMPLER_WIDE; ++y) {
+            for (x = 0ul; x < D32_T19_SAMPLER_WIDE; ++x) {
+                u = d32_t19_sampler_index(modes[run][0], (long)x);
+                v = d32_t19_sampler_index(modes[run][1], (long)y);
+                d32_t19_sampler_want[y * D32_T19_SIDE + x] =
+                    u < 0l || v < 0l
+                        ? D32_T19_SAMPLER_BORDER & 0x00fffffful
+                        : d32_t19_sampler_texel(u, v);
+            }
+        }
+        wsprintfA(name, "T19SamplerAddress%lu%lu", modes[run][0],
+                  modes[run][1]);
+        bad += d32_t19_sampler_draw(device, name, D32_T19_SAMPLER_WIDE,
+                                    D32_T19_SAMPLER_WIDE, -1.0f, 2.0f,
+                                    format, &middle);
+    }
+    tss(device, 0ul, D32_D3DTSS_ADDRESSU, D32_D3DTADDRESS_CLAMP);
+    tss(device, 0ul, D32_D3DTSS_ADDRESSV, D32_D3DTADDRESS_CLAMP);
+    return bad;
+}
+
+static DWORD d32_t19_sampler_biases(D32_OBJECT *device, DWORD format)
+{
+    /* The quad's side, the bias and the level that makes. */
+    static const struct {
+        DWORD side;
+        float bias;
+        DWORD level;
+    } runs[5] = {
+        { 64ul, 0.0f, 0ul }, { 64ul, 1.0f, 1ul }, { 64ul, 2.25f, 2ul },
+        { 16ul, 0.0f, 2ul }, { 16ul, -1.0f, 1ul }
+    };
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    char name[40];
+    DWORD bad = 0ul;
+    DWORD middle;
+    DWORD run;
+
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_POINT);
+    for (run = 0ul; run < 5ul; ++run) {
+        tss(device, 0ul, D32_D3DTSS_MIPMAPLODBIAS,
+            d32_float_bits(runs[run].bias));
+        d32_t19_sampler_flat(d32_t19_sampler_level(runs[run].level));
+        wsprintfA(name, "T19SamplerBias%lu", run);
+        bad += d32_t19_sampler_draw(device, name, runs[run].side,
+                                    runs[run].side, 0.0f, 1.0f, format,
+                                    &middle);
+    }
+    tss(device, 0ul, D32_D3DTSS_MIPMAPLODBIAS, 0ul);
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_NONE);
+    return bad;
+}
+
+/* Judged by the middle pixel's level alone: which one a chip takes at
+ * eight to one is its own. */
+static DWORD d32_t19_sampler_aniso(D32_OBJECT *device, DWORD format)
+{
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    DWORD middle;
+    DWORD isotropic;
+
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_POINT);
+    d32_t19_sampler_flat(d32_t19_sampler_level(3ul));
+    isotropic = d32_t19_sampler_draw(device, "T19SamplerAniso1", 64ul, 8ul,
+                                     0.0f, 1.0f, format, &middle);
+    d32_hx("T19SamplerAniso1Middle", middle);
+    tss(device, 0ul, D32_TSS_MINFILTER, D32_D3DTEXF_ANISOTROPIC);
+    tss(device, 0ul, D32_D3DTSS_MAXANISOTROPY, 16ul);
+    d32_t19_sampler_flat(d32_t19_sampler_level(0ul));
+    (void)d32_t19_sampler_draw(device, "T19SamplerAniso16", 64ul, 8ul, 0.0f,
+                               1.0f, format, &middle);
+    d32_hx("T19SamplerAniso16Middle", middle);
+    tss(device, 0ul, D32_TSS_MINFILTER, D32_D3DTEXF_POINT);
+    tss(device, 0ul, D32_D3DTSS_MAXANISOTROPY, 1ul);
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_NONE);
+    return isotropic != 0ul ||
+           (!d32_t19_near(middle, d32_t19_sampler_level(0ul), format) &&
+            !d32_t19_near(middle, d32_t19_sampler_level(1ul), format));
+}
+
+static DWORD d32_t19_sampler_row(D32_OBJECT *device, DWORD format)
+{
+    static const char *const names[3] = { "Border", "Bias", "Aniso" };
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    D32_OBJECT *texture;
+    const char *verdict;
+    char key[40];
+    DWORD passed = 1ul;
+    DWORD part;
+    DWORD bad;
+    HRESULT hr;
+
+    d32_line("T19Program", "Sampler");
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D32_RS_FOGENABLE, 0ul);
+    if (d32_t19_has_ps) {
+        ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device,
+                                                                   0ul);
+    }
+    tss(device, 0ul, D32_TSS_COLOROP, D32_TOP_SELECTARG1);
+    tss(device, 0ul, D32_TSS_COLORARG1, D32_TA_TEXTURE);
+    tss(device, 0ul, D32_TSS_ALPHAOP, D32_TOP_SELECTARG1);
+    tss(device, 0ul, D32_TSS_ALPHAARG1, D32_TA_TEXTURE);
+    tss(device, 0ul, D32_TSS_TEXCOORDINDEX, 0ul);
+    tss(device, 0ul, D32_TSS_MAGFILTER, D32_D3DTEXF_POINT);
+    tss(device, 0ul, D32_TSS_MINFILTER, D32_D3DTEXF_POINT);
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_NONE);
+    tss(device, 0ul, D32_D3DTSS_ADDRESSU, D32_D3DTADDRESS_CLAMP);
+    tss(device, 0ul, D32_D3DTSS_ADDRESSV, D32_D3DTADDRESS_CLAMP);
+    tss(device, 1ul, D32_TSS_COLOROP, D32_TOP_DISABLE);
+    for (part = 0ul; part < 3ul; ++part) {
+        verdict = 0;
+        texture = 0;
+        if ((part == 0ul &&
+             (d32_t19_address_caps & D32_ADDRESSCAPS_SAMPLER) !=
+                 D32_ADDRESSCAPS_SAMPLER) ||
+            (part == 1ul &&
+             (d32_t19_raster_caps & D32_RASTERCAPS_MIPMAPLODBIAS) == 0ul) ||
+            (part == 2ul &&
+             (d32_t19_raster_caps & D32_RASTERCAPS_ANISOTROPY) == 0ul)) {
+            verdict = "skip-no-cap";
+        } else {
+            hr = d32_t19_sampler_texture(device, part, &texture);
+            if (hr != 0) {
+                wsprintfA(key, "T19Sampler%sHr", names[part]);
+                d32_hx(key, (DWORD)hr);
+                verdict = "no-texture";
+            }
+        }
+        if (verdict == 0) {
+            ((d32_set_texture_fn)device->vtbl[D3DDEV8_SET_TEXTURE])(
+                device, 0ul, texture);
+            bad = part == 0ul ? d32_t19_sampler_borders(device, format) :
+                  part == 1ul ? d32_t19_sampler_biases(device, format) :
+                                d32_t19_sampler_aniso(device, format);
+            verdict = bad == 0ul ? "pass" : "mismatch";
+        }
+        ((d32_set_texture_fn)device->vtbl[D3DDEV8_SET_TEXTURE])(device, 0ul,
+                                                               0);
+        if (texture != 0) {
+            ((d32_release_fn)texture->vtbl[COM_RELEASE])(texture);
+        }
+        wsprintfA(key, "T19Sampler%sVerdict", names[part]);
+        d32_line(key, verdict);
+        if (lstrcmpA(verdict, "mismatch") == 0 ||
+            lstrcmpA(verdict, "no-texture") == 0) {
+            passed = 0ul;
+        }
+    }
+    return passed;
+}
+
 static DWORD d32_ps11(void)
 {
     static DWORD caps[512];
@@ -7881,6 +8265,8 @@ static DWORD d32_ps11(void)
     d32_t19_texop_caps = caps[D32_D3DCAPS8_TEXTURE_OP_CAPS];
     d32_hx("T19TextureOpCaps", d32_t19_texop_caps);
     d32_t19_shade_caps = caps[D32_D3DCAPS8_SHADE_CAPS];
+    d32_t19_raster_caps = caps[D32_D3DCAPS8_RASTER_CAPS];
+    d32_t19_address_caps = caps[D32_D3DCAPS8_TEXTURE_ADDRESS_CAPS];
     d32_hx("T19ShadeCaps", d32_t19_shade_caps);
     d32_hx("T19TextureCaps", caps[D32_D3DCAPS8_TEXTURE_CAPS]);
     if ((caps[D32_D3DCAPS8_TEXTURE_CAPS] & D32_D3DPTEXTURECAPS_CUBEMAP) !=
@@ -7932,6 +8318,11 @@ static DWORD d32_ps11(void)
     if (d32_t19_has_ps && d32_t19_lines(device, mode.Format) == 0ul &&
         reason == 0) {
         reason = "Lines";
+    }
+    /* Last: it leaves its states behind. */
+    if (d32_t19_has_ps && d32_t19_sampler_row(device, mode.Format) == 0ul &&
+        reason == 0) {
+        reason = "Sampler";
     }
     /* Again once every texture has been drawn, so is resident. */
     d32_hx("T19AvailableTextureMemAfter",

@@ -1647,6 +1647,10 @@ DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
 DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
                                DWORD align, DWORD pitch, DWORD rows,
                                const v9x_u32 *offsets, DWORD *base_out);
+/* Whether stolen memory (DirectDraw's heap 0) has room for a block, and the
+ * largest one heap 0 or 1 (the pool) can still give, in bytes. */
+int v9x_d3d_place_room(DWORD lpDD, DWORD row_bytes, DWORD rows);
+DWORD v9x_d3d_place_largest(DWORD lpDD, int heap);
 /* As v9x_d3d_place_block, for surfaces of different pitches in one block of
  * `bytes`: surface n at offsets[n] with pitch pitches[n]. */
 DWORD v9x_d3d_place_chain(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
