@@ -839,6 +839,7 @@ v9x_status v9x_ts_ps11_build(const V9X_PS11_PROGRAM *program,
     for (i = 0ul; i < V9X_TS_TEMP_COUNT; ++i) {
         gen.temp[i] = V9X_TS_PS11_NONE;
     }
+    out->vertex = 0ul;
     out->slot_count = 0ul;
     out->fetch_count = 0ul;
     out->clause_count = 0ul;

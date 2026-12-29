@@ -24,7 +24,8 @@ the driver interface first, then the lowering on the host, then the draw.
 
 DirectX 9 programs get DDI 9 and pixel shaders 2.0, then 3.0, on the VLIW5
 cards: HD 5450, 5570, 5770, 6450, 7350, 7470 and 7570. The HD 5450 in W9QI0DAD
-is the test card. Vertices stay on the CPU. DirectX 8 programs stay at DDI 8.
+is the test card. Vertices stay on the CPU here; moving them to
+the card is [a plan of its own](ati-terascale-vertex.md). DirectX 8 programs stay at DDI 8.
 
 Not here: Trinity and R6xx/R7xx, which are parked in the 1.1 plan (Michael,
 2026-12-28), and hardware vertex processing.

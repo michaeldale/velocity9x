@@ -718,6 +718,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ts_sim.c',
         'tests\host\test_ts_ps11.c',
         'tests\host\test_ts_ps20.c',
+        'tests\host\test_ts_vs.c',
         'tests\host\test_eg_3d.c',
         # V9XEG3D /ps11's draws, run in the model before a card.
         'tests\host\test_eg_ps11_draw.c',
