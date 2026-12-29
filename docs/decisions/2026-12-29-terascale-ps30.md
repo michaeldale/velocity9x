@@ -38,6 +38,10 @@ The rows that ran for the first time and pass: Blend9, Bias9, Sampler9, Size9,
 Stencil9, Volume9 and every Sm3 row. Still not claimed: float textures and
 targets, and L16.
 
+Merged with main, which had changed the shared Direct3D core, the card gave the
+same verdicts again: boot 193, HAL
+`41fea301e3c5fd8957957daf40ab27ed12ffa1b5f448d254b9c525a07961ebf3`.
+
 **A loop needs a loop constant.** On boot 191 every loop ran no turns, while
 ifs nested 24 deep were right. Small shaders narrowed it: `rep` of 1 and of 3,
 with the count in the shader, added nothing; booleans and the code after a loop
