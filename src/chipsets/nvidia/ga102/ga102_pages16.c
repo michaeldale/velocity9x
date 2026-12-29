@@ -162,6 +162,6 @@ void V9X_LEAF_FAR v9x_ga102_engine(
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
                    V9X_DD_ENGINE_CAP_FLIP;
     if (*ring_bytes != 0ul) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
+        *engine_caps |= V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
 }

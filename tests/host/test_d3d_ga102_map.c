@@ -362,6 +362,36 @@ static void test_texture_refusals(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FILTER);
 }
 
+/* A shader's stage: the same entries a fixed-function unit gets, and the
+ * signed formats, which only a shader reads. */
+static void test_stage(void)
+{
+    v9x_u32 header[V9X_GA102_TABLE_WORDS];
+    v9x_u32 words[V9X_GA102_TABLE_WORDS];
+
+    base();
+    bind(&draw.texture);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(memcmp(header, headers, sizeof(header)) == 0 &&
+          memcmp(words, samplers, sizeof(words)) == 0);
+
+    texture[0].format = V9X_GA102_D3D_TEX_Q8W8V8U8;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT);
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+    /* Four bytes a texel: 64 of them do not fit half the pitch. */
+    texture[0].pitch = 128ul;
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) ==
+          V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+    texture[0].format = V9X_GA102_D3D_TEX_V8U8;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT);
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+}
+
 static void test_combine(void)
 {
     base();
@@ -572,6 +602,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_alpha();
     test_texture();
     test_texture_refusals();
+    test_stage();
     test_combine();
     test_key();
     test_screen_triangle();

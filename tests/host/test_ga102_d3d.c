@@ -240,6 +240,69 @@ static void test_vertex(void)
           V9X_STATUS_INSUFFICIENT_MEMORY);
 }
 
+/* The shader draw's: position as above, then six whole vectors. */
+static void test_vertex_wide(void)
+{
+    static struct machine m;
+    struct v9x_ga102_program program;
+    v9x_u32 index;
+
+    CHECK(v9x_ga102_d3d_vertex_program_wide(words, V9X_GA102_D3D_PROGRAM_WORDS,
+                                            &program) == V9X_STATUS_OK);
+    CHECK(ga102_sh_hazard(words + 32, program.words - 32ul) == 0ul);
+    /* 28 inputs from the word at 80h; position and 24 outputs. */
+    CHECK(words[6] == 0x0ffffffful && words[7] == 0ul);
+    CHECK(words[13] == 0xfffff000ul && words[14] == 0x000000fful);
+
+    memset(&m, 0, sizeof m);
+    for (index = 0ul; index < 28ul; ++index) {
+        m.in[0x80 / 4 + index] = 0.03125f * (float)(long)index;
+    }
+    m.in[0x80 / 4] = 160.0f;
+    m.in[0x80 / 4 + 1] = 359.5f;
+    m.in[0x80 / 4 + 2] = 0.25f;
+    m.in[0x80 / 4 + 3] = 0.5f;
+    v9x_ga102_d3d_vertex_constants(m.constant, 640ul, 480ul, 0.5f);
+    run(&m, words + 32, program.words - 32ul);
+    CHECK(near_to(m.out[0x70 / 4] / m.out[0x7c / 4], 160.5f / 320.0f - 1.0f));
+    CHECK(near_to(m.out[0x74 / 4] / m.out[0x7c / 4], 0.5f));
+    CHECK(near_to(m.out[0x78 / 4] / m.out[0x7c / 4], 0.25f));
+    CHECK(m.out[0x7c / 4] == 2.0f);
+    for (index = 0ul; index < 24ul; ++index) {
+        CHECK(m.out[0x80 / 4 + index] == m.in[0x90 / 4 + index]);
+    }
+    CHECK(v9x_ga102_d3d_vertex_program_wide(words, 40ul, &program) ==
+          V9X_STATUS_INSUFFICIENT_MEMORY);
+}
+
+/* Where programs are kept: each on the chip's alignment, none over
+ * another, and full before the end. */
+static void test_store(void)
+{
+    struct v9x_ga102_d3d_store store;
+    v9x_u32 offset;
+    v9x_u32 end = 0ul;
+    v9x_u32 taken = 0ul;
+
+    v9x_ga102_d3d_store_reset(&store, 0x10000ul);
+    while (v9x_ga102_d3d_store_take(&store, 852ul, &offset)) {
+        CHECK((offset & 0x7ful) == 0ul && offset >= end);
+        end = offset + 852ul * 4ul;
+        ++taken;
+        if (taken > 100ul) {
+            break;
+        }
+    }
+    /* 3456 bytes each, and a page the chip may read ahead into. */
+    CHECK(taken == (0x10000ul - 0x1000ul) / 3456ul);
+    CHECK(end <= 0x10000ul - 0x1000ul);
+    CHECK(!v9x_ga102_d3d_store_take(&store, 0x4000ul, &offset));
+    CHECK(!v9x_ga102_d3d_store_take(&store, 0ul, &offset));
+    v9x_ga102_d3d_store_reset(&store, 0x10000ul);
+    CHECK(v9x_ga102_d3d_store_take(&store, 1ul, &offset) && offset == 0ul);
+    CHECK(v9x_ga102_d3d_store_take(&store, 1ul, &offset) && offset == 128ul);
+}
+
 /* ---- The pixel programs: every combine against Direct3D's arithmetic. ---- */
 
 static const float diffuse[4] = { 0.75f, 0.5f, 0.25f, 0.625f };
@@ -488,6 +551,13 @@ static void test_tables(void)
     texture.format = V9X_GA102_D3D_TEX_A4R4G4B4;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x54e24912ul);
+    /* The signed ones: all four types 1 for 2; U and V then 0 and 1. */
+    texture.format = V9X_GA102_D3D_TEX_Q8W8V8U8;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == 0x58d12488ul);
+    texture.format = V9X_GA102_D3D_TEX_V8U8;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == 0x70d12498ul);
     /* DXT only tiled. */
     texture.format = V9X_GA102_D3D_TEX_DXT5;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
@@ -689,6 +759,36 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x1c18ul) == parts.coordinates);
     CHECK(once(&push, 0ul, 0x060cul) == 6ul * 8ul);
     CHECK(once(&push, 0ul, 0x157cul) == 1ul);
+    /* What a shader draw adds is off again. */
+    CHECK(once(&push, 0ul, 0x1174ul) == 0x38200040ul);
+    CHECK(once(&push, 0ul, 0x1178ul) == 0x38200040ul);
+
+    /* A shader draw: seven vectors of one stream, four tables, and the
+     * translator's constants. */
+    state.combine.units = 0ul;
+    parts.wide = 1ul;
+    parts.tables = 4ul;
+    parts.constant_bytes = 256ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1160ul) == 0x38200000ul);
+    CHECK(once(&push, 0ul, 0x1164ul) == 0x38200800ul);
+    CHECK(once(&push, 0ul, 0x1178ul) == 0x38203000ul);
+    CHECK(once(&push, 0ul, 0x1c00ul) == 0x1070ul);
+    CHECK(once(&push, 0ul, 0x0604ul) == 6ul * 112ul);
+    CHECK(once(&push, 0ul, 0x1c10ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x157cul) == 3ul);
+    CHECK(value_of(&push, 0ul, 0x2380ul, &times) == 256ul && times == 2ul);
+    /* No texture bound: no tables. */
+    parts.tables = 0ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    (void)value_of(&push, 0ul, 0x157cul, &times);
+    CHECK(times == 0ul);
+    parts.wide = 0ul;
+    state.combine.units = 2ul;
 
     /* A 16-bit Z buffer holds 16 bits: surfaces a program draws at one
      * depth tie in it, as they do on the cards it was written for. */
@@ -935,6 +1035,8 @@ unsigned int v9x_run_ga102_d3d_tests(void)
 {
     test_stream();
     test_vertex();
+    test_vertex_wide();
+    test_store();
     test_pixel();
     test_layout();
     test_tables();
