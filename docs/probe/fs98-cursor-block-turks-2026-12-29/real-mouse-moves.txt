@@ -1,0 +1,8 @@
+41f244c96 real-0.log: 1186 moves, 0 without a read-back (0 %)
+41f244c96 real-1.log: 1228 moves, 31 without a read-back (3 %)
+41f244c96 real-2.log: 1087 moves, 6 without a read-back (1 %)
+41f244c96 real-4.log: 1275 moves, 0 without a read-back (0 %)
+41f244c96 real-5.log: 1435 moves, 5 without a read-back (0 %)
+boot138 real-1.log: 1609 moves, 0 without a read-back (0 %)
+boot138 real-2.log: 1747 moves, 0 without a read-back (0 %)
+boot138 real-3.log: 1599 moves, 0 without a read-back (0 %)

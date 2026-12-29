@@ -101,6 +101,50 @@ static void test_an_inverted_access_rect_is_the_whole_screen(void)
     SHCHECK(shadow_rect_is(&dirty.rect, 0, 0, (int)SH_W, (int)SH_H));
 }
 
+/*
+ * What the DIB Engine saves under the pointer and puts back: 48 x 34 from 8
+ * left of the shape and 1 above, slid inside the screen. A read-back of the
+ * shape alone left the rest of the block old, and the next small move put
+ * those pixels over the place just read back.
+ */
+static void test_the_cursor_block_is_what_the_dib_engine_saves(void)
+{
+    struct v9x_shadow_rect rect;
+    struct v9x_shadow_rect block;
+
+    v9x_shadow_cursor_rect(300, 200, 0, 0, 32u, 32u, &rect);
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(shadow_rect_is(&block, 292, 199, 340, 233));
+
+    /* Partly off the top left, then off the bottom right: whole blocks. */
+    v9x_shadow_cursor_rect(0, 0, 10, 10, 32u, 32u, &rect);
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(shadow_rect_is(&block, 0, 0, 48, 34));
+    v9x_shadow_cursor_rect((v9x_s16)(SH_W - 1), (v9x_s16)(SH_H - 1), 0, 0,
+                           32u, 32u, &rect);
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(shadow_rect_is(&block, (int)SH_W - 48, (int)SH_H - 34,
+                           (int)SH_W, (int)SH_H));
+
+    /* A small shape still has the whole block. */
+    v9x_shadow_cursor_rect(300, 200, 0, 0, 16u, 16u, &rect);
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(shadow_rect_is(&block, 292, 199, 340, 233));
+
+    /* A trail of several places: the blocks of the first and the last. */
+    rect.left = 100;
+    rect.top = 100;
+    rect.right = 200;
+    rect.bottom = 150;
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(shadow_rect_is(&block, 92, 99, 208, 151));
+
+    /* No pointer, no block. */
+    v9x_shadow_cursor_rect(300, 200, 0, 0, 0u, 0u, &rect);
+    v9x_shadow_cursor_block(&rect, SH_W, SH_H, &block);
+    SHCHECK(block.right <= block.left || block.bottom <= block.top);
+}
+
 static void test_the_cursor_rect_starts_at_the_hot_spot(void)
 {
     struct v9x_shadow_rect rect;
@@ -736,6 +780,7 @@ unsigned int v9x_run_shadow_tests(void)
     test_access_rects_clip_to_the_screen();
     test_an_inverted_access_rect_is_the_whole_screen();
     test_the_cursor_rect_starts_at_the_hot_spot();
+    test_the_cursor_block_is_what_the_dib_engine_saves();
     test_spans_cover_the_rect_in_whole_dwords();
     test_spans_stop_at_the_pitch();
     test_empty_and_unknown_spans_copy_nothing();

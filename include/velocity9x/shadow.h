@@ -164,6 +164,24 @@ void v9x_shadow_cursor_rect(v9x_s16 x, v9x_s16 y,
                             struct v9x_shadow_rect *rect);
 
 /*
+ * The block the DIB Engine saves before it draws a pointer at `rect`, and
+ * writes back whole when it lifts it: 48 x 34, from 8 pixels left of the
+ * shape and 1 above, slid inside the screen (Windows 98 DIBENG.DLL,
+ * DIB_MoveCursorExt). All of it has to be read back, not the shape's part
+ * alone: a lift puts the rest over whatever was read back since. For a
+ * rectangle over several places of the pointer, the blocks of all of them.
+ * Empty when `rect` is.
+ */
+#define V9X_SHADOW_CURSOR_BLOCK_WIDTH  48
+#define V9X_SHADOW_CURSOR_BLOCK_HEIGHT 34
+#define V9X_SHADOW_CURSOR_BLOCK_LEFT   8
+#define V9X_SHADOW_CURSOR_BLOCK_TOP    1
+
+void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
+                             v9x_u16 width, v9x_u16 height,
+                             struct v9x_shadow_rect *block);
+
+/*
  * The byte span to copy for an exclusive rectangle already clipped to the
  * screen. V9X_FALSE, and nothing to copy, when the rectangle is empty or the
  * depth is not one this family draws (8, 16, 24, 32).

@@ -290,6 +290,53 @@ void v9x_shadow_cursor_rect(v9x_s16 x, v9x_s16 y,
     rect->bottom = (v9x_s16)bottom;
 }
 
+/* One axis of v9x_shadow_cursor_block: `before` pixels ahead of `first`,
+ * `size` long at least, slid inside 0 to `limit`. */
+static void v9x_shadow_cursor_block_axis(v9x_s16 first, v9x_s16 last,
+                                         v9x_s16 before, v9x_s16 size,
+                                         v9x_u16 limit, v9x_s16 *start,
+                                         v9x_s16 *end)
+{
+    v9x_s32 from = (v9x_s32)first - (v9x_s32)before;
+    v9x_s32 to = (v9x_s32)last + (v9x_s32)before;
+
+    if (from > (v9x_s32)limit - (v9x_s32)size) {
+        from = (v9x_s32)limit - (v9x_s32)size;
+    }
+    if (from < 0l) {
+        from = 0l;
+    }
+    if (to < from + (v9x_s32)size) {
+        to = from + (v9x_s32)size;
+    }
+    if (to > (v9x_s32)limit) {
+        to = (v9x_s32)limit;
+    }
+    *start = (v9x_s16)from;
+    *end = (v9x_s16)to;
+}
+
+void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
+                             v9x_u16 width, v9x_u16 height,
+                             struct v9x_shadow_rect *block)
+{
+    if (rect->right <= rect->left || rect->bottom <= rect->top) {
+        block->left = 0;
+        block->top = 0;
+        block->right = 0;
+        block->bottom = 0;
+        return;
+    }
+    v9x_shadow_cursor_block_axis(rect->left, rect->right,
+                                 V9X_SHADOW_CURSOR_BLOCK_LEFT,
+                                 V9X_SHADOW_CURSOR_BLOCK_WIDTH, width,
+                                 &block->left, &block->right);
+    v9x_shadow_cursor_block_axis(rect->top, rect->bottom,
+                                 V9X_SHADOW_CURSOR_BLOCK_TOP,
+                                 V9X_SHADOW_CURSOR_BLOCK_HEIGHT, height,
+                                 &block->top, &block->bottom);
+}
+
 v9x_u16 v9x_shadow_span(const struct v9x_shadow_rect *rect,
                         v9x_u16 bits_per_pixel, v9x_u32 pitch,
                         struct v9x_shadow_span *span)

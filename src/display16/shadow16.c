@@ -243,6 +243,18 @@ static WORD v9x_shadow_drew;
  * the nest. */
 static WORD v9x_shadow_drew_held;
 
+/*
+ * Non-zero while one of the DIB Engine's cursor entries runs. Each brackets
+ * itself with deBeginAccess and FB_ACCESS, but its rectangle is not one: an
+ * empty one from SetCursor, and from MoveCursor a point made of the pointer's
+ * x and what looks like a selector (HD 7570, 2026-12-29). The cursor thunks
+ * read back and copy out what the pointer touches, so such a bracket is
+ * passed on and nothing else: taken for drawing, a mouse interrupt inside
+ * GDI's own nest added that point to what the nest copies out, without the
+ * read-back for the box of both.
+ */
+static WORD v9x_shadow_in_cursor;
+
 /* A copy out is widened to whole dwords (v9x_shadow_span): up to three
  * pixels at 8 bpp either side. What is read back for it is widened as far,
  * so the widening never writes a stale pixel out. */
@@ -311,23 +323,45 @@ static WORD v9x_shadow_held_on_front(void)
                ? V9X_TRUE : V9X_FALSE;
 }
 
+static void v9x_shadow_copy(const struct v9x_shadow_rect *rect);
+
+/*
+ * `rect` is about to be read back inside a drawing nest: what the nest has
+ * drawn of it is in the shadow only, so that part goes out first and the
+ * read-back finds it in the frame buffer. An operation the DIB Engine has
+ * half done is copied half done, and again whole at the nest's end.
+ */
+static void v9x_shadow_copy_drawn(const struct v9x_shadow_rect *rect)
+{
+    struct v9x_shadow_rect part;
+
+    if (v9x_shadow_drew != V9X_FALSE &&
+        v9x_shadow_stale_overlap(&v9x_shadow_pending, rect, &part) !=
+            V9X_FALSE) {
+        v9x_shadow_copy(&part);
+    }
+}
+
 /* The cursor is about to be drawn or lifted over `rect`: read back the
  * stale part of it only (v9x_shadow_stale_overlap); interrupt time.
  *
- * Not inside a drawing nest under a program that holds the screen: `stale`
- * stays marked there (v9x_shadow_held_want), so a mouse interrupt would
- * read back over what GDI has drawn and not yet copied out. */
+ * Inside a drawing nest under a program that holds the screen `stale` stays
+ * marked (v9x_shadow_held_want), so what GDI has drawn there goes out first.
+ */
 static void v9x_shadow_overlap_stale(const struct v9x_shadow_rect *rect)
 {
     struct v9x_shadow_rect wide;
     struct v9x_shadow_rect fetch;
 
-    if (v9x_shadow_stale == 0 || v9x_shadow_drew_held != V9X_FALSE) {
+    if (v9x_shadow_stale == 0) {
         return;
     }
     v9x_shadow_widen(rect, &wide);
     if (v9x_shadow_stale_overlap(v9x_shadow_stale, &wide, &fetch) !=
         V9X_FALSE) {
+        if (v9x_shadow_drew_held != V9X_FALSE) {
+            v9x_shadow_copy_drawn(&fetch);
+        }
         v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 0u, &fetch);
         v9x_shadow_fetch(&fetch);
     }
@@ -338,8 +372,12 @@ static void v9x_shadow_overlap_stale(const struct v9x_shadow_rect *rect)
  * it, and once is enough. Twice cost FS98 a quarter of its frames. */
 static void v9x_shadow_overlap_cursor(const struct v9x_shadow_rect *rect)
 {
+    struct v9x_shadow_rect block;
+
     if (v9x_shadow_held_on_front() == V9X_FALSE) {
-        v9x_shadow_overlap_stale(rect);
+        v9x_shadow_cursor_block(rect, v9x_shadow_width, v9x_shadow_height,
+                                &block);
+        v9x_shadow_overlap_stale(&block);
     }
 }
 
@@ -354,12 +392,23 @@ static void v9x_shadow_overlap_cursor(const struct v9x_shadow_rect *rect)
  * docs\decisions\2026-11-25-1.0-b6-oland-cursor-square.md). Hiding the
  * cursor instead would take the pointer from games that use Windows' own.
  *
- * Not while a drawing bracket is open: its drawing is in the shadow only,
- * and a read-back would undo it. Interrupt time; reads the bus. Returns
- * whether it read anything back.
+ * While a drawing bracket is open its drawing is in the shadow only, so that
+ * is copied out first. Skipping the read-back there instead, as this did,
+ * left the copy out that follows every cursor call to put a cursor-sized
+ * square of old pixels on the screen, for each mouse interrupt that arrived
+ * while GDI was drawing. With another page than GDI's on screen it is still
+ * skipped: that drawing goes to a page chosen at the nest's end.
+ *
+ * What is read is the block the DIB Engine saves and puts back, not the
+ * pointer's rectangle alone (v9x_shadow_cursor_block): the rest of the block
+ * stayed old, and the lift of a small move wrote it over the place just read
+ * back. FS98 with its menu open showed a band of its first picture along the
+ * mouse's path (HD 7570, 2026-12-29).
+ * Interrupt time; reads the bus. Returns whether it read anything back.
  */
 static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
 {
+    struct v9x_shadow_rect block;
     struct v9x_shadow_dirty one;
 
 #ifdef V9X_CONVERT_16BPP
@@ -368,16 +417,19 @@ static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
     }
 #endif
     if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
-        v9x_shadow_drew != V9X_FALSE) {
+        (v9x_shadow_drew != V9X_FALSE &&
+         v9x_shadow_held_on_front() == V9X_FALSE)) {
         return V9X_FALSE;
     }
-    /* Clipped to the screen, as a copy of the cursor is. */
+    v9x_shadow_cursor_block(rect, v9x_shadow_width, v9x_shadow_height,
+                            &block);
     v9x_shadow_dirty_clear(&one);
-    v9x_shadow_dirty_add_rect(&one, rect, v9x_shadow_width,
+    v9x_shadow_dirty_add_rect(&one, &block, v9x_shadow_width,
                               v9x_shadow_height);
     if (one.pending == V9X_FALSE) {
         return V9X_FALSE;
     }
+    v9x_shadow_copy_drawn(&one.rect);
     v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 1u, &one.rect);
     v9x_shadow_fetch(&one.rect);
     return V9X_TRUE;
@@ -514,7 +566,11 @@ static void v9x_shadow_copy_trail(const struct v9x_shadow_rect *was,
 /* Before the DIB Engine runs: the stale part of what the trail's copy will
  * cover read back, as for the cursor's own rectangles, so the copy never
  * puts an engine-written picture's old pixels back over it. Nothing when
- * nothing was deferred: then only was and now are copied. */
+ * nothing was deferred: then only was and now are copied.
+ *
+ * Under a program that holds the screen that is the whole of it, since not
+ * all of its writes are marked stale. Not while the screen is busy: nothing
+ * is lifted or copied then, and the trail grows with every move. */
 static void v9x_shadow_trail_overlap(const struct v9x_shadow_rect *was,
                                      const struct v9x_shadow_rect *now)
 {
@@ -522,7 +578,10 @@ static void v9x_shadow_trail_overlap(const struct v9x_shadow_rect *was,
 
     if (v9x_shadow_trail_span(&v9x_cursor_trail, was, now, v9x_shadow_width,
                               v9x_shadow_height, &span) != V9X_FALSE) {
-        v9x_shadow_overlap_stale(&span);
+        v9x_shadow_overlap_cursor(&span);
+        if (v9x_shadow_screen_busy() == V9X_FALSE) {
+            (void)v9x_shadow_fetch_cursor_if_held(&span);
+        }
     }
 }
 
@@ -659,6 +718,7 @@ static void v9x_shadow_start(WORD width, WORD height, WORD bits_per_pixel,
     v9x_shadow_dirty_clear(&v9x_shadow_pending);
     v9x_shadow_pending.depth = 0u;
     v9x_shadow_drew_held = V9X_FALSE;
+    v9x_shadow_in_cursor = 0u;
     v9x_shadow_trail_clear(&v9x_cursor_trail);
     if (v9x_shadow_stale != 0) {
         v9x_shadow_stale->pending = V9X_FALSE;
@@ -824,21 +884,29 @@ static void v9x_flip_cursor_note_position(WORD x, WORD y)
     v9x_flip_cursor_bump();
 }
 
-/* v9x_shadow_fetch_cursor_if_held for the cursor where it is now. */
-static WORD v9x_shadow_fetch_cursor_if_held_now(void)
+/*
+ * Where a bracket about to begin may lift the pointer from. Not where it was
+ * last moved to: a move that finds the screen busy leaves it drawn at the
+ * place before, and the DIB Engine lifts it there without looking at DE_BUSY
+ * (DIB_BeginAccess). The trail holds every place since it was drawn.
+ */
+static void v9x_shadow_lift_rect(struct v9x_shadow_rect *rect)
 {
-    struct v9x_shadow_rect cursor;
+    struct v9x_shadow_rect now;
 
-    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
-                           v9x_cursor_hot_y, v9x_cursor_width,
-                           v9x_cursor_height, &cursor);
-    return v9x_shadow_fetch_cursor_if_held(&cursor);
+    v9x_shadow_cursor_now(&now);
+    if (v9x_shadow_trail_span(&v9x_cursor_trail, &now, &now,
+                              v9x_shadow_width, v9x_shadow_height, rect) ==
+        V9X_FALSE) {
+        *rect = now;
+    }
 }
 
 /*
- * Just after the DIB Engine's deBeginAccess, when the cursor's rectangle
- * was read back for it (held): copy that rectangle out, so the cursor the
- * DIB Engine has just lifted leaves the frame buffer too.
+ * Just after the DIB Engine's deBeginAccess, when `lifted`
+ * (v9x_shadow_lift_rect) was read back for it (held): copy that rectangle
+ * out, so the cursor the DIB Engine has just lifted leaves the frame buffer
+ * too.
  *
  * While exclusive mode is held, every later read-back of the cursor's
  * rectangle (at the end of an exclusion, at CheckCursor, at a move) takes
@@ -854,18 +922,14 @@ static WORD v9x_shadow_fetch_cursor_if_held_now(void)
  * the DIB Engine did not lift is copied out as it was read back: no
  * change.
  */
-static void v9x_shadow_copy_lift_if(WORD held)
+static void v9x_shadow_copy_lift_if(WORD held,
+                                    const struct v9x_shadow_rect *lifted)
 {
-    struct v9x_shadow_rect cursor;
-
     if (held == V9X_FALSE) {
         return;
     }
-    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
-                           v9x_cursor_hot_y, v9x_cursor_width,
-                           v9x_cursor_height, &cursor);
-    v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 3u, &cursor);
-    v9x_shadow_copy_alone(&cursor);
+    v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 3u, lifted);
+    v9x_shadow_copy_alone(lifted);
 }
 
 /*
@@ -897,6 +961,29 @@ static void v9x_shadow_take_held(const struct v9x_shadow_rect *rect)
     v9x_shadow_fetch(&fetch);
 }
 
+/* GDI is about to draw over `rect`: read back what is stale, by the rule
+ * for whoever has the screen. v9x_shadow_drew is set already. */
+static void v9x_shadow_take(const struct v9x_shadow_rect *rect)
+{
+    if (v9x_shadow_held_on_front() != V9X_FALSE) {
+        v9x_shadow_drew_held = V9X_TRUE;
+    }
+    if (v9x_shadow_drew_held != V9X_FALSE) {
+        v9x_shadow_take_held(rect);
+    } else {
+        v9x_shadow_take_stale(rect);
+    }
+}
+
+/* The DIB Engine's cursor entry has returned. Guarded: a mode change inside
+ * one starts the count again. */
+static void v9x_shadow_cursor_left(void)
+{
+    if (v9x_shadow_in_cursor != 0u) {
+        --v9x_shadow_in_cursor;
+    }
+}
+
 static WORD v9x_shadow_begin_access(void FAR *device,
                                      WORD left, WORD top,
                                      WORD right, WORD bottom,
@@ -904,9 +991,14 @@ static WORD v9x_shadow_begin_access(void FAR *device,
 {
     struct v9x_shadow_dirty access;
     struct v9x_shadow_rect cursor;
+    struct v9x_shadow_rect lifted;
     WORD held;
     WORD result;
 
+    if (v9x_shadow_in_cursor != 0u) {
+        return V9xDibBeginAccessRect(device, left, top, right, bottom,
+                                     flags);
+    }
     if (v9x_shadow_on != V9X_FALSE) {
         v9x_shadow_note_sides(V9X_SHADOW_EVENT_BEGIN, flags, (v9x_s16)left,
                               (v9x_s16)top, (v9x_s16)right, (v9x_s16)bottom);
@@ -923,14 +1015,15 @@ static WORD v9x_shadow_begin_access(void FAR *device,
         v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                                v9x_cursor_hot_y, v9x_cursor_width,
                                v9x_cursor_height, &cursor);
-        v9x_shadow_overlap_cursor(&cursor);
-        held = v9x_shadow_fetch_cursor_if_held(&cursor);
+        v9x_shadow_lift_rect(&lifted);
+        v9x_shadow_overlap_cursor(&lifted);
+        held = v9x_shadow_fetch_cursor_if_held(&lifted);
         v9x_shadow_dirty_add_rect(&v9x_shadow_pending, &cursor,
                                   v9x_shadow_width, v9x_shadow_height);
         ++v9x_shadow_pending.depth;
         result = V9xDibBeginAccessRect(device, left, top, right, bottom,
                                        flags);
-        v9x_shadow_copy_lift_if(held);
+        v9x_shadow_copy_lift_if(held, &lifted);
         return result;
     }
     if (v9x_shadow_on != V9X_FALSE) {
@@ -942,13 +1035,11 @@ static WORD v9x_shadow_begin_access(void FAR *device,
          * 7570 FS98's tooltips and gauges, drawn through GDI under the
          * pointer, left a whole pointer at every place it rested. Read
          * before v9x_shadow_drew is set, which stops any read-back. */
-        held = v9x_shadow_fetch_cursor_if_held_now();
+        v9x_shadow_lift_rect(&lifted);
+        held = v9x_shadow_fetch_cursor_if_held(&lifted);
         /* Before the DIB Engine lifts the cursor or reads anything: what an
          * engine left stale under this access comes back first. */
         v9x_shadow_drew = V9X_TRUE;
-        if (v9x_shadow_held_on_front() != V9X_FALSE) {
-            v9x_shadow_drew_held = V9X_TRUE;
-        }
         v9x_shadow_dirty_clear(&access);
         v9x_shadow_dirty_add_within(&access, (v9x_s16)left, (v9x_s16)top,
                                     (v9x_s16)right, (v9x_s16)bottom,
@@ -956,11 +1047,7 @@ static WORD v9x_shadow_begin_access(void FAR *device,
                                         &v9x_shadow_bound : 0,
                                     v9x_shadow_width, v9x_shadow_height);
         if (access.pending != V9X_FALSE) {
-            if (v9x_shadow_drew_held != V9X_FALSE) {
-                v9x_shadow_take_held(&access.rect);
-            } else {
-                v9x_shadow_take_stale(&access.rect);
-            }
+            v9x_shadow_take(&access.rect);
         }
         v9x_shadow_dirty_add_within(&v9x_shadow_pending,
                                     (v9x_s16)left, (v9x_s16)top,
@@ -971,7 +1058,7 @@ static WORD v9x_shadow_begin_access(void FAR *device,
         ++v9x_shadow_pending.depth;
         result = V9xDibBeginAccessRect(device, left, top, right, bottom,
                                        flags);
-        v9x_shadow_copy_lift_if(held);
+        v9x_shadow_copy_lift_if(held, &lifted);
         return result;
     }
     return V9xDibBeginAccessRect(device, left, top, right, bottom, flags);
@@ -983,6 +1070,10 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
 {
     WORD result;
     struct v9x_shadow_rect cursor;
+
+    if (v9x_shadow_in_cursor != 0u) {
+        return V9xDibEndAccessRect(device, flags);
+    }
 
     /* The end of a cursor exclusion: whatever wrote the screen meanwhile
      * (DirectDraw's blit) left the cursor's rectangle stale, and the DIB
@@ -1091,7 +1182,7 @@ static WORD v9x_shadow_output(void FAR *device, WORD style,
         v9x_shadow_note(V9X_SHADOW_EVENT_OUTPUT, style, &v9x_shadow_bound);
         /* Its own bound is added to what is pending below without passing
          * through an access, so it is read back here. */
-        v9x_shadow_take_stale(&v9x_shadow_bound);
+        v9x_shadow_take(&v9x_shadow_bound);
         /* Added here as well as through the brackets inside the call, so a
          * scanline drawn inside a series bracket (which adds nothing, see
          * shadow.h) is copied whether or not it has a bracket of its own. */
@@ -1106,12 +1197,16 @@ static WORD v9x_shadow_output(void FAR *device, WORD style,
      * its end does. */
     if (v9x_shadow_on != V9X_FALSE && v9x_shadow_pending.depth == 0u &&
         v9x_shadow_pending.pending != V9X_FALSE) {
-        v9x_shadow_take_stale(&v9x_shadow_pending.rect);
+        /* Under a held screen `stale` is still marked, as at a nest's end. */
+        if (v9x_shadow_drew_held == V9X_FALSE) {
+            v9x_shadow_take_stale(&v9x_shadow_pending.rect);
+        }
         v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 2u, &v9x_shadow_pending.rect);
         v9x_shadow_redirect_now();
         v9x_shadow_copy(&v9x_shadow_pending.rect);
         v9x_shadow_dirty_clear(&v9x_shadow_pending);
         v9x_shadow_drew = V9X_FALSE;
+        v9x_shadow_drew_held = V9X_FALSE;
     }
     return result;
 }
@@ -1295,7 +1390,9 @@ static void v9x_shadow_redraw_cursor(void)
         v9x_driver_pdevice->deFlags &= (WORD)~V9X_DE_BUSY;
     }
     v9x_shadow_before_check_cursor();
+    ++v9x_shadow_in_cursor;
     V9xDibCheckCursorCall((void FAR *)v9x_driver_pdevice);
+    v9x_shadow_cursor_left();
     v9x_shadow_check_cursor();
     if (busy != V9X_FALSE) {
         v9x_driver_pdevice->deFlags |= V9X_DE_BUSY;
@@ -1386,6 +1483,7 @@ void __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape)
     WORD saved = v9x_shadow_enter();
 
     v9x_shadow_before_set_cursor(shape);
+    ++v9x_shadow_in_cursor;
     v9x_shadow_flags_restore(saved);
 }
 
@@ -1394,6 +1492,7 @@ void __loadds FAR PASCAL V9xShadowBeforeMoveCursor(WORD x, WORD y)
     WORD saved = v9x_shadow_enter();
 
     v9x_shadow_before_move_cursor(x, y);
+    ++v9x_shadow_in_cursor;
     v9x_shadow_flags_restore(saved);
 }
 
@@ -1402,6 +1501,7 @@ void __loadds FAR PASCAL V9xShadowBeforeCheckCursor(void)
     WORD saved = v9x_shadow_enter();
 
     v9x_shadow_before_check_cursor();
+    ++v9x_shadow_in_cursor;
     v9x_shadow_flags_restore(saved);
 }
 
@@ -1409,6 +1509,7 @@ void __loadds FAR PASCAL V9xShadowSetCursor(void FAR *shape)
 {
     WORD saved = v9x_shadow_enter();
 
+    v9x_shadow_cursor_left();
     v9x_shadow_set_cursor(shape);
     v9x_flip_cursor_note_shape(shape);
     v9x_shadow_flags_restore(saved);
@@ -1418,6 +1519,7 @@ void __loadds FAR PASCAL V9xShadowMoveCursor(WORD x, WORD y)
 {
     WORD saved = v9x_shadow_enter();
 
+    v9x_shadow_cursor_left();
     v9x_shadow_move_cursor(x, y);
     v9x_flip_cursor_note_position(x, y);
     v9x_shadow_flags_restore(saved);
@@ -1427,6 +1529,7 @@ void __loadds FAR PASCAL V9xShadowCheckCursor(void)
 {
     WORD saved = v9x_shadow_enter();
 
+    v9x_shadow_cursor_left();
     v9x_shadow_check_cursor();
     v9x_shadow_flags_restore(saved);
 }

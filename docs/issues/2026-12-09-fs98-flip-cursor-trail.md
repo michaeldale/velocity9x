@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **the pointer that showed over the sky only while it moved and the picture torn into stripes while the left button is held are both fixed 2026-12-28 and measured in FS98 on the owner's card (boot 134, last two sections); the owner's own look at the monitor is owed.** Before that: open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open. **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **2026-12-29: old pieces of picture in the sky with the menu open, and the trail on the panel, both reported by the owner on `41f244c96`: three faults fixed (last section). The menu's is gone in a repeatable test on the owner's card (boot 139); the panel's trail was not reproduced without the owner's hand, and their own look is owed.** Before that: **the pointer that showed over the sky only while it moved and the picture torn into stripes while the left button is held are both fixed 2026-12-28 and measured in FS98 on the owner's card (boot 134, last two sections); the owner's own look at the monitor is owed.** Before that: open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open. **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -524,3 +524,67 @@ V9XCURSQ and the release probes pass on the final build (boot 134).
 Left: a program that hides the pointer keeps its blits queued, so GDI drawing
 over it could read back the frame before. No case is known. Drawing by a
 program that Locks the screen has not been tried.
+
+## 2026-12-29: old picture in the sky with the menu open, and the trail again
+
+The owner, on `41f244c96`: with the menu open, moving the mouse over the sky
+leaves pieces of an old picture; with it closed, the pointer trail is back on
+the instrument panel. Two photographs show it. Evidence:
+[`fs98-cursor-block-turks-2026-12-29/`](../probe/fs98-cursor-block-turks-2026-12-29/).
+
+The old pieces are FS98's first picture, drawn while its window was still
+640 x 480 and since then only in the shadow. `41f244c96` did not create them;
+what it changed to let them out is not established.
+
+### Three faults
+
+1. **The DIB Engine saves more than the pointer.** Before it draws the pointer
+   it saves 48 x 34 pixels, from 8 left of the shape and 1 above, slid inside
+   the screen, and a lift writes the whole block back (`DIB_MoveCursorExt`,
+   read from a Windows 98 DIBENG.DLL). The driver read back only the 32 x 32
+   shape. On a move of a few pixels the old block's stale edge was written over
+   the place just read back, then saved and copied out with it. Now the whole
+   block is read back (`v9x_shadow_cursor_block`, host-tested).
+2. **An exclusion lifts the pointer from where it was drawn, not where it was
+   moved to.** A move that finds DE_BUSY set leaves it drawn at the place
+   before, and `DIB_BeginAccess` lifts it there without looking at that flag.
+   The driver read back and copied out the new place. Now it takes every place
+   since the pointer was last drawn, and so does the read-back before the
+   trail's own copy.
+3. **The DIB Engine's cursor calls were taken for GDI drawing.** Its
+   `MoveCursor` opens an access of its own with a rectangle that is not one.
+   Inside a drawing nest that point was joined to what the nest copies out,
+   and the read-back before the move was skipped.
+
+### What was measured
+
+| Driver | Test | Result |
+|---|---|---|
+| `41f244c96` | the owner's real mouse, five recordings, 6,211 moves | 42 moves without a read-back (fault 3) |
+| fault 3 fixed (boot 138) | the owner's real mouse, 4,955 moves | 0 without one, and **the owner still sees both** |
+| same | 250 injected moves of 5 pixels, menu open | the band swept shows FS98's previous picture (`before4.png`, top left; `before-crop.png`) |
+| all three fixed (boot 139) | the same 250 moves | the sky is clean while the shadow beside it is full of the first picture (`after4.png`, top row) |
+
+Copies a second and the pointer's time on screen, `V9XCURSQ /sample`, two runs
+each: 268 and 265 at 500,120 and 510,120, 77 % and 76 %; 265 and 267 at 500,380
+and 510,380, 77 % and 78 %. Over the sky it was 229 a second before. The copies
+are counted from the event log, seven events to each.
+
+V9XCURSQ's verdicts and every verdict of the release probes are the same before
+and after. V9XD9 exits 1 on this card, with the failures 1.13.0 had.
+
+### Why earlier tests looked clean
+
+- Injected moves of 30 pixels: the old and the new block hardly overlap.
+- A GDI screenshot of FS98 reads the whole picture back into the shadow, so
+  nothing old is left to show. Take none before such a test.
+
+### Not shown
+
+- The panel's trail. The same 250 moves over the panel leave no arrow with or
+  without faults 1 and 2, so that fault 2 is its cause rests on the DIB Engine's
+  code and the owner's photograph of cut-off arrows.
+- The other cards that use the shadow, in the `ati`, `nvidia` and `vbe`
+  packages: none has run this. Faults 1 and 2 are in the code windowed programs
+  use too.
+- Whether Windows 95's DIB Engine saves a block of the same size.
