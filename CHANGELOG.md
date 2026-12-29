@@ -42,10 +42,17 @@ build identifier so exact guest-tested binaries remain traceable.
   1.3.** The card's drawing engine now runs them, with up to four textures and
   environment and DOT3 bump mapping. Cube maps and stencil buffers are not
   there yet.
+- **Cards offered DirectX 8 or 9: games in a window show their frames through
+  the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
+  Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
+  all of the UT2004 demo's frames now go through the card; the gain there is not
+  measured, and no other card has run the change
+  ([issue](docs/issues/2026-12-29-ddi8-windowed-presents-by-the-cpu.md)).
 - **Cards with pixel shaders: pictures meant to fade or be hidden do so.** Max
   Payne's health figure stood in its cutscenes and its comic strips were
-  black, and Hitman 2's opening text had a faint box around it. All three are
-  right on the RTX 3080. The HD 4600 has run its checks with the change; no
+  black; Hitman 2's fog, shadows and sky were wrong and its credits invisible;
+  and Hitman: Codename 47 had green behind its texts. The owner of an RTX 3080
+  confirms all of them right. The HD 4600 has run its checks with the change; no
   other card has
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 
