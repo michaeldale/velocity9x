@@ -584,7 +584,30 @@ and after. V9XD9 exits 1 on this card, with the failures 1.13.0 had.
 - The panel's trail. The same 250 moves over the panel leave no arrow with or
   without faults 1 and 2, so that fault 2 is its cause rests on the DIB Engine's
   code and the owner's photograph of cut-off arrows.
-- The other cards that use the shadow, in the `ati`, `nvidia` and `vbe`
-  packages: none has run this. Faults 1 and 2 are in the code windowed programs
-  use too.
+- The `nvidia` and `vbe` packages, which use the same shadow: no card of theirs
+  has run this. Faults 1 and 2 are in the code windowed programs use too. (An
+  `ati` card of another generation has: next section.)
 - Whether Windows 95's DIB Engine saves a block of the same size.
+
+### The same fault without FS98, on an HP t630 (2026-12-29)
+
+V9XCURSQ has a new case, `Case640Moves`. A program holds the screen, fills it
+with one colour, and draws nothing while the pointer makes 200 moves of 5
+pixels across a field and leaves it. Every pixel of the field has to be that
+colour again. GX-420GI (R7E, 1002:9874), the same probe before and after:
+
+| Driver | Old pixels in the shadow | Pixels of the field that changed | Verdict |
+|---|---|---|---|
+| 1.13.0 (`15281c5e8`, boot 110) | 65,312 | 32,680 | PATCHES |
+| `422fd42a2` (boot 111; probe source modified, driver not) | 65,312 | 0 | CLEAN |
+
+So the block fault is not particular to the HD 7570 or to FS98. The case does
+not separate the three fixes from one another, and it does not look for the
+panel's trail.
+
+The case has to run first. On this PC GDI has the screen again (`ShadowHold` 0)
+from the probe's second case on, with either driver; run fourth, the case
+read NOT-TESTED. Why was not looked into.
+
+On `422fd42a2` 9 of 9 release probe runs exit 0, as on 1.13.0. Evidence:
+[`shadow-cursor-block-t630-2026-12-29/`](../probe/shadow-cursor-block-t630-2026-12-29/).
