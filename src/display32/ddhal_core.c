@@ -3013,6 +3013,7 @@ static int v9x_note_engine_blt_flip_pending(V9X_D3D_BLT_FLIP_RECORD *record,
  * OBS capture showed half-built frames. So it waits for the flip, as a
  * Direct3D draw does (v9x_flip_wait_done), when the caller lets it wait;
  * otherwise it answers still drawing, which DDBLT_WAIT callers never see.
+ * The CPU's own copy and fill ask it as well (2026-12-29).
  * A wait that runs out goes ahead, as the draw rule does. 1 to go ahead,
  * 0 for DDERR_WASSTILLDRAWING. Every other destination is untouched.
  */
@@ -3354,7 +3355,16 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         }
     }
 
-    if (!v9x_blt_drain(wait)) {
+    /*
+     * The guard the engine's copy has, for the same reason: this copy writes
+     * the released buffer too, and it is on screen until the flip is done.
+     * A keyed blit always comes this way. Slow reads hid it - 4% of
+     * Moorfrosch's blits met a pending flip, and 27% once they were fast,
+     * when its trucks began to flicker
+     * (docs\issues\2026-12-29-keyed-blits-read-video-memory-by-the-byte.md).
+     */
+    if (!v9x_blt_flip_guard(destination_offset, wait) ||
+        !v9x_blt_drain(wait)) {
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
@@ -3456,7 +3466,8 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
                                  bytes_per_pixel);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
-    if (!v9x_blt_drain(wait)) {
+    /* As the engine's fill: not into the buffer still on screen. */
+    if (!v9x_blt_flip_guard(offset, wait) || !v9x_blt_drain(wait)) {
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
