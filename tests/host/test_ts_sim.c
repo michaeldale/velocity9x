@@ -271,9 +271,12 @@ static void check_built(const struct v9x_eg_d3d_ps *ps)
     CHECK(sim.killed == 0ul);
     for (chan = 0ul; chan < 4ul; ++chan) {
         t = ((texel >> (chan * 8ul)) & 0xfful) / 255.0;
-        want[chan] = ps->op == V9X_EG_D3D_OP_NONE ? diffuse[chan] :
+        want[chan] = ps->op == V9X_EG_D3D_OP_NONE ||
+                     (ps->op >= V9X_EG_D3D_OP_INPUT && chan < 3ul)
+                     ? diffuse[chan] :
                      ps->op == V9X_EG_D3D_OP_REPLACE ||
-                     (ps->op == V9X_EG_D3D_OP_MODULATE_RGB && chan == 3ul)
+                     ((ps->op == V9X_EG_D3D_OP_MODULATE_RGB ||
+                       ps->op == V9X_EG_D3D_OP_INPUT) && chan == 3ul)
                      ? t : t * diffuse[chan];
         if (chan < 3ul && ps->specular != 0ul) {
             want[chan] += specular[chan];
@@ -297,11 +300,11 @@ static void test_built_shaders(void)
     memset(&ps, 0, sizeof(ps));
     ps.fog_color = 0x00305070ul;
     ps.key_tolerance = v9x_eg_unorm_float_bits(1ul, 510ul);
-    for (form = 0ul; form < 32ul; ++form) {
-        ps.op = form & 3ul;
-        ps.specular = (form >> 2) & 1ul;
-        ps.fog = (form >> 3) & 1ul;
-        ps.color_key = (form >> 4) & 1ul;
+    for (form = 0ul; form < 48ul; ++form) {
+        ps.op = form % 6ul;
+        ps.specular = (form / 6ul) & 1ul;
+        ps.fog = (form / 12ul) & 1ul;
+        ps.color_key = (form / 24ul) & 1ul;
         /* One step from the texel in one channel: outside half a step. */
         ps.key[0] = v9x_eg_unorm_float_bits(0x20ul, 255ul);
         ps.key[1] = v9x_eg_unorm_float_bits(0x80ul, 255ul);

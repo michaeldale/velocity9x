@@ -506,8 +506,21 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
         (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul)) {
         lit->op = V9X_EG_D3D_OP_MODULATE_RGB;
     }
+    /* A decal stage the core stated (limits->color_input): the vertex's
+     * colour, the texel's alpha alone or times the vertex's. The DX5 op
+     * beside it is the default MODULATE, so this comes after it. */
+    if (textured && draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+        if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+            lit->op = V9X_EG_D3D_OP_INPUT;
+        } else if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE) {
+            lit->op = V9X_EG_D3D_OP_INPUT_MODULATE;
+        } else {
+            return V9X_D3D_EG_REFUSE_TEXTURE_OP;
+        }
+    }
+    /* The ops past MODULATE have no slot. */
     if (lit->specular != 0ul || lit->fog != 0ul || lit->color_key != 0ul ||
-        lit->op == V9X_EG_D3D_OP_MODULATE_RGB) {
+        lit->op > V9X_EG_D3D_OP_MODULATE) {
         state->vs_gprs = 4ul;
         state->ps_gprs = V9X_EG_D3D_PS_GPRS(lit->color_key);
         state->interpolants = V9X_EG_D3D_INTERPOLANTS(textured);

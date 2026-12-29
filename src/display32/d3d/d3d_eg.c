@@ -100,7 +100,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
     0ul,            /* alpha_targets */
     0ul,            /* luminance16 */
     0ul,            /* depth32_shift */
-    0ul,            /* color_input */
+    1ul,            /* color_input: V9X_EG_D3D_OP_INPUT */
     0ul,            /* specular_fog_program */
     V9X_D3D_CUBES_WITH_DDI8 /* cube_textures_off: step 6 of docs\plans\
                      * ati-terascale-ps11.md places them */
@@ -131,7 +131,15 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_trinity_limits = {
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
-    V9X_D3D_EG_CHUNK_TRIANGLES
+    V9X_D3D_EG_CHUNK_TRIANGLES,
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    1ul             /* color_input: the same PS, relocated for Cayman */
 };
 
 static int v9x_d3d_eg_trinity(void);

@@ -825,6 +825,16 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
         at += v9x_eg_alu_op2(V9X_EG_ALU_MAX, 1ul, 3ul, 1ul, 3ul, 0ul, 3ul,
                              1ul, out + at);
     }
+    /* The decal stages: R0's colour stays the vertex's, and only alpha is
+     * written, the texel's (the same MAX) or the product. */
+    if (op == V9X_EG_D3D_OP_INPUT) {
+        at += v9x_eg_alu_op2(V9X_EG_ALU_MAX, 1ul, 3ul, 1ul, 3ul, 0ul, 3ul,
+                             1ul, out + at);
+    }
+    if (op == V9X_EG_D3D_OP_INPUT_MODULATE) {
+        at += v9x_eg_alu_op2(V9X_EG_ALU_MUL, 0ul, 3ul, 1ul, 3ul, 0ul, 3ul,
+                             1ul, out + at);
+    }
     /* Specular adds to RGB and saturates; alpha is the op's. */
     if (specular != 0ul) {
         for (slot = 0ul; slot < 3ul; ++slot) {

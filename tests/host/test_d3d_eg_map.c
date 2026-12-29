@@ -249,6 +249,27 @@ static void test_lit(void)
     CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
               V9X_D3D_EG_REFUSE_NONE &&
           state.texture_opaque == 0ul);
+
+    /* A decal stage the core states as COLOROP_INPUT (limits->
+     * color_input; V9XD9 TexAlpha9Decal): the vertex's colour, the
+     * texel's alpha or their product, always the lit PS. The blend that
+     * is on here must not make it MODULATE_RGB. */
+    draw.texture.color_op = V9X_R3D_COLOROP_INPUT;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_NONE);
+    CHECK(vs == V9X_EG_SLOT_VS_LIT_TEXTURED && ps == V9X_D3D_EG_PS_LIT &&
+          lit.op == V9X_EG_D3D_OP_INPUT && state.has_texture == 1ul &&
+          state.interpolants == 3ul);
+    draw.blend_enable = 0ul;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_NONE);
+    CHECK(ps == V9X_D3D_EG_PS_LIT &&
+          lit.op == V9X_EG_D3D_OP_INPUT_MODULATE);
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    CHECK(map(&draw, &texture, 0ul, &state, &vs, &ps) ==
+          V9X_D3D_EG_REFUSE_TEXTURE_OP);
 }
 
 static void test_untextured(void)

@@ -194,8 +194,12 @@ static void test_from_eg_d3d(void)
     ps.key[1] = 0ul;
     ps.key[2] = 0ul;
     ps.key_tolerance = 0x3b000000ul;
-    count = v9x_eg_shader_d3d_ps_built(&ps, eg_shader);
-    check_relocated(eg_shader, count);
+    for (op = V9X_EG_D3D_OP_MODULATE; op <= V9X_EG_D3D_OP_INPUT_MODULATE;
+         ++op) {
+        ps.op = op;
+        count = v9x_eg_shader_d3d_ps_built(&ps, eg_shader);
+        check_relocated(eg_shader, count);
+    }
 }
 
 static void test_from_eg_refuses(void)

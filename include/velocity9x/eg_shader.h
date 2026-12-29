@@ -218,6 +218,11 @@ v9x_u32 v9x_eg_shader_modulate_ps(v9x_u32 *out);
  * frames.md). The lit PS (v9x_eg_shader_d3d_ps_built) only: it has no
  * slot. */
 #define V9X_EG_D3D_OP_MODULATE_RGB 3ul
+/* A decal stage (the core's V9X_R3D_COLOROP_INPUT, limits->color_input):
+ * the vertex's colour, with alpha the texel's or the texel's times the
+ * vertex's. The lit PS only, likewise. */
+#define V9X_EG_D3D_OP_INPUT        4ul
+#define V9X_EG_D3D_OP_INPUT_MODULATE 5ul
 v9x_u32 v9x_eg_shader_d3d_vs(v9x_u32 textured, v9x_u32 *out);
 v9x_u32 v9x_eg_shader_d3d_ps(v9x_u32 op, v9x_u32 *out);
 
