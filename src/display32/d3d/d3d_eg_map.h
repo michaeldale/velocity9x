@@ -133,6 +133,14 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
                               v9x_u32 depth_bytes,
                               struct v9x_eg_3d_state *state,
                               struct v9x_eg_3d_ps11 *ps11);
+/* The same for a DirectX 9 pixel shader: sixteen samplers and its vertex. */
+v9x_u32 v9x_d3d_eg_map_shader9(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_TEXTURE *sampler,
+                               const V9X_D3D_EG_TEXTURE *texture,
+                               v9x_u32 bound, v9x_u32 heap_gpu,
+                               v9x_u32 depth_bytes,
+                               struct v9x_eg_3d_state *state,
+                               struct v9x_eg_3d_ps11 *ps11);
 
 /*
  * combine: four bits each of unit 0's colour and alpha op and unit 1's,

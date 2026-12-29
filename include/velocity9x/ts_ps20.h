@@ -9,8 +9,8 @@
  * hands over in the same tokens. The rest is refused, not mistranslated.
  *
  * Pure. Each program is run in the host model of the shader core against
- * the reference interpreter (tests\host\test_ts_ps20.c). Nothing here has
- * run on a card yet.
+ * the reference interpreter (tests\host\test_ts_ps20.c). The HD 5450
+ * draws them (docs\decisions\2026-12-29-terascale-ps20-draws-hd5450.md).
  */
 #ifndef VELOCITY9X_TS_PS20_H
 #define VELOCITY9X_TS_PS20_H
@@ -19,6 +19,11 @@
 #include "velocity9x/status.h"
 #include "velocity9x/ts_ps11.h"
 #include "velocity9x/types.h"
+
+/* A sampler's dcl texture type (shader9.h, V9X_SM_TEXREQ's type). */
+#define V9X_TS_PS20_DCL_2D     2u
+#define V9X_TS_PS20_DCL_CUBE   3u
+#define V9X_TS_PS20_DCL_VOLUME 4u
 
 /* What an input is, vi_ps20.h's numbers: v0 and v1, then t0 to t7, then
  * the fog factor in x. */
@@ -58,6 +63,9 @@ struct v9x_ts_ps20_desc {
     v9x_u32 projected;
     v9x_u32 max1x;
 };
+
+/* Whether a 1.x instruction looks its destination's stage up. */
+int v9x_ts_ps20_samples1x(v9x_u32 op);
 
 /* The table's c0 to c31 for program over the application's c_count
  * constants at c (fewer read as zero), as float bits; the rest is left as

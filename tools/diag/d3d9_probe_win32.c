@@ -4149,6 +4149,242 @@ static int d9_mip9_case(D9_OBJECT *device, float repeats, const char *key,
     return d9_points_are(device, key, 1ul, x, y, &want);
 }
 
+/*
+ * Ps20Math: each arithmetic instruction of ps_2_0 whose result a driver's
+ * translator must build itself or hand to a function unit of its own, on
+ * constants whose answer is known, drawn as a quad and read at the centre.
+ * The shader is made here: c0 to c2 into r1 to r3, r0 from r1 so that it is
+ * written whole, the instruction into r0, r0 out. sources counts r1 up;
+ * replicate takes their x alone, as the scalar instructions require. sincos
+ * has its two series constants, and r4 to itself: it leaves the rest of its
+ * destination undefined, which the runtime does not let the shader read.
+ */
+#define D9_MATH_RCP    6u
+#define D9_MATH_RSQ    7u
+#define D9_MATH_EXP    14u
+#define D9_MATH_LOG    15u
+#define D9_MATH_LRP    18u
+#define D9_MATH_FRC    19u
+#define D9_MATH_POW    32u
+#define D9_MATH_CRS    33u
+#define D9_MATH_ABS    35u
+#define D9_MATH_NRM    36u
+#define D9_MATH_SINCOS 37u
+#define D9_MATH_CMP    88u
+#define D9_MATH_DP2ADD 90u
+
+typedef struct d9_math_case {
+    const char *key;
+    DWORD op;
+    DWORD sources;
+    DWORD replicate;
+    DWORD mask;
+    float c[3][4];
+    DWORD expected;
+} D9_MATH_CASE;
+
+static const D9_MATH_CASE d9_math_cases[] = {
+    { "Ps20MathRcp", D9_MATH_RCP, 1ul, 1ul, 15ul,
+      { { 4.0f, 0.0f, 0.0f, 0.0f } }, 0xff404040ul },
+    { "Ps20MathRsq", D9_MATH_RSQ, 1ul, 1ul, 15ul,
+      { { 16.0f, 0.0f, 0.0f, 0.0f } }, 0xff404040ul },
+    { "Ps20MathRsqNegative", D9_MATH_RSQ, 1ul, 1ul, 15ul,
+      { { -4.0f, 0.0f, 0.0f, 0.0f } }, 0xff808080ul },
+    { "Ps20MathExp", D9_MATH_EXP, 1ul, 1ul, 15ul,
+      { { -2.0f, 0.0f, 0.0f, 0.0f } }, 0xff404040ul },
+    { "Ps20MathLog", D9_MATH_LOG, 1ul, 1ul, 15ul,
+      { { 1.4142136f, 0.0f, 0.0f, 0.0f } }, 0xff808080ul },
+    { "Ps20MathPow", D9_MATH_POW, 2ul, 1ul, 15ul,
+      { { 0.5f, 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f, 0.0f } },
+      0xff404040ul },
+    { "Ps20MathPowZero", D9_MATH_POW, 2ul, 1ul, 15ul,
+      { { 0.0f, 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f, 0.0f } },
+      0xff000000ul },
+    { "Ps20MathFrc", D9_MATH_FRC, 1ul, 0ul, 15ul,
+      { { 2.25f, -0.25f, 1.0f, 0.5f } }, 0xff40bf00ul },
+    { "Ps20MathAbs", D9_MATH_ABS, 1ul, 0ul, 15ul,
+      { { -0.25f, 0.5f, -0.75f, 1.0f } }, 0xff4080bful },
+    { "Ps20MathCmp", D9_MATH_CMP, 3ul, 0ul, 15ul,
+      { { -1.0f, 0.0f, 1.0f, 0.0f }, { 0.25f, 0.25f, 0.25f, 1.0f },
+        { 0.75f, 0.75f, 0.75f, 1.0f } }, 0xffbf4040ul },
+    { "Ps20MathLrp", D9_MATH_LRP, 3ul, 0ul, 15ul,
+      { { 0.25f, 0.5f, 1.0f, 1.0f }, { 1.0f, 1.0f, 0.5f, 1.0f },
+        { 0.0f, 0.5f, 1.0f, 1.0f } }, 0xff40bf80ul },
+    { "Ps20MathDp2add", D9_MATH_DP2ADD, 3ul, 2ul, 15ul,
+      { { 0.5f, 0.25f, 9.0f, 9.0f }, { 0.5f, 1.0f, 9.0f, 9.0f },
+        { 0.25f, 9.0f, 9.0f, 9.0f } }, 0xffbfbfbful },
+    { "Ps20MathNrm", D9_MATH_NRM, 1ul, 0ul, 15ul,
+      { { 3.0f, 0.0f, 4.0f, 0.0f } }, 0xff9900ccul },
+    { "Ps20MathCrs", D9_MATH_CRS, 2ul, 0ul, 7ul,
+      { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, -0.25f, 0.75f, 0.0f } },
+      0xff000000ul },
+    { "Ps20MathCrsBack", D9_MATH_CRS, 2ul, 0ul, 7ul,
+      { { 0.0f, -0.25f, -0.75f, 0.0f }, { 1.0f, 0.0f, 0.0f, 0.0f } },
+      0xff000040ul },
+    /* pi / 6: x its cosine, 0.866, y its sine, 0.5; z from r1. */
+    { "Ps20MathSincos", D9_MATH_SINCOS, 1ul, 1ul, 3ul,
+      { { 0.5235988f, 0.0f, 0.25f, 0.0f } }, 0xffdd8040ul },
+    /* The same more than a turn on. */
+    { "Ps20MathSincosTurns", D9_MATH_SINCOS, 1ul, 1ul, 3ul,
+      { { 19.373155f, 0.0f, 0.25f, 0.0f } }, 0xffdd8040ul }
+};
+
+static int d9_math_case(D9_OBJECT *device, const D9_MATH_CASE *test)
+{
+    /* D3DSINCOSCONST1 and 2, as documented with sincos. */
+    static const float series[2][4] = {
+        { -1.5500992e-006f, -2.1701389e-005f, 0.0026041667f, 0.00026041668f },
+        { -0.020833334f, -0.12500000f, 1.0f, 0.50000000f }
+    };
+    DWORD token[48];
+    D9_OBJECT *shader = 0;
+    HRESULT hr;
+    DWORD at = 0ul;
+    DWORD length;
+    DWORD i;
+    int pass;
+
+    token[at++] = 0xffff0200ul;
+    for (i = 0ul; test->op == D9_MATH_SINCOS && i < 2ul; ++i) {
+        token[at++] = 0x05000051ul;             /* def c(i + 3) */
+        token[at++] = 0xa00f0003ul + i;
+        for (length = 0ul; length < 4ul; ++length) {
+            token[at++] = d9_float_bits(series[i][length]);
+        }
+    }
+    for (i = 0ul; i < 3ul; ++i) {
+        token[at++] = 0x02000001ul;             /* mov r(i + 1), c(i) */
+        token[at++] = 0x800f0001ul + i;
+        token[at++] = 0xa0e40000ul + i;
+    }
+    token[at++] = 0x02000001ul;                 /* mov r0, r1 */
+    token[at++] = 0x800f0000ul;
+    token[at++] = 0x80e40001ul;
+    length = 1ul + test->sources +
+             (test->op == D9_MATH_SINCOS ? 2ul : 0ul);
+    token[at++] = (length << 24) | test->op;
+    token[at++] = 0x80000000ul | (test->mask << 16) |
+                  (test->op == D9_MATH_SINCOS ? 4ul : 0ul);
+    for (i = 0ul; i < test->sources; ++i) {
+        /* replicate 1: every source's x; 2: the third's alone. */
+        token[at++] = (test->replicate == 1ul ||
+                       (test->replicate == 2ul && i == 2ul) ? 0x80000001ul
+                                                            : 0x80e40001ul) +
+                      i;
+    }
+    if (test->op == D9_MATH_SINCOS) {
+        token[at++] = 0xa0e40003ul;
+        token[at++] = 0xa0e40004ul;
+        token[at++] = 0x02000001ul;             /* mov r0.xy, r4 */
+        token[at++] = 0x80030000ul;
+        token[at++] = 0x80e40004ul;
+    }
+    token[at++] = 0x02000001ul;                 /* mov oC0, r0 */
+    token[at++] = 0x800f0800ul;
+    token[at++] = 0x80e40000ul;
+    token[at++] = 0x0000fffful;
+
+    d9_line("Stage", test->key);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, token, &shader);
+    if (hr != 0 || shader == 0) {
+        d9_hx("Ps20MathCreateHr", (DWORD)hr);
+        d9_line(test->key, "NO-SHADER");
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, &test->c[0][0], 3u);
+    pass = d9_ps_quad(device, test->key, test->expected);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    return pass;
+}
+
+static int d9_ps20_math(D9_OBJECT *device)
+{
+    DWORD i;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Ps20Math", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    for (i = 0ul; i < sizeof(d9_math_cases) / sizeof(d9_math_cases[0]); ++i) {
+        pass = d9_math_case(device, &d9_math_cases[i]) && pass;
+    }
+    d9_line("Ps20Math", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Ps20Bias: texldb's bias comes from the coordinates' w, a pixel at a time.
+ * d9_lod_case's quad, a texel a pixel, so level 0; r0.w from a def of 0, 1
+ * and 2 must read level 0, 1 and 2 (red 0, 40h, 80h). A driver that took
+ * the bias from anywhere else reads level 0 three times.
+ */
+static int d9_ps20_bias(D9_OBJECT *device)
+{
+    static const float bias[3] = { 0.0f, 1.0f, 2.0f };
+    static const char *const key[3] = { "Ps20Bias0", "Ps20Bias1",
+                                        "Ps20Bias2" };
+    static const DWORD want[3] = { 0xff000000ul, 0xff400000ul, 0xff800000ul };
+    DWORD token[32] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0xb00f0000ul,       /* dcl t0 */
+        0x0200001ful, 0x90000000ul, 0xa00f080ful,       /* dcl_2d s15 */
+        0x05000051ul, 0xa00f0000ul, 0ul, 0ul, 0ul, 0ul, /* def c0 */
+        0x02000001ul, 0x800f0000ul, 0xb0e40000ul,       /* mov r0, t0 */
+        0x02000001ul, 0x80080000ul, 0xa0ff0000ul,       /* mov r0.w, c0.w */
+        0x03020042ul, 0x800f0001ul, 0x80e40000ul,       /* texldb r1, r0, */
+            0xa0e4080ful,                               /*   s15 */
+        0x02000001ul, 0x800f0800ul, 0x80e40001ul,       /* mov oC0, r1 */
+        0x0000fffful
+    };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *texture;
+    int pass = 1;
+    int i;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Ps20Bias", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "ps20-bias");
+    texture = d9_levels_texture(device);
+    if (texture == 0) {
+        d9_line("Ps20Bias", "NO-TEXTURE");
+        return 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                        texture);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+    for (i = 0; i < 3; ++i) {
+        D9_OBJECT *shader = 0;
+        HRESULT hr;
+
+        token[12] = d9_float_bits(bias[i]);
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, token, &shader);
+        if (hr != 0 || shader == 0) {
+            d9_hx("Ps20BiasCreateHr", (DWORD)hr);
+            pass = 0;
+            break;
+        }
+        pass = d9_lod_case(device, shader, key[i], 0.0f, want[i]) && pass;
+        d9_release(shader);
+    }
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    d9_release(texture);
+    d9_line("Ps20Bias", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 static int d9_mip9(D9_OBJECT *device)
 {
     d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
@@ -9693,6 +9929,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps20(device) && pass;
     pass = d9_ps14(device) && pass;
     pass = d9_ps13(device) && pass;
+    pass = d9_ps20_math(device) && pass;
+    pass = d9_ps20_bias(device) && pass;
     pass = d9_blend9(device) && pass;
     pass = d9_texalpha9(device) && pass;
     pass = d9_depth(device) && pass;

@@ -267,6 +267,8 @@ $sources = @(
     # A DirectX 8 pixel shader as a TeraScale program, and the program two
     # texture stages run (d3d_eg.c).
     "src\chipsets\ati\terascale\ts_ps11.c",
+    # And DirectX 9's (docs\plans\ati-terascale-dx9.md).
+    "src\chipsets\ati\terascale\ts_ps20.c",
     # Trinity's Cayman tables, streams and shader relocation.
     "src\chipsets\ati\cayman\cm_3d.c",
     "src\chipsets\ati\cayman\cm_shader.c",

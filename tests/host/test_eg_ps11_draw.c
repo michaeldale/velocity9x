@@ -473,7 +473,7 @@ static void test_refusals(void)
         ps11 = good;
         switch (n) {
         case 0ul: ps11.input_count = 0ul; break;
-        case 1ul: ps11.input_count = 7ul; break;
+        case 1ul: ps11.input_count = V9X_EG_PS11_INPUTS_MAX + 1ul; break;
         case 2ul: ps11.input[0] = 6u; break;
         case 3ul: ps11.constants_gpu = 0x10ul; break;
         case 4ul: ps11.constants_bytes = 0ul; break;
@@ -481,7 +481,7 @@ static void test_refusals(void)
         case 6ul: ps11.texture[1].gpu = 0x80ul; break;
         case 7ul: ps11.texture[1].format = 0x34ul; break;
         case 8ul: ps11.export_count = 0ul; break;
-        case 9ul: ps11.export_count = 7ul; break;
+        case 9ul: ps11.export_count = 12ul; break;
         /* An input past the exports there are. */
         case 10ul: ps11.export_count = 4ul; ps11.input[0] = 4u; break;
         case 11ul: ps11.texture[1].levels = 0ul; break;

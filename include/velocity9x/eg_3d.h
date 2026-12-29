@@ -90,6 +90,10 @@
 #define V9X_EG_WINDOW_PROGRAMS      0x00020000ul
 #define V9X_EG_WINDOW_PROGRAM_BYTES 0x00001000ul
 #define V9X_EG_WINDOW_PROGRAM_COUNT 128ul
+/* DirectX 9's, packed one after another: the longest 2.0 one found takes
+ * 7.2 KB. When the room is used up all of them go (d3d_eg.c). */
+#define V9X_EG_WINDOW_PROGRAMS9     0x000a0000ul
+#define V9X_EG_WINDOW_PROGRAMS9_BYTES 0x00060000ul
 #define V9X_EG_WINDOW_VERTICES      0x00200000ul
 #define V9X_EG_WINDOW_VERTEX_BYTES  0x00200000ul
 
@@ -329,6 +333,7 @@ struct v9x_eg_3d_state {
     v9x_u32 ps_gprs;
     v9x_u32 interpolants;        /* 1 to V9X_EG_INTERPOLANTS_MAX */
     v9x_u32 kill;                /* nonzero: the PS may kill pixels */
+    v9x_u32 ps_depth;            /* nonzero: it exports the depth */
     v9x_u32 has_texture;
     v9x_u32 texture_gpu;
     v9x_u32 texture_width;
@@ -452,15 +457,15 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
  * What a translated pixel shader (ts_ps11.h) adds to a batch, sent after
  * v9x_eg_3d_build_state, whose values for the same registers it replaces:
  * the vertex shader's exports, each pixel shader input the export the
- * program names, up to four textures, and constant buffer 0.
+ * program names, its textures, and constant buffer 0.
  *
  * Such a shader has red in x and blue in z, as Direct3D's registers do,
  * where the fixed-function ones keep memory order. So a texture's x and z
  * are exchanged as it is sampled and the target's as it is written
  * (COMP_SWAP: ALT for 8888, STD_REV for 565, r600_translate_colorswap's).
  */
-#define V9X_EG_PS11_STAGES          4ul
-#define V9X_EG_PS11_INPUTS_MAX      6ul
+#define V9X_EG_PS11_STAGES          16ul   /* DirectX 9's; 8 has 4 */
+#define V9X_EG_PS11_INPUTS_MAX      11ul
 #define V9X_EG_CONSTANTS_ALIGN      256ul
 struct v9x_eg_3d_texture {
     v9x_u32 gpu;

@@ -575,42 +575,54 @@ v9x_u32 v9x_eg_shader_d3d_vs_lit(v9x_u32 textured, v9x_u32 *out)
     return at;
 }
 
-/* The vertex's one element size, and the register of its position. */
+/* The vertex's one element size. */
 #define EG_WIDE_ELEMENT_BYTES 16ul
-#define EG_WIDE_POSITION_GPR  V9X_EG_WIDE_PARAMS
 
-v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
+/* A vertex of a position and params four-float parameters; the position
+ * takes the register after theirs. */
+static v9x_u32 v9x_eg_wide_form(v9x_u32 params, v9x_u32 *out)
 {
     v9x_u32 at = 0ul;
     v9x_u32 fetch_at;
     v9x_u32 n;
 
-    /* The clause, the position's export and each parameter's: eight, so
-     * the fetches follow at once on a 16-byte boundary. */
-    fetch_at = (V9X_EG_WIDE_PARAMS + 2ul) * 2ul;
-    at += v9x_eg_cf_clause(V9X_EG_CF_VC, fetch_at / 2ul,
-                           V9X_EG_WIDE_PARAMS + 1ul, out + at);
-    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0,
-                           EG_WIDE_POSITION_GPR, 1ul, 0ul, 1ul, out + at);
-    for (n = 0ul; n < V9X_EG_WIDE_PARAMS; ++n) {
+    /* The clause, the position's export and each parameter's, then the
+     * fetches on the next 16-byte boundary. */
+    fetch_at = ((params + 2ul) * 2ul + 3ul) & ~3ul;
+    at += v9x_eg_cf_clause(V9X_EG_CF_VC, fetch_at / 2ul, params + 1ul,
+                           out + at);
+    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0, params,
+                           1ul, 0ul, 1ul, out + at);
+    for (n = 0ul; n < params; ++n) {
         at += v9x_eg_cf_export(V9X_EG_EXPORT_PARAM, n, n,
-                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
-                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
-                               0ul, out + at);
+                               n + 1ul == params ? 1ul : 0ul,
+                               n + 1ul == params ? 1ul : 0ul, 0ul,
+                               out + at);
     }
+    at = v9x_eg_pad(out, at);
 
     /* R0.x is the index every fetch reads, so the parameter that lands on
      * R0 comes last. */
-    at += v9x_eg_vtx(EG_WIDE_POSITION_GPR, 0ul, EG_WIDE_ELEMENT_BYTES, 1ul,
+    at += v9x_eg_vtx(params, 0ul, EG_WIDE_ELEMENT_BYTES, 1ul,
                      V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
                      V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
-    for (n = V9X_EG_WIDE_PARAMS; n != 0ul; --n) {
+    for (n = params; n != 0ul; --n) {
         at += v9x_eg_vtx(n - 1ul, n * EG_WIDE_ELEMENT_BYTES,
                          EG_WIDE_ELEMENT_BYTES, 1ul,
                          V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
                          V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
     }
     return at;
+}
+
+v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
+{
+    return v9x_eg_wide_form(V9X_EG_WIDE_PARAMS, out);
+}
+
+v9x_u32 v9x_eg_shader_wide9_vs(v9x_u32 *out)
+{
+    return v9x_eg_wide_form(V9X_EG_WIDE9_PARAMS, out);
 }
 
 #define EG_TWO_UV1_OFFSET    32ul

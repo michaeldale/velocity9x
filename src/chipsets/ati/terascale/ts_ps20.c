@@ -39,10 +39,10 @@
 #define V9X_TS20_XYZW       0xe4u
 /* Lookups in a texture clause (r600_asm.c, R700 on). */
 #define V9X_TS20_CLAUSE_FETCHES 16u
-/* dcl's sampler types (shader9.h); 0 is one not declared. */
-#define V9X_TS20_SAMPLER_2D 2u
-#define V9X_TS20_SAMPLER_CUBE 3u
-#define V9X_TS20_SAMPLER_VOLUME 4u
+/* dcl's sampler types; 0 is one not declared. */
+#define V9X_TS20_SAMPLER_2D V9X_TS_PS20_DCL_2D
+#define V9X_TS20_SAMPLER_CUBE V9X_TS_PS20_DCL_CUBE
+#define V9X_TS20_SAMPLER_VOLUME V9X_TS_PS20_DCL_VOLUME
 /* texld's control: texldp and texldb. */
 #define V9X_TS20_PROJECT    1u
 #define V9X_TS20_BIAS       2u
@@ -745,6 +745,26 @@ static int v9x_ts20_is_texture(v9x_u32 op)
 {
     return (op >= V9X_SM_OP_TEXCOORD && op <= V9X_SM_OP_TEXM3X3VSPEC) ||
            (op >= V9X_SM_OP_TEXREG2RGB && op <= V9X_SM_OP_TEXDEPTH);
+}
+
+int v9x_ts_ps20_samples1x(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_SM_OP_TEX:
+    case V9X_SM_OP_TEXBEM:
+    case V9X_SM_OP_TEXBEML:
+    case V9X_SM_OP_TEXREG2AR:
+    case V9X_SM_OP_TEXREG2GB:
+    case V9X_SM_OP_TEXREG2RGB:
+    case V9X_SM_OP_TEXM3X2TEX:
+    case V9X_SM_OP_TEXM3X3TEX:
+    case V9X_SM_OP_TEXM3X3SPEC:
+    case V9X_SM_OP_TEXM3X3VSPEC:
+    case V9X_SM_OP_TEXDP3TEX:
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 /* The rows whose dot products a 1.1 to 1.3 texture instruction takes, its

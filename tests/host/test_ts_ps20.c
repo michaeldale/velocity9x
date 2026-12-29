@@ -20,6 +20,7 @@
 
 #include "ts_ps20_check.h"
 #include "ts_sim.h"
+#include "velocity9x/eg_3d.h"
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/ts_ps20.h"
 
@@ -1144,6 +1145,111 @@ static void limits(void)
           V9X_STATUS_UNSUPPORTED);
 }
 
+/* The vertex shader these draw with (d3d_eg.c): the core's 48-float vertex
+ * out as the position and eleven parameters, each float in its place; and it
+ * is the last of the window's slots, its words short of what follows. */
+static void vertex_shader(void)
+{
+    static const v9x_u32 ends[3][2] = {
+        { V9X_EG_WINDOW_SHADERS +
+              V9X_EG_SLOT_VS_WIDE9 * V9X_EG_WINDOW_SHADER_BYTES,
+          V9X_EG_WINDOW_PROGRAMS },
+        { V9X_EG_WINDOW_PROGRAMS +
+              V9X_EG_WINDOW_PROGRAM_COUNT * V9X_EG_WINDOW_PROGRAM_BYTES,
+          V9X_EG_WINDOW_PROGRAMS9 },
+        { V9X_EG_WINDOW_PROGRAMS9 + V9X_EG_WINDOW_PROGRAMS9_BYTES,
+          V9X_EG_WINDOW_VERTICES }
+    };
+    float vertex[V9X_EG_WIDE9_STRIDE / 4ul];
+    v9x_u32 words = v9x_eg_shader_wide9_vs(code);
+    v9x_u32 n;
+    v9x_u32 c;
+
+    for (n = 0ul; n < V9X_EG_WIDE9_STRIDE / 4ul; ++n) {
+        vertex[n] = 1.0f + 0.25f * (float)n;
+    }
+    v9x_ts_sim_reset(&sim, V9X_TS_SIM_VERTEX, V9X_EG_WIDE9_VS_GPRS);
+    sim.vertex = (const v9x_u8 *)vertex;
+    sim.vertex_bytes = V9X_EG_WIDE9_STRIDE;
+    if (!v9x_ts_sim_run(&sim, code, words)) {
+        printf("FAIL ts_ps20 wide9 VS: stopped at %lu (%s)\n",
+               (unsigned long)sim.error_at, sim.error);
+        ++failures;
+        return;
+    }
+    CHECK(sim.params_exported == (1ul << V9X_EG_WIDE9_PARAMS) - 1ul);
+    for (c = 0ul; c < 4ul; ++c) {
+        CHECK(sim.pos[c] == vertex[c]);
+        for (n = 0ul; n < V9X_EG_WIDE9_PARAMS; ++n) {
+            CHECK(sim.param[n][c] == vertex[4ul + 4ul * n + c]);
+        }
+    }
+    /* The window's pieces, each ending where the next begins or before. */
+    for (n = 0ul; n < 3ul; ++n) {
+        CHECK(ends[n][0] + (n == 0ul ? words * 4ul : 0ul) <= ends[n][1]);
+    }
+}
+
+/* The value a stream leaves in context register at, by its last write. */
+static v9x_u32 context_register(const struct v9x_eg_pm4 *stream, v9x_u32 at)
+{
+    v9x_u32 value = 0xfffffffful;
+    v9x_u32 i = 0ul;
+    v9x_u32 body;
+    v9x_u32 first;
+
+    while (i < stream->count) {
+        body = ((stream->dwords[i] >> 16) & 0x3ffful) + 1ul;
+        if (((stream->dwords[i] >> 8) & 0xfful) == V9X_EG_P3_SET_CONTEXT_REG) {
+            first = V9X_EG_SET_CONTEXT_START + 4ul * stream->dwords[i + 1ul];
+            if (at >= first && at < first + 4ul * (body - 1ul)) {
+                value = stream->dwords[i + 2ul + (at - first) / 4ul];
+            }
+        }
+        i += body + 1ul;
+    }
+    return value;
+}
+
+/* A pixel shader that exports depth: SQ_PGM_EXPORTS_PS a colour and Z, and
+ * DB_SHADER_CONTROL Z_EXPORT_ENABLE, Z after the shader and no dual export
+ * (evergreen_update_db_shader_control in Mesa's r600); with a kill, its bit
+ * too. Without depth both as they were. */
+static void depth_export(void)
+{
+    static v9x_u32 packets[512];
+    static const v9x_u32 want[4][2] = {
+        { 0x2ul, 0x210ul }, { 0x2ul, 0x240ul }, { 0x3ul, 0x01ul },
+        { 0x3ul, 0x41ul }
+    };
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_pm4 stream;
+    v9x_u32 n;
+
+    memset(&state, 0, sizeof(state));
+    state.target_gpu = 0x100ul;
+    state.target_pitch = 64ul;
+    state.target_height = 64ul;
+    state.target_format = V9X_EG_COLOR_8_8_8_8;
+    state.scissor_right = 64ul;
+    state.scissor_bottom = 64ul;
+    state.vs_gpu = 0x200ul;
+    state.ps_gpu = 0x300ul;
+    state.vs_gprs = 1ul;
+    state.ps_gprs = 1ul;
+    state.interpolants = 1ul;
+    state.vertex_stride = 16ul;
+    state.vertex_bytes = 48ul;
+    for (n = 0ul; n < 4ul; ++n) {
+        state.kill = n & 1ul;
+        state.ps_depth = n >> 1;
+        v9x_eg_pm4_begin(&stream, packets, 512ul);
+        CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+        CHECK(context_register(&stream, 0x2884cul) == want[n][0]);
+        CHECK(context_register(&stream, 0x2880cul) == want[n][1]);
+    }
+}
+
 /* Runs after v9x_run_vi_ps20_tests, whose corpus it counts. */
 unsigned int v9x_run_ts_ps20_tests(void)
 {
@@ -1154,6 +1260,8 @@ unsigned int v9x_run_ts_ps20_tests(void)
     CHECK(named >= 30ul);
     CHECK(refused != 0ul);
     limits();
+    vertex_shader();
+    depth_export();
     leftovers();
     longest();
     random_programs();
