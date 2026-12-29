@@ -1,0 +1,14 @@
+HAL dwCaps=14400441 dwCKeyCaps=00000200 (COLORKEY yes, SRCBLT yes)
+surface 240x200 -> 00000000
+surface 240x200 -> 00000000
+SetColorKey -> 00000000
+Blt DDBLT_KEYSRC                     hr=00000000 wrong pixels 0 of 48000  PASS
+Blt DDBLT_KEYSRCOVERRIDE             hr=00000000 wrong pixels 0 of 48000  PASS
+BltFast SRCCOLORKEY                  hr=00000000 wrong pixels 0 of 48000  PASS
+Blt plain copy                       hr=00000000 wrong pixels 0 of 48000  PASS
+Blt KEYSRC overlapping, same surface hr=00000000 wrong pixels 0 of 239  PASS
+speed: 310 keyed blits of 240x200 in 2000 ms, 134 ns a pixel, hr=00000000
+speed: 309 keyed blits of 240x200 in 2000 ms, 134 ns a pixel, hr=00000000
+speed: 309 keyed blits of 240x200 in 2010 ms, 135 ns a pixel, hr=00000000
+after the timed blits                hr=00000000 wrong pixels 0 of 48000  PASS
+RESULT PASS
