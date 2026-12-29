@@ -197,10 +197,8 @@
  * all. It applies per channel, so it cannot use the scalar weight pair the
  * other factors share.
  *
- * Direct3D's describe_caps advertises exactly these five, and d3d_soft.c
- * refuses any other pair before it reaches this layer, so the picture and
- * the caps agree. The rasterizer itself has since taken the whole set,
- * below, for the render core's other client.
+ * The rasterizer has since taken the whole set, below, and Direct3D's caps
+ * claim it (d3d_soft.c); pairs of these five keep a shorter path.
  */
 #define V9X_D3D_RASTER_BLEND_SRC_ONE         2ul
 #define V9X_D3D_RASTER_BLEND_SRC_SRCALPHA    5ul

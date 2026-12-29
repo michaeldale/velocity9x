@@ -243,6 +243,15 @@ v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
 v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
                                   v9x_u32 has_alpha);
 
+/*
+ * A Direct3D blend pair as the two factors it means, for an engine with every
+ * factor on either side (the CPU's). BOTHSRCALPHA and BOTHINVSRCALPHA, source
+ * values that set both sides, are spelled out. 0, writing nothing, for a value
+ * Direct3D 7 does not define.
+ */
+v9x_u32 v9x_d3d_state_blend_pair(v9x_u32 src, v9x_u32 dst, v9x_u32 *src_out,
+                                 v9x_u32 *dst_out);
+
 /* Whether an alpha test changes anything: enabled, with a function Direct3D
  * defines (1 to 8) that is not ALWAYS. */
 v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func);

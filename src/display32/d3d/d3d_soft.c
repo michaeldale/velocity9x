@@ -626,27 +626,23 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_global.hwCaps.dpcTriCaps.dwAlphaCmpCaps =
         shared->d3d_global.hwCaps.dpcTriCaps.dwZCmpCaps;
     /*
-     * Source and destination blend. Four of these are what S3's own ViRGE
-     * driver publishes (98DDK D3DDRV.C:239-242) - ONE with ZERO is opaque
-     * and SRCALPHA with INVSRCALPHA is ordinary transparency - and DESTCOLOR
-     * is the one this engine has that the silicon does not.
-     *
-     * It is advertised rather than merely tolerated because an application
-     * reads these caps to decide whether to attempt a multiplicative
-     * lightmap pass at all. Leaving it out and accepting it anyway would
-     * mean the pass never gets asked for; leaving it out and refusing it
-     * meant a lightmapped scene simply lost its lighting. The rasterizer
-     * refuses any pair outside these rather than substituting one, so what
-     * is published is exactly what it will do.
-     *
-     * The alpha is the vertex colour's top byte, the texel's or their
-     * product (v9x_d3d_state_texel_alpha).
+     * Source and destination blend: all the rasterizer has, on either side,
+     * and Direct3D's two shorthands on the source's
+     * (v9x_d3d_state_blend_pair). Five were claimed until 2026-12-29, and a
+     * program that asked for an additive one drew 3DMark 2000's muzzle flash
+     * as a box. The alpha is the vertex colour's top byte, the texel's or
+     * their product (v9x_d3d_state_texel_alpha); a target's own reads as 1.
      */
-    shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
-        V9X_D3DPBLENDCAPS_ONE | V9X_D3DPBLENDCAPS_SRCALPHA |
-        V9X_D3DPBLENDCAPS_DESTCOLOR;
     shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps =
-        V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_INVSRCALPHA;
+        V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
+        V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
+        V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA |
+        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR |
+        V9X_D3DPBLENDCAPS_SRCALPHASAT;
+    shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
+        shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps |
+        V9X_D3DPBLENDCAPS_BOTHSRCALPHA | V9X_D3DPBLENDCAPS_BOTHINVSRCALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwShadeCaps =
         V9X_D3DPSHADECAPS_COLORFLATRGB |
         V9X_D3DPSHADECAPS_COLORGOURAUDRGB |
@@ -1058,13 +1054,6 @@ static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
 }
 
 /*
- * The pairs describe_caps advertises, which is no longer everything the
- * rasterizer accepts: Phase 2 of the OpenGL plan widened it to the whole
- * factor set for the render core's other client. Direct3D keeps the five
- * until a guest gate says otherwise, so a pair outside them is skipped and
- * counted exactly as before and the caps and the picture still agree.
- */
-/*
  * An explicit draw's CPU texture (V9X_R3D_TEXTURE.levels) as the rasterizer
  * samples it. The render interface validated every level's extent and
  * readability before the call; this maps its numbers onto the
@@ -1166,17 +1155,6 @@ static void v9x_d3d_soft_perspective(const V9X_R3D_VERTEX *source,
         }
         triangle[corner].q = (v9x_s32)q;
     }
-}
-
-static int v9x_d3d_soft_blend_advertised(v9x_u32 src, v9x_u32 dst)
-{
-    if (src != V9X_D3D_RASTER_BLEND_SRC_ONE &&
-        src != V9X_D3D_RASTER_BLEND_SRC_SRCALPHA &&
-        src != V9X_D3D_RASTER_BLEND_SRC_DESTCOLOR) {
-        return 0;
-    }
-    return dst == V9X_D3D_RASTER_BLEND_DST_ZERO ||
-           dst == V9X_D3D_RASTER_BLEND_DST_INVSRCALPHA;
 }
 
 /*
@@ -1349,9 +1327,8 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         }
         alpha_arg = &alpha;
     } else if (draw->blend_enable != 0ul) {
-        alpha.src = draw->src_blend;
-        alpha.dst = draw->dst_blend;
-        if (!v9x_d3d_soft_blend_advertised(alpha.src, alpha.dst)) {
+        if (!v9x_d3d_state_blend_pair(draw->src_blend, draw->dst_blend,
+                                      &alpha.src, &alpha.dst)) {
             if (v9x_hal != 0) {
                 ++v9x_hal->d3d_diagnostics.blend_skipped;
                 v9x_hal->d3d_diagnostics.blend_last_pair =
@@ -1467,6 +1444,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
  * represented without the D3D path's skip/substitute behavior. */
 static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
 {
+    v9x_u32 src;
+    v9x_u32 dst;
+
     if (draw == 0 ||
         (draw->target.format != V9X_R3D_FORMAT_RGB565 &&
          draw->target.format != V9X_R3D_FORMAT_XRGB1555 &&
@@ -1488,7 +1468,8 @@ static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
         return 1;
     }
     if (draw->blend_enable != 0ul &&
-        !v9x_d3d_soft_blend_advertised(draw->src_blend, draw->dst_blend)) {
+        !v9x_d3d_state_blend_pair(draw->src_blend, draw->dst_blend, &src,
+                                  &dst)) {
         return 0;
     }
     /* D3D's execute-buffer front end may already have folded fog into the
