@@ -39,6 +39,10 @@
 /* Fetches. */
 #define V9X_EG_VTX_FETCH        0x00ul
 #define V9X_EG_TEX_SAMPLE       0x10ul
+/* SAMPLE with the source's w added to the level: AMD's manual (page
+ * 9-275) says a constant in the instruction is, but Mesa's r600 gives
+ * txb's bias in w (sfn_instr_tex.cpp). Not yet seen on a card. */
+#define V9X_EG_TEX_SAMPLE_LB    0x12ul
 #define V9X_EG_FMT_8_8_8_8      0x1aul
 #define V9X_EG_FMT_32_32_FLOAT  0x1eul
 #define V9X_EG_FMT_32_32_32_32_FLOAT 0x23ul

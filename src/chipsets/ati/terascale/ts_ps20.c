@@ -31,18 +31,26 @@
 #define V9X_TS20_XYZW       0xe4u
 /* Lookups in a texture clause (r600_asm.c, R700 on). */
 #define V9X_TS20_CLAUSE_FETCHES 16u
-/* dcl's sampler type for a 2D texture (shader9.h). */
+/* dcl's sampler types (shader9.h); 0 is one not declared. */
 #define V9X_TS20_SAMPLER_2D 2u
+#define V9X_TS20_SAMPLER_CUBE 3u
+#define V9X_TS20_SAMPLER_VOLUME 4u
+/* texld's control: texldp and texldb. */
+#define V9X_TS20_PROJECT    1u
+#define V9X_TS20_BIAS       2u
 #define V9X_TS20_LINE       16u     /* constants */
 
 /* 1 / (2 pi): SIN and COS take turns, not radians, from R700 on, and want
  * them within -1 and 1 (LLVM 17, R600ISelLowering.cpp LowerTrig). */
 #define V9X_TS20_PER_TURN   0x3e22f983ul
+#define V9X_TS20_1_5        0x3fc00000ul
 
 /* Temporaries. */
 #define V9X_TS20_TEMP_WORK   0u     /* scalars, and vectors on their way */
 #define V9X_TS20_TEMP_SOURCE 1u     /* three: a second constant each */
-#define V9X_TS20_TEMP_COUNT  4u
+#define V9X_TS20_TEMP_ADDRESS 4u    /* a lookup's worked coordinates */
+#define V9X_TS20_TEMP_KILL   5u     /* the least of texkill's x, y, z */
+#define V9X_TS20_TEMP_COUNT  6u
 
 typedef struct v9x_ts20_vec {
     struct v9x_ts_src c[4];
@@ -56,7 +64,8 @@ typedef struct v9x_ts20_gen {
     v9x_u32 oc;
     v9x_u32 temp[V9X_TS20_TEMP_COUNT];
     v9x_u32 constant;           /* the one this instruction reads in place */
-    v9x_u32 flat;               /* bit N: sampler N is declared 2D */
+    v9x_u32 od;
+    v9x_u8 kind[V9X_TS20_SAMPLERS]; /* V9X_TS20_SAMPLER_*, 0 for none */
     v9x_u32 unsupported;
     v9x_u32 overflow;
 } V9X_TS20_GEN;
@@ -331,6 +340,9 @@ static v9x_u32 v9x_ts20_destination(V9X_TS20_GEN *gen, const V9X_SM_REG *dst)
     }
     if (dst->file == V9X_SM_FILE_COLOROUT && dst->index == 0u) {
         return v9x_ts20_take(&gen->oc, gen->out);
+    }
+    if (dst->file == V9X_SM_FILE_DEPTHOUT && dst->index == 0u) {
+        return v9x_ts20_take(&gen->od, gen->out);
     }
     return V9X_TS20_NONE;
 }
@@ -629,6 +641,55 @@ static struct v9x_ts_clause *v9x_ts20_fetch_clause(V9X_TS20_GEN *gen,
     return v9x_ts20_clause(gen, V9X_TS_CLAUSE_TEXTURE, out->fetch_count);
 }
 
+/* The coordinates at divided by their w, into ADDRESS: texldp. at becomes
+ * what the lookup reads. */
+static void v9x_ts20_project(V9X_TS20_GEN *gen, V9X_TS20_VEC *at)
+{
+    V9X_TS20_VEC over;
+    v9x_u32 address = v9x_ts20_temp(gen, V9X_TS20_TEMP_ADDRESS);
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+
+    v9x_ts20_reorder(&over, at, 0xffu);
+    v9x_ts20_op(gen, V9X_TS_OP_RECIP, work, 0x1u, &over, 0, 0);
+    v9x_ts20_reg(&over, V9X_TS_SRC_GPR, work, 0u);
+    v9x_ts20_op(gen, V9X_TS_OP_MUL, address, V9X_TS20_RGB, at, &over, 0);
+    v9x_ts20_reg(at, V9X_TS_SRC_GPR, address, V9X_TS20_XYZW);
+}
+
+/*
+ * The direction at as a cube lookup's coordinates, into ADDRESS, as
+ * ts_ps11.c's v9x_ts_cube works them out: CUBE gives T, S, twice the major
+ * axis and the face, and T and S go over the axis's magnitude, plus 1.5. The
+ * axis's channel is then free for a bias. at becomes S, T, the face and that
+ * channel.
+ */
+static void v9x_ts20_cube(V9X_TS20_GEN *gen, V9X_TS20_VEC *at, v9x_u32 biased)
+{
+    V9X_TS20_VEC a;
+    V9X_TS20_VEC b;
+    V9X_TS20_VEC c;
+    v9x_u32 address = v9x_ts20_temp(gen, V9X_TS20_TEMP_ADDRESS);
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+
+    v9x_ts20_reorder(&a, at, 0x4au);            /* z z x y */
+    v9x_ts20_reorder(&b, at, 0xa1u);            /* y x z z */
+    v9x_ts20_op(gen, V9X_TS_OP_CUBE, address, V9X_TS20_ALL, &a, &b, 0);
+    v9x_ts20_reg(&a, V9X_TS_SRC_GPR, address, 0xaau);
+    v9x_ts20_magnitude(&a);
+    v9x_ts20_op(gen, V9X_TS_OP_RECIP, work, 0x1u, &a, 0, 0);
+    v9x_ts20_reg(&a, V9X_TS_SRC_GPR, address, V9X_TS20_XYZW);
+    v9x_ts20_reg(&b, V9X_TS_SRC_GPR, work, 0u);
+    v9x_ts20_value(&c, V9X_TS_SRC_LITERAL, 0u);
+    v9x_ts20_group(gen, V9X_TS_OP_MULADD, address, 0x3u, &a, &b, &c, 0u,
+                   V9X_TS20_1_5);
+    if (biased != 0u) {
+        v9x_ts20_reorder(&a, at, 0xffu);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, address, 0x4u, &a, 0, 0);
+    }
+    v9x_ts20_reg(at, V9X_TS_SRC_GPR, address, 0xb1u);       /* y x w z */
+}
+
+/* texld, texldp and texldb. */
 static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
 {
     struct v9x_ts_program *out = gen->out;
@@ -636,18 +697,26 @@ static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
     struct v9x_ts_fetch *fetch;
     V9X_TS20_VEC value;
     V9X_TS20_VEC one;
+    V9X_TS20_VEC at;
     const V9X_SM_REG *coord = &inst->src[0];
     v9x_u32 sampler = inst->src[1].index;
     v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u;
+    v9x_u32 biased = inst->control == V9X_TS20_BIAS;
     v9x_u32 dst = v9x_ts20_destination(gen, &inst->dst);
+    v9x_u32 kind;
     v9x_u32 src;
     v9x_u32 into;
 
-    if (dst == V9X_TS20_NONE || inst->control != 0u || inst->sources != 2u ||
-        inst->src[1].swizzle != V9X_TS20_XYZW ||
-        coord->file == V9X_SM_FILE_CONST ||
-        sampler >= V9X_TS20_SAMPLERS ||
-        (gen->flat & (1ul << sampler)) == 0ul) {
+    if (dst == V9X_TS20_NONE || inst->control > V9X_TS20_BIAS ||
+        inst->sources != 2u || inst->src[1].swizzle != V9X_TS20_XYZW ||
+        coord->file == V9X_SM_FILE_CONST || sampler >= V9X_TS20_SAMPLERS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    kind = gen->kind[sampler];
+    src = v9x_ts20_source_reg(gen, coord, 0u);
+    if (kind < V9X_TS20_SAMPLER_2D || kind > V9X_TS20_SAMPLER_VOLUME ||
+        src == V9X_TS20_NONE || coord->mod != V9X_SM_SRC_NONE) {
         gen->unsupported = 1ul;
         return;
     }
@@ -658,11 +727,16 @@ static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
         v9x_ts20_op(gen, V9X_TS_OP_MOV, dst, inst->dst.mask, &value, 0, 0);
         return;
     }
-    src = v9x_ts20_source_reg(gen, coord, 0u);
-    if (src == V9X_TS20_NONE || coord->mod != V9X_SM_SRC_NONE) {
-        gen->unsupported = 1ul;
-        return;
+
+    v9x_ts20_reg(&at, V9X_TS_SRC_GPR, src, coord->swizzle);
+    if (inst->control == V9X_TS20_PROJECT) {
+        v9x_ts20_project(gen, &at);
     }
+    if (kind == V9X_TS20_SAMPLER_CUBE) {
+        v9x_ts20_cube(gen, &at, biased);
+    }
+    src = at.c[0].reg;
+
     /* The lookup writes four channels, unclamped; anything less is moved. */
     into = clamp == 0u && inst->dst.mask == V9X_TS20_ALL
                ? dst : v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
@@ -677,16 +751,44 @@ static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
     fetch->unit = (v9x_u8)sampler;
     fetch->src = (v9x_u8)src;
     fetch->dst = (v9x_u8)into;
-    fetch->normalised = 0x3u;
-    fetch->sel[0] = (v9x_u8)(coord->swizzle & 3u);
-    fetch->sel[1] = (v9x_u8)((coord->swizzle >> 2) & 3u);
-    fetch->sel[2] = V9X_TS_SEL_ZERO;
-    fetch->sel[3] = V9X_TS_SEL_ZERO;
+    fetch->bias = (v9x_u8)biased;
+    fetch->normalised = kind == V9X_TS20_SAMPLER_CUBE ? 0xfu :
+                        kind == V9X_TS20_SAMPLER_VOLUME ? 0x7u : 0x3u;
+    fetch->sel[0] = at.c[0].chan;
+    fetch->sel[1] = at.c[1].chan;
+    fetch->sel[2] = kind == V9X_TS20_SAMPLER_2D ? V9X_TS_SEL_ZERO
+                                                : at.c[2].chan;
+    fetch->sel[3] = biased != 0u || kind == V9X_TS20_SAMPLER_CUBE
+                        ? at.c[3].chan : V9X_TS_SEL_ZERO;
     if (into != dst) {
         v9x_ts20_reg(&value, V9X_TS_SRC_GPR, into, V9X_TS20_XYZW);
         v9x_ts20_group(gen, V9X_TS_OP_MOV, dst, inst->dst.mask, &value, 0, 0,
                        clamp, 0ul);
     }
+}
+
+/* texkill: its register's x, y and z as they are now, into the least so far.
+ * The kill itself waits for the end (v9x_ts20_kill): a killed pixel's results
+ * are not used, so when it goes does not matter. */
+static void v9x_ts20_texkill(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC least;
+    v9x_u32 first = gen->temp[V9X_TS20_TEMP_KILL] == V9X_TS20_NONE;
+    v9x_u32 reg = v9x_ts20_source_reg(gen, &inst->dst, 0u);
+    v9x_u32 kill = v9x_ts20_temp(gen, V9X_TS20_TEMP_KILL);
+
+    if (reg == V9X_TS20_NONE || inst->dst.file == V9X_SM_FILE_CONST) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, reg, V9X_TS20_XYZW);
+    v9x_ts20_reg(&least, V9X_TS_SRC_GPR, kill, V9X_TS20_XYZW);
+    if (first != 0u) {
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, kill, V9X_TS20_RGB, &x, 0, 0);
+        return;
+    }
+    v9x_ts20_op(gen, V9X_TS_OP_MIN, kill, V9X_TS20_RGB, &x, &least, 0);
 }
 
 /* ---- The whole program ------------------------------------------------ */
@@ -699,7 +801,7 @@ static int v9x_ts20_is_declaration(v9x_u32 op)
 }
 
 /* The inputs the program reads, in V9X_TS_PS20_PARAM_* order, a register
- * each, and the samplers declared 2D. The hardware wants one input at
+ * each, and what each sampler is declared. The hardware wants one input at
  * least. */
 static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
 {
@@ -716,9 +818,8 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
 
         if (inst->op == V9X_SM_OP_DCL) {
             if (inst->dst.file == V9X_SM_FILE_SAMPLER &&
-                inst->dst.index < V9X_TS20_SAMPLERS &&
-                inst->imm[2] == V9X_TS20_SAMPLER_2D) {
-                gen->flat |= 1ul << inst->dst.index;
+                inst->dst.index < V9X_TS20_SAMPLERS) {
+                gen->kind[inst->dst.index] = (v9x_u8)inst->imm[2];
             }
             continue;
         }
@@ -735,6 +836,12 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
                        src->index < V9X_TS20_TEXCOORDS) {
                 read |= 1ul << (V9X_TS_PS20_PARAM_TEXTURE + src->index);
             }
+        }
+        /* texkill's register is written as a destination. */
+        if (inst->op == V9X_SM_OP_TEXKILL &&
+            inst->dst.file == V9X_SM_FILE_TEXTURE &&
+            inst->dst.index < V9X_TS20_TEXCOORDS) {
+            read |= 1ul << (V9X_TS_PS20_PARAM_TEXTURE + inst->dst.index);
         }
     }
     if (read == 0ul) {
@@ -778,6 +885,14 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
         const V9X_SM_INST *inst = &program->inst[i];
 
         if (v9x_ts20_is_declaration(inst->op)) {
+            continue;
+        }
+        if (inst->op == V9X_SM_OP_TEXKILL) {
+            if (inst->dst.file == V9X_SM_FILE_TEMP &&
+                inst->dst.index < V9X_TS20_TEMPS &&
+                (V9X_TS20_RGB & ~written[inst->dst.index]) != 0ul) {
+                clear |= 1ul << inst->dst.index;
+            }
             continue;
         }
         rows = v9x_ts20_matrix(inst->op, &columns);
@@ -841,6 +956,25 @@ static void v9x_ts20_fog(V9X_TS20_GEN *gen)
                 &fog);
 }
 
+/* The program's one kill, in its last group (AMD's manual, 4.8.1.1): the
+ * least of all that texkill saw is below zero. */
+static void v9x_ts20_kill(V9X_TS20_GEN *gen)
+{
+    V9X_TS20_VEC least;
+    V9X_TS20_VEC x;
+    v9x_u32 reg = gen->temp[V9X_TS20_TEMP_KILL];
+    v9x_u32 c;
+
+    v9x_ts20_reg(&least, V9X_TS_SRC_GPR, reg, 0u);
+    for (c = 1u; c < 3u; ++c) {
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, reg, c);
+        v9x_ts20_op(gen, V9X_TS_OP_MIN, reg, 0x1u, &least, &x, 0);
+    }
+    v9x_ts20_value(&x, V9X_TS_SRC_ZERO, 0u);
+    v9x_ts20_op(gen, V9X_TS_OP_KILLGT, 0u, 0x1u, &x, &least, 0);
+    gen->out->kills = 1ul;
+}
+
 v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
                              const struct v9x_ts_ps20_desc *desc,
                              struct v9x_ts_program *out)
@@ -859,7 +993,10 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     gen.desc = desc;
     gen.oc = V9X_TS20_NONE;
     gen.constant = V9X_TS20_NONE;
-    gen.flat = 0ul;
+    gen.od = V9X_TS20_NONE;
+    for (i = 0ul; i < V9X_TS20_SAMPLERS; ++i) {
+        gen.kind[i] = 0u;
+    }
     gen.unsupported = 0ul;
     gen.overflow = 0ul;
     for (i = 0ul; i < V9X_TS20_TEMPS; ++i) {
@@ -886,6 +1023,8 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
             gen.unsupported = 1ul;
         } else if (inst->op == V9X_SM_OP_TEX) {
             v9x_ts20_texld(&gen, inst);
+        } else if (inst->op == V9X_SM_OP_TEXKILL) {
+            v9x_ts20_texkill(&gen, inst);
         } else {
             v9x_ts20_arithmetic(&gen, inst);
         }
@@ -893,7 +1032,11 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     if (desc->fog != 0ul && gen.oc != V9X_TS20_NONE) {
         v9x_ts20_fog(&gen);
     }
+    if (gen.temp[V9X_TS20_TEMP_KILL] != V9X_TS20_NONE) {
+        v9x_ts20_kill(&gen);
+    }
     out->colour = gen.oc;
+    out->depth = gen.od;        /* NONE is V9X_TS_NO_DEPTH */
 
     if (gen.unsupported != 0ul || gen.oc == V9X_TS20_NONE) {
         return V9X_STATUS_UNSUPPORTED;

@@ -98,6 +98,7 @@ struct v9x_ts_fetch {
     v9x_u8 dst;
     v9x_u8 normalised;      /* bit c: coordinate c runs 0 to 1 */
     v9x_u8 sel[4];
+    v9x_u8 bias;            /* the last select is added to the level */
 };
 
 #define V9X_TS_CLAUSE_ALU     0u
@@ -123,6 +124,8 @@ struct v9x_ts_clause {
 #define V9X_TS_PS11_INPUTS  6u     /* of them, a 1.1 program's */
 #define V9X_TS_CLAUSE_SLOTS 128u
 
+#define V9X_TS_NO_DEPTH     0xffffffffu
+
 /* What a 1.1 program's input is: the parameter the vertex shader
  * exports. */
 #define V9X_TS_PARAM_DIFFUSE  0u
@@ -140,6 +143,8 @@ struct v9x_ts_program {
     v9x_u8 input[V9X_TS_INPUTS_MAX]; /* V9X_TS_PARAM_* */
     v9x_u32 gprs;                   /* registers used */
     v9x_u32 colour;                 /* the register exported to target 0 */
+    v9x_u32 depth;                  /* the register whose x is the */
+                                    /* pixel's depth, or NO_DEPTH  */
     v9x_u32 kills;                  /* DB_SHADER_CONTROL KILL_ENABLE */
     v9x_u32 slot_count;
     v9x_u32 fetch_count;

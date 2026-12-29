@@ -500,6 +500,7 @@ static void v9x_ts_lookup(V9X_TS_GEN *gen, v9x_u32 stage, v9x_u32 reg,
     fetch->unit = (v9x_u8)stage;
     fetch->src = (v9x_u8)reg;
     fetch->dst = (v9x_u8)t;
+    fetch->bias = 0u;
     if (cube != 0u) {
         /* S, T, the face, and S again, which nothing reads. */
         fetch->normalised = 0xfu;
@@ -874,6 +875,7 @@ v9x_status v9x_ts_ps11_build(const V9X_PS11_PROGRAM *program,
     if (gen.kill_stages != 0ul) {
         v9x_ts_kill(&gen);
     }
+    out->depth = V9X_TS_NO_DEPTH;
     out->kills = gen.kill_stages != 0ul ? 1ul : 0ul;
     out->colour = gen.r;
 

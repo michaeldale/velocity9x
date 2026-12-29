@@ -5,9 +5,8 @@
  * texture clauses that ts_ps11.h describes, which the generation's encoder
  * writes in its own words (v9x_eg_shader_from_ts, eg_shader.h).
  *
- * This step takes ps_2_0's arithmetic, texld on 2D samplers, c0-c31, t0-t7,
- * v0, v1 and oC0. Refused, not mistranslated: texldp, texldb, cube and
- * volume samplers, texkill, oDepth, oC1-oC3, and every other version.
+ * All of ps_2_0 but oC1-oC3 is taken. They, and every other version, are
+ * refused, not mistranslated.
  *
  * Pure. Each program is run in the host model of the shader core against
  * the reference interpreter (tests\host\test_ts_ps20.c). Nothing here has

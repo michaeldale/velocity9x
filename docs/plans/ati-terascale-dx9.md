@@ -2,8 +2,10 @@
 
 Date: 2026-12-29. Status: step 1 done on the HD 5450
 ([record](../decisions/2026-12-29-terascale-ddi9-hd5450.md)); step 2 done on the
-host ([record](../decisions/2026-12-29-terascale-ps20-straight-line.md)); steps 3
-to 6 not started.
+host ([record](../decisions/2026-12-29-terascale-ps20-straight-line.md)); step 3
+done on the host for 2.0
+([record](../decisions/2026-12-29-terascale-ps20-lookups-kill-depth.md)), its
+1.2 to 1.4 not started; steps 4 to 6 not started.
 
 Follows [`ati-terascale-ps11.md`](ati-terascale-ps11.md), whose translator
 list, encoder, shader-core model and draw path this extends, and

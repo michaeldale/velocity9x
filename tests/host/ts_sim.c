@@ -858,9 +858,10 @@ static int ts_run_sample(struct v9x_ts_sim *sim, const v9x_u32 *word,
     float rgba[4];
     v9x_u32 chan;
 
-    if (FIELD(word[0], 0, 5) != 0x10ul) {
+    if (FIELD(word[0], 0, 5) != 0x10ul && FIELD(word[0], 0, 5) != 0x12ul) {
         return ts_fail(sim, at, "texture instruction not modelled");
     }
+    sim->biased = FIELD(word[0], 0, 5) == 0x12ul;
     if (FIELD(word[0], 5, 3) != 0ul || FIELD(word[0], 23, 9) != 0ul ||
         FIELD(word[1], 21, 7) != 0ul || FIELD(word[2], 0, 15) != 0ul ||
         word[3] != 0ul) {
@@ -990,6 +991,16 @@ static int ts_run_export(struct v9x_ts_sim *sim, v9x_u32 w0, v9x_u32 w1,
     }
     if (done[type] != 0ul) {
         return ts_fail(sim, at, "export after its type's last");
+    }
+    /* The computed depth: x, and nothing in the stencil and mask places. */
+    if (type == 0ul && base == 61ul) {
+        if (FIELD(w1, 3, 9) != 0x1fful || FIELD(w1, 22, 8) != TS_CF_EXPORT ||
+            sim->depth_exported != 0ul) {
+            return ts_fail(sim, at, "depth export not modelled");
+        }
+        sim->depth_exported = 1ul;
+        return ts_select(sim, FIELD(w0, 15, 7), FIELD(w1, 0, 3), at,
+                         &sim->depth);
     }
     for (chan = 0ul; chan < 4ul; ++chan) {
         if (!ts_select(sim, FIELD(w0, 15, 7), FIELD(w1, chan * 3ul, 3), at,

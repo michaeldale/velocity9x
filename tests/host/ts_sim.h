@@ -53,11 +53,14 @@ struct v9x_ts_sim {
     const float *constants[V9X_TS_SIM_BUFFERS];
     v9x_u32 constant_count[V9X_TS_SIM_BUFFERS];
     v9x_ts_sim_sample_fn sample;
+    v9x_u32 biased;         /* while sample runs: w is a level's bias  */
     void *user;
 
     /* Results. */
     float colour[4];
     v9x_u32 colour_exported;
+    float depth;
+    v9x_u32 depth_exported;
     float pos[4];
     v9x_u32 pos_exported;
     float param[V9X_TS_SIM_PARAMS][4];

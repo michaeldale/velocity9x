@@ -896,6 +896,12 @@ static const v9x_u32 v9x_eg_ts_src[6] = {
     V9X_EG_ALU_SRC_HALF, V9X_EG_ALU_SRC_LITERAL
 };
 
+/* The depth a pixel shader computes: ARRAY_BASE 61 (AMD's manual, page
+ * 10-6), its x alone, the other three masked as Mesa does. */
+#define EG_EXPORT_DEPTH    61ul
+#define EG_EXPORT_SEL_MASK 0xffful
+#define EG_EXPORT_X___     0xff8ul
+
 /* An input's interpolation: a ZW group and an XY group. */
 #define EG_TS_INTERP_SLOTS 8ul
 
@@ -944,6 +950,7 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
     v9x_u32 at;
     v9x_u32 first;
     v9x_u32 literals = 0ul;
+    v9x_u32 exports;
     v9x_u32 size;
     v9x_u32 c;
     v9x_u32 i;
@@ -955,7 +962,8 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
 
     /* Control flow (the inputs, each clause, the export), then the clauses
      * in order, texture ones on a 16-byte boundary. */
-    first = ((program->clause_count + 2ul) * 2ul + 3ul) & ~3ul;
+    exports = program->depth != V9X_TS_NO_DEPTH ? 2ul : 1ul;
+    first = ((program->clause_count + 1ul + exports) * 2ul + 3ul) & ~3ul;
     size = first + program->input_count * EG_TS_INTERP_SLOTS * 2ul;
     for (c = 0ul; c < program->clause_count; ++c) {
         clause = &program->clause[c];
@@ -993,6 +1001,9 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
                         ((v9x_u32)fetch->sel[2] << 6) |
                         ((v9x_u32)fetch->sel[3] << 9),
                     fetch->normalised, fetch->dst, out + at);
+                if (fetch->bias != 0u) {
+                    out[at - 4ul] ^= V9X_EG_TEX_SAMPLE ^ V9X_EG_TEX_SAMPLE_LB;
+                }
             }
             continue;
         }
@@ -1007,6 +1018,12 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
             at += v9x_eg_ts_slot(&program->slot[clause->first + i],
                                  &literals, out + at);
         }
+    }
+    if (program->depth != V9X_TS_NO_DEPTH) {
+        cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, EG_EXPORT_DEPTH,
+                               program->depth, 0ul, 0ul, 1ul, out + cf);
+        out[cf - 1ul] = (out[cf - 1ul] & ~EG_EXPORT_SEL_MASK) |
+                        EG_EXPORT_X___;
     }
     cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, 0ul, program->colour, 1ul,
                            1ul, 1ul, out + cf);

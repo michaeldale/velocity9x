@@ -48,6 +48,7 @@ static v9x_u32 most_clauses;
 static v9x_ts_texel_fn sampled_with;
 static v9x_u32 sampled_unbound;
 static const char *sampler_wrong;
+static v9x_u32 sampled_kind[16];     /* dcl's: 2 2D, 3 cube, 4 volume */
 
 static v9x_u32 as_bits(float value)
 {
@@ -74,23 +75,49 @@ static int near_to(float got, float want, float tolerance)
            fabs((double)got - (double)want) <= (double)tolerance * scale;
 }
 
+/* The sampler of the draw. The sampler's kind comes from the program's own
+ * dcl. A cube's (sc / |2 ma| + 1.5, tc / |2 ma| + 1.5, face) is turned back
+ * into a point on the cube, as test_ts_ps11.c's is. */
 static void sim_sample(void *user, v9x_u32 unit, v9x_u32 normalised,
                        const float coords[4], float rgba[4])
 {
+    v9x_u32 kind = unit < 16ul ? sampled_kind[unit] : 0ul;
+    float bias = sim.biased != 0ul ? coords[3] : 0.0f;
+    float d[3];
+    float s;
+    float t;
+
     (void)user;
     if (unit > 15ul || (sampled_unbound & (1ul << unit)) != 0ul) {
         sampler_wrong = "a sampler with no texture sampled";
     }
-    if (normalised != 3ul) {
+    if (normalised != (kind == 3ul ? 0xful : kind == 4ul ? 7ul : 3ul)) {
         sampler_wrong = "coordinates not normalised";
     }
-    if (coords[2] != 0.0f || coords[3] != 0.0f) {
-        sampler_wrong = "a flat texture given a third coordinate";
+    if (kind == 3ul) {
+        s = (coords[0] - 1.5f) * 2.0f;
+        t = (coords[1] - 1.5f) * 2.0f;
+        d[0] = d[1] = d[2] = 0.0f;
+        switch ((long)floor((double)coords[2] + 0.5)) {
+        case 0L: d[0] = 1.0f;  d[1] = -t;    d[2] = -s;    break;
+        case 1L: d[0] = -1.0f; d[1] = -t;    d[2] = s;     break;
+        case 2L: d[0] = s;     d[1] = 1.0f;  d[2] = t;     break;
+        case 3L: d[0] = s;     d[1] = -1.0f; d[2] = -t;    break;
+        case 4L: d[0] = s;     d[1] = -t;    d[2] = 1.0f;  break;
+        case 5L: d[0] = -s;    d[1] = -t;    d[2] = -1.0f; break;
+        default: sampler_wrong = "no such cube face"; break;
+        }
+        sampled_with(unit, 3ul, d, bias, rgba);
+        return;
     }
-    sampled_with(unit, 2ul, coords, 0.0f, rgba);
+    if ((kind != 4ul && coords[2] != 0.0f) ||
+        (sim.biased == 0ul && coords[3] != 0.0f)) {
+        sampler_wrong = "a coordinate the texture does not have";
+    }
+    sampled_with(unit, kind == 4ul ? 3ul : 2ul, coords, bias, rgba);
 }
 
-/* What step 2 takes. */
+/* What is translated so far. */
 static int taken(const V9X_SM_PROGRAM *program)
 {
     v9x_u32 i;
@@ -102,14 +129,9 @@ static int taken(const V9X_SM_PROGRAM *program)
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
-        if (inst->op == V9X_SM_OP_TEXKILL ||
-            (inst->op == V9X_SM_OP_TEX && inst->control != 0u) ||
-            (inst->op == V9X_SM_OP_DCL &&
-             inst->dst.file == V9X_SM_FILE_SAMPLER && inst->imm[2] != 2ul) ||
-            ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
-             (inst->dst.file == V9X_SM_FILE_DEPTHOUT ||
-              (inst->dst.file == V9X_SM_FILE_COLOROUT &&
-               inst->dst.index != 0u)))) {
+        if ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+            inst->dst.file == V9X_SM_FILE_COLOROUT &&
+            inst->dst.index != 0u) {
             return 0;
         }
     }
@@ -233,6 +255,22 @@ static unsigned int check_lane(const char *name, const V9X_SM_QUAD *quad,
                sampler_wrong);
         return 1u;
     }
+    if (sim.killed != ((result->killed >> lane) & 1ul)) {
+        printf("FAIL ts_ps20 %s: pixel %lu killed %lu\n", name,
+               (unsigned long)lane, (unsigned long)sim.killed);
+        return 1u;
+    }
+    if (sim.killed != 0ul) {
+        return 0u;
+    }
+    if (sim.depth_exported != ((result->depth_written >> lane) & 1ul) ||
+        (sim.depth_exported != 0ul &&
+         !near_to(sim.depth, result->depth[lane], with->tolerance))) {
+        printf("FAIL ts_ps20 %s: pixel %lu depth %g, interpreter %g\n", name,
+               (unsigned long)lane, (double)sim.depth,
+               (double)result->depth[lane]);
+        return 1u;
+    }
     for (c = 0ul; c < 4ul; ++c) {
         want = result->oc[lane][0][c];
         if (with->fog != 0ul) {
@@ -301,6 +339,13 @@ unsigned int v9x_ts_check_ps20(const char *name,
     v9x_ts_ps20_constants(program, constants->c, constants->c_count, table);
     for (c = 0ul; c < 3ul && with->fog != 0ul; ++c) {
         table[V9X_TS_PS20_FOG * 4u + c] = as_bits(with->fog_rgb[c]);
+    }
+    memset(sampled_kind, 0, sizeof(sampled_kind));
+    for (c = 0ul; c < program->count; ++c) {
+        if (program->inst[c].op == V9X_SM_OP_DCL &&
+            program->inst[c].dst.file == V9X_SM_FILE_SAMPLER) {
+            sampled_kind[program->inst[c].dst.index] = program->inst[c].imm[2];
+        }
     }
     sampled_with = with->texel;
     sampled_unbound = with->unbound;
@@ -439,7 +484,14 @@ static void random_lookup(void)
 {
     v9x_u32 dst = pick(RANDOM_TEMPS);
 
-    put(OP(V9X_SM_OP_TEX, 3ul));
+    /* texld, texldp (control 1) and texldb (2); one time in eight texkill
+     * of a coordinate set instead, whose value both sides hold exactly. */
+    if (pick(8ul) == 0ul) {
+        put(OP(V9X_SM_OP_TEXKILL, 1ul));
+        put(DST(V9X_SM_FILE_TEXTURE, 6ul + pick(2ul), 15ul));
+        return;
+    }
+    put(OP(V9X_SM_OP_TEX, 3ul) | (pick(3ul) << 16));
     put(DST(V9X_SM_FILE_TEMP, dst, 15ul));
     /* Half of them of a register, r0 or the one they write: a lookup that
      * depends on an earlier one. */
@@ -471,6 +523,10 @@ static v9x_u32 random_unbound;
 static void random_interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
                                       float rgba[4])
 {
+    float point[3];
+    double big;
+    v9x_u32 k;
+
     (void)user;
     if ((random_unbound & (1ul << req->sampler)) != 0ul) {
         rgba[0] = rgba[1] = rgba[2] = 0.0f;
@@ -479,12 +535,39 @@ static void random_interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
     }
     if (!finite(req->coord[0]) || !finite(req->coord[1]) ||
         fabs((double)req->coord[0]) > 100.0 ||
-        fabs((double)req->coord[1]) > 100.0) {
+        fabs((double)req->coord[1]) > 100.0 ||
+        (req->type != 2ul && (!finite(req->coord[2]) ||
+                              fabs((double)req->coord[2]) > 100.0))) {
         random_wild = 1;
         rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
         return;
     }
-    random_texel(req->sampler, 2ul, req->coord, 0.0f, rgba);
+    if (req->type == 3ul) {
+        big = fabs((double)req->coord[0]);
+        big = fabs((double)req->coord[1]) > big ? fabs((double)req->coord[1])
+                                                : big;
+        big = fabs((double)req->coord[2]) > big ? fabs((double)req->coord[2])
+                                                : big;
+        /* Of a near nothing direction, or one between two faces that
+         * rounding can swap, the point is still the same: only the first
+         * is not compared. */
+        if (big < 0.001) {
+            random_wild = 1;
+            big = 1.0;
+        }
+        for (k = 0ul; k < 3ul; ++k) {
+            point[k] = (float)((double)req->coord[k] / big);
+        }
+    }
+    random_texel(req->sampler, req->type == 2ul ? 2ul : 3ul,
+                 req->type == 3ul ? point : req->coord,
+                 req->lod == V9X_SM_LOD_BIASED ? req->value : 0.0f, rgba);
+}
+
+/* s0 to s7 are 2D, s8 to s11 cubes, s12 to s15 volumes. */
+static v9x_u32 sampler_kind(v9x_u32 n)
+{
+    return n < 8ul ? 2ul : n < 12ul ? 3ul : 4ul;
 }
 
 /* The declarations every program here starts with: t0-t7, v0, v1, s0-s15. */
@@ -506,7 +589,7 @@ static void put_declarations(void)
     }
     for (i = 0ul; i < 16ul; ++i) {
         put(OP(V9X_SM_OP_DCL, 2ul));
-        put(0x90000000ul);
+        put(0x80000000ul | (sampler_kind(i) << 27));
         put(DST(V9X_SM_FILE_SAMPLER, i, 15ul));
     }
 }
@@ -552,7 +635,9 @@ static int hold(const char *name, v9x_u32 fog, v9x_u32 unbound)
                 quad.v[i][k][c] = pick_float();
             }
             for (k = 0ul; k < 8ul; ++k) {
-                quad.t[i][k][c] = 2.0f * pick_float();
+                /* t6 and t7, which texkill reads, mostly positive. */
+                quad.t[i][k][c] = 2.0f * pick_float() +
+                                  (k > 5ul ? 1.8f : 0.0f);
             }
         }
         with.fog_factor[i] = 0.5f + 0.5f * pick_float();
@@ -620,8 +705,9 @@ static void random_programs(void)
         compared += (v9x_u32)hold(name, pick(3ul) == 0ul ? 1ul : 0ul,
                                   pick(4ul) == 0ul ? pick(0x7ffful) : 0ul);
     }
-    /* Most must have been compared, or this showed nothing. */
-    CHECK(failures != 0u || compared > RANDOM_PROGRAMS * 9ul / 10ul);
+    /* Most must have been compared, or this showed nothing. About one in
+     * eight is not: a texldp by a w near zero leaves the range compared. */
+    CHECK(failures != 0u || compared > RANDOM_PROGRAMS * 8ul / 10ul);
 }
 
 /* What neither the corpus nor the random programs ask. */
@@ -653,6 +739,20 @@ static void leftovers(void)
     put(END);
     CHECK(hold("registers part written", 0ul, 0ul) == 1);
 
+    /* texkill of a register whose z was never written: zero, so no kill
+     * by it. */
+    put_declarations();
+    put(OP(V9X_SM_OP_ABS, 2ul));
+    put(DST(V9X_SM_FILE_TEMP, 3ul, 3ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 0ul, XYZW));
+    put(OP(V9X_SM_OP_TEXKILL, 1ul));
+    put(DST(V9X_SM_FILE_TEMP, 3ul, 15ul));
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 1ul, XYZW));
+    put(END);
+    CHECK(hold("texkill of a part written register", 0ul, 0ul) == 1);
+
     /* dp2add's third source is one channel, its first slot's. */
     put_declarations();
     put(OP(V9X_SM_OP_DP2ADD, 4ul));
@@ -681,7 +781,7 @@ static void longest(void)
         put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
         put(i == 0ul ? SRC(V9X_SM_FILE_TEXTURE, 3ul, XYZW)
                      : SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
-        put(SRC(V9X_SM_FILE_SAMPLER, i & 15ul, XYZW));
+        put(SRC(V9X_SM_FILE_SAMPLER, i & 7ul, XYZW));
         for (; n < 2ul * (i + 1ul) && n < 63ul; ++n) {
             put(OP(V9X_SM_OP_MAD, 4ul));
             put(DST(V9X_SM_FILE_TEMP, 1ul + (n & 1ul), 15ul));
