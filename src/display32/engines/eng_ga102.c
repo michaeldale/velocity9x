@@ -641,7 +641,7 @@ static int v9x_ga102_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     if (data->lpDDDestSurface != 0 &&
         (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         return v9x_d3d_ga102_depth_fill(data->lpDDDestSurface, data->rDest,
-                                        data->bltFX.dwFillColor);
+                                        data->bltFX.dwFillColor, 0ul);
     }
     v9x_d3d_ga102_target_written(offset);
     (void)v9x_d3d_ga102_resolve();
@@ -669,6 +669,21 @@ static int v9x_ga102_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     v9x_ga102_submit(words, count);
     v9x_present_note_submission();
     return V9X_BLT_DONE;
+}
+
+/* A D24S8 buffer's depth or stencil alone; nothing else is filled so. */
+static int v9x_ga102_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                                 DWORD mask, int wait)
+{
+    (void)offset;
+    (void)wait;
+    if (data == 0 || mask == 0ul || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul ||
+        !v9x_ga102_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_ga102_depth_fill(data->lpDDDestSurface, data->rDest,
+                                    data->bltFX.dwFillColor, mask);
 }
 
 /* One band into the scratch and out again, in one ring entry: the methods
@@ -779,7 +794,7 @@ const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_fill,
     v9x_ga102_copy,
     0ul,                    /* surface_align */
-    0,                      /* fill_masked */
+    v9x_ga102_fill_masked,
     v9x_ga102_direct3d_used,
     v9x_ga102_caps_withheld
 };

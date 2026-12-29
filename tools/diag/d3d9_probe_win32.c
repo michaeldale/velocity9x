@@ -447,6 +447,67 @@ static const DWORD d9_ps14_texture[] = {
     0x0000fffful
 };
 
+/* ps_1_4, three coordinate sets read last first:
+ *   texcrd r2.rgb, t2; texcrd r1.rgb, t1; texcrd r0.rgb, t0
+ *   mul r0.rgb, r0, c0; mad r0.rgb, r1, c1, r0; mad r0.rgb, r2, c2, r0
+ *   mov r0.a, c3 */
+static const DWORD d9_ps14_sets[] = {
+    0xffff0104ul,
+    0x00000040ul, 0x80070002ul, 0xb0e40002ul,
+    0x00000040ul, 0x80070001ul, 0xb0e40001ul,
+    0x00000040ul, 0x80070000ul, 0xb0e40000ul,
+    0x00000005ul, 0x80070000ul, 0x80e40000ul, 0xa0e40000ul,
+    0x00000004ul, 0x80070000ul, 0x80e40001ul, 0xa0e40001ul, 0x80e40000ul,
+    0x00000004ul, 0x80070000ul, 0x80e40002ul, 0xa0e40002ul, 0x80e40000ul,
+    0x00000001ul, 0x80080000ul, 0xa0e40003ul,
+    0x0000fffful
+};
+
+/* The same at ps_2_0: dcl t2; dcl t1; dcl t0; then mul, mad, mad and
+ * mov oC0. */
+static const DWORD d9_ps20_sets[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb0070002ul,
+    0x0200001ful, 0x80000000ul, 0xb0070001ul,
+    0x0200001ful, 0x80000000ul, 0xb0070000ul,
+    0x02000001ul, 0x800f0000ul, 0xa0e40003ul,
+    0x03000005ul, 0x80070000ul, 0xb0e40000ul, 0xa0e40000ul,
+    0x04000004ul, 0x80070000ul, 0xb0e40001ul, 0xa0e40001ul, 0x80e40000ul,
+    0x04000004ul, 0x80070000ul, 0xb0e40002ul, 0xa0e40002ul, 0x80e40000ul,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
+/* ps_1_4, a lookup after arithmetic, its sets in order:
+ *   texcrd r1.rgb, t0; dp3 r2, r1, r1; phase; texld r0, t1 */
+static const DWORD d9_ps14_late[] = {
+    0xffff0104ul,
+    0x00000040ul, 0x80070001ul, 0xb0e40000ul,
+    0x00000008ul, 0x800f0002ul, 0x80e40001ul, 0x80e40001ul,
+    0x0000fffdul,
+    0x00000042ul, 0x800f0000ul, 0xb0e40001ul,
+    0x0000fffful
+};
+
+/* ps_1_4, 3DMark03's plain light, word for word:
+ *   texld r2, t2; texcrd r4.xyz, t4; dp3_sat r3.x, r4, r2_bx2; phase
+ *   texcrd r2.xyz, t1; texld r0, t0; mul r3, r0, r3.x
+ *   dp3_sat r0, r2, r2; mul r0, r3, 1-r0.x; mul_x2 r0, v0, r0 */
+static const DWORD d9_ps14_light[] = {
+0xffff0104ul,
+    0x00000042ul, 0x800f0002ul, 0xb0e40002ul,
+    0x00000040ul, 0x80070004ul, 0xb0e40004ul,
+    0x00000008ul, 0x80110003ul, 0x80e40004ul, 0x84e40002ul,
+    0x0000fffdul,
+    0x00000040ul, 0x80070002ul, 0xb0e40001ul,
+    0x00000042ul, 0x800f0000ul, 0xb0e40000ul,
+    0x00000005ul, 0x800f0003ul, 0x80e40000ul, 0x80000003ul,
+    0x00000008ul, 0x801f0000ul, 0x80e40002ul, 0x80e40002ul,
+    0x00000005ul, 0x800f0000ul, 0x80e40003ul, 0x86000000ul,
+    0x00000005ul, 0x810f0000ul, 0x90e40000ul, 0x80e40000ul,
+    0x0000fffful
+};
+
 /* ps_1_3 (t# is the texture register its stage's lookup writes):
  *   tex t0; texreg2ar t1, t0; mul r0, t0, t1; mul_x2 r0, r0, c1 */
 static const DWORD d9_ps13_texreg[] = {
@@ -993,6 +1054,198 @@ static int d9_ps14(D9_OBJECT *device)
     d9_release(yellow);
     d9_release(cyan);
     d9_line("Ps14", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/* A vertex with three sets of three coordinates. */
+typedef struct {
+    float x, y, z, rhw;
+    float t[3][3];
+} D9_SETS_VERTEX;
+
+/* A full-target quad of them: set n's coordinates (n + 1) / 4 throughout,
+ * but set 1's x and y the corner's own where `spread`. */
+static void d9_sets_quad(D9_OBJECT *device, int spread)
+{
+    static const float corner[6][2] = {
+        { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f },
+        { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f }
+    };
+    D9_SETS_VERTEX v[6];
+    int i;
+    int n;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].x = corner[i][0] * 64.0f;
+        v[i].y = corner[i][1] * 64.0f;
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        for (n = 0; n < 3; ++n) {
+            v[i].t[n][0] = (float)(n + 1) * 0.25f;
+            v[i].t[n][1] = v[i].t[n][0];
+            v[i].t[n][2] = v[i].t[n][0];
+        }
+        if (spread) {
+            v[i].t[1][0] = corner[i][0];
+            v[i].t[1][1] = corner[i][1];
+        }
+    }
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    /* XYZRHW, three sets (3 << 8), each of three floats (1 << 16 + 2n). */
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | 0x00150300ul);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_SETS_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+}
+
+/* The quad for Ps14Light: a grey vertex colour, 80h, doubled by the
+ * program; sets 0 and 2 the corner's own, 1 zero, 3 and 4 (1, 0, 0). */
+static void d9_light_quad(D9_OBJECT *device)
+{
+    static const float corner[6][2] = {
+        { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f },
+        { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f }
+    };
+    struct {
+        float x, y, z, rhw;
+        DWORD diffuse;
+        float t[5][4];
+    } v[6];
+    int i;
+    int n;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].x = corner[i][0] * 64.0f;
+        v[i].y = corner[i][1] * 64.0f;
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].diffuse = 0xff808080ul;
+        for (n = 0; n < 5; ++n) {
+            v[i].t[n][0] = n >= 3 ? 1.0f : (n == 1 ? 0.0f : corner[i][0]);
+            v[i].t[n][1] = n == 0 || n == 2 ? corner[i][1] : 0.0f;
+            v[i].t[n][2] = 0.0f;
+            v[i].t[n][3] = 1.0f;
+        }
+    }
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    /* Five sets (5 << 8), each of four floats (2 << 16 + 2n). */
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE | 0x02aa0500ul);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(v[0]));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+}
+
+static D9_OBJECT *d9_halves_texture(D9_OBJECT *device);
+static int d9_centre_is(D9_OBJECT *device, const char *key, DWORD expected);
+
+/*
+ * Sets9: which coordinate set a program reads. 3DMark03's Game Tests 2 and
+ * 3 light their surfaces with ps_1_4 programs that read set 2 first, then
+ * 4, 1, 0 and 3, and the GMA 950 drew them smeared (2026-12-29).
+ *
+ *   Ps14Order, Ps20Order  sets 0, 1 and 2 hold 0.25, 0.5 and 0.75 and are
+ *              named last first; red is set 0's, green 1's, blue 2's: a
+ *              set read for another shows as its value.
+ *   Ps14Late   a lookup after arithmetic, its sets named in order: red on
+ *              the left half and green on the right.
+ *   Ps14Light  the game's own program, the red and green texture on stage 0
+ *              and, as the bump map, on stage 2: under a light along +x red
+ *              (a normal of 1, -1, -1) is lit and green (-1, 1, -1) is not,
+ *              so red on the left and black on the right.
+ */
+static int d9_sets9(D9_OBJECT *device)
+{
+    static const float pick[4][4] = {
+        { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 1.0f, 1.0f, 1.0f }
+    };
+    static const UINT x[2] = { 16u, 48u };
+    static const UINT y[2] = { 32u, 32u };
+    D9_OBJECT *shaders[4];
+    D9_OBJECT *halves;
+    DWORD argb[2];
+    HRESULT hr = 0;
+    int pass = 1;
+    int i;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Sets9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "sets9");
+    for (i = 0; i < 4; ++i) {
+        shaders[i] = 0;
+        if (hr == 0) {
+            hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+                device, i == 0 ? d9_ps14_sets
+                               : (i == 1 ? d9_ps20_sets
+                                         : (i == 2 ? d9_ps14_late
+                                                   : d9_ps14_light)),
+                &shaders[i]);
+        }
+    }
+    d9_hx("Sets9CreateHr", (DWORD)hr);
+    halves = d9_halves_texture(device);
+    if (hr != 0 || shaders[3] == 0 || halves == 0) {
+        d9_line("Sets9", "NO-SHADER");
+        for (i = 0; i < 4; ++i) {
+            d9_release(shaders[i]);
+        }
+        d9_release(halves);
+        return 0;
+    }
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, pick[0], 4u);
+    for (i = 0; i < 2; ++i) {
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                            shaders[i]);
+        d9_sets_quad(device, 0);
+        pass = d9_centre_is(device, i == 0 ? "Sets9Ps14Order"
+                                           : "Sets9Ps20Order",
+                            0xff4080bful) && pass;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, halves);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shaders[2]);
+    d9_sets_quad(device, 1);
+    if (d9_read(device, "Sets9Ps14Late", 2ul, x, y, argb)) {
+        int right = d9_matches(argb[0], D9_RED) &&
+                    d9_matches(argb[1], D9_GREEN);
+
+        d9_hx("Sets9Ps14LatePixel0", argb[0]);
+        d9_hx("Sets9Ps14LatePixel1", argb[1]);
+        d9_line("Sets9Ps14Late", right ? "PASS" : "FAIL");
+        pass = right && pass;
+    } else {
+        pass = 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 2ul, halves);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shaders[3]);
+    d9_light_quad(device);
+    if (d9_read(device, "Sets9Ps14Light", 2ul, x, y, argb)) {
+        int right = d9_matches(argb[0], D9_RED) &&
+                    d9_matches(argb[1], 0xff000000ul);
+
+        d9_hx("Sets9Ps14LightPixel0", argb[0]);
+        d9_hx("Sets9Ps14LightPixel1", argb[1]);
+        d9_line("Sets9Ps14Light", right ? "PASS" : "FAIL");
+        pass = right && pass;
+    } else {
+        pass = 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 2ul, 0);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    for (i = 0; i < 4; ++i) {
+        d9_release(shaders[i]);
+    }
+    d9_release(halves);
+    d9_line("Sets9", pass ? "PASS" : "FAIL");
     return pass;
 }
 
@@ -10057,6 +10310,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps20(device) && pass;
     pass = d9_ps14(device) && pass;
     pass = d9_ps13(device) && pass;
+    pass = d9_sets9(device) && pass;
     pass = d9_ps20_math(device) && pass;
     pass = d9_ps20_bias(device) && pass;
     pass = d9_blend9(device) && pass;

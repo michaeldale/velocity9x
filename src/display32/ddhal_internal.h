@@ -643,8 +643,9 @@ void v9x_d3d_ga102_target_written(DWORD offset);
  * the caller drains and converts. */
 int v9x_d3d_ga102_can_show(DWORD offset);
 int v9x_d3d_ga102_show(DWORD offset, DWORD front);
+/* mask is fill_masked's, 0 for the whole cell. */
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                             DWORD value);
+                             DWORD value, DWORD mask);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown
