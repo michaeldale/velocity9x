@@ -347,6 +347,68 @@ static void test_blend(void)
           state.blend_dst == V9X_GA102_D3D_BLEND_INV_DST_ALPHA);
 }
 
+/* DirectX 9's: the equations, the constant, and the source that sets
+ * both factors. */
+static void test_blend9(void)
+{
+    static const v9x_u32 ops[6] = {
+        V9X_GA102_D3D_BLEND_OP_ADD, V9X_GA102_D3D_BLEND_OP_ADD,
+        V9X_GA102_D3D_BLEND_OP_SUBTRACT, V9X_GA102_D3D_BLEND_OP_REVSUBTRACT,
+        V9X_GA102_D3D_BLEND_OP_MIN, V9X_GA102_D3D_BLEND_OP_MAX
+    };
+    v9x_u32 op;
+
+    base();
+    draw.blend_enable = 1ul;
+    for (op = 0ul; op < 6ul; ++op) {
+        draw.blend_op = op;
+        CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.blend_op == ops[op]);
+    }
+    draw.blend_op = 6ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_BLEND);
+    draw.blend_op = 0ul;
+    draw.src_blend = V9X_R3D_BLEND_BLENDFACTOR;
+    draw.dst_blend = V9X_R3D_BLEND_INVBLENDFACTOR;
+    draw.blend_factor = 0xff003300ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.blend_src == V9X_GA102_D3D_BLEND_CONSTANT &&
+          state.blend_dst == V9X_GA102_D3D_BLEND_INV_CONSTANT &&
+          state.blend_color[0] == 0ul &&
+          state.blend_color[1] == float_bits(0.2f) &&
+          state.blend_color[3] == float_bits(1.0f));
+    draw.src_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.blend_src == V9X_GA102_D3D_BLEND_SRC_ALPHA &&
+          state.blend_dst == V9X_GA102_D3D_BLEND_INV_SRC_ALPHA);
+    draw.src_blend = V9X_R3D_BLEND_BOTHINVSRCALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.blend_src == V9X_GA102_D3D_BLEND_INV_SRC_ALPHA &&
+          state.blend_dst == V9X_GA102_D3D_BLEND_SRC_ALPHA);
+}
+
+/* Direct3D 9's bias in depth, as steps of the buffer the draw has. */
+static void test_depth_bias(void)
+{
+    base();
+    draw.depth.object = &object;
+    draw.depth_enable = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.depth_offset == 0ul);
+    draw.depth_bias = 0x80000000ul;         /* minus zero is none */
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.depth_offset == 0ul);
+    draw.depth_bias = float_bits(-1.0f / 16384.0f);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.depth_offset == 1ul &&
+          state.depth_units == float_bits(-1024.0f) &&
+          state.depth_slope == 0ul);
+    view.zeta_bytes = 2ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.depth_units == float_bits(-4.0f));
+    draw.depth_bias = 0ul;
+    draw.slope_bias = float_bits(2.0f);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.depth_offset == 1ul &&
+          state.depth_units == 0ul &&
+          state.depth_slope == float_bits(2.0f));
+}
+
 static void test_alpha(void)
 {
     base();
@@ -486,7 +548,7 @@ static void test_texture_refusals(void)
     texture[0].address += 128ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
     texture[0].address -= 128ul;
-    texture[0].height = 2049ul;
+    texture[0].height = 4097ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
     texture[0].height = 32ul;
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
@@ -519,6 +581,23 @@ static void test_decal_alpha(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     CHECK(state.combine.color[0] == V9X_GA102_D3D_COLOR_REPLACE &&
           state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_FRAGMENT);
+}
+
+/* A decal stage: the vertex's colour with the texel's alpha. */
+static void test_decal_input(void)
+{
+    base();
+    bind(&draw.texture);
+    draw.texture.color_op = V9X_R3D_COLOROP_INPUT;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[0] == V9X_GA102_D3D_COLOR_INPUT &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_REPLACE);
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_MODULATE);
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_OP);
 }
 
 /* A shader's stage: the same entries a fixed-function unit gets, and the
@@ -574,6 +653,28 @@ static void test_cube(void)
     CHECK(header[1] == 0x09000000ul && header[4] == 0xe180003ful);
     /* Bound as WRAP; clamped on all three axes. */
     CHECK((words[0] & 0x1fful) == 0x092ul);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+}
+
+/* A volume: as a cube, from its tiled copy, for a shader; its axes keep
+ * their addresses. */
+static void test_volume(void)
+{
+    v9x_u32 header[V9X_GA102_TABLE_WORDS];
+    v9x_u32 words[V9X_GA102_TABLE_WORDS];
+
+    base();
+    bind(&draw.texture);
+    texture[0].depth = 8ul;
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) ==
+          V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+    texture[0].tiled_address = 0x09000000ul;
+    texture[0].tiled_levels = 1ul;
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(header[4] == 0xe100003ful && header[5] == 0x8007001ful);
+    CHECK((words[0] & 0x1fful) == 0ul);
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
 }
 
@@ -786,12 +887,16 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_stencil();
     test_fill_parts();
     test_blend();
+    test_blend9();
+    test_depth_bias();
     test_alpha();
     test_texture();
     test_texture_refusals();
     test_decal_alpha();
+    test_decal_input();
     test_stage();
     test_cube();
+    test_volume();
     test_combine();
     test_key();
     test_screen_triangle();

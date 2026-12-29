@@ -671,6 +671,9 @@ unsigned int v9x_run_ts_ps20_tests(void);
  * test_vi_vs.c has handed it its programs. */
 unsigned int v9x_run_ts_vs_tests(void);
 
+/* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
+unsigned int v9x_run_ga102_ps20_tests(void);
+
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
 unsigned int v9x_run_cm_shader_tests(void);
@@ -1970,6 +1973,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_ps11_tests();
     failures += v9x_run_ts_ps20_tests();
     failures += v9x_run_ts_vs_tests();
+    failures += v9x_run_ga102_ps20_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

@@ -29,6 +29,7 @@
 #include "velocity9x/vi_shader.h"
 #include "../../src/display32/d3d/d3d_ps.h"
 #include "svga_ps_check.h"
+#include "ga102_ps20_check.h"
 #include "ts_ps20_check.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
@@ -839,6 +840,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         }
         failures += v9x_ts_check_ps20(name, &program, &constants, &quad,
                                       &result, &with);
+        failures += v9x_ga102_check_ps20(name, &program, &constants, &quad,
+                                         &result, &with);
 
         /* The model runs the quad at once. In the second quad lane 3 is
          * a helper: not a pixel, so never exported, but run in

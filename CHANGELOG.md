@@ -74,6 +74,17 @@ build identifier so exact guest-tested binaries remain traceable.
   with our own test program and 3DMark 2001 SE; no game that draws shadows this
   way has been run
   ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
+  2.0.** New with it are volume textures, all five blend operations, blending
+  by a constant colour, two-sided stencil and textures up to 4096 pixels.
+  The project's DirectX 9 tests pass on the card; no DirectX 9 game has run, and
+  vertices are still worked out by the processor
+  ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **Cards with pixel shaders: no more dots where a surface is drawn in two
+  passes.** Max Payne showed white dots on a wall seen through a doorway. The
+  two passes were cut to the doorway by different code and ended up a hair
+  apart in depth. Seen right on a GeForce RTX 3080; no other card has run it
+  ([issue](docs/issues/2026-12-29-two-passes-cut-apart.md)).
 - **Cards with pixel shaders: surfaces facing away are no longer drawn.** Games
   ask for that to be left out, and the driver ignored it for everything drawn
   through a pixel shader, so a wall could cover the picture when the camera

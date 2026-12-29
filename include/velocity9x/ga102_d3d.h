@@ -19,7 +19,7 @@
 
 /* A tile is 64 bytes by 8 lines; a block is 2^block tiles tall. */
 #define V9X_GA102_D3D_BLOCK_MAX      4ul
-#define V9X_GA102_D3D_LEVELS_MAX     12ul
+#define V9X_GA102_D3D_LEVELS_MAX     13ul
 
 struct v9x_ga102_d3d_surface {
     v9x_u32 address;
@@ -59,6 +59,17 @@ int v9x_ga102_d3d_cube(v9x_u32 side, v9x_u32 levels, v9x_u32 bytes,
                        v9x_u32 edge, v9x_u32 *offsets, v9x_u32 *blocks,
                        v9x_u32 *step);
 
+/*
+ * A tiled volume's chain, depth slices of width by height texels. A block is
+ * one tile whichever way, so a level's slices are tiled surfaces of their own
+ * (block 0), slices[level] bytes apart: how nvk lays out a volume it also
+ * draws into slice by slice (nil_tiling.rs, 2D_VIEW). 0 for one the sampler
+ * cannot have.
+ */
+int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
+                         v9x_u32 levels, v9x_u32 bytes, v9x_u32 *offsets,
+                         v9x_u32 *slices, v9x_u32 *total);
+
 /* ---- The texture and sampler tables, V9X_GA102_TABLE_WORDS each. ---- */
 
 #define V9X_GA102_D3D_TEX_NONE       0ul
@@ -87,6 +98,8 @@ struct v9x_ga102_d3d_texture {
     v9x_u32 block;           /* level 0's */
     v9x_u32 levels;          /* tiled only */
     v9x_u32 cube;            /* six faces, v9x_ga102_d3d_cube's; tiled only */
+    v9x_u32 depth;           /* a volume's slices, v9x_ga102_d3d_volume's, or
+                              * 0; tiled only, block 0 */
 };
 
 #define V9X_GA102_D3D_WRAP           0ul
@@ -123,6 +136,7 @@ void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
 #define V9X_GA102_D3D_COLOR_DECAL    2ul   /* Ct At + C (1 - At) */
 #define V9X_GA102_D3D_COLOR_ADD      3ul   /* C + Ct, at most 1 */
 #define V9X_GA102_D3D_COLOR_MODULATE2X 4ul /* 2 C Ct, at most 1 */
+#define V9X_GA102_D3D_COLOR_INPUT    5ul   /* C */
 #define V9X_GA102_D3D_ALPHA_FRAGMENT 0ul   /* A */
 #define V9X_GA102_D3D_ALPHA_REPLACE  1ul   /* At */
 #define V9X_GA102_D3D_ALPHA_MODULATE 2ul   /* A At */
@@ -151,10 +165,13 @@ v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c);
 v9x_status v9x_ga102_d3d_vertex_program(v9x_u32 *words, v9x_u32 max,
                                         v9x_u32 two_units,
                                         struct v9x_ga102_program *program);
-/* The same for a pixel shader's draw (ga102_ps11.h): the position, then six
- * vectors passed on as varyings 0 to 5, the colours floats too. */
+/* The same for a pixel shader's draw: a vertex of vectors vectors, the
+ * position and then those passed on as varyings from 0, the colours floats
+ * too. V9X_GA102_D3D_WIDE_VECTORS for ga102_ps11.h's, WIDE9 for
+ * ga102_ps20.h's. */
 v9x_status v9x_ga102_d3d_vertex_program_wide(
-    v9x_u32 *words, v9x_u32 max, struct v9x_ga102_program *program);
+    v9x_u32 *words, v9x_u32 max, v9x_u32 vectors,
+    struct v9x_ga102_program *program);
 v9x_status v9x_ga102_d3d_pixel_program(v9x_u32 *words, v9x_u32 max,
                                        const struct v9x_ga102_d3d_combine *c,
                                        struct v9x_ga102_program *program);
@@ -204,6 +221,15 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_BLEND_DST_COLOR      0x4306ul
 #define V9X_GA102_D3D_BLEND_INV_DST_COLOR  0x4307ul
 #define V9X_GA102_D3D_BLEND_SRC_ALPHA_SAT  0x4308ul
+#define V9X_GA102_D3D_BLEND_CONSTANT       0xc001ul
+#define V9X_GA102_D3D_BLEND_INV_CONSTANT   0xc002ul
+
+/* And its equations; MIN and MAX leave the factors out. */
+#define V9X_GA102_D3D_BLEND_OP_ADD         0x8006ul
+#define V9X_GA102_D3D_BLEND_OP_MIN         0x8007ul
+#define V9X_GA102_D3D_BLEND_OP_MAX         0x8008ul
+#define V9X_GA102_D3D_BLEND_OP_SUBTRACT    0x800aul
+#define V9X_GA102_D3D_BLEND_OP_REVSUBTRACT 0x800bul
 
 /* The colour mask's channels, a nibble each. */
 #define V9X_GA102_D3D_MASK_RED       0x0001ul
@@ -243,10 +269,17 @@ struct v9x_ga102_d3d_state {
     v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */
     v9x_u32 depth_func;      /* V9X_GA102_DEPTH_OFF for no depth test */
     v9x_u32 depth_write;
+    /* Added to a triangle's depth when depth_offset: its largest slope times
+     * the second, and the first in steps of the buffer's. Floats' bits. */
+    v9x_u32 depth_offset;
+    v9x_u32 depth_units;
+    v9x_u32 depth_slope;
     struct v9x_ga102_d3d_stencil stencil;   /* S8Z24's only */
     v9x_u32 blend;
+    v9x_u32 blend_op;        /* V9X_GA102_D3D_BLEND_OP_* */
     v9x_u32 blend_src;
     v9x_u32 blend_dst;
+    v9x_u32 blend_color[4];  /* BLEND_CONSTANT: r, g, b, a, floats' bits */
     v9x_u32 alpha_test;
     v9x_u32 alpha_func;
     v9x_u32 alpha_ref;       /* a float's bits */
@@ -269,9 +302,10 @@ struct v9x_ga102_d3d_parts {
     v9x_u32 vertices;        /* V9X_GA102_VERTEX_BYTES each */
     v9x_u32 coordinates;     /* unit 1's, 8 bytes each */
     v9x_u32 count;           /* a multiple of 3 */
-    /* A pixel shader's draw: the vertices are V9X_GA102_D3D_WIDE_BYTES
-     * each, with tables entries (0 for none) and constant_bytes of pixel
-     * constants in place of what the combine says. */
+    /* A pixel shader's draw: the vertices are wide vectors of four floats
+     * each (0 for a fixed-function draw), with tables entries (0 for none)
+     * and constant_bytes of pixel constants in place of what the combine
+     * says. */
     v9x_u32 wide;
     v9x_u32 tables;
     v9x_u32 constant_bytes;
@@ -280,6 +314,9 @@ struct v9x_ga102_d3d_parts {
 /* r3d.h's wide vertex: seven vectors of four floats. */
 #define V9X_GA102_D3D_WIDE_VECTORS   7ul
 #define V9X_GA102_D3D_WIDE_BYTES     (V9X_GA102_D3D_WIDE_VECTORS * 16ul)
+/* And DirectX 9's twelve, the most there are. */
+#define V9X_GA102_D3D_WIDE9_VECTORS  12ul
+#define V9X_GA102_D3D_WIDE9_BYTES    (V9X_GA102_D3D_WIDE9_VECTORS * 16ul)
 
 /* The most words the three below write. */
 #define V9X_GA102_D3D_DRAW_WORDS     256ul

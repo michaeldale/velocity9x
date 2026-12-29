@@ -21,7 +21,7 @@
  * what the 2D class needs of the source of a copy. */
 #define V9X_D3D_GA102_PITCH_ALIGN    128ul
 #define V9X_D3D_GA102_SURFACE_ALIGN  256ul
-#define V9X_D3D_GA102_TEXTURE_SIDE_MAX 2048ul
+#define V9X_D3D_GA102_TEXTURE_SIDE_MAX 4096ul
 
 /* The bound texture as d3d_ga102.c resolved it: format V9X_GA102_D3D_TEX_*,
  * level 0's size, its row pitch in bytes and its address as the channel
@@ -41,6 +41,8 @@ typedef struct v9x_d3d_ga102_texture {
     v9x_u32 tiled_block;
     /* A cube map, its tiled copy all six faces'. */
     v9x_u32 cube;
+    /* A volume's slices, its tiled copy v9x_ga102_d3d_volume's; else 0. */
+    v9x_u32 depth;
 } V9X_D3D_GA102_TEXTURE;
 
 /* Where the draw goes: the tiled copy of its target, and the tiled Z when

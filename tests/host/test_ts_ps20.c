@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ga102_ps20_check.h"
 #include "ts_ps20_check.h"
 #include "ts_sim.h"
 #include "velocity9x/eg_3d.h"
@@ -825,6 +826,8 @@ static int hold(const char *name, v9x_u32 fog, v9x_u32 unbound)
     }
     failures += v9x_ts_check_ps20(name, &program, &constants, &quad, &result,
                                   &with);
+    failures += v9x_ga102_check_ps20(name, &program, &constants, &quad,
+                                     &result, &with);
     return 1;
 }
 
