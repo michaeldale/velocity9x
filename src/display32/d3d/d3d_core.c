@@ -1235,6 +1235,17 @@ const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void)
 }
 
 /*
+ * Haswell's engine or Ivy Bridge's: the same d3d_hsw.c, whose render
+ * engine clears (v9x_d3d_hsw_color_fill) and shadows both run on.
+ */
+static int v9x_d3d_engine_gen7(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops == &v9x_d3d_engine_hsw || ops == &v9x_d3d_engine_hsw_ivb;
+}
+
+/*
  * How wide a depth pixel is on this chip, for the 2D side's depth fill.
  *
  * Resolved through v9x_d3d_engine() rather than v9x_d3d_publish_engine(),
@@ -3987,6 +3998,13 @@ static int v9x_d3d_target_float_of(const V9X_D3D_ENGINE_LIMITS *limits,
         (format->dwFlags & (V9X_DDPF_D3DFORMAT | V9X_DDPF_FOURCC)) == 0ul ||
         format->dwFourCC < V9X_D3DFMT_R16F ||
         format->dwFourCC > V9X_D3DFMT_A32B32G32R32F) {
+        return 0;
+    }
+    /* Only the four-channel ones where the engine has no channel selects
+     * (limits.float_four_channel). */
+    if (limits->float_four_channel != 0ul &&
+        format->dwFourCC != V9X_D3DFMT_A16B16G16R16F &&
+        format->dwFourCC != V9X_D3DFMT_A32B32G32R32F) {
         return 0;
     }
     *format_out = V9X_D3D_TARGET_FORMAT_R16F +
@@ -11758,7 +11776,7 @@ static DWORD __stdcall V9xDdDestroyDDLocal(
     V9X_D3D_HANDLES *table = v9x_d3d_handles_here(0);
 
     /* Its pages too: an engine's copies of them are forgotten. */
-    if (v9x_d3d_engine() == &v9x_d3d_engine_hsw) {
+    if (v9x_d3d_engine_gen7()) {
         v9x_d3d_hsw_shadow_forget_process();
     }
     if (data != 0) {
@@ -21142,11 +21160,17 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
      * applications (3DMark05's among them) look for them. Textures only:
      * no float render target is published. */
     if (ops != 0 && ops->limits != 0 && ops->limits->float_textures != 0ul) {
-        textures[count++] = V9X_D3DFMT_R16F;
-        textures[count++] = V9X_D3DFMT_G16R16F;
+        int all = ops->limits->float_four_channel == 0ul;
+
+        if (all) {
+            textures[count++] = V9X_D3DFMT_R16F;
+            textures[count++] = V9X_D3DFMT_G16R16F;
+        }
         textures[count++] = V9X_D3DFMT_A16B16G16R16F;
-        textures[count++] = V9X_D3DFMT_R32F;
-        textures[count++] = V9X_D3DFMT_G32R32F;
+        if (all) {
+            textures[count++] = V9X_D3DFMT_R32F;
+            textures[count++] = V9X_D3DFMT_G32R32F;
+        }
         textures[count++] = V9X_D3DFMT_A32B32G32R32F;
     }
     if ((depths & V9X_DDBD_16) != 0ul) {
@@ -23544,7 +23568,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
             if (x1 < x2 && y1 < y2) {
                 /* Haswell queues it on the render engine, behind the
                  * frame's draws, and into the target's tiled shadow. */
-                filled = (v9x_d3d_engine() == &v9x_d3d_engine_hsw &&
+                filled = (v9x_d3d_engine_gen7() &&
                           v9x_d3d_hsw_color_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
                               context->target_format, x1, y1, x2, y2,
@@ -23580,7 +23604,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                           ? (LONG)context->height : rect->y2;
 
             if (x1 < x2 && y1 < y2) {
-                filled = v9x_d3d_engine() == &v9x_d3d_engine_hsw &&
+                filled = v9x_d3d_engine_gen7() &&
                          v9x_d3d_hsw_color_fill(
                              (const V9X_DD_SURFACE_LCL *)context->target,
                              context->target_format, x1, y1, x2, y2,

@@ -273,8 +273,9 @@ static int v9x_hsw_write_base(DWORD byte_offset, int async)
  * requested. A flip checks, in two uncached reads a frame, that the mode
  * is still normal and the clock at RP0, and makes both so again if not:
  * in one run the mode was found changed 17 times and the clock below RP0
- * at 389 flips. Ivy Bridge and Sandy Bridge are not measured and are
- * left alone.
+ * at 389 flips. Ivy Bridge since 2026-12-27, with its own fields (Gen6's
+ * frequency at RPNSWREQ 31:25 and the current one at RPSTAT1 14:8, i915's
+ * GEN6_* against HSW_*); Sandy Bridge is not measured and is left alone.
  */
 #define V9X_HSW_RP_CONTROL      0x0000a024ul
 #define V9X_HSW_RP_MEDIA_MODE   0x00000600ul
@@ -292,9 +293,11 @@ static void v9x_hsw_rps_hold(void)
     DWORD control;
     DWORD wanted;
     DWORD rp0;
+    int ivb = v9x_hsw_scanout_is_ivb();
+    unsigned int request_shift = ivb ? 25u : 24u;
+    unsigned int current_shift = ivb ? 8u : 7u;
 
-    if ((v9x_hal->engine.engine_caps &
-         (V9X_DD_ENGINE_CAP_GEN7_IVB | V9X_DD_ENGINE_CAP_GEN6_SNB)) != 0ul ||
+    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN6_SNB) != 0ul ||
         v9x_hal->engine.mapped_aperture_bytes <= V9X_HSW_RP_STATE_CAP + 4ul) {
         return;
     }
@@ -310,10 +313,10 @@ static void v9x_hsw_rps_hold(void)
               ~V9X_HSW_RP_MEDIA_MODE) | V9X_HSW_RP_MEDIA_NORMAL;
     if (control != wanted) {
         *v9x_hsw_scanout_reg(V9X_HSW_RP_CONTROL) = wanted;
-        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << 24;
-    } else if (((*v9x_hsw_scanout_reg(V9X_HSW_RPSTAT1) >> 7) & 0x7ful) <
-               rp0) {
-        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << 24;
+        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << request_shift;
+    } else if (((*v9x_hsw_scanout_reg(V9X_HSW_RPSTAT1) >> current_shift) &
+                0x7ful) < rp0) {
+        *v9x_hsw_scanout_reg(V9X_HSW_RPNSWREQ) = rp0 << request_shift;
     }
 }
 
@@ -349,15 +352,13 @@ int v9x_hsw_set_display_start(DWORD byte_offset)
  * sequence: at the next draw's slot wait, at any wait for the engines, and
  * at the latest at the next Flip, so at most one frame is ever waiting.
  * Not while GDI's cursor is drawn into flipped pages (ddhal_core.c skips it
- * for a queued flip), on Ivy Bridge or Sandy Bridge, or with
- * V9X_HSW_NO_QUEUED_FLIPS in the measurement mask.
+ * for a queued flip), on Sandy Bridge, or with V9X_HSW_NO_QUEUED_FLIPS in
+ * the measurement mask. Ivy Bridge since 2026-12-27.
  */
 int v9x_hsw_flip_queues(void)
 {
     return v9x_hal != 0 &&
-           (v9x_hal->engine.engine_caps &
-            (V9X_DD_ENGINE_CAP_GEN7_IVB | V9X_DD_ENGINE_CAP_GEN6_SNB)) ==
-               0ul &&
+           (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN6_SNB) == 0ul &&
            (v9x_hal->hsw_flush_omit & V9X_HSW_NO_QUEUED_FLIPS) == 0ul &&
            v9x_hal->flip_cursor.shown == 0u;
 }

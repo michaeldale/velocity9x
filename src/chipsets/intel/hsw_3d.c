@@ -15,6 +15,9 @@
 #define V9X_HSW_MI_BATCH_BUFFER_END ((v9x_u32)(0x0aul << 23))
 #define V9X_HSW_MI_STORE_DATA_IMM   ((v9x_u32)(0x20ul << 23))
 #define V9X_HSW_MI_LOAD_REGISTER_IMM ((v9x_u32)(0x22ul << 23))
+/* INSTPM and its Constant Buffer Address Offset Disable, bit 6 (masked). */
+#define V9X_HSW_INSTPM             ((v9x_u32)0x000020c0ul)
+#define V9X_HSW_INSTPM_CB_ABSOLUTE ((v9x_u32)0x00000040ul)
 #define V9X_HSW_MI_BATCH_BUFFER_START ((v9x_u32)(0x31ul << 23))
 #define V9X_HSW_MI_USE_GGTT         ((v9x_u32)0x00400000ul) /* bit 22 */
 
@@ -1559,6 +1562,9 @@ static v9x_status v9x_hsw_emit_zero(struct v9x_hsw_batch *batch,
 #define V9X_HSW_PS_MAX_THREADS_FIELD ((v9x_u32)63ul)
 /* Ivy Bridge GT1: 48 threads, Mesa's max_wm_threads - 1 (intel_hsw_3d.h). */
 #define V9X_IVB_GT1_PS_MAX_THREADS_FIELD ((v9x_u32)47ul)
+/* Ivy Bridge GT2 with Haswell's tuning (V9X_HSW_PS_THREADS_204): Mesa's
+ * 172, as GT2's 204 is Haswell's. */
+#define V9X_IVB_GT2_PS_MAX_THREADS_FIELD ((v9x_u32)171ul)
 #define V9X_HSW_PS_SAMPLE_MASK_ONE   ((v9x_u32)0x00001000ul) /* 19:12 = 1 */
 #define V9X_HSW_PS_PUSH_CONSTANTS    ((v9x_u32)0x00000800ul) /* 11 */
 #define V9X_HSW_PS_ATTRIBUTE_ENABLE  ((v9x_u32)0x00000400ul)
@@ -1918,12 +1924,12 @@ static v9x_status v9x_hsw_wm(struct v9x_hsw_batch *batch, v9x_u8 barycentric,
  * PSD's single port dispatch (hsw_wa.c), which cured the HUD's and the
  * foliage's specks, does not stand in for it: with it and the early test
  * the weapon flickered again, 9 pixels a frame at 204 threads. Ivy Bridge
- * is not measured and keeps the early test.
+ * too since it runs 172 threads, not 64 (2026-12-27): the race grows with
+ * the threads, and no game has been run there to say it is absent.
  */
 static v9x_u32 v9x_hsw_wm_kill(const struct v9x_hsw_draw *draw, int kills)
 {
-    return kills || draw->alpha_test ||
-                   (draw->depth_buffer != 0ul && !v9x_hsw_3d_is_ivb())
+    return kills || draw->alpha_test || draw->depth_buffer != 0ul
                ? V9X_HSW_WM_KILL_PIXEL : 0ul;
 }
 
@@ -1994,6 +2000,8 @@ static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
          * Mask. */
         payload[3] = ((v9x_hsw_3d_is_ivb_gt1() ?
                            V9X_IVB_GT1_PS_MAX_THREADS_FIELD :
+                       v9x_hsw_ps_threads_204 ?
+                           V9X_IVB_GT2_PS_MAX_THREADS_FIELD :
                            V9X_HSW_PS_MAX_THREADS_FIELD) << 24) |
                      V9X_HSW_PS_SIMD8;
     } else {
@@ -2721,6 +2729,15 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * after any PIPELINE_SELECT that is enabling 3D mode". */
         v9x_hsw_ivb_cs_stall_flush(batch);
         v9x_intel_hsw_3dprimitive(batch, V9X_HSW_PRIM_POINTLIST, 0ul, 0ul);
+        /* Ivy Bridge pushes constants only from buffer 0 (Mesa's gen7
+         * paths use no other), whose pointer is relative to the dynamic
+         * state base unless INSTPM's Constant Buffer Address Offset
+         * Disable is set: set it, so the pointer is the GGTT address the
+         * callers give (v9x_hsw_constant). */
+        v9x_intel_hsw_mi_load_register_imm(batch, V9X_HSW_INSTPM,
+                                           V9X_HSW_INSTPM_CB_ABSOLUTE |
+                                               (V9X_HSW_INSTPM_CB_ABSOLUTE
+                                                << 16));
     }
     omit = draw != 0 ? v9x_hsw_omit : 0ul;
     if ((omit & V9X_HSW_OMIT_LEAD) == 0ul) {
@@ -2901,10 +2918,13 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
         if (draw->stencil_buffer != 0ul) {
             /* H5f4: Haswell's enable 31, the pitch at twice the plane's
              * less one (W tiles hold two rows interleaved, as Mesa's Gen7
-             * code notes from the BSpec), the address. */
+             * code notes from the BSpec), the address. Ivy Bridge has no
+             * enable bit: the depth buffer's stencil write enable and
+             * the stencil test are all it reads (Mesa's gen7 path). */
             v9x_u32 stencil[2];
 
-            stencil[0] = V9X_HSW_STENCIL_BUFFER_ENABLE |
+            stencil[0] = (v9x_hsw_3d_is_ivb() ? 0ul
+                                              : V9X_HSW_STENCIL_BUFFER_ENABLE) |
                          (2ul * draw->stencil_pitch - 1ul);
             stencil[1] = draw->stencil_buffer;
             v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_STENCIL_BUFFER, stencil,
@@ -3043,7 +3063,10 @@ v9x_status v9x_intel_hsw_draw_append(struct v9x_hsw_batch *batch,
     int shade;
     v9x_u8 depth_format;
 
-    if (batch == 0 || draw == 0 || v9x_hsw_3d_is_ivb()) {
+    /* Ivy Bridge too (2026-12-27): nothing appended here has a workaround
+     * of its own, and pipe_control keeps WaCsStallAtEveryFourthPipecontrol
+     * across the batch (pc_since_cs_stall). */
+    if (batch == 0 || draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     shade = draw->attributes == V9X_HSW_SHADE_ATTRIBUTES;
@@ -3142,7 +3165,7 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
 {
     v9x_u8 depth_format;
 
-    if (batch == 0 || draw == 0 || vs == 0 || v9x_hsw_3d_is_ivb() ||
+    if (batch == 0 || draw == 0 || vs == 0 ||
         vs->segment_count != 0u || (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
@@ -3178,6 +3201,10 @@ v9x_status v9x_intel_hsw_draw_append_vs(struct v9x_hsw_batch *batch,
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
     v9x_hsw_vs_bindings(batch, vs);
+    /* IVB: the VS workaround before 3DSTATE_VS (crocus), as the workload's. */
+    if (v9x_hsw_3d_is_ivb()) {
+        v9x_hsw_ivb_vs_flush(batch);
+    }
     v9x_intel_hsw_vs(batch, vs->kernel, v9x_hsw_vs_read_length());
     v9x_intel_hsw_constant_vs(batch, vs->constant_grfs, vs->constants);
     v9x_hsw_draw_vertices(batch, draw, vs);
@@ -3207,7 +3234,7 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
     v9x_u8 depth_format;
 
     if (batch == 0 || draw == 0 || vs == 0 || ps == 0 ||
-        v9x_hsw_3d_is_ivb() || vs->segment_count != 0u ||
+        vs->segment_count != 0u ||
         (vs->kernel & 0x3ful) != 0ul ||
         (vs->sf_clip_viewport & 0x3ful) != 0ul ||
         (vs->cc_viewport & 0x1ful) != 0ul || vs->provoking > 2u ||
@@ -3256,6 +3283,9 @@ v9x_status v9x_intel_hsw_draw_append_vs_ps(
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_VIEWPORT_PTRS_SF_CLIP,
                                 vs->sf_clip_viewport);
     v9x_hsw_vs_bindings(batch, vs);
+    if (v9x_hsw_3d_is_ivb()) {
+        v9x_hsw_ivb_vs_flush(batch);
+    }
     v9x_intel_hsw_vs(batch, vs->kernel,
                      v9x_hsw_fvf_next != 0 && v9x_hsw_fvf_next->elements != 0
                          ? v9x_hsw_vs_read_length() : (v9x_u8)4u);
@@ -3418,6 +3448,8 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
  * above, which Gen7 reads as 70 threads, under its 128. */
 #define V9X_IVB_GT1_VS_MAX_THREADS_FIELD ((v9x_u32)35ul)
 #define V9X_IVB_VS_MAX_THREADS_SHIFT     25u
+/* Ivy Bridge GT2: 128 threads (Mesa's ivb_gt2 max_vs_threads). */
+#define V9X_IVB_GT2_VS_MAX_THREADS_FIELD ((v9x_u32)127ul)
 #define V9X_HSW_VS_STATISTICS        ((v9x_u32)0x00000400ul)
 #define V9X_HSW_VS_ENABLE            ((v9x_u32)0x00000001ul)
 
@@ -3444,7 +3476,10 @@ v9x_status v9x_intel_hsw_vs(struct v9x_hsw_batch *batch, v9x_u32 kernel,
     if (v9x_hsw_3d_is_ivb_gt1()) {
         threads = V9X_IVB_GT1_VS_MAX_THREADS_FIELD <<
                   V9X_IVB_VS_MAX_THREADS_SHIFT;
-    } else if (!v9x_hsw_3d_is_ivb() && v9x_hsw_3d_gt1) {
+    } else if (v9x_hsw_3d_is_ivb()) {
+        threads = V9X_IVB_GT2_VS_MAX_THREADS_FIELD <<
+                  V9X_IVB_VS_MAX_THREADS_SHIFT;
+    } else if (v9x_hsw_3d_gt1) {
         threads = V9X_HSW_GT1_VS_MAX_THREADS_FIELD << 23;
     } else {
         threads = V9X_HSW_VS_MAX_THREADS_FIELD << 23;
@@ -3495,8 +3530,14 @@ static v9x_status v9x_hsw_constant(struct v9x_hsw_batch *batch,
     if (status != V9X_STATUS_OK) {
         return status;
     }
-    body[1] = (v9x_u32)grfs << 16;
-    body[5] = address;
+    if (v9x_hsw_3d_is_ivb()) {
+        /* Buffer 0: read length 15:0 of body DW0, pointer DW2. */
+        body[0] = (v9x_u32)grfs;
+        body[2] = address;
+    } else {
+        body[1] = (v9x_u32)grfs << 16;
+        body[5] = address;
+    }
     return v9x_intel_hsw_3d_emit(batch, command, body, 6ul);
 }
 
