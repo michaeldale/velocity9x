@@ -874,6 +874,12 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD float_four_channel;
     /*
+     * The most anisotropy the sampler has, for MaxAnisotropy, where
+     * dx9_features has SAMPLER: Gen3's stops at 4. Zero is Direct3D's
+     * usual 16 (V9X_D3D_CAPS9_MAX_ANISOTROPY). Appended 2026-12-29.
+     */
+    DWORD max_anisotropy;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

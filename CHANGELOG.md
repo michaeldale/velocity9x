@@ -27,6 +27,27 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
   Hitman 2 uses it throughout, and those surfaces were drawn at half the
   brightness.
+- **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
+  New are all five blend operations, blending by a constant colour, depth
+  bias, mip level bias, border and mirror-once textures, anisotropic filtering
+  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games are
+  offered depth bias too, which some use to keep a layer from flickering into
+  the surface under it.
+  - Tested with our own test program on a GMA 950. Half-Life, Unreal
+    Tournament and the UT2004 demo look right there. Of those only Unreal
+    Tournament's detail textures use depth bias, and they look the same
+    without it. The other three chips have not run any of this
+    ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
+  1.3.** The card's drawing engine now runs them, with up to four textures and
+  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
+  there yet.
+- **Cards with pixel shaders: pictures meant to fade or be hidden do so.** Max
+  Payne's health figure stood in its cutscenes and its comic strips were
+  black, and Hitman 2's opening text had a faint box around it. All three are
+  right on the RTX 3080. The HD 4600 has run its checks with the change; no
+  other card has
+  ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
 
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a

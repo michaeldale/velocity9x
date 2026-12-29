@@ -2,10 +2,14 @@
 draws of the frame a grab shows, one line each.
 
     python -I tools/diag/drawlog.py V9XDRAW0.BIN [--zmin Z] [--zmax Z]
+                                    [--stages]
 
 With --zmin/--zmax only draws whose depth range meets [zmin, zmax] are
 printed. Depth is the transformed vertex's z (0 near, 1 far); a D24 cell
-holds it as z x FFFFFFh, so FD79xx is about 0.9901.
+holds it as z x FFFFFFh, so FD79xx is about 0.9901. --stages adds a line a
+draw: each stage's colour op(arguments) and alpha op(arguments), the
+texture factor, the first vertex's two words after its position and the
+two textures (drivers from 2026-12-29 on).
 """
 import struct
 import sys
@@ -28,8 +32,45 @@ def f(bits):
     return struct.unpack('<f', struct.pack('<I', bits))[0]
 
 
+OPS = {0: '-', 1: 'off', 2: 'arg1', 3: 'arg2', 4: 'mul', 5: 'mul2x',
+       6: 'mul4x', 7: 'add', 8: 'addsigned', 9: 'addsigned2x',
+       10: 'sub', 11: 'addsmooth', 12: 'blenddiffuse', 13: 'blendtexture',
+       14: 'blendfactor', 15: 'blendtexturepm', 16: 'blendcurrent',
+       24: 'dot3', 25: 'muladd', 26: 'lerp'}
+ARGS = {0: 'dif', 1: 'cur', 2: 'tex', 3: 'fac', 4: 'spec', 5: 'temp'}
+
+
+def four(word):
+    return [(word >> s) & 0xff for s in (0, 8, 16, 24)]
+
+
+def argument(arg):
+    return (ARGS.get(arg & 0xf, '?') + ('~' if arg & 0x10 else '') +
+            ('.a' if arg & 0x20 else ''))
+
+
+def stages(r):
+    ops = four(r[16])
+    out = []
+    for stage in (0, 1):
+        a = [argument(x) for x in four(r[17 + stage])]
+        out.append('s%d %s(%s,%s) %s(%s,%s)' % (
+            stage, OPS.get(ops[2 * stage], ops[2 * stage]), a[0], a[1],
+            OPS.get(ops[2 * stage + 1], ops[2 * stage + 1]), a[2], a[3]))
+        if ops[2 * stage] == 1:
+            break
+    out.append('factor %08X vertex %08X %08X' % (r[19], r[20], r[21]))
+    for t in (22, 25):
+        out.append('tex %X %dx%d %08X' % (r[t], r[t + 1] & 0xffff,
+                                         r[t + 1] >> 16, r[t + 2]))
+    out.append('spec/fog/test %d%d%d' % (r[28] & 1, (r[28] >> 1) & 1,
+                                        (r[28] >> 2) & 1))
+    return '       ' + '; '.join(out)
+
+
 def main():
     args = sys.argv[1:]
+    with_stages = '--stages' in args
     zmin = zmax = None
     if '--zmin' in args:
         zmin = float(args[args.index('--zmin') + 1])
@@ -121,6 +162,8 @@ def main():
                  r[6] & 0xff, (r[6] >> 8) & 0xff, (r[6] >> 16) & 0xff,
                  r[6] >> 24, r[7] & 0xffff, r[7] >> 16, lo, hi,
                  f(r[10]), f(r[11]), f(r[12]), f(r[13]), r[14], r[15]))
+        if with_stages:
+            print(stages(r))
 
 
 main()

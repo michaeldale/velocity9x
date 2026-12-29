@@ -2515,6 +2515,117 @@ static int d9_bias_depth(D9_OBJECT *device, D9_OBJECT *plain, DWORD format,
     return pass;
 }
 
+/*
+ * "/biasunit": the size of the depth biases, for an engine whose Bias9
+ * fails. Red flat at a depth, green a gap behind it (or, for the slope,
+ * d9_bias_depth's ramp in front), and the bias that just changes the pixel
+ * found by halving, in millionths. A constant bias in Direct3D's units
+ * crosses a gap of 10000 at 10000, a slope scale its 5000000 at 5; a unit
+ * k times too large crosses at a kth.
+ */
+static void d9_bias_unit(D9_OBJECT *device, const char *key, float red_z,
+                         float gap, DWORD high, int slope)
+{
+    static const float red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    DWORD low = 0ul;
+    UINT xs[1];
+    UINT ys[1];
+    DWORD argb[1];
+    char line[40];
+
+    xs[0] = slope ? 15u : 32u;
+    ys[0] = 32u;
+    while (high - low > (slope ? 2000ul : 2ul)) {
+        DWORD middle = (low + high) / 2ul;
+        float bias = (float)(long)middle / 1000000.0f;
+        DWORD state = slope ? D9_RS_SLOPESCALEDEPTHBIAS : D9_RS_DEPTHBIAS;
+
+        d9_depth_begin(device);
+        d9_bias_quad(device, red_z, red_z, red);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, state, d9_float_bits(slope ? bias : -bias));
+        if (slope) {
+            d9_bias_quad(device, 0.5f, 0.564f, green);
+        } else {
+            d9_bias_quad(device, red_z + gap, red_z + gap, green);
+        }
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, state,
+                                                           0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (!d9_read(device, key, 1ul, xs, ys, argb)) {
+            d9_line(key, "FORMAT");
+            return;
+        }
+        if (d9_matches(argb[0], slope ? D9_RED : D9_GREEN)) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    wsprintfA(line, "%lu", high);
+    d9_line(key, line);
+}
+
+static void d9_bias_units(D9_OBJECT *device)
+{
+    static const DWORD formats[2] = { D9_FMT_D16, D9_FMT_D24X8 };
+    D9_OBJECT *plain = 0;
+    D9_OBJECT *depth;
+    char key[40];
+    HRESULT hr;
+    int i;
+
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &plain);
+    d9_hx("BiasUnitPsCreateHr", (DWORD)hr);
+    if (hr != 0 || plain == 0) {
+        return;
+    }
+    for (i = 0; i < 2; ++i) {
+        const char *name = i == 0 ? "D16" : "D24";
+
+        depth = 0;
+        hr = ((d9_create_depth_fn)
+                  device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+            device, D9_SIDE, D9_SIDE, formats[i], 0ul, 0ul, FALSE, &depth,
+            0);
+        wsprintfA(key, "BiasUnit%sHr", name);
+        d9_hx(key, (DWORD)hr);
+        if (hr != 0 || depth == 0) {
+            continue;
+        }
+        ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(
+            device, depth);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, plain);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ZENABLE, 1ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ZWRITEENABLE, 1ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ZFUNC, D9_CMP_LESS);
+        /* Two gaps at one depth: the unit, and that it is linear. A third
+         * near zero: that it does not follow the depth's exponent. */
+        wsprintfA(key, "BiasUnit%sGap10000", name);
+        d9_bias_unit(device, key, 0.5f, 0.01f, 20000ul, 0);
+        wsprintfA(key, "BiasUnit%sGap40000", name);
+        d9_bias_unit(device, key, 0.5f, 0.04f, 80000ul, 0);
+        wsprintfA(key, "BiasUnit%sNearGap10000", name);
+        d9_bias_unit(device, key, 0.02f, 0.01f, 20000ul, 0);
+        wsprintfA(key, "BiasUnit%sSlope", name);
+        d9_bias_unit(device, key, 0.52f, 0.0f, 16000000ul, 1);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ZENABLE, 0ul);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+        ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(
+            device, 0);
+        d9_release(depth);
+    }
+    d9_release(plain);
+}
+
 /* One LOD bias case: a 64 x 64 quad that repeats the levels texture
  * eight times (a texel a pixel, LOD 0) under the bias, through the
  * texture shader (shader nonzero, sampler 15) or fixed function (stage
@@ -9922,6 +10033,23 @@ void __stdcall V9xD3d9ProbeEntry(void)
     if (hr != 0 || device == 0) {
         d9_release(d3d);
         d9_finish("NO-DEVICE", 1u);
+    }
+
+    /* "/biasunit": the depth biases' units, no other row. */
+    {
+        const char *line = GetCommandLineA();
+
+        while (line != 0 && *line != '\0') {
+            if (line[0] == '/' && line[1] == 'b' && line[2] == 'i' &&
+                line[3] == 'a' && line[4] == 's') {
+                d9_bias_units(device);
+                d9_release(device);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish("DONE", 0u);
+            }
+            ++line;
+        }
     }
 
     pass = d9_draw(device);

@@ -1,0 +1,20 @@
+frame 23190: 13 draws seen, 13 kept, screen 1024x768
+  #  op path prim  count  read fvf      ps       ze zw zf ab src dst  z min    z max      x min   x max   y min   y max  target   depth
+   0 TARGET via dp2 ddi8=1 z 1/0 -> 1/0 target 00300000 depth 00900000
+   1 STATE 62=1
+   2 VIEWPORT x 0 y 0 w 1024 h 768
+   3 CLEAR target+z rects=1 depth=1.000000 colour=00000000 stencil=0 x 0-1024 y 0-768 target 00300000 depth 00900000
+   4 VIEWPORT x 0 y 0 w 1024 h 768
+   5 3C ff   4      2     6 00000144 00000000  1  0  8  1   5   6 0.625000 0.625000    -0.0  1024.0   608.0   768.0 00300000 00900000
+       s0 arg1(tex,dif) arg2(tex,dif); s1 off(tex,cur) off(cur,dif); factor 00000000 vertex 00000000 00000000; tex BD5 512x128 00000000; tex 0 0x0 00000000; spec/fog/test 000
+   6 STATE ZFUNC=4
+   7 3C ff   4      6    18 00000144 00000000  1  0  4  1   5   6 0.551948 0.551948    16.5  1009.6    16.1   622.3 00300000 00900000
+       s0 mul(tex,dif) arg2(tex,dif); s1 off(tex,cur) off(cur,dif); factor 00000000 vertex 00000000 00000000; tex BE3 1024x512 00000000; tex 0 0x0 00000000; spec/fog/test 000
+   8 3C ff   4      2     6 00000144 00000000  1  0  4  1   5   6 0.549415 0.549415    14.2  1011.9    14.1   624.3 00300000 00900000
+       s0 arg1(tex,dif) arg2(tex,dif); s1 off(tex,cur) off(cur,dif); factor 00000000 vertex 00000000 00000000; tex 9F0 32x32 00000000; tex 0 0x0 00000000; spec/fog/test 000
+   9 STATE ZFUNC=8
+  10 3C ff   4      2     6 00000144 00000000  1  0  8  1   5   6 0.625000 0.625000   448.0   576.0   632.0   760.0 00300000 00900000
+       s0 arg1(tex,dif) mul(tex,dif); s1 off(tex,cur) off(cur,dif); factor 00000000 vertex 00000000 00000000; tex BD7 128x128 FF000000; tex 0 0x0 00000000; spec/fog/test 000
+  11 3C ff   4      2     6 00000144 00000000  1  0  8  1   5   6 0.625000 0.625000   992.0  1043.2   672.0   723.2 00300000 00900000
+       s0 arg1(tex,dif) mul(tex,dif); s1 off(tex,cur) off(cur,dif); factor 00000000 vertex 00000000 00000000; tex BD9 32x32 FF000000; tex 0 0x0 00000000; spec/fog/test 000
+  12 STATE 62=0

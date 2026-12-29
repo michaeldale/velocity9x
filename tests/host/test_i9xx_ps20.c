@@ -835,6 +835,61 @@ static const v9x_u32 ps12_bem_cube[] = {
     END
 };
 
+/* A stage bound to a volume: tex reads it by three coordinates, so its
+ * sampler is VOLUME and nothing is divided by w; texbem, which has two, is
+ * refused. */
+static const v9x_u32 ps12_tex[] = {
+    VER12,
+    OP1(66), DST(T, 0, 15, 0),
+    OP1(1), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0),
+    END
+};
+
+static void test_volume_stage(void)
+{
+    static v9x_u32 words[PROGRAM_DWORDS];
+    struct v9x_i9xx_ps20_desc desc;
+    struct v9x_i9xx_ps20_info info;
+    V9X_SM_PROGRAM program;
+    v9x_u32 used = 0ul;
+    v9x_u32 at;
+    v9x_u32 volume = 0ul;
+    v9x_u32 lookups = 0ul;
+
+    if (!parse("ps_1_2 tex", ps12_tex,
+               (v9x_u32)(sizeof(ps12_tex) / sizeof(ps12_tex[0])),
+               &program)) {
+        return;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.max1x = MAX1X;
+    desc.projected = 1ul;
+    desc.volume = 1ul;
+    CHECK(v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc, &used,
+                              &info) == V9X_STATUS_OK);
+    for (at = 1ul; at + 2ul < used; at += 3ul) {
+        if (words[at] == (V9X_I9XX_FS_D0_DCL |
+                          (V9X_I9XX_FS_REG_TYPE_S << V9X_I9XX_FS_TYPE_SHIFT) |
+                          V9X_I9XX_FS_D0_SAMPLE_VOLUME)) {
+            ++volume;
+        }
+        if ((words[at] & 0x1f000000ul) == V9X_I9XX_T0_TEXLD) {
+            ++lookups;
+        }
+    }
+    CHECK(volume == 1ul && lookups == 1ul);
+
+    if (!parse("ps_1_2 texbem", ps12_bem_cube,
+               (v9x_u32)(sizeof(ps12_bem_cube) / sizeof(ps12_bem_cube[0])),
+               &program)) {
+        return;
+    }
+    desc.projected = 0ul;
+    desc.volume = 2ul;
+    CHECK(v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc, &used,
+                              &info) == V9X_STATUS_UNSUPPORTED);
+}
+
 /* All eight sets declared: no room for the fog factor. */
 static const v9x_u32 ps_eight_sets[] = {
     VER20,
@@ -927,6 +982,7 @@ unsigned int v9x_run_i9xx_ps20_tests(void)
     stages.cube = 0x2ul;
     REFUSED("ps_1_2 texbem on a cube stage", ps12_bem_cube);
     memset(&stages, 0, sizeof(stages));
+    test_volume_stage();
     if (failures == 0u) {
         puts("PASS: Gen3 pixel shader 2.0 lowering");
     }

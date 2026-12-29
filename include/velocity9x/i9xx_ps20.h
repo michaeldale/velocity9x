@@ -61,6 +61,9 @@ struct v9x_i9xx_ps20_desc {
      * nonzero: Direct3D's fog after the shader (info's fog_ fields). */
     v9x_u32 unbound;
     v9x_u32 fog;
+    /* Bit N: a 1.x program's stage N holds a volume, which tex and
+     * texreg2rgb read by three coordinates. */
+    v9x_u32 volume;
 };
 
 /* Gen3 has eight texture units (i9xx_texture.c); ps_2_0 names sixteen
