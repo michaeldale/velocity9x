@@ -36,13 +36,23 @@ copied mode that was not the first (197 cycles, 13.92 million).
 - V9XGDI `/auto` at 16 and 32 bpp, and again after a DOS box.
 - 1024x768x16 to 800x600x16, 1024x768x32 and back, each a copied mode.
 - V9XFRNT at 1024x768x16: every call succeeds, 101 flips in 21.8 ms.
-- A full-screen DOS box and back: V9XGDI and V9XFBCMP pass, the desktop is whole in
-  the PC's own screenshot.
+- A full-screen DOS box and back: V9XGDI and V9XFBCMP pass and the desktop is whole
+  **in memory only**. On a 1080p display it came back unscaled; see below.
 
 ## Not shown
 
-- **Nobody looked at the monitor.** Every check reads memory, and in this mode the
-  screen is a copy of it.
+- **On the display**, looked at the same evening through a 1080p capture (merged
+  build `882c2e89d`, boot 687). The desktop, V9XFRNT's two grids and 3DMark 2000
+  fill the screen and are placed right. Two faults:
+  - After a full-screen DOS box the desktop was unscaled in the top left corner, with
+    part of a second copy beside it. It is
+    [the fault of 2026-11-18](../issues/2026-11-18-haswell-vga-1080p-pipe-source-left-at-native.md),
+    which the `vbe` package has no repair for. Whether it happened before this change
+    was not settled: with the capture unplugged the BIOS sets a true 1024x768 output
+    and the fault cannot appear. The change writes no display register.
+  - 3DMark's trees stood in black boxes. The CPU renderer ignored a texture's alpha
+    in Direct3D, before this change too. Fixed the same evening
+    ([record](2026-12-29-software-d3d-texture-alpha.md)).
 - One PC. Nothing near the 128 MB bar has run it, and no small PC to show that it
   stays as it was; the rule there is host-tested only.
 - **Less surface memory.** DirectDraw is offered the block, 16 MiB, where it had the

@@ -27,6 +27,11 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: textures with see-through parts are cut out.**
+  3DMark 2000's trees stood in black boxes and its cockpit panels were solid
+  black. This is the `vbe` package, and cards without a 3D engine in the
+  `nvidia` and `vm` packages. Seen on an i5-4570 with the `vbe` package only
+  ([record](docs/decisions/2026-12-29-software-d3d-texture-alpha.md)).
 - **DirectX 8 games on cards offered DirectX 7: the sky no longer hides what
   is behind it.** Max Payne's first room had most of its walls missing on a
   GeForce RTX 3080 and is whole there now. The change is in code every such

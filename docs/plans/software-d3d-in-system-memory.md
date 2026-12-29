@@ -3,8 +3,9 @@
 Status: step 1 done 2026-12-29: a copied mode draws 3DMark 2000 about ten times as
 fast ([record](../decisions/2026-12-29-copied-modes-software-3d-ten-times.md)).
 Step 2 done the same day, as B: the starting mode is as fast on the i5-4570
-([record](../decisions/2026-12-29-vbe-first-mode-in-system-memory.md)). Its picture
-has not been looked at on a monitor.
+([record](../decisions/2026-12-29-vbe-first-mode-in-system-memory.md)). On a
+1080p display the picture is right until a full-screen DOS box
+([issue](../issues/2026-11-18-haswell-vga-1080p-pipe-source-left-at-native.md)).
 
 ## Why
 
