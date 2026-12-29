@@ -30,5 +30,7 @@ extern const v9x_u32 v9x_r6_rs780_me_microcode[V9X_R6_ME_MICROCODE_DWORDS];
 #define V9X_R7_ME_MICROCODE_DWORDS  1360u
 extern const v9x_u32 v9x_r7_rv730_pfp_microcode[V9X_R7_PFP_MICROCODE_DWORDS];
 extern const v9x_u32 v9x_r7_rv730_me_microcode[V9X_R7_ME_MICROCODE_DWORDS];
+/* The RV710's ME (Mobility HD 4570); its PFP is the RV730's. */
+extern const v9x_u32 v9x_r7_rv710_me_microcode[V9X_R7_ME_MICROCODE_DWORDS];
 
 #endif

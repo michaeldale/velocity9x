@@ -114,11 +114,13 @@ static void v9x_r6_delay(void)
     }
 }
 
-/* The HD 4670 (RV730): R7xx under the R6xx engine type, named by its PCI id.
+/* The HD 4670 (RV730) and the Mobility HD 4570 (M92): R7xx under the R6xx
+ * engine type, named by their PCI ids.
  * See r6_dma.h for what differs. */
 static int v9x_r6_is_r7xx(void)
 {
-    return v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RV730_9490;
+    return v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RV730_9490 ||
+           v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_M92_9553;
 }
 
 /* CPU writes to VRAM out of the HDP cache. On R7xx the flush register does

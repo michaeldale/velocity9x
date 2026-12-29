@@ -152,7 +152,7 @@ static volatile DWORD *v9x_r6_cp_window(DWORD offset)
  * not work, by HDP_DEBUG1 and a read of VRAM (r6_dma.h). */
 static void v9x_r6_cp_hdp_flush(void)
 {
-    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+    if (V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip())) {
         v9x_r6_cp_write32(V9X_R7_HDP_DEBUG1, 0ul);
         (void)*v9x_r6_cp_window(R6CP_WINDOW_RING);
         return;
@@ -403,13 +403,17 @@ static int v9x_r6_cp_run(struct v9x_r6_pm4 *stream)
 }
 
 /* Which chip: the 16-bit side stamps the RV610's engine with its identity
- * bit; the RV630's carries none (engine_abi.h), nor does the RV730's, whose
- * PCI id names it. */
+ * bit; the RV630's carries none (engine_abi.h), nor do the RV730's and the
+ * M92's (an RV710), whose PCI ids name them. */
 v9x_u32 v9x_r6_cp_chip(void)
 {
     if (v9x_hal != 0 &&
         v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RV730_9490) {
         return V9X_R6_CHIP_RV730;
+    }
+    if (v9x_hal != 0 &&
+        v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_M92_9553) {
+        return V9X_R6_CHIP_RV710;
     }
     if (v9x_hal != 0 &&
         (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_R6_RV610) != 0ul) {
@@ -443,10 +447,12 @@ static void v9x_r6_cp_load(void)
         pfp = v9x_r6_rs780_pfp_microcode;
         me = v9x_r6_rs780_me_microcode;
     }
-    /* R7xx's images, each written once (rv770_cp_load_microcode). */
-    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+    /* R7xx's images, each written once (rv770_cp_load_microcode). The
+     * RV710's PFP is the RV730's, byte for byte. */
+    if (V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip())) {
         pfp = v9x_r7_rv730_pfp_microcode;
-        me = v9x_r7_rv730_me_microcode;
+        me = v9x_r6_cp_chip() == V9X_R6_CHIP_RV710 ?
+                 v9x_r7_rv710_me_microcode : v9x_r7_rv730_me_microcode;
         pfp_dwords = V9X_R7_PFP_MICROCODE_DWORDS;
         me_dwords = V9X_R7_ME_MICROCODE_DWORDS;
     }
@@ -510,7 +516,7 @@ static int v9x_r6_cp_upload_shaders(void)
         if (count == 0ul || count > R6CP_SHADER_BYTES / 4ul) {
             return 0;
         }
-        if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 &&
+        if (V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip()) &&
             !v9x_r6_shader_to_r7xx(words, count)) {
             return 0;
         }
@@ -543,7 +549,7 @@ static int v9x_r6_cp_locate(void)
         return 0;
     }
     if (v9x_r6_fb_start(v9x_r6_cp_read32(
-                            v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 ?
+                            V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip()) ?
                                 V9X_R7_MC_VM_FB_LOCATION :
                                 V9X_R6_MC_VM_FB_LOCATION),
                         &fb_high, &fb_low) != V9X_STATUS_OK ||
@@ -565,7 +571,7 @@ static v9x_u32 v9x_r6_cp_tiling_config(void)
     v9x_u32 chip = v9x_r6_cp_chip();
 
     return v9x_r6_3d_tiling_config(
-        chip, v9x_r6_cp_read32(chip == V9X_R6_CHIP_RV730 ?
+        chip, v9x_r6_cp_read32(V9X_R6_CHIP_IS_R7XX(chip) ?
                                    V9X_R7_MC_ARB_RAMCFG : V9X_R6_RAMCFG));
 }
 
@@ -705,8 +711,9 @@ int v9x_r6_cp_submit(const v9x_u32 *dwords, DWORD count)
      * down; one at a time it ran to the end. The cause is not known: what
      * was ruled out is in docs\issues\2026-12-16-rv730-3dmark2001se-
      * machine-hang.md. The cost is that the CPU and the card take turns.
+     * The RV710 does the same until queued draws have been tried on it.
      */
-    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+    if (V9X_R6_CHIP_IS_R7XX(v9x_r6_cp_chip())) {
         return v9x_r6_cp_drain(1);
     }
     return 1;

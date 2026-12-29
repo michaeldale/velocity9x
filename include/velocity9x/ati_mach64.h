@@ -100,6 +100,8 @@
 /* The Radeon HD 4670 (RV730 XT, R7xx): the R6xx row's DMA engine and flips,
  * with the three register differences in r6_dma.h. */
 #define V9X_PCI_DEVICE_RV730_9490       ((v9x_u16)0x9490u)
+/* The Mobility Radeon HD 4570 (M92, an RV710): R7xx as the RV730. */
+#define V9X_PCI_DEVICE_M92_9553         ((v9x_u16)0x9553u)
 /* The Radeon 9250 (RV280, R200 class): VBE modes and the screen shadow;
  * see rv280_hw16.c. The 9200SE (5964) is its alias. */
 #define V9X_PCI_DEVICE_RV280_5960       ((v9x_u16)0x5960u)

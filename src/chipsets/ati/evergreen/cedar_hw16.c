@@ -710,6 +710,29 @@ const V9X_HW16_DEVICE v9x_r600_rs880_device = {
     V9X_HW16_SCREEN_SHADOW
 };
 
+/* Not static, for the same audit. The RV730's row below with the M92's id
+ * (an RV710): 512 MiB at GPU 0, a 32-bit BAR0 at C0000000 and register BAR2
+ * at DA000000, on M-ZED3TD's HP laptop, subsystem 103C:3628
+ * (docs\decisions\2026-12-29-m92-mobility-hd4570.md). */
+const V9X_HW16_DEVICE v9x_r700_m92_device = {
+    0x1002u, 0x9553u,
+    "ATI Mobility Radeon HD 4570 (M92)",
+    "1002", "9553",
+    "ati-r600-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-r600-cp",
+    0,
+    v9x_rv630_fill_engine,  /* the R6xx hook: caps by row */
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    V9X_CEDAR_MAP_BYTES,
+    0,                      /* engine_reserve_offset */
+    0u,                     /* write_combine: Stage A */
+    0,                      /* write_combine_fallback */
+    V9X_HW16_SCREEN_SHADOW
+};
+
 /* Not static, for the same audit. The RV630's row with the RV730's id: 512 MiB
  * (CONFIG_MEMSIZE 20000000h) at GPU 0, a 64-bit BAR0 at D0000000 and register
  * BAR2 at FDEE0000, on M-0Q9BFK's Dell board, subsystem 1028:2542
