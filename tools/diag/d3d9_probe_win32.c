@@ -111,6 +111,8 @@
 #define D9_CLEAR_TARGET 0x00000001ul
 #define D9_RS_CULLMODE 22ul
 #define D9_CULL_NONE 1ul
+#define D9_CULL_CW 2ul
+#define D9_CULL_CCW 3ul
 #define D9_RS_LIGHTING 137ul
 #define D9_RS_SCISSORTESTENABLE 174ul
 #define D9_CAPS_RASTER 9ul
@@ -4749,6 +4751,114 @@ static int d9_ps20_bias(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Cull9: culling under a 2.0 shader (2026-12-29), pre-transformed: one
+ * triangle of each winding under each cull mode, a cell each, drawn twice -
+ * smooth shaded, which an engine may read in place, and flat shaded, which
+ * goes a corner at a time through the core. A driver drew them all.
+ */
+#define D9_RS_SHADEMODE 9ul
+#define D9_SHADE_FLAT 1ul
+#define D9_SHADE_GOURAUD 2ul
+
+static int d9_cull9(D9_OBJECT *device)
+{
+    static const DWORD token[] = {
+        0xffff0200ul,
+        0x02000001ul, 0x800f0800ul, 0xa0e40000ul,       /* mov oC0, c0 */
+        0x0000fffful
+    };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    static const DWORD modes[3] = { D9_CULL_NONE, D9_CULL_CW, D9_CULL_CCW };
+    static const char *const keys[2] = { "Cull9Smooth", "Cull9Flat" };
+    static const UINT xs[6] = { 7u, 27u, 47u, 7u, 27u, 47u };
+    static const UINT ys[6] = { 7u, 7u, 7u, 27u, 27u, 27u };
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_TEX_VERTEX v[3];
+    D9_OBJECT *shader = 0;
+    DWORD argb[6];
+    DWORD wrong;
+    HRESULT hr;
+    char key[40];
+    int passed = 1;
+    int pass;
+    int flat;
+    int cell;
+    int k;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Cull9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "cull9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, token, &shader);
+    if (hr != 0 || shader == 0) {
+        d9_hx("Cull9CreateHr", (DWORD)hr);
+        d9_line("Cull9", "NO-SHADER");
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, green, 1u);
+    for (flat = 0; flat < 2; ++flat) {
+        state(device, D9_RS_SHADEMODE,
+              flat ? D9_SHADE_FLAT : D9_SHADE_GOURAUD);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        for (cell = 0; cell < 6; ++cell) {
+            float x = 2.0f + 20.0f * (float)(cell % 3);
+            float y = 2.0f + 20.0f * (float)(cell / 3);
+
+            state(device, D9_RS_CULLMODE, modes[cell % 3]);
+            for (k = 0; k < 3; ++k) {
+                v[k].x = x;
+                v[k].y = y;
+                v[k].z = 0.5f;
+                v[k].rhw = 1.0f;
+                v[k].u = 0.0f;
+                v[k].v = 0.0f;
+            }
+            /* Along the top and down the left, clockwise; or the other
+             * way. */
+            v[cell < 3 ? 1 : 2].x = x + 16.0f;
+            v[cell < 3 ? 2 : 1].y = y + 16.0f;
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 1u, v, sizeof(D9_TEX_VERTEX));
+        }
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (!d9_read(device, keys[flat], 6ul, xs, ys, argb)) {
+            d9_line(keys[flat], "FORMAT");
+            passed = 0;
+            continue;
+        }
+        wrong = 0ul;
+        for (cell = 0; cell < 6; ++cell) {
+            DWORD mode = modes[cell % 3];
+            int kept = mode == D9_CULL_NONE ||
+                       (mode == D9_CULL_CW) == (cell >= 3);
+
+            if (!d9_matches(argb[cell], kept ? 0xff00ff00ul : D9_BLUE)) {
+                wrong |= 1ul << cell;
+            }
+        }
+        wsprintfA(key, "%sWrong", keys[flat]);
+        d9_hx(key, wrong);
+        pass = wrong == 0ul;
+        d9_line(keys[flat], pass ? "PASS" : "FAIL");
+        passed = pass && passed;
+    }
+    state(device, D9_RS_SHADEMODE, D9_SHADE_GOURAUD);
+    state(device, D9_RS_CULLMODE, D9_CULL_NONE);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    d9_line("Cull9", passed ? "PASS" : "FAIL");
+    return passed;
+}
+
 static int d9_mip9(D9_OBJECT *device)
 {
     d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
@@ -6788,8 +6898,6 @@ typedef HRESULT (WINAPI *d9_set_stream_fn)(D9_OBJECT *, UINT, D9_OBJECT *,
 typedef HRESULT (WINAPI *d9_draw_fn)(D9_OBJECT *, DWORD, UINT, UINT);
 typedef HRESULT (WINAPI *d9_draw_indexed_fn)(D9_OBJECT *, DWORD, INT, UINT,
                                              UINT, UINT, UINT);
-#define D9_CULL_CW 2ul
-#define D9_CULL_CCW 3ul
 
 typedef struct d9_hwvs_vertex {
     float x;
@@ -10313,6 +10421,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sets9(device) && pass;
     pass = d9_ps20_math(device) && pass;
     pass = d9_ps20_bias(device) && pass;
+    pass = d9_cull9(device) && pass;
     pass = d9_blend9(device) && pass;
     pass = d9_texalpha9(device) && pass;
     pass = d9_depth(device) && pass;

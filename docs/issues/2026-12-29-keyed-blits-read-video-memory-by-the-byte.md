@@ -6,7 +6,8 @@ Date: 2026-12-29. Measured on M-VEYK4N (Ryzen 9 5900HX, `1002:1638`), driver
 Status: open. Cause measured on one card; by reading, the same code runs on
 every family. Fixed in the source by way 1 below, on branch
 `keyed-blit-wide-reads`, in two steps; M-VEYK4N runs the second (`8e13eb689`):
-"yesss Its fast". Open: some moving items flicker there, cause unknown.
+"yesss Its fast". Some moving items flicker there; a likely cause is fixed in
+`930bc2df4`, measured on the t630, not run on M-VEYK4N.
 
 ## Reported
 
@@ -179,4 +180,44 @@ What is left in the HAL is the plain copy: 47% of all samples are in
 `v9x_cpu_copy_in`, nearly all at one address. It has the same DWORD read, and
 could take the same streaming load.
 
-Owed: the cause of the flicker, before this is merged, and any other family.
+Owed: the cause of the flicker, before this is merged (see below), and any
+other family.
+
+## The flicker: a likely cause, fixed on the t630
+
+**The frames are whole.** V9XTRACE `-grab:1x10` took thirty presented frames in
+three sets while the owner played, boot 365. Every truck, item and sprite is
+complete in all of them, and the owner saw the flicker in that same game. A
+life comes and goes in one set, just after the frog is hit; that looks like
+the game's own effect. Grabbing drains the engine and slows the game, so it
+can hide a fault of timing, not one of drawing.
+
+**The gap.** After a flip the released buffer stays on screen until the flip is
+done. The engine's fill and copy wait for that (`v9x_blt_flip_guard`). The CPU's
+copy and colour fill did not, and every keyed blit is the CPU's. From the two
+Moorfrosch runs above, blits that met a pending flip:
+
+| | Blits | With a flip pending |
+|---|---|---|
+| `55809722b` | 10,389 | 448 (4%) |
+| `8e13eb689` | 25,964 | 6,970 (27%) |
+
+So the gap is older than this branch, and slow blits hid it.
+
+**The fix**, `930bc2df4`: both ask the guard first. `flipkey.c` puts twenty keyed
+sprites on the back buffer straight after each flip, 400 frames, on the t630:
+
+| | `8e13eb689` | `930bc2df4` |
+|---|---|---|
+| Blits | 8,002 | 8,002 |
+| With a flip pending | 2,913 | 0 |
+| Waits, timeouts | 1, 0 | 399, 0 |
+| Frames a second | 35.7 | 28.2 |
+
+The frame rate falls because each frame now waits for its flip. The keyed copy
+itself is as fast as before, 127 to 129 ns a pixel, and the release probes
+pass. A first form of the test cleared each frame with an engine fill; that
+waits, and it hid the fault.
+
+Not shown: that this ends the owner's flicker. Settlers IV's pointer flickers a
+little too, and if that game draws it on the visible page this will not help.
