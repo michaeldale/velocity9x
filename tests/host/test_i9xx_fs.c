@@ -321,6 +321,23 @@ static void test_one_constant_register(void)
     CHECK(v9x_end(&fs) == V9X_STATUS_OK);
 }
 
+/* Three U registers: a result sent to a fourth is refused. The part has
+ * none, and 3DMark03's lighting lost every result kept there (a GMA 950,
+ * V9XD9's Sets9Ps14Light, 2026-12-29). */
+static void test_three_u_registers(void)
+{
+    struct v9x_i9xx_fs fs;
+    v9x_u32 stream[64];
+    v9x_u32 nr;
+
+    for (nr = 0ul; nr < 4ul; ++nr) {
+        v9x_i9xx_fs_begin(&fs, stream, 64ul);
+        v9x_i9xx_fs_alu(&fs, V9X_I9XX_FS_A0_MOV, U, nr, XYZW, V9X_FALSE,
+                        V9X_I9XX_FS_SRC(CONST, 0ul), 0ul, 0ul);
+        CHECK((fs.failed == V9X_STATUS_OK) == (nr < 3ul));
+    }
+}
+
 static void test_counts(void)
 {
     v9x_u32 words[PROGRAM_CAPACITY];
@@ -807,6 +824,7 @@ unsigned int v9x_run_i9xx_fs_tests(void)
     test_field_placement();
     test_swizzle_composes();
     test_one_constant_register();
+    test_three_u_registers();
     test_counts();
     test_phases();
     test_malformed();

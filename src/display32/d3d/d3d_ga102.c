@@ -73,11 +73,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* batch_triangles */
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits: a float Z has none here */
+    8ul,            /* stencil_bits */
     0ul,            /* dx9_features */
-    0ul,            /* alpha_targets */
+    1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
-    0ul,            /* depth32_shift */
+    0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
     0ul,            /* color_input */
     0ul,            /* specular_fog_program */
     0ul             /* cube_textures_off */
@@ -107,7 +107,7 @@ typedef struct v9x_d3d_ga102_depth {
     DWORD used;
     DWORD offset;           /* its DirectDraw memory's */
     DWORD cell;             /* the application's, 2 or 4 bytes */
-    DWORD bytes;            /* the slot's: 2 is Z16, 4 is ZF32 */
+    DWORD bytes;            /* the slot's: 2 is Z16, 4 is S8Z24 */
     struct v9x_ga102_d3d_surface tiled;
 } V9X_D3D_GA102_DEPTH;
 
@@ -308,6 +308,7 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
         V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
         V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA |
         V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR;
     tri->dwDestBlendCaps = tri->dwSrcBlendCaps;
     tri->dwShadeCaps =
@@ -1439,7 +1440,8 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_view(const V9X_R3D_DRAW *draw,
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_TARGET);
         return 0;
     }
-    if (draw->depth_enable != 0ul && draw->depth.object != 0) {
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0) {
         depth = v9x_d3d_ga102_depth_at(draw->depth.offset);
     }
     view->colour = slot->tiled;
@@ -1778,10 +1780,10 @@ static int v9x_d3d_ga102_draw_shader(const V9X_R3D_DRAW *draw,
 
 /* ---- Z buffers. ---- */
 
-/* ddhal_internal.h: value on the cell's own scale. Declined for a Z buffer
- * this engine did not place. */
+/* ddhal_internal.h: value a cell, its depth on the cell's own scale.
+ * Declined for a Z buffer this engine did not place. */
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                             DWORD value)
+                             DWORD value, DWORD mask)
 {
     v9x_u32 words[192];
     struct v9x_ga102_push push;
@@ -1805,9 +1807,10 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     area.x1 = (v9x_u32)rect[2];
     area.y1 = (v9x_u32)rect[3];
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
-    if (v9x_ga102_d3d_push_clear_z(&push, &depth->tiled, depth->bytes, &area,
-                                   v9x_d3d_ga102_depth_bits(value,
-                                                            depth->cell)) !=
+    if (v9x_ga102_d3d_push_clear_zeta(
+            &push, &depth->tiled, depth->bytes, &area,
+            v9x_d3d_ga102_fill_parts(mask, depth->cell),
+            v9x_d3d_ga102_depth_bits(value, depth->cell), value >> 24) !=
             V9X_STATUS_OK ||
         !v9x_d3d_ga102_send(&push, 0)) {
         return V9X_BLT_DECLINED;
@@ -1819,8 +1822,8 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
  * The record and a slot; its DirectDraw memory is placed by the caller.
  *
  * A 16-bit Z buffer is one here too, not a float: depths a program expects
- * to tie in 16 bits do (V9XD32's T5). One too large for the 16-bit slots is
- * a float still.
+ * to tie in 16 bits do (V9XD32's T5). One too large for the 16-bit slots
+ * has 24.
  */
 static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
                                                     DWORD height, DWORD cell)

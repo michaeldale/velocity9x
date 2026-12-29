@@ -5661,6 +5661,9 @@ static DWORD v9x_d3d_i9xx_shader_head(
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK) ||
+        (fetch != 0 && fetch->cull != 0ul &&
+         v9x_i9xx_cull_state(stream + at, produced, fetch->cull) !=
+             V9X_STATUS_OK) ||
         !v9x_d3d_i9xx_dx9_apply(stream + at, produced, decl->units)) {
         return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
     }
@@ -5715,6 +5718,7 @@ static DWORD v9x_d3d_i9xx_shader_head(
     limits.depth_compare = depth_compare;
     limits.alpha_test = alpha_test;
     limits.fog = 0ul;
+    limits.cull = fetch != 0 ? fetch->cull : 0ul;
     limits.target_format = target_format;
     limits.guard_band = 0ul;
     limits.draw_inset = 0ul;
@@ -6129,8 +6133,9 @@ static int v9x_d3d_i9xx_fetch9_cut(const V9X_D3D_FETCH9 *fetch, float edge,
  * vertices, the draw then a list. The band is the fixed-function buffer
  * path's, or a larger target's own size, since the cut's square about the
  * origin has to hold the target; within the 2,048 whose colour the netbook
- * measured. No cull, as the CPU path has none. A negative reason, nothing
- * submitted, for what the CPU path must draw.
+ * measured. The cull is the chip's own, as the fixed-function buffer
+ * path's. A negative reason, nothing submitted, for what the CPU path must
+ * draw.
  */
 static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                                            const V9X_R3D_SHADER9 *shader,
@@ -6221,7 +6226,9 @@ static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     fetch.indices = source->index_count != 0ul ? source->indices : 0;
     fetch.rebase = 0ul;
     fetch.vertex_count = source->vertex_count;
-    fetch.cull = 0ul;
+    fetch.cull = source->cull == V9X_R3D_CULL_CW ? V9X_I9XX_S4_CULLMODE_CW
+               : (source->cull == V9X_R3D_CULL_CCW ? V9X_I9XX_S4_CULLMODE_CCW
+                                                   : 0ul);
     fetch.centre = 0.0f;
     fetch.dwords = V9X_I9XX_COPY_SHADER_DWORDS(entry->sets);
     fetch.sequence = 0ul;

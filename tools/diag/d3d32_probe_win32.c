@@ -4709,6 +4709,230 @@ release:
 }
 
 /*
+ * T26, alpha kept in a target (docs\plans\nvidia-ga102-dx8-dx9.md, slice
+ * 4): a DirectX 7 device on an A8R8G8B8 off-screen target with T24's D24S8
+ * Z surface, cleared to 40FF0000h, then in T24's regions:
+ *   a. an opaque green quad blended DESTALPHA and INVDESTALPHA: a quarter
+ *      green, three quarters red, and the alpha blended the same way,
+ *      1 x 1/4 + 1/4 x 3/4 = 70h;
+ *   b. a blue quad of alpha 80h without blending: 800000FFh kept whole;
+ *   c. ZENABLE FALSE and the stencil on: REPLACE ref 1 over the inner
+ *      square, then EQUAL ref 1 white over the region: white inside, the
+ *      clear around it. The stencil tests without the depth test.
+ * Skipped where no such target or Z surface is made, or the HAL device
+ * does not report DESTALPHA.
+ */
+#define D32_T26_SRC_BLEND_CAPS_DWORD 19
+#define D32_T26_CAPS_DESTALPHA 0x00000040ul
+#define D32_T26_BLEND_DESTALPHA 7ul
+#define D32_T26_BLEND_INVDESTALPHA 8ul
+#define D32_T26_TOLERANCE 2ul
+
+/* All four bytes of one pixel, which is A8R8G8B8 whatever the desktop. */
+static DWORD d32_t26_judge(const DWORD *desc2, DWORD x, DWORD y,
+                           const char *name, DWORD want)
+{
+    DWORD got = ((const DWORD *)((const BYTE *)desc2[9] +
+                                 y * desc2[4]))[x];
+    DWORD off = 0ul;
+    DWORD shift;
+    char key[40];
+    char value[64];
+
+    for (shift = 0ul; shift < 32ul; shift += 8ul) {
+        if (d32_difference((got >> shift) & 0xfful, (want >> shift) & 0xfful) >
+            D32_T26_TOLERANCE) {
+            off = 1ul;
+        }
+    }
+    wsprintfA(key, "T26%s", name);
+    wsprintfA(value, "want %08lX got %08lX %s", want, got,
+              off == 0ul ? "ok" : "off");
+    d32_line(key, value);
+    return off;
+}
+
+static DWORD d32_alpha_target(void)
+{
+    D32_OBJECT *ddraw7 = 0;
+    D32_OBJECT *d3d7 = 0;
+    D32_OBJECT *back7 = 0;
+    D32_OBJECT *z7 = 0;
+    D32_OBJECT *device7 = 0;
+    DWORD desc2[D32_DESC2_DWORDS];
+    d32_create_ex_fn create_ex;
+    D32_VIEWPORT7 view;
+    DWORD caps[64];
+    DWORD failures = 0ul;
+    DWORD top = (DWORD)D32_T24_TOP;
+    float inner = D32_T24_SIZE - 2.0f * D32_T24_INSET;
+    HRESULT hr;
+
+    d32_line("Stage", "10j-t26-alpha-target");
+    create_ex = (d32_create_ex_fn)GetProcAddress(
+        GetModuleHandleA("DDRAW.DLL"), "DirectDrawCreateEx");
+    hr = create_ex != 0 ? create_ex(0, (void **)&ddraw7, &d32_iid_ddraw7, 0)
+                        : (HRESULT)0x80004002ul;
+    if (hr == 0) {
+        hr = ((d32_cooperate_fn)ddraw7->vtbl[DD7_SET_COOPERATIVE_LEVEL])(
+            ddraw7, 0, D32_DDSCL_NORMAL);
+    }
+    if (hr == 0) {
+        hr = ((d32_query_fn)ddraw7->vtbl[COM_QUERY_INTERFACE])(
+            ddraw7, &d32_iid_d3d7, (void **)&d3d7);
+    }
+    if (hr != 0) {
+        d32_line("T26Result", "SKIPPED-NO-D3D7");
+        goto release;
+    }
+
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    desc2[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc2[2] = D32_HEIGHT;
+    desc2[3] = D32_WIDTH;
+    desc2[D32_DESC2_FORMAT] = 32ul;
+    desc2[D32_DESC2_FORMAT + 1] = DDPF_RGB | DDPF_ALPHAPIXELS;
+    desc2[D32_DESC2_FORMAT + 3] = 32ul;
+    desc2[D32_DESC2_FORMAT + 4] = 0x00ff0000ul;
+    desc2[D32_DESC2_FORMAT + 5] = 0x0000ff00ul;
+    desc2[D32_DESC2_FORMAT + 6] = 0x000000fful;
+    desc2[D32_DESC2_FORMAT + 7] = 0xff000000ul;
+    desc2[D32_DESC2_CAPS] = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
+                            DDSCAPS_VIDEOMEMORY;
+    hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+        ddraw7, desc2, &back7, 0);
+    d32_hx("T26TargetHr", (DWORD)hr);
+    if (hr != 0) {
+        d32_line("T26Result", "SKIPPED-NO-TARGET");
+        goto release;
+    }
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    desc2[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc2[2] = D32_HEIGHT;
+    desc2[3] = D32_WIDTH;
+    desc2[D32_DESC2_FORMAT] = 32ul;
+    desc2[D32_DESC2_FORMAT + 1] = D32_DDPF_ZBUFFER | D32_DDPF_STENCILBUFFER;
+    desc2[D32_DESC2_FORMAT + 3] = 32ul;
+    desc2[D32_DESC2_FORMAT + 4] = 8ul;
+    desc2[D32_DESC2_FORMAT + 5] = 0x00fffffful;
+    desc2[D32_DESC2_FORMAT + 6] = 0xff000000ul;
+    desc2[D32_DESC2_CAPS] = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+    hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+        ddraw7, desc2, &z7, 0);
+    d32_hx("T26ZCreateHr", (DWORD)hr);
+    if (hr != 0) {
+        d32_line("T26Result", "SKIPPED-NO-D24S8");
+        goto release;
+    }
+    hr = ((d32_attach_fn)back7->vtbl[DD7_ADD_ATTACHED_SURFACE])(back7, z7);
+    if (hr == 0) {
+        hr = ((d32_create_device7_fn)d3d7->vtbl[D3D7_CREATE_DEVICE])(
+            d3d7, &d32_iid_d3d_hal, back7, &device7);
+    }
+    d32_hx("T26CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device7 == 0) {
+        d32_line("T26Result", "NO-DEVICE7");
+        ++failures;
+        goto release;
+    }
+    d32_zero(caps, sizeof(caps));
+    (void)((d32_caps7_fn)device7->vtbl[D3DDEV7_GET_CAPS])(device7, caps);
+    d32_hx("T26SrcBlendCaps", caps[D32_T26_SRC_BLEND_CAPS_DWORD]);
+    if ((caps[D32_T26_SRC_BLEND_CAPS_DWORD] & D32_T26_CAPS_DESTALPHA) ==
+        0ul) {
+        d32_line("T26Result", "SKIPPED-NO-DESTALPHA");
+        goto release;
+    }
+
+    view.dwX = 0ul;
+    view.dwY = 0ul;
+    view.dwWidth = D32_WIDTH;
+    view.dwHeight = D32_HEIGHT;
+    view.dvMinZ = 0.0f;
+    view.dvMaxZ = 1.0f;
+    ((d32_viewport7_fn)device7->vtbl[D3DDEV7_SET_VIEWPORT])(device7, &view);
+    d32_render_state7(device7, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    d32_render_state7(device7, D3DRENDERSTATE_DITHERENABLE, 0ul);
+    d32_render_state7(device7, D32_D3DRENDERSTATE_LIGHTING, 0ul);
+    d32_render_state7(device7, D3DRENDERSTATE_ZENABLE, 0ul);
+    hr = ((d32_clear7_fn)device7->vtbl[D3DDEV7_CLEAR])(
+        device7, 0ul, 0,
+        D32_D3DCLEAR_TARGET | D32_D3DCLEAR_ZBUFFER | D32_D3DCLEAR_STENCIL,
+        0x40ff0000ul, 1.0f, 0ul);
+    d32_hx("T26ClearHr", (DWORD)hr);
+
+    /* a. */
+    d32_render_state7(device7, D3DRENDERSTATE_SRCBLEND,
+                      D32_T26_BLEND_DESTALPHA);
+    d32_render_state7(device7, D3DRENDERSTATE_DESTBLEND,
+                      D32_T26_BLEND_INVDESTALPHA);
+    d32_render_state7(device7, D3DRENDERSTATE_ALPHABLENDENABLE, 1ul);
+    (void)d32_t24_draw(device7, 16.0f + D32_T24_INSET,
+                       D32_T24_TOP + D32_T24_INSET, inner, 0.5f,
+                       0xff00ff00ul);
+    d32_render_state7(device7, D3DRENDERSTATE_ALPHABLENDENABLE, 0ul);
+
+    /* b. */
+    (void)d32_t24_draw(device7, 80.0f + D32_T24_INSET,
+                       D32_T24_TOP + D32_T24_INSET, inner, 0.5f,
+                       0x800000fful);
+
+    /* c. */
+    d32_t24_stencil(device7, D32_T24_CMP_ALWAYS, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_REPLACE, 0xfffffffful);
+    (void)d32_t24_draw(device7, 144.0f + D32_T24_INSET,
+                       D32_T24_TOP + D32_T24_INSET, inner, 0.5f,
+                       0xff404040ul);
+    d32_t24_stencil(device7, D32_T24_CMP_EQUAL, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    (void)d32_t24_draw(device7, 144.0f, D32_T24_TOP, D32_T24_SIZE, 0.5f,
+                       0xfffffffful);
+    d32_render_state7(device7, D32_RS_STENCILENABLE, 0ul);
+
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    hr = ((d32_lock7_fn)back7->vtbl[DDS_LOCK])(back7, 0, desc2, DDLOCK_WAIT,
+                                               0);
+    d32_hx("T26LockHr", (DWORD)hr);
+    if (hr != 0 || desc2[9] == 0ul) {
+        ++failures;
+        goto release;
+    }
+    failures += d32_t26_judge(desc2, 16ul + 6ul, top + 6ul, "Clear",
+                              0x40ff0000ul);
+    failures += d32_t26_judge(desc2, 16ul + 24ul, top + 24ul, "Blend",
+                              0x70bf4000ul);
+    failures += d32_t26_judge(desc2, 80ul + 24ul, top + 24ul, "Write",
+                              0x800000fful);
+    failures += d32_t26_judge(desc2, 144ul + 24ul, top + 24ul,
+                              "StencilInside", 0xfffffffful);
+    failures += d32_t26_judge(desc2, 144ul + 6ul, top + 6ul,
+                              "StencilOutside", 0x40ff0000ul);
+    ((d32_unlock7_fn)back7->vtbl[DDS_UNLOCK])(back7, 0);
+    d32_line("T26Result", failures == 0ul ? "PASS" : "FAIL");
+
+release:
+    if (device7 != 0) {
+        ((d32_release_fn)device7->vtbl[COM_RELEASE])(device7);
+    }
+    if (z7 != 0) {
+        ((d32_release_fn)z7->vtbl[COM_RELEASE])(z7);
+    }
+    if (back7 != 0) {
+        ((d32_release_fn)back7->vtbl[COM_RELEASE])(back7);
+    }
+    if (d3d7 != 0) {
+        ((d32_release_fn)d3d7->vtbl[COM_RELEASE])(d3d7);
+    }
+    if (ddraw7 != 0) {
+        ((d32_release_fn)ddraw7->vtbl[COM_RELEASE])(ddraw7);
+    }
+    return failures;
+}
+
+/*
  * T17, recorded and not judged: whether the Direct3D 8 and 9 runtimes see
  * a hardware device on this driver at this DDI level (the plan's step 5
  * asks it of DDI 7). Each runtime is loaded, made (SDK versions 220 and
@@ -6851,6 +7075,111 @@ static DWORD d32_t19_lines(D32_OBJECT *device, DWORD format)
     return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
 }
 
+/*
+ * Culling under a 1.x shader, one row (2026-12-29): the core's shader path
+ * drew every triangle whatever D3DRS_CULLMODE said, on every engine, so a
+ * wall seen from inside covered 3DMark 2001's archers. One triangle of each
+ * winding under each mode, T11's rule: CW removes what runs clockwise on
+ * the screen, CCW the other. Each has a 20-pixel cell of its own.
+ */
+#define D32_T19_CULL_SIDE 16.0f
+
+static DWORD d32_t19_cull_row(D32_OBJECT *device, DWORD format)
+{
+    static const DWORD modes[3] = { D3DCULL_NONE, D3DCULL_CW, D3DCULL_CCW };
+    D32_T19_VERTEX v[3];
+    D32_D3DLOCKED_RECT locked;
+    D32_OBJECT *back = 0;
+    const char *verdict = "draw-failed";
+    char key[32];
+    DWORD handle = 0ul;
+    DWORD cell;
+    DWORD k;
+    DWORD bad = 0ul;
+    DWORD failed = 0ul;
+    HRESULT hr;
+    HRESULT lock_hr = (HRESULT)0x80004005ul;
+
+    d32_line("T19Program", "Cull");
+    ((d32_clear7_fn)device->vtbl[D3DDEV8_CLEAR])(
+        device, 0ul, 0, D32_D3DCLEAR_TARGET, D32_T19_GUARD, 1.0f, 0ul);
+    hr = ((d32_d3d8_create_ps_fn)device->vtbl[D3DDEV8_CREATE_PIXEL_SHADER])(
+        device, d32_t19_lines_tokens, &handle);
+    if (hr != 0) {
+        d32_hx("T19CullCreateHr", (DWORD)hr);
+        d32_line("T19CullVerdict", "no-shader");
+        return 0ul;
+    }
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device,
+                                                               handle);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_BEGIN_SCENE])(device);
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D32_RS_FOGENABLE, 0ul);
+    for (cell = 0ul; cell < 6ul; ++cell) {
+        float x = 2.0f + 20.0f * (float)(long)(cell % 3ul);
+        float y = 2.0f + 20.0f * (float)(long)(cell / 3ul);
+
+        ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+            device, D3DRENDERSTATE_CULLMODE, modes[cell % 3ul]);
+        d32_zero(v, sizeof(v));
+        for (k = 0ul; k < 3ul; ++k) {
+            v[k].sx = x;
+            v[k].sy = y;
+            v[k].sz = 0.5f;
+            v[k].rhw = 1.0f;
+            v[k].diffuse = D32_T19_LINE_COLOUR;
+        }
+        /* Along the top and down the left, clockwise; or the other way. */
+        v[cell < 3ul ? 1 : 2].sx = x + D32_T19_CULL_SIDE;
+        v[cell < 3ul ? 2 : 1].sy = y + D32_T19_CULL_SIDE;
+        if (((d32_d3d8_draw_up_fn)device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+                device, D3DPT_TRIANGLELIST, 1u, v,
+                (UINT)sizeof(D32_T19_VERTEX)) != 0) {
+            ++failed;
+        }
+    }
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_END_SCENE])(device);
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device, 0ul);
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_DELETE_PIXEL_SHADER])(device,
+                                                                  handle);
+    hr = ((d32_d3d8_back_buffer_fn)device->vtbl[D3DDEV8_GET_BACK_BUFFER])(
+        device, 0u, D32_D3DBACKBUFFER_TYPE_MONO, &back);
+    d32_zero(&locked, sizeof(locked));
+    if (hr == 0 && back != 0) {
+        lock_hr = ((d32_d3d8_surf_lock_fn)back->vtbl[D3DSURF8_LOCK_RECT])(
+            back, &locked, 0, D32_D3DLOCK_READONLY);
+    }
+    if (failed == 0ul && lock_hr == 0 && locked.pBits != 0) {
+        for (cell = 0ul; cell < 6ul; ++cell) {
+            DWORD mode = modes[cell % 3ul];
+            int kept = mode == D3DCULL_NONE ||
+                       (mode == D3DCULL_CW) == (cell >= 3ul);
+            DWORD got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                      (DWORD)locked.Pitch, format,
+                                      7ul + 20ul * (cell % 3ul),
+                                      7ul + 20ul * (cell / 3ul));
+
+            if (!d32_t19_near(got, kept ? D32_T19_LINE_COLOUR
+                                        : D32_T19_GUARD, format)) {
+                wsprintfA(key, "T19CullCell%luGot", cell);
+                d32_hx(key, got);
+                ++bad;
+            }
+        }
+        verdict = bad == 0ul ? "pass" : "mismatch";
+    }
+    if (lock_hr == 0) {
+        ((d32_d3d8_surf_unlock_fn)back->vtbl[D3DSURF8_UNLOCK_RECT])(back);
+    }
+    if (back != 0) {
+        ((d32_release_fn)back->vtbl[COM_RELEASE])(back);
+    }
+    d32_line("T19CullVerdict", verdict);
+    return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
+}
+
 /* The direction to (s, t) of a face, the major axis 1: d32_t19_face's
  * table read backwards. */
 static void d32_t19_face_direction(DWORD face, float s, float t, float *d)
@@ -8318,6 +8647,10 @@ static DWORD d32_ps11(void)
     if (d32_t19_has_ps && d32_t19_lines(device, mode.Format) == 0ul &&
         reason == 0) {
         reason = "Lines";
+    }
+    if (d32_t19_has_ps && d32_t19_cull_row(device, mode.Format) == 0ul &&
+        reason == 0) {
+        reason = "Cull";
     }
     /* Last: it leaves its states behind. */
     if (d32_t19_has_ps && d32_t19_sampler_row(device, mode.Format) == 0ul &&
@@ -10539,6 +10872,7 @@ void WINAPI V9xD3d32ProbeEntry(void)
     failures += d32_stencil();
     failures += d32_tnl();
     failures += d32_flat();
+    failures += d32_alpha_target();
     d32_d3d89();
     if (offscreen != 0) {
         ((d32_release_fn)offscreen->vtbl[COM_RELEASE])(offscreen);

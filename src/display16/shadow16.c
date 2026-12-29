@@ -105,7 +105,7 @@ static DWORD v9x_convert_screen_pitch;
 static WORD v9x_convert_565_to_888;
 
 /* The mode of the first shadow since Windows started: the desktop's, which
- * is never a copied one. */
+ * is a copied one only where the row asks and the RAM allows. */
 static WORD v9x_first_width;
 static WORD v9x_first_height;
 static WORD v9x_first_bpp;
@@ -662,13 +662,16 @@ WORD V9X_LEAF_FAR v9x_shadow16_enable_convert(WORD width, WORD height,
 }
 
 WORD V9X_LEAF_FAR v9x_shadow16_enable_copy(WORD width, WORD height,
-                                           WORD bits_per_pixel, DWORD pitch)
+                                           WORD bits_per_pixel, DWORD pitch,
+                                           WORD first_too)
 {
     WORD selector;
 
-    if (v9x_first_bpp == 0u ||
-        (v9x_first_width == width && v9x_first_height == height &&
-         v9x_first_bpp == bits_per_pixel)) {
+    if ((v9x_first_bpp == 0u ||
+         (v9x_first_width == width && v9x_first_height == height &&
+          v9x_first_bpp == bits_per_pixel)) &&
+        (first_too == 0u ||
+         v9x_convert_in_first_mode(V9xPhysicalRam()) == V9X_FALSE)) {
         return 0u;
     }
     selector = v9x_convert_take(V9X_LEAF_MUL16(pitch, height), 1u);

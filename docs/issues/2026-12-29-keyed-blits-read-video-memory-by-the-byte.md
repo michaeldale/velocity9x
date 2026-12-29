@@ -5,7 +5,8 @@ Date: 2026-12-29. Measured on M-VEYK4N (Ryzen 9 5900HX, `1002:1638`), driver
 
 Status: open. Cause measured on one card; by reading, the same code runs on
 every family. Fixed in the source by way 1 below, on branch
-`keyed-blit-wide-reads`; no card has run the fix.
+`keyed-blit-wide-reads`, in two steps; M-VEYK4N runs the second (`8e13eb689`):
+"yesss Its fast". Open: some moving items flicker there, cause unknown.
 
 ## Reported
 
@@ -98,4 +99,84 @@ overlap, against the plain definition of the copy; three deliberately broken
 versions fail it. The old loop fails it only where the two rectangles are less
 than one pixel apart, which DirectDraw cannot ask for.
 
-Owed: Moorfrosch on M-VEYK4N with the fixed HAL, and any other family.
+## On M-VEYK4N, `55809722b`
+
+The full `ati` set, 9 of 9 files. The release probes pass, V9XD9 183 of 183.
+The owner: "It is faster but its stuttering."
+
+| | 1.13.0 | `55809722b` |
+|---|---|---|
+| Run, start to exit | 374 s | 137 s |
+| Samples in V9XHAL.DLL | 97.7% | 89.9% |
+| Samples at the source read | 364,440 | 121,633, one address |
+
+The runs were played by hand and are not the same length of play, so the
+totals do not give a speed-up. Between two snapshots around the second run the
+driver took 10,389 blits, 25 of them by the engine, and 530 flips: about 20
+blits a frame, 12 ms of reading for each, and near 4 frames a second with the
+loading counted in. There is no flip count for the first run.
+
+So one DWORD at a time is still too slow. This PC's video memory is
+write-combined through the PAT (boot 257). There an SSE4.1 streaming load
+fetches a whole line at once. Timed on the development PC, reads only, ns a
+16-bit pixel:
+
+| Memory | 4-byte | 16-byte (SSE2) | Streaming (SSE4.1) |
+|---|---|---|---|
+| Uncached | 50 to 53 | 13 to 14 | 13 |
+| Write-combined | 49 to 51 | 13 | 0.3 |
+
+It needs a CPU check the HAL does not have, and the DWORD read as the way out
+for older processors.
+
+## The streaming read, on the t630
+
+`fdaffd7d3`: the mini-VDD reads CR4.OSFXSR, the 16-bit driver passes it on, and
+the HAL adds its own CPUID; without all of it the DWORD reads stay. Measured on
+the HP t630 (GX-420GI, R7E `1002:9874`), 16 bpp, a 240x200 keyed blit within
+video memory, about two seconds three times:
+
+| Driver | ns a pixel |
+|---|---|
+| The one it had | 1,523 to 1,570 |
+| `55809722b`, DWORD reads | 268 to 270 |
+| `fdaffd7d3`, first DirectDraw program after a boot | 273 to 274 |
+| `fdaffd7d3`, later programs | 131 to 134 |
+| `8e13eb689`, first program after a boot | 134 to 135 |
+| `8e13eb689`, second | 134 to 135 |
+
+The third row was a fault of the new build: the flag was set after DriverInit,
+which reads it. `8e13eb689` sets it before. `Mtrr=cpu=001f` in V9XBOOT.INI says
+Windows 98 has SSE on there. No pixel was wrong in any run, and the release
+probes pass on `fdaffd7d3` and on `8e13eb689`, V9XD9 183 of 183.
+
+Streaming is twice as fast as DWORDs here, not five times as on the development
+PC. What the rest is spent on was not measured; there it was mostly the writes.
+Files: [`../probe/t630-keyed-blits-2026-12-29/`](../probe/t630-keyed-blits-2026-12-29/).
+
+## The streaming read, on M-VEYK4N
+
+`8e13eb689`, the full `ati` set, boot 365, `Mtrr=cpu=001f`, the release probes
+pass. The timed blit takes 17 to 18 ns a pixel, no pixel wrong. Moorfrosch,
+played by hand again:
+
+| | 1.13.0 | `55809722b` | `8e13eb689` |
+|---|---|---|---|
+| Run, start to exit | 374 s | 137 s | 93 s |
+| Samples in V9XHAL.DLL | 97.7% | 89.9% | 55.2% |
+| In the keyed copy, about | 97.6% | 89% | 6% |
+| Flips a second, loading included | not known | 3.9 | 35 |
+
+The owner: "yesss Its fast. But some items are flickering when moving", "That
+means trucks or lives".
+
+**The flicker is not explained.** It was not reported on the two slower
+drivers, where it may not have been visible. The streaming load could be at
+fault, if a line it buffered were older than the memory; so could the order of
+the game's own drawing. Neither is tested.
+
+What is left in the HAL is the plain copy: 47% of all samples are in
+`v9x_cpu_copy_in`, nearly all at one address. It has the same DWORD read, and
+could take the same streaming load.
+
+Owed: the cause of the flicker, before this is merged, and any other family.

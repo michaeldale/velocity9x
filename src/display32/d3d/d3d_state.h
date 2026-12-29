@@ -233,4 +233,18 @@ v9x_u32 v9x_d3d_state_depth_rescale(v9x_u32 value, v9x_u32 from_bits,
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
                                    v9x_u32 depth_pitch);
 
+/*
+ * Where a single-texture draw's alpha comes from, V9X_R3D_ABI_ALPHAOP_*, for
+ * an engine that takes colour and alpha separately (the CPU's). DECAL, COPY and
+ * MODULATE take the texel's when the texture has one; MODULATEALPHA multiplies
+ * the two; DECALALPHA spends the texel's on the colour and keeps the vertex's.
+ * alpha_diffuse is V9X_R3D_TEXTURE's: the stage selects the vertex's.
+ */
+v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
+                                  v9x_u32 has_alpha);
+
+/* Whether an alpha test changes anything: enabled, with a function Direct3D
+ * defines (1 to 8) that is not ALWAYS. */
+v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func);
+
 #endif
