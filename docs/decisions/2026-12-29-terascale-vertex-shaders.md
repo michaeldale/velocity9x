@@ -53,6 +53,15 @@ vertex. Those went back to their old path on boot 200 and the score came to
 125: the second processor test gained (1.5 to 1.9 fps), the first did not
 (16.2 and 16.1). So that was a small part of it. The rest is not explained.
 
+## Merged with main
+
+Boot 201 ran the merge with main at `5aea52550`, which culls draws whose
+vertices the processor shaded. V9XD9 passes whole, its new culling rows with
+it, as does `/hwvs`, and V9XD32 passes at 32 bits. At 16 it fails one row new
+on main, T26, and plain main's driver fails it alike on this card
+([issue](../issues/2026-12-29-hd5450-no-32-bit-device-in-a-16-bit-mode.md)).
+The benchmarks were not run again on the merge.
+
 ## Not shown
 
 - Any DirectX 9 game, and any other card of the group: Caicos, Juniper,
