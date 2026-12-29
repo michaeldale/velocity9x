@@ -1,8 +1,11 @@
 # The software renderer: small triangles on several cores
 
-Status: started 2026-12-29. Step 1, the queue's logic and its host tests, is
-done; step 2's counters are built and not run. The queue is not in the HAL and no
-Windows 98 PC has run any of this.
+Status: stopped at step 2, 2026-12-29. On the i5-4570 the batches this is for
+take 6.5 % of 3DMark 2000's time, under the 10 % set below; a pixel costs about
+1,900 cycles there whatever the triangle's size
+([record](../decisions/2026-12-29-software-batches-on-the-i5-4570.md)). Step 1,
+the queue's logic and host tests, is done and not in the HAL. A game of small
+triangles was not measured and could reopen it.
 
 Follows Part 4 of [`w9xsmp-review-improvements.md`](w9xsmp-review-improvements.md)
 and the first trial,
