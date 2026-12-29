@@ -103,8 +103,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
      * pre-transformed triangles to 0 <= z <= 1, which the runtime leaves to
      * the driver at DDI 9: without it, V9XD9 Clip9TlZFf drew past it. */
     V9X_D3D_DX9_PS30_LIST,
-    0ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
+    1ul,            /* alpha_targets: an A8R8G8B8 target keeps its alpha */
+    1ul,            /* luminance16: FMT_16, its one channel in all three */
     0ul,            /* depth32_shift */
     1ul,            /* color_input: V9X_EG_D3D_OP_INPUT */
     0ul,            /* specular_fog_program */
@@ -192,6 +192,16 @@ static DWORD v9x_d3d_eg_format_of(const V9X_DD_SURFACE_LCL *surface,
                        ? V9X_EG_FORMAT_BC1
                        : format->dwFourCC == V9X_D3D_EG_FOURCC_DXT3
                              ? V9X_EG_FORMAT_BC2 : V9X_EG_FORMAT_BC3;
+        }
+        /* L16, 3DMark03's volume format (limits->luminance16). */
+        if (!v9x_d3d_eg_trinity() &&
+            v9x_d3d_vi_luminance_format(format->dwFlags, format->dwFourCC,
+                                        format->dwRGBBitCount,
+                                        format->dwRBitMask, &unused,
+                                        &bytes)) {
+            *bytes_out = bytes;
+            *has_alpha = 0ul;
+            return V9X_EG_FORMAT_16;
         }
         /* GCN's rule for what names the two (d3d_vi_map.h). */
         if (v9x_d3d_eg_trinity() ||

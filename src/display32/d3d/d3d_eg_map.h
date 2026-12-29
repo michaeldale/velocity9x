@@ -29,6 +29,7 @@
 #define V9X_D3D_EG_WRITE_RED   1ul
 #define V9X_D3D_EG_WRITE_GREEN 2ul
 #define V9X_D3D_EG_WRITE_BLUE  4ul
+#define V9X_D3D_EG_WRITE_ALPHA 8ul  /* color_write_off's alone */
 /* The largest texture side drawn; the sampler's field is 14 bits. */
 #define V9X_D3D_EG_TEXTURE_SIDE_MAX 4096ul
 

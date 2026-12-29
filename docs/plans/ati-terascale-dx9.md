@@ -8,7 +8,9 @@ done on the host
 [1.1 to 1.4](../decisions/2026-12-29-terascale-ps1x-in-dx9.md)); step 4 done on
 the HD 5450 ([record](../decisions/2026-12-29-terascale-ps20-draws-hd5450.md));
 step 5 done on the HD 5450
-([record](../decisions/2026-12-29-terascale-ps30.md)); step 6 not started.
+([record](../decisions/2026-12-29-terascale-ps30.md)); step 6 part done:
+3DMark03 and AquaMark 3 complete on the HD 5450
+([record](../decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)), no game has run.
 
 Follows [`ati-terascale-ps11.md`](ati-terascale-ps11.md), whose translator
 list, encoder, shader-core model and draw path this extends, and

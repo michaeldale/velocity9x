@@ -5,7 +5,9 @@
 the game's sound loading, not ours. 6 fixed by measurement
 (boot 51), the owner's look owed. 7 fixed (boot 62), confirmed by the owner. 8 (Max
 Payne) walls fixed, confirmed by the owner. 9 (Hitman 2) and 10 (Max Payne's health
-figure and black comic strips) fixed on boot 62, confirmed by the owner. 11 to 13 new from the owner's list
+figure and black comic strips) fixed on boot 62, confirmed by the owner. 11
+(Syberia 2's films) gone on boot 63 by the owner's account, by which change is
+not known. 11 to 13 new from the owner's list
 of 2026-12-29.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
@@ -414,3 +416,20 @@ invisible.
 Hitman 2 had meanwhile dropped to "around 1 fps". That is another fault, in
 every card offered DirectX 8, fixed on boot 63 at 67 frames a second
 ([issue](2026-12-29-ddi8-windowed-presents-by-the-cpu.md)).
+
+## 11, Syberia 2's films: gone on boot 63
+
+The owner on build `present-1`: "Syberia 2 movies play just fine now - no more
+stuttering". They had stuck on `rt8-2`, which offered DirectX 7. Between the
+two lie DirectX 8 with pixel shaders, the stage 0 alpha and the windowed copies;
+the films were not measured before, so which one did it is not known. The game
+is full screen and flips, so the windowed copies are the least likely.
+
+A profile of the two opening films on `present-1` agrees with the owner: the
+program sleeps about 40 ms between pictures, and one stop of 821 ms, 5.8 seconds
+in, may be the change from one film to the next.
+
+## 12: Nature and the plain pixel shader test run
+
+On boot 64, with cube maps: 7,007
+([record](../decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).

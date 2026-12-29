@@ -52,8 +52,10 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
-  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
-  there yet.
+  environment and DOT3 bump mapping, cube maps, border colours, 16x
+  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
+  Nature test included. Stencil buffers are not there yet
+  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
@@ -71,10 +73,10 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. Vertices are still worked out by the processor. The project's
-  DirectX 9 tests pass on an HD 5450; no DirectX 9 game has run, and nothing
-  has run on another card of the group
-  ([record](docs/decisions/2026-12-29-terascale-ps30.md)).
+  filtering. Vertices are still worked out by the processor. On an
+  HD 5450 the project's DirectX 9 tests pass and 3DMark03 and AquaMark 3
+  complete; no DirectX 9 game has run, and nothing has run on another card of
+  the group ([record](docs/decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)).
 
 ## 1.13.1 - 2026-12-29
 

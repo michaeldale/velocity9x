@@ -203,6 +203,12 @@ static int v9x_d3d_ga102_address(v9x_u32 address, v9x_u32 *wrap)
     case V9X_R3D_ADDRESS_CLAMP:
         *wrap = V9X_GA102_D3D_CLAMP;
         return 1;
+    case V9X_R3D_ADDRESS_BORDER:
+        *wrap = V9X_GA102_D3D_BORDER;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRRORONCE:
+        *wrap = V9X_GA102_D3D_MIRROR_ONCE;
+        return 1;
     }
     return 0;
 }
@@ -258,6 +264,12 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
                                &state.wrap_v)) {
         return V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS;
     }
+    /* A direction is always inside a face; the address modes are for what
+     * lies past an edge. */
+    if (texture->cube != 0ul) {
+        state.wrap_u = V9X_GA102_D3D_CLAMP;
+        state.wrap_v = V9X_GA102_D3D_CLAMP;
+    }
     if (!v9x_d3d_ga102_filter(sampler->mag_filter, 1, &state.mag_linear,
                               &none) ||
         !v9x_d3d_ga102_filter(sampler->min_filter, 0, &state.min_linear,
@@ -265,11 +277,14 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         return V9X_D3D_GA102_REFUSE_TEXTURE_FILTER;
     }
 
-    /* The table has levels and DXT for tiled textures only. A chain without
-     * a copy is drawn from level 0; a DXT one without, not at all. */
+    /* The table has levels, DXT and cubes for tiled textures only. A chain
+     * without a copy is drawn from level 0; the others without, not at
+     * all. */
     dxt = V9X_GA102_D3D_TEX_IS_DXT(texture->format);
     tiled = texture->tiled_address != 0ul && texture->tiled_levels != 0ul &&
-            (dxt || state.mip != V9X_GA102_D3D_MIP_NONE);
+            (dxt || texture->cube != 0ul ||
+             state.mip != V9X_GA102_D3D_MIP_NONE);
+    view.cube = texture->cube;
     view.format = texture->format;
     view.width = texture->width;
     view.height = texture->height;
@@ -280,7 +295,7 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         view.block = texture->tiled_block;
         view.levels = texture->tiled_levels;
     } else {
-        if (dxt ||
+        if (dxt || texture->cube != 0ul ||
             (texture->pitch % V9X_D3D_GA102_PITCH_ALIGN) != 0ul ||
             texture->pitch < texture->width *
                 v9x_d3d_ga102_bytes_per_texel(texture->format) ||
@@ -298,6 +313,16 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
     if (!v9x_ga102_d3d_header(header, &view)) {
         return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
     }
+    state.anisotropy = sampler->anisotropy;
+    state.lod_bias = sampler->lod_bias;
+    /* A D3DCOLOR: alpha, red, green, blue from the top byte down. */
+    state.border[0] = v9x_d3d_ga102_part((sampler->border >> 16) & 0xfful,
+                                         255ul);
+    state.border[1] = v9x_d3d_ga102_part((sampler->border >> 8) & 0xfful,
+                                         255ul);
+    state.border[2] = v9x_d3d_ga102_part(sampler->border & 0xfful, 255ul);
+    state.border[3] = v9x_d3d_ga102_part((sampler->border >> 24) & 0xfful,
+                                         255ul);
     v9x_ga102_d3d_sampler_words(words, &state);
     return V9X_D3D_GA102_REFUSE_NONE;
 }
@@ -445,6 +470,10 @@ static v9x_u32 v9x_d3d_ga102_map_units(const V9X_R3D_DRAW *draw,
         if (texture != 0 &&
             v9x_d3d_ga102_format_signed(texture[index].format)) {
             return V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT;
+        }
+        /* The core gives a cube's stage a program of its own. */
+        if (texture != 0 && texture[index].cube != 0ul) {
+            return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
         }
         reason = v9x_d3d_ga102_map_texture(
             unit, texture != 0 ? &texture[index] : 0,

@@ -285,10 +285,37 @@ static void test_texture(void)
     v9x_ga102_d3d_sampler_words(words, &sampler);
     CHECK(memcmp(words, samplers, sizeof(words)) == 0);
     draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE;
-    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR_ONCE;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    /* The border's colour, a D3DCOLOR, as red, green, blue, alpha. */
+    draw.texture.address_v = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.border = 0x00ff3300ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_v = V9X_GA102_D3D_BORDER;
+    sampler.border[0] = float_bits(1.0f);
+    sampler.border[1] = float_bits(0.2f);
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    sampler.border[0] = 0ul;
+    sampler.border[1] = 0ul;
+    draw.texture.border = 0ul;
+    /* The bias and the ratio go as they come. */
     draw.texture.address_v = 0ul;
+    draw.texture.lod_bias = float_bits(-0.5f);
+    draw.texture.anisotropy = 4ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     sampler.wrap_v = V9X_GA102_D3D_WRAP;
+    sampler.lod_bias = float_bits(-0.5f);
+    sampler.anisotropy = 4ul;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    sampler.lod_bias = 0ul;
+    sampler.anisotropy = 0ul;
+    draw.texture.lod_bias = 0ul;
+    draw.texture.anisotropy = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     v9x_ga102_d3d_sampler_words(words, &sampler);
 
     /* A mip filter without a copy reads level 0; with one, the copy. */
@@ -349,7 +376,7 @@ static void test_texture_refusals(void)
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_OP);
     draw.texture.op = V9X_R3D_TEXOP_DECAL;
-    draw.texture.address = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.address = V9X_R3D_ADDRESS_MIRRORONCE + 1ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS);
     draw.texture.address = V9X_R3D_ADDRESS_CLAMP;
     draw.texture.wrap_v = 1ul;
@@ -406,6 +433,32 @@ static void test_stage(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT);
     CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
                                     words) == V9X_D3D_GA102_REFUSE_NONE);
+}
+
+/* A cube: from its tiled copy whatever the filter, edges held, and only
+ * under a shader. */
+static void test_cube(void)
+{
+    v9x_u32 header[V9X_GA102_TABLE_WORDS];
+    v9x_u32 words[V9X_GA102_TABLE_WORDS];
+
+    base();
+    bind(&draw.texture);
+    texture[0].height = 64ul;
+    texture[0].cube = 1ul;
+    /* No room in the pool, so no copy: nothing to sample. */
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) ==
+          V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+    texture[0].tiled_address = 0x09000000ul;
+    texture[0].tiled_levels = 7ul;
+    texture[0].tiled_block = 3ul;
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(header[1] == 0x09000000ul && header[4] == 0xe180003ful);
+    /* Bound as WRAP; clamped on all three axes. */
+    CHECK((words[0] & 0x1fful) == 0x092ul);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
 }
 
 static void test_combine(void)
@@ -620,6 +673,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_texture_refusals();
     test_decal_alpha();
     test_stage();
+    test_cube();
     test_combine();
     test_key();
     test_screen_triangle();
