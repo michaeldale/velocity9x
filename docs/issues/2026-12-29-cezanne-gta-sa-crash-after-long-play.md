@@ -2,7 +2,8 @@
 
 Date: 2026-12-29. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open. Seen once, cause unknown, not reproduced.
+Status: open. Seen twice by the owner's account, one recorded; cause unknown,
+not reproduced.
 
 ## Reported
 
@@ -44,3 +45,9 @@ Files: [`../probe/cezanne-gta-sa-crash-2026-12-29/`](../probe/cezanne-gta-sa-cra
 - Whether it comes again, after how long, and at the same address. The owner
   was asked to copy the text again.
 - If it does: V9XTRACE from `C:\WINDOWS\SYSTEM` before a restart.
+
+## 2026-12-29, later: seen before 1.13.0 too
+
+The owner: "I got this message in GTA once before the fix. But it's very
+rare." They suspect the heap. So 1.13.0's larger texture table did not bring
+it, if it is the same fault; the earlier message's address was not kept.

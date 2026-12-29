@@ -4,8 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-29 Cezanne (M-VEYK4N): GTA San Andreas crashed once after a long session on 1.13.0, a bad pointer read inside GTA_SA.EXE at 007F18CF; no engine timeout or reset; cause unknown](2026-12-29-cezanne-gta-sa-crash-after-long-play.md)
-- [2026-12-29 Cezanne (M-VEYK4N): Moorfrosch XXL fills a window with "invalid sprite" after Alt+Tab; reported only, the owner's trace not found](2026-12-29-cezanne-moorfrosch-invalid-sprite.md)
+- [2026-12-29 Cezanne (M-VEYK4N): GTA San Andreas crashed after a long session on 1.13.0, and once before it by the owner's account, a bad pointer read inside GTA_SA.EXE at 007F18CF; no engine timeout or reset; cause unknown](2026-12-29-cezanne-gta-sa-crash-after-long-play.md)
+- [2026-12-29 Cezanne (M-VEYK4N): Moorfrosch XXL fills a window with "invalid sprite" after Alt+Tab; the message is the game's own, one window for each sprite on a list; what fills the list is not known](2026-12-29-cezanne-moorfrosch-invalid-sprite.md)
 - [2026-12-29 Every card offered DirectX 8: frames shown in a window were copied by the CPU, because the runtime's two marks on such copies were unknown flags; Hitman 2 at under 1 frame a second on the RTX 3080; fixed, 67 there, and UT2004's copies all by the card on the HD 4600; no other card has run it](2026-12-29-ddi8-windowed-presents-by-the-cpu.md)
 - [2026-12-29 GMA 950: the netbook stopped answering in 3DMark03's Game Test 3, on the first driver with DirectX 9's blending, biases, sampler and volumes; a blue screen, text not recorded; the same test then ran through without downloads over the USB wifi; cause unknown](2026-12-29-gen3-3dmark03-game-test-3-stop.md)
 - [2026-12-29 GMA 950: the small mip levels of a DXT cube map come out wrong, in 1.13.0 too; found by a V9XD32 row from 2026-12-28; cause open](2026-12-29-gen3-dxt-cube-mips.md)
