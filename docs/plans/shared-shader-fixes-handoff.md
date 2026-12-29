@@ -4,8 +4,8 @@ Date: 2026-12-29. Status: open, for whichever session works on pixel shaders
 next. Written at Michael's request; it stands without the conversation it came
 from. The RTX 3080's own list is [nvidia-ga102-dx8-dx9.md](nvidia-ga102-dx8-dx9.md).
 
-Two fixes went into code every card shares, both found on the RTX 3080 and
-both on `main`. A branch cut before them needs a merge of `main` to have them.
+Three fixes went into code every card shares, all found on the RTX 3080 and
+all on `main`. A branch cut before them needs a merge of `main` to have them.
 
 ## 1. Stage 0's alpha (`02b2c3e15`)
 
@@ -64,6 +64,13 @@ the copies that show a frame, the Blt callback declined marked copies, and the
 CPU copied each frame ([record](../issues/2026-12-29-ddi8-windowed-presents-by-the-cpu.md)).
 Run on the RTX 3080 and the HD 4600. **Any frame rate measured in a window on a
 DDI 8 card before this commit is of the CPU's copy, not of the card.**
+
+## 3. Culling under pixel shaders
+
+Draws through a shader ignored the cull mode on every card
+([record](../issues/2026-12-29-rtx3080-dragothic-archers-covered.md)). Fixed in
+the core and in the three engines that read vertices in place. Left to do: run
+V9XD9's `Cull9` on Haswell and a GCN Radeon, V9XD32's `Cull` on the rest.
 
 ## Tools
 

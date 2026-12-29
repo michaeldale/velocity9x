@@ -7075,6 +7075,111 @@ static DWORD d32_t19_lines(D32_OBJECT *device, DWORD format)
     return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
 }
 
+/*
+ * Culling under a 1.x shader, one row (2026-12-29): the core's shader path
+ * drew every triangle whatever D3DRS_CULLMODE said, on every engine, so a
+ * wall seen from inside covered 3DMark 2001's archers. One triangle of each
+ * winding under each mode, T11's rule: CW removes what runs clockwise on
+ * the screen, CCW the other. Each has a 20-pixel cell of its own.
+ */
+#define D32_T19_CULL_SIDE 16.0f
+
+static DWORD d32_t19_cull_row(D32_OBJECT *device, DWORD format)
+{
+    static const DWORD modes[3] = { D3DCULL_NONE, D3DCULL_CW, D3DCULL_CCW };
+    D32_T19_VERTEX v[3];
+    D32_D3DLOCKED_RECT locked;
+    D32_OBJECT *back = 0;
+    const char *verdict = "draw-failed";
+    char key[32];
+    DWORD handle = 0ul;
+    DWORD cell;
+    DWORD k;
+    DWORD bad = 0ul;
+    DWORD failed = 0ul;
+    HRESULT hr;
+    HRESULT lock_hr = (HRESULT)0x80004005ul;
+
+    d32_line("T19Program", "Cull");
+    ((d32_clear7_fn)device->vtbl[D3DDEV8_CLEAR])(
+        device, 0ul, 0, D32_D3DCLEAR_TARGET, D32_T19_GUARD, 1.0f, 0ul);
+    hr = ((d32_d3d8_create_ps_fn)device->vtbl[D3DDEV8_CREATE_PIXEL_SHADER])(
+        device, d32_t19_lines_tokens, &handle);
+    if (hr != 0) {
+        d32_hx("T19CullCreateHr", (DWORD)hr);
+        d32_line("T19CullVerdict", "no-shader");
+        return 0ul;
+    }
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device,
+                                                               handle);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_BEGIN_SCENE])(device);
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D32_RS_FOGENABLE, 0ul);
+    for (cell = 0ul; cell < 6ul; ++cell) {
+        float x = 2.0f + 20.0f * (float)(long)(cell % 3ul);
+        float y = 2.0f + 20.0f * (float)(long)(cell / 3ul);
+
+        ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+            device, D3DRENDERSTATE_CULLMODE, modes[cell % 3ul]);
+        d32_zero(v, sizeof(v));
+        for (k = 0ul; k < 3ul; ++k) {
+            v[k].sx = x;
+            v[k].sy = y;
+            v[k].sz = 0.5f;
+            v[k].rhw = 1.0f;
+            v[k].diffuse = D32_T19_LINE_COLOUR;
+        }
+        /* Along the top and down the left, clockwise; or the other way. */
+        v[cell < 3ul ? 1 : 2].sx = x + D32_T19_CULL_SIDE;
+        v[cell < 3ul ? 2 : 1].sy = y + D32_T19_CULL_SIDE;
+        if (((d32_d3d8_draw_up_fn)device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+                device, D3DPT_TRIANGLELIST, 1u, v,
+                (UINT)sizeof(D32_T19_VERTEX)) != 0) {
+            ++failed;
+        }
+    }
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_END_SCENE])(device);
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device, 0ul);
+    ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_DELETE_PIXEL_SHADER])(device,
+                                                                  handle);
+    hr = ((d32_d3d8_back_buffer_fn)device->vtbl[D3DDEV8_GET_BACK_BUFFER])(
+        device, 0u, D32_D3DBACKBUFFER_TYPE_MONO, &back);
+    d32_zero(&locked, sizeof(locked));
+    if (hr == 0 && back != 0) {
+        lock_hr = ((d32_d3d8_surf_lock_fn)back->vtbl[D3DSURF8_LOCK_RECT])(
+            back, &locked, 0, D32_D3DLOCK_READONLY);
+    }
+    if (failed == 0ul && lock_hr == 0 && locked.pBits != 0) {
+        for (cell = 0ul; cell < 6ul; ++cell) {
+            DWORD mode = modes[cell % 3ul];
+            int kept = mode == D3DCULL_NONE ||
+                       (mode == D3DCULL_CW) == (cell >= 3ul);
+            DWORD got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                      (DWORD)locked.Pitch, format,
+                                      7ul + 20ul * (cell % 3ul),
+                                      7ul + 20ul * (cell / 3ul));
+
+            if (!d32_t19_near(got, kept ? D32_T19_LINE_COLOUR
+                                        : D32_T19_GUARD, format)) {
+                wsprintfA(key, "T19CullCell%luGot", cell);
+                d32_hx(key, got);
+                ++bad;
+            }
+        }
+        verdict = bad == 0ul ? "pass" : "mismatch";
+    }
+    if (lock_hr == 0) {
+        ((d32_d3d8_surf_unlock_fn)back->vtbl[D3DSURF8_UNLOCK_RECT])(back);
+    }
+    if (back != 0) {
+        ((d32_release_fn)back->vtbl[COM_RELEASE])(back);
+    }
+    d32_line("T19CullVerdict", verdict);
+    return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
+}
+
 /* The direction to (s, t) of a face, the major axis 1: d32_t19_face's
  * table read backwards. */
 static void d32_t19_face_direction(DWORD face, float s, float t, float *d)
@@ -8542,6 +8647,10 @@ static DWORD d32_ps11(void)
     if (d32_t19_has_ps && d32_t19_lines(device, mode.Format) == 0ul &&
         reason == 0) {
         reason = "Lines";
+    }
+    if (d32_t19_has_ps && d32_t19_cull_row(device, mode.Format) == 0ul &&
+        reason == 0) {
+        reason = "Cull";
     }
     /* Last: it leaves its states behind. */
     if (d32_t19_has_ps && d32_t19_sampler_row(device, mode.Format) == 0ul &&

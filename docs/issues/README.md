@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-29 RTX 3080 (M-Y594FB): the archers scene of 3DMark 2001 SE's Dragothic, high detail, is covered by a couple of textures, by the owner's account; not caught in our screenshots, 11 and 17 seconds in look right; cause unknown](2026-12-29-rtx3080-dragothic-archers-covered.md)
+- [2026-12-29 Every card with pixel shaders: draws through a shader were never culled, so walls seen from inside were drawn; found as the covered archers of 3DMark 2001 SE's Dragothic on the RTX 3080 (M-Y594FB); fixed, run there and on the GMA 950, the HD 4600 and the Radeons owed](2026-12-29-rtx3080-dragothic-archers-covered.md)
 - [2026-12-29 HD 5450: AquaMark 3's fog scene has pale straight-edged patches in its sky; not known whether the scene is made so](2026-12-29-terascale-aquamark3-fog-patches.md)
 - [2026-12-29 Every family: colour-keyed blits are done by the CPU, which reads the sprite from video memory one byte at a time; Moorfrosch XXL spends 97.7% of its time there on the Cezanne (M-VEYK4N); cause measured on that card only; first fix (DWORD reads, `55809722b`) is faster there but still stutters, 89.9%; streaming reads (`8e13eb689`) take a blit on the t630 from about 1,550 to 134 ns a pixel, and Moorfrosch on M-VEYK4N from about 4 to 35 flips a second; some moving items flicker there, cause unknown; not merged](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)
 - [2026-12-29 Cezanne (M-VEYK4N): GTA San Andreas crashed after a long session on 1.13.0, and once before it by the owner's account, a bad pointer read inside GTA_SA.EXE at 007F18CF; no engine timeout or reset; cause unknown](2026-12-29-cezanne-gta-sa-crash-after-long-play.md)

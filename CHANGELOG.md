@@ -74,6 +74,12 @@ build identifier so exact guest-tested binaries remain traceable.
   with our own test program and 3DMark 2001 SE; no game that draws shadows this
   way has been run
   ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
+- **Cards with pixel shaders: surfaces facing away are no longer drawn.** Games
+  ask for that to be left out, and the driver ignored it for everything drawn
+  through a pixel shader, so a wall could cover the picture when the camera
+  stood inside it. 3DMark 2001 SE's archers are visible again. Tested on a
+  GeForce RTX 3080 and a GMA 950; not yet on an HD 4600 or a Radeon
+  ([issue](docs/issues/2026-12-29-rtx3080-dragothic-archers-covered.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
