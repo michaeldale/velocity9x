@@ -86,8 +86,13 @@ build identifier so exact guest-tested binaries remain traceable.
   2.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
   The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
-  but runs at 15 frames a second at 1920x1080; no other DirectX 9 game has run
+  but runs slowly at 1920x1080, 20 to 28 frames a second in the parts of its
+  opening measured and 2 in the heaviest; no other DirectX 9 game has run
   ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **`nvidia` package, GeForce RTX 3080: games that clear the screen run
+  faster.** The card now does it where it draws, without copying the picture out
+  and in. 3DMark 2001 SE went from 7,116 to 8,645
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
 - **Cards with pixel shaders: no more dots where a surface is drawn in two
   passes.** Max Payne showed white dots on a wall seen through a doorway. The
   two passes were cut to the doorway by different code and ended up a hair

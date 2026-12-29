@@ -2,7 +2,9 @@
 
 Date: 2026-12-29. Machine: M-Y594FB (remote help), GeForce RTX 3080, Windows
 98 SE, `nvidia` package, build `ga102-s5-3`, boot 70. **Status: open. The game
-works; where the time goes is measured, the cause is not proved.**
+works. Clearing on the card itself took the same scene from 14.7 to 19.7 frames
+a second on 2026-12-30; most of the waiting is still there, and a heavier part
+of the scene runs at 2.**
 
 ## The game
 
@@ -56,3 +58,52 @@ that fits the numbers, not a proof.
   more.
 - Loading: about 90 s before the scene is up, most of it sampled inside
   KERNEL32. Not looked into.
+
+## 2026-12-30: colour cleared in the tiled copy
+
+Build `ga102-clr-1`, boot 71. Two changes:
+
+- A Direct3D colour clear is the 3D class's own, drawn in the tiled copy behind
+  the draws before it. A target cleared whole is not loaded first.
+- A draw or clear no longer waits for a flip that is taking its page off the
+  screen, since neither touches the page. The copy back into the page waits
+  instead.
+
+V9XD9 and V9XD32 pass whole, and 3DMark 2001 SE gives 8,645 against 7,116. The
+opening scene looks as before.
+
+The frame rate was read every 15 to 20 s through the scene this time
+(`hl2fps`), since it is not one scene but several:
+
+| Part | Triangles a frame | Before | After |
+|---|---|---|---|
+| Early | 7,400 to 9,600 | 14.9 at 10,200 | 26 to 28 |
+| Middle | 33,000 | not measured | 2 |
+| Late | 12,300 | 14.7 | 19.7 |
+
+One reading each, at matching triangle counts, not the same frame. Flips wait
+for the monitor, so the steps are coarse.
+
+A new profile of the late part: 38 % waiting for the card, 29 % for the
+monitor. So the clears were part of the wait and not all of it. What the card
+does for the remaining 19 ms or so of a frame is not known. The copies back
+into plain memory at each flip and at the one texture lock a frame are left,
+and were not timed.
+
+## The middle part: textures placed again every frame
+
+At 2 frames a second the driver places over 100 textures in video memory every
+frame (3,286 in 29 frames), and none in the late part. That is what the runtime
+does when the textures of one frame do not fit: it throws some out and uploads
+them again for the next. The old build's count, 70,736 since its start, says it
+did the same.
+
+Likely, not measured: DirectDraw has 64 MiB here, and at 1920x1080 every page,
+target and depth buffer takes 8 of them. The depth buffers' share holds nothing,
+as this engine keeps its own.
+
+## Next
+
+- Time one copy back at 1920x1080, and count them a frame.
+- See what the 64 MiB hold in the middle part, and whether depth buffers need
+  their share.

@@ -2,7 +2,8 @@
 
 Date: 2026-12-29. Status: slices 1 to 5 run on the card: V9XD32 and V9XD9
 pass, the second with pixel shader 2.0 claimed, and 3DMark 2001 SE runs whole,
-Nature included. Half-Life 2 draws right, at 15 frames a second, held back by
+Nature included. Half-Life 2 draws right, at 20 to 28 frames a second and
+2 in its heaviest part, held back by
 [waits for the card](../issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
 and not by vertices. Slice 6, pixel shaders 3.0, is next and not started.
 

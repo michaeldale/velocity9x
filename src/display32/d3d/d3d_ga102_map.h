@@ -111,6 +111,10 @@ void v9x_d3d_ga102_screen_triangle(V9X_R3D_VERTEX *out,
  * bits), as the bits of the float the tiled Z holds. */
 v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes);
 
+/* A pixel as the HAL packs a clear's, R5G6B5 of 2 bytes or A8R8G8B8 of 4,
+ * as red, green, blue and alpha, floats' bits. */
+void v9x_d3d_ga102_clear_colour(v9x_u32 pixel, v9x_u32 bytes, v9x_u32 *rgba);
+
 /* The V9X_GA102_D3D_CLEAR_* parts of a cell that mask's bits are, 0 for all
  * of it: a 32-bit cell's depth is its low 24 bits, its stencil the top
  * byte. 0 for a mask that is part of either. */

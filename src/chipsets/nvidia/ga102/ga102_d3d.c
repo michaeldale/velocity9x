@@ -811,6 +811,7 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_VIEWPORT_CLIP        0x0c00ul
 #define V9X_GA102_D3D_CLEAR_RECT           0x0d6cul
 #define V9X_GA102_D3D_VERTEX_ARRAY_START   0x0d74ul
+#define V9X_GA102_D3D_COLOR_CLEAR_VALUE    0x0d80ul
 #define V9X_GA102_D3D_Z_CLEAR_VALUE        0x0d90ul
 #define V9X_GA102_D3D_STENCIL_CLEAR_VALUE  0x0da0ul
 #define V9X_GA102_D3D_POLY_OFFSET          0x0dc8ul
@@ -872,6 +873,8 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_STREAM_ENABLE        0x00001000ul
 #define V9X_GA102_D3D_TRIANGLES            4ul
 #define V9X_GA102_D3D_CLEAR_USE_RECT       0x00000010ul
+/* CLEAR_SURFACE's red, green, blue and alpha of target 0. */
+#define V9X_GA102_D3D_CLEAR_COLOUR         0x0000003cul
 #define V9X_GA102_D3D_UV1_BYTES            8ul
 #define V9X_GA102_D3D_SIDE_MAX             16384ul
 #define V9X_GA102_D3D_VC_BYTES             16ul
@@ -965,10 +968,11 @@ static void v9x_ga102_d3d_push_zeta(struct v9x_ga102_push *push,
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 1ul);
 }
 
-static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
-                                      const struct v9x_ga102_d3d_state *state)
+/* The one colour target, and the surface clip its size. */
+static void v9x_ga102_d3d_push_colour(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *target,
+    v9x_u32 bytes)
 {
-    const struct v9x_ga102_d3d_surface *target = &state->target;
     v9x_u32 run[9];
 
     run[0] = target->width << 16;
@@ -978,10 +982,10 @@ static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
     /* The width of a tiled target is its pitch in pixels. */
     run[0] = 0ul;
     run[1] = target->address;
-    run[2] = target->pitch / state->target_bytes;
+    run[2] = target->pitch / bytes;
     run[3] = target->height;
-    run[4] = state->target_bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
-                                          V9X_GA102_D3D_FORMAT_A8R8G8B8;
+    run[4] = bytes == 2ul ? V9X_GA102_D3D_FORMAT_R5G6B5 :
+                            V9X_GA102_D3D_FORMAT_A8R8G8B8;
     run[5] = target->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT;
     run[6] = 1ul;
     run[7] = v9x_ga102_d3d_layer(target);
@@ -989,7 +993,15 @@ static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_COLOR_TARGET,
                                                0ul), run, 9ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_SELECT, 1ul);
+}
 
+static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
+                                      const struct v9x_ga102_d3d_state *state)
+{
+    const struct v9x_ga102_d3d_surface *target = &state->target;
+    v9x_u32 run[6];
+
+    v9x_ga102_d3d_push_colour(push, target, state->target_bytes);
     /* Clip space to pixels: scale by half the size, then add it. */
     run[0] = v9x_ga102_d3d_bits((float)(long)target->width * 0.5f);
     run[1] = v9x_ga102_d3d_bits((float)(long)target->height * 0.5f);
@@ -1275,6 +1287,38 @@ v9x_status v9x_ga102_d3d_push_clear_zeta(
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_STENCIL_CLEAR_VALUE,
                       stencil & 0xfful);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_SURFACE, parts);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL, 0ul);
+    return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
+                                   V9X_STATUS_OK;
+}
+
+/* A draw's write mask has no say in a clear (Mesa's nvc0_clear). */
+v9x_status v9x_ga102_d3d_push_clear_colour(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *target,
+    v9x_u32 bytes, const struct v9x_ga102_rect *rect, const v9x_u32 *rgba)
+{
+    v9x_u32 run[2];
+
+    if ((bytes != 2ul && bytes != 4ul) ||
+        !v9x_ga102_d3d_drawable(target, bytes) || rect->x0 >= rect->x1 ||
+        rect->y0 >= rect->y1 || rect->x1 > target->width ||
+        rect->y1 > target->height) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_ga102_d3d_push_colour(push, target, bytes);
+    /* No Z buffer: the last one may be smaller than the target. */
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 0ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL,
+                      V9X_GA102_D3D_CLEAR_USE_RECT);
+    run[0] = (rect->x1 << 16) | rect->x0;
+    run[1] = (rect->y1 << 16) | rect->y0;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_CLEAR_RECT,
+                                               0ul), run, 2ul);
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(
+                                V9X_GA102_D3D_COLOR_CLEAR_VALUE, 0ul), rgba,
+                      4ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_SURFACE,
+                      V9X_GA102_D3D_CLEAR_COLOUR);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL, 0ul);
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
