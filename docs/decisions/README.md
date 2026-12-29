@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-29 Pixel shaders 1.1 to 1.4 under DirectX 9 for the HD 5450: matched to the interpreter in the host model only, not in the driver yet](2026-12-29-terascale-ps1x-in-dx9.md)
 - [2026-12-29 Pixel shader 2.0 for the HD 5450, projected and biased lookups, cubes, volumes, texkill and oDepth: matched to the interpreter in the host model only; AMD's manual and Mesa disagree on where a lookup's bias comes from, and the card is to settle it](2026-12-29-terascale-ps20-lookups-kill-depth.md)
 - [2026-12-29 Pixel shader 2.0 for the HD 5450, straight-line programs: translated and matched to the interpreter in the host model only, not in the driver yet](2026-12-29-terascale-ps20-straight-line.md)
 - [2026-12-29 The decal stage on the HD 5450: a stage with the vertex's colour and the texture's alpha lost its cut-out because the engine never said it draws one; now V9XD9 passes as a whole there; Trinity gets it untested, the GMA 950 still has the gap](2026-12-29-terascale-decal-stage.md)

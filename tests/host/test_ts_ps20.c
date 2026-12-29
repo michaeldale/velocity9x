@@ -122,6 +122,9 @@ static int taken(const V9X_SM_PROGRAM *program)
 {
     v9x_u32 i;
 
+    if (program->major == 1ul && program->minor >= 1ul) {
+        return 1;
+    }
     if (program->pixel == 0ul || program->major != 2ul ||
         program->minor != 0ul) {
         return 0;
@@ -306,6 +309,10 @@ unsigned int v9x_ts_check_ps20(const char *name,
 
     desc.unbound = with->unbound;
     desc.fog = with->fog;
+    desc.cube = constants->stages != 0 ? constants->stages->cube : 0ul;
+    desc.projected = constants->stages != 0 ? constants->stages->projected
+                                            : 0ul;
+    desc.max1x = as_bits(constants->ps1x_max);
     status = v9x_ts_ps20_build(program, &desc, &list);
     if (!taken(program)) {
         ++refused;
@@ -336,11 +343,15 @@ unsigned int v9x_ts_check_ps20(const char *name,
 
     /* The fog constant is the caller's; the ones nobody writes are junk. */
     memset(table, 0xcc, sizeof(table));
-    v9x_ts_ps20_constants(program, constants->c, constants->c_count, table);
+    v9x_ts_ps20_constants(program, constants->c, constants->c_count,
+                          constants->stages, table);
     for (c = 0ul; c < 3ul && with->fog != 0ul; ++c) {
         table[V9X_TS_PS20_FOG * 4u + c] = as_bits(with->fog_rgb[c]);
     }
     memset(sampled_kind, 0, sizeof(sampled_kind));
+    for (c = 0ul; program->major == 1ul && c < 8ul; ++c) {
+        sampled_kind[c] = (desc.cube & (1ul << c)) != 0ul ? 3ul : 2ul;
+    }
     for (c = 0ul; c < program->count; ++c) {
         if (program->inst[c].op == V9X_SM_OP_DCL &&
             program->inst[c].dst.file == V9X_SM_FILE_SAMPLER) {
@@ -594,6 +605,10 @@ static void put_declarations(void)
     }
 }
 
+/* What a 1.x program takes from the draw. */
+static V9X_SM_STAGES hold_stages;
+static float hold_max;
+
 /* The program in token[], over random constants and inputs, against the
  * interpreter. 0 where the interpreter's own numbers grew too wild to
  * compare. */
@@ -627,6 +642,8 @@ static int hold(const char *name, v9x_u32 fog, v9x_u32 unbound)
     memset(&constants, 0, sizeof(constants));
     constants.c = (const float (*)[4])constants_c;
     constants.c_count = 32ul;
+    constants.stages = &hold_stages;
+    constants.ps1x_max = hold_max;
     memset(&quad, 0, sizeof(quad));
     memset(&result, 0, sizeof(result));
     for (i = 0ul; i < V9X_SM_LANES; ++i) {
@@ -708,6 +725,289 @@ static void random_programs(void)
     /* Most must have been compared, or this showed nothing. About one in
      * eight is not: a texldp by a w near zero leaves the range compared. */
     CHECK(failures != 0u || compared > RANDOM_PROGRAMS * 8ul / 10ul);
+}
+
+/* ---- Random 1.1 to 1.4 programs --------------------------------------- */
+
+#define MOD1X(m)   ((v9x_u32)(m) << 24)
+#define SHIFT1X(s) ((v9x_u32)(s) << 24)
+#define COISSUED   0x40000000ul
+#define PHASE1X    0x0000fffdul
+
+static v9x_u32 minor1x;         /* the program's: 1 to 4 */
+static v9x_u32 live_t;          /* 1.1 to 1.3's t registers written */
+
+/* An arithmetic source. With exact, a colour or a constant without a
+ * modifier, whose value both sides hold bit for bit. */
+static v9x_u32 source1x(int exact, int alpha)
+{
+    v9x_u32 swizzle = alpha ? 0xfful : pick(4ul) == 0ul ? 0xfful : XYZW;
+    v9x_u32 modifier = exact ? 0ul : pick(minor1x == 4ul ? 9ul : 7ul);
+    v9x_u32 temps = minor1x == 4ul ? 6ul : 2ul;
+    v9x_u32 n;
+
+    if (pick(2ul) == 0ul) {
+        modifier = 0ul;
+    }
+    n = pick(exact ? 2ul : 4ul);
+    if (n == 0ul) {
+        return SRC(V9X_SM_FILE_CONST, pick(8ul), swizzle) | MOD1X(modifier);
+    }
+    if (n == 1ul) {
+        return SRC(V9X_SM_FILE_INPUT, pick(2ul), swizzle) | MOD1X(modifier);
+    }
+    if (n == 2ul && live_t != 0ul) {
+        n = pick(4ul);
+        while ((live_t & (1ul << n)) == 0ul) {
+            n = (n + 1ul) & 3ul;
+        }
+        return SRC(V9X_SM_FILE_TEXTURE, n, swizzle) | MOD1X(modifier);
+    }
+    if (live == 0ul) {
+        return SRC(V9X_SM_FILE_INPUT, 0ul, swizzle) | MOD1X(modifier);
+    }
+    n = pick(temps);
+    while ((live & (1ul << n)) == 0ul) {
+        n = (n + 1ul) % temps;
+    }
+    return SRC(V9X_SM_FILE_TEMP, n, swizzle) | MOD1X(modifier);
+}
+
+/* One arithmetic instruction into R(dst)'s channels of mask. */
+static void put1x(v9x_u32 dst, v9x_u32 mask, v9x_u32 flags)
+{
+    static const v9x_u8 ops[8] = {
+        V9X_SM_OP_MOV, V9X_SM_OP_ADD, V9X_SM_OP_SUB, V9X_SM_OP_MUL,
+        V9X_SM_OP_MAD, V9X_SM_OP_LRP, V9X_SM_OP_DP3, V9X_SM_OP_CND
+    };
+    static const v9x_u8 sources[8] = { 1u, 2u, 2u, 2u, 3u, 3u, 2u, 3u };
+    static const v9x_u8 shifts[7] = { 0u, 1u, 2u, 15u, 3u, 13u, 14u };
+    v9x_u32 op = pick(8ul);
+    v9x_u32 s;
+
+    /* 1.1 to 1.3's cnd is of r0's alpha alone; cmp is 1.2's on. */
+    if (op == 7ul && minor1x != 4ul) {
+        op = 4ul;
+    }
+    put(op == 4ul && minor1x >= 2ul && pick(3ul) == 0ul
+            ? V9X_SM_OP_CMP | flags : ops[op] | flags);
+    s = token[used - 1ul] & 0xfffful;
+    put(DST(V9X_SM_FILE_TEMP, dst, mask) |
+        SHIFT1X(shifts[pick(minor1x == 4ul ? 7ul : 4ul)]) |
+        (pick(3ul) == 0ul ? SAT : 0ul));
+    op = sources[op];
+    put(source1x(s == V9X_SM_OP_CMP || s == V9X_SM_OP_CND, mask == 8ul));
+    while (--op != 0ul) {
+        put(source1x(0, mask == 8ul));
+    }
+}
+
+/* A few of them, the first into r0 whole, some of them pairs. */
+static void arithmetic1x(v9x_u32 count)
+{
+    v9x_u32 temps = minor1x == 4ul ? 6ul : 2ul;
+    v9x_u32 dst;
+
+    put1x(0ul, 15ul, 0ul);
+    live |= 1ul;
+    while (count-- != 0ul) {
+        dst = pick(temps);
+        if (pick(3ul) == 0ul) {
+            /* The alpha half may write another register. */
+            put1x(dst, 7ul, 0ul);
+            if ((live & (1ul << dst)) != 0ul) {
+                put1x((live & 2ul) != 0ul ? pick(2ul) : dst, 8ul, COISSUED);
+            }
+        } else {
+            put1x(dst, 15ul, 0ul);
+            live |= 1ul << dst;
+        }
+    }
+}
+
+static v9x_u32 texture_reg(v9x_u32 n)
+{
+    return DST(V9X_SM_FILE_TEXTURE, n, 15ul);
+}
+
+/* A texture source of 1.1 to 1.3: t0, plain or _bx2. */
+static v9x_u32 t0_source(void)
+{
+    return SRC(V9X_SM_FILE_TEXTURE, 0ul, XYZW) |
+           MOD1X(pick(2ul) == 0ul ? 4ul : 0ul);
+}
+
+/* The texture half of a 1.1 to 1.3 program: t0, then forms that read it.
+ * texreg2rgb, texdp3, texdp3tex and texm3x3 are 1.2's on, texm3x2depth
+ * 1.3's. */
+static void textures11(void)
+{
+    static const v9x_u8 forms[9] = {
+        V9X_SM_OP_TEX, V9X_SM_OP_TEXCOORD, V9X_SM_OP_TEXBEM,
+        V9X_SM_OP_TEXBEML, V9X_SM_OP_TEXREG2AR, V9X_SM_OP_TEXREG2GB,
+        V9X_SM_OP_TEXREG2RGB, V9X_SM_OP_TEXDP3, V9X_SM_OP_TEXDP3TEX
+    };
+    static const v9x_u8 threes[4] = {
+        V9X_SM_OP_TEXM3X3TEX, V9X_SM_OP_TEXM3X3SPEC,
+        V9X_SM_OP_TEXM3X3VSPEC, V9X_SM_OP_TEXM3X3
+    };
+    v9x_u32 n;
+    v9x_u32 op;
+
+    put(pick(2ul) == 0ul ? V9X_SM_OP_TEX : V9X_SM_OP_TEXCOORD);
+    put(texture_reg(0ul));
+    live_t = 1ul;
+    switch (pick(3ul)) {
+    case 0ul:
+        op = threes[pick(minor1x >= 2ul ? 4ul : 3ul)];
+        put(V9X_SM_OP_TEXM3X3PAD); put(texture_reg(1ul)); put(t0_source());
+        put(V9X_SM_OP_TEXM3X3PAD); put(texture_reg(2ul)); put(t0_source());
+        put(op); put(texture_reg(3ul)); put(t0_source());
+        if (op == V9X_SM_OP_TEXM3X3SPEC) {
+            put(SRC(V9X_SM_FILE_CONST, pick(8ul), XYZW));
+        }
+        hold_stages.cube |= 8ul;
+        live_t |= 8ul;
+        return;
+    case 1ul:
+        op = minor1x == 3ul && pick(2ul) == 0ul ? V9X_SM_OP_TEXM3X2DEPTH
+                                                : V9X_SM_OP_TEXM3X2TEX;
+        put(V9X_SM_OP_TEXM3X2PAD); put(texture_reg(1ul)); put(t0_source());
+        put(op); put(texture_reg(2ul)); put(t0_source());
+        live_t |= op == V9X_SM_OP_TEXM3X2TEX ? 4ul : 0ul;
+        break;
+    default:
+        for (n = 1ul; n < 3ul; ++n) {
+            op = forms[pick(minor1x >= 2ul ? 9ul : 6ul)];
+            put(op);
+            put(texture_reg(n));
+            if (op != V9X_SM_OP_TEX && op != V9X_SM_OP_TEXCOORD) {
+                put(t0_source());
+            }
+            live_t |= 1ul << n;
+        }
+        break;
+    }
+    if (pick(3ul) == 0ul) {
+        put(V9X_SM_OP_TEXKILL);
+        put(texture_reg(3ul));
+    } else {
+        put(V9X_SM_OP_TEX);
+        put(texture_reg(3ul));
+        live_t |= 8ul;
+        hold_stages.cube |= pick(2ul) << 3;
+    }
+}
+
+/* 1.4: lookups and coordinates, arithmetic, and half the time a phase with
+ * lookups of what that made. */
+static void textures14(void)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < 6ul; ++n) {
+        switch (pick(4ul)) {
+        case 0ul:
+            put(V9X_SM_OP_TEX);
+            put(DST(V9X_SM_FILE_TEMP, n, 15ul));
+            put(SRC(V9X_SM_FILE_TEXTURE, pick(6ul), XYZW));
+            live |= 1ul << n;
+            break;
+        case 1ul:
+            put(V9X_SM_OP_TEXCOORD);
+            put(DST(V9X_SM_FILE_TEMP, n, 7ul));
+            put(SRC(V9X_SM_FILE_TEXTURE, pick(6ul), XYZW));
+            live |= 1ul << n;
+            break;
+        case 2ul:
+            put(V9X_SM_OP_TEX);
+            put(DST(V9X_SM_FILE_TEMP, n, 15ul));
+            put(SRC(V9X_SM_FILE_TEXTURE, pick(6ul), 0xf4ul) | MOD1X(10ul));
+            live |= 1ul << n;
+            break;
+        default:
+            break;
+        }
+    }
+    if (pick(2ul) == 0ul) {
+        return;
+    }
+    arithmetic1x(pick(3ul));
+    if (pick(2ul) == 0ul) {
+        put(V9X_SM_OP_BEM);
+        put(DST(V9X_SM_FILE_TEMP, 4ul, 3ul));
+        put(source1x(0, 0));
+        put(source1x(0, 0));
+        live |= 1ul << 4;
+    }
+    put(PHASE1X);
+    put(V9X_SM_OP_TEX);
+    put(DST(V9X_SM_FILE_TEMP, 3ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW) |
+        MOD1X(pick(3ul) == 0ul ? 9ul : 0ul));
+    live |= 1ul << 3;
+    if ((live & 0x10ul) != 0ul) {
+        put(V9X_SM_OP_TEX);
+        put(DST(V9X_SM_FILE_TEMP, 4ul, 15ul));
+        put(SRC(V9X_SM_FILE_TEMP, 4ul, XYZW));
+    }
+    if (pick(3ul) == 0ul) {
+        put(V9X_SM_OP_TEXKILL);
+        put(DST(V9X_SM_FILE_TEXTURE, 5ul, 15ul));
+    }
+    if (pick(4ul) == 0ul && (live & 0x20ul) != 0ul) {
+        put(V9X_SM_OP_TEXDEPTH);
+        put(DST(V9X_SM_FILE_TEMP, 5ul, 15ul));
+        live &= ~0x20ul;
+    }
+}
+
+#define RANDOM_1X 2000ul
+
+static void random_1x(void)
+{
+    char name[40];
+    v9x_u32 compared = 0ul;
+    v9x_u32 n;
+    v9x_u32 i;
+    v9x_u32 k;
+
+    seed = 140229ul;
+    for (n = 0ul; n < RANDOM_1X && failures < 5u; ++n) {
+        memset(&hold_stages, 0, sizeof(hold_stages));
+        for (i = 0ul; i < 8ul; ++i) {
+            for (k = 0ul; k < 4ul; ++k) {
+                hold_stages.bump[i][k] = pick_float();
+            }
+            hold_stages.luminance[i][0] = pick_float();
+            hold_stages.luminance[i][1] = pick_float();
+        }
+        hold_max = pick(2ul) == 0ul ? 8.0f : 1.0f;
+        minor1x = 1ul + pick(4ul);
+        live = 0ul;
+        live_t = 0ul;
+        used = 0ul;
+        put(0xffff0100ul | minor1x);
+        if (minor1x == 4ul) {
+            hold_stages.cube = pick(64ul) & pick(64ul);
+            textures14();
+        } else {
+            hold_stages.projected = pick(16ul) & pick(16ul);
+            textures11();
+        }
+        arithmetic1x(1ul + pick(6ul));
+        put(END);
+        sprintf(name, "random %lu, ps_1_%lu", (unsigned long)n,
+                (unsigned long)minor1x);
+        compared += (v9x_u32)hold(name, pick(3ul) == 0ul ? 1ul : 0ul,
+                                  pick(4ul) == 0ul ? pick(64ul) : 0ul);
+    }
+    memset(&hold_stages, 0, sizeof(hold_stages));
+    /* A projection, _dw or _dz by a value near zero leaves the range
+     * compared. */
+    printf("INFO ts_ps20: %lu of %lu random 1.x programs compared\n",
+           (unsigned long)compared, (unsigned long)n);
+    CHECK(failures != 0u || compared > RANDOM_1X * 7ul / 10ul);
 }
 
 /* What neither the corpus nor the random programs ask. */
@@ -857,6 +1157,7 @@ unsigned int v9x_run_ts_ps20_tests(void)
     leftovers();
     longest();
     random_programs();
+    random_1x();
     printf("INFO ts_ps20: %lu named runs and %lu random, %lu refused; at "
            "most %lu dwords, %lu registers, %lu slots, %lu clauses\n",
            (unsigned long)named, (unsigned long)(programs - named),

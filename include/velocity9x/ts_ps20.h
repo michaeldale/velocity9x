@@ -5,8 +5,8 @@
  * texture clauses that ts_ps11.h describes, which the generation's encoder
  * writes in its own words (v9x_eg_shader_from_ts, eg_shader.h).
  *
- * All of ps_2_0 but oC1-oC3 is taken. They, and every other version, are
- * refused, not mistranslated.
+ * All of ps_2_0 but oC1-oC3 is taken, and ps_1_1 to ps_1_4, which DirectX 9
+ * hands over in the same tokens. The rest is refused, not mistranslated.
  *
  * Pure. Each program is run in the host model of the shader core against
  * the reference interpreter (tests\host\test_ts_ps20.c). Nothing here has
@@ -31,10 +31,17 @@
  * The constant table, four floats a constant, in lines of 16: c0 to c31
  * (the shader's def, else the application's), which one clause locks
  * whole, then the fog colour, which the caller writes, in a line of its
- * own.
+ * own. A 1.x shader has c0 to c7 only, and what it takes from the texture
+ * stages goes in the places of the rest: stage N's bump matrix m00 m01 m10
+ * m11 at BUMP + N, its luminance scale and offset in x and y of LUMINANCE +
+ * N.
  */
 #define V9X_TS_PS20_CONST          0u
 #define V9X_TS_PS20_CONSTS         32u
+#define V9X_TS_PS20_CONSTS1X       8u
+#define V9X_TS_PS20_BUMP           8u
+#define V9X_TS_PS20_LUMINANCE      16u
+#define V9X_TS_PS20_STAGES         8u
 #define V9X_TS_PS20_FOG            32u
 #define V9X_TS_PS20_CONSTANTS      48u
 #define V9X_TS_PS20_TABLE_DWORDS   (V9X_TS_PS20_CONSTANTS * 4u)
@@ -44,13 +51,21 @@ struct v9x_ts_ps20_desc {
                             /* lookups read (0, 0, 0, 1), unsampled       */
     v9x_u32 fog;            /* fog after the shader: oC0 clamped to       */
                             /* [0, 1], then (oC0 - fog) f + fog           */
+    /* 1.x only, vi_ps20.h's: the stages that are cubes (it declares no   */
+    /* samplers), those whose tex and texbem divide by w (1.1 to 1.3),    */
+    /* and PixelShader1xMaxValue's float bits, 0 for 1.0.                 */
+    v9x_u32 cube;
+    v9x_u32 projected;
+    v9x_u32 max1x;
 };
 
 /* The table's c0 to c31 for program over the application's c_count
  * constants at c (fewer read as zero), as float bits; the rest is left as
- * it is. */
+ * it is. For a 1.x program the constants held to [-1, 1], as Direct3D has
+ * them, and stages' matrices and luminances (zero when null). */
 void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
+                           const V9X_SM_STAGES *stages,
                            v9x_u32 table[V9X_TS_PS20_TABLE_DWORDS]);
 
 /*
