@@ -858,6 +858,7 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x0e08ul) == 0x01e00000ul);
     CHECK(once(&push, 0ul, 0x1538ul) == 0ul);       /* no Z buffer */
     CHECK(once(&push, 0ul, 0x1380ul) == 0ul);       /* no stencil */
+    CHECK(once(&push, 0ul, 0x191cul) == 0x900ul);   /* for vFace even so */
     CHECK(once(&push, 0ul, 0x0dc8ul) == 0ul);       /* no depth bias */
     (void)value_of(&push, 0ul, 0x15bcul, &times);
     CHECK(times == 0ul);

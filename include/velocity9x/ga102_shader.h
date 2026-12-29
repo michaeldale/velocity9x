@@ -10,8 +10,12 @@
  * The chip does not check that a result is ready: each instruction says
  * how long to stall and which of six barriers to wait on. The encoder
  * works both out from the registers named, by NAK's Ampere latencies
- * (sm80_instr_latencies.rs), so a caller never states them. It is written
- * for straight-line code: there is no branch.
+ * (sm80_instr_latencies.rs), so a caller never states them.
+ *
+ * A branch must be one that all 32 pixels of a group take or none does, by a
+ * constant or by v9x_ga102_sh_any: the chip's barriers for pixels that part
+ * are not used. Everything pending is finished with before a branch and
+ * before a label, so the pieces between them are scheduled by themselves.
  */
 #ifndef VELOCITY9X_GA102_SHADER_H
 #define VELOCITY9X_GA102_SHADER_H
@@ -96,6 +100,10 @@
 #define V9X_GA102_SH_LOD_BIAS        2ul
 #define V9X_GA102_SH_LOD_LEVEL       3ul
 
+/* A quad's neighbour, or the difference to it, across or down. */
+#define V9X_GA102_SH_ACROSS          1ul
+#define V9X_GA102_SH_DOWN            2ul
+
 #define V9X_GA102_SH_WORDS           4ul
 #define V9X_GA102_SH_BARRIERS        6ul
 /* The hardware keeps two of the 255 for itself (NAK hw_reserved_gprs). */
@@ -117,8 +125,11 @@ struct v9x_ga102_sh {
     v9x_u32 imm;
     v9x_u32 imm_set;
     v9x_u32 guard;
-    /* The cycle the last instruction issues in, counted from the first. */
+    /* The cycle the last instruction issues in, counted from the first or
+     * from where the count last started over; and the least it holds the
+     * next one back. */
     v9x_u32 cycle;
+    v9x_u32 hold;
     /* The cycle each register's last fixed-latency result can be read. */
     v9x_u16 ready[V9X_GA102_SH_REGS];
     v9x_u16 pred_ready[V9X_GA102_SH_PT];
@@ -200,6 +211,34 @@ void v9x_ga102_sh_tex(struct v9x_ga102_sh *sh, v9x_u32 rg, v9x_u32 ba,
                       v9x_u32 coords, v9x_u32 extra, v9x_u32 buffer,
                       v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
                       v9x_u32 mask, v9x_u32 live);
+
+/* The same of a 2D texture with its level of detail from the gradients in
+ * the four registers from the multiple of 4 on: du/dx, du/dy, dv/dx, dv/dy. */
+void v9x_ga102_sh_tex_gradients(struct v9x_ga102_sh *sh, v9x_u32 rg,
+                                v9x_u32 ba, v9x_u32 coords,
+                                v9x_u32 gradients, v9x_u32 buffer,
+                                v9x_u32 handle, v9x_u32 mask, v9x_u32 live);
+
+/* dst = register src as the quad's neighbour in direction (ACROSS, DOWN)
+ * has it. */
+void v9x_ga102_sh_neighbour(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                            v9x_u32 src, v9x_u32 direction);
+/* dst = the right pixel's value less the left's, or the lower's less the
+ * upper's: other is the neighbour's, own this pixel's, both registers. */
+void v9x_ga102_sh_difference(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                             v9x_u32 other, v9x_u32 own, v9x_u32 direction);
+/* Predicate p = whether pred holds for any pixel of the group. */
+void v9x_ga102_sh_any(struct v9x_ga102_sh *sh, v9x_u32 p, v9x_u32 pred);
+
+/*
+ * A place to branch to, and a branch, taken where the predicate set for it
+ * holds. Both give their own place; v9x_ga102_sh_target joins them, in either
+ * order.
+ */
+v9x_u32 v9x_ga102_sh_label(struct v9x_ga102_sh *sh);
+v9x_u32 v9x_ga102_sh_branch(struct v9x_ga102_sh *sh);
+void v9x_ga102_sh_target(struct v9x_ga102_sh *sh, v9x_u32 branch,
+                         v9x_u32 label);
 
 /* Discard the fragment, where the predicate holds. The header must say so
  * too. */

@@ -76,9 +76,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
     8ul,            /* stencil_bits */
-    /* dx9_features: pixel shader 3.0's list but the shader itself (slice
-     * 6 of docs\plans\nvidia-ga102-dx8-dx9.md). */
-    V9X_D3D_DX9_PS30_LIST & ~V9X_D3D_DX9_PS30,
+    V9X_D3D_DX9_PS30_LIST,      /* dx9_features */
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
@@ -137,8 +135,10 @@ static DWORD v9x_d3d_ga102_generation;
 #define V9X_D3D_GA102_VERTEX_WIDE    2ul
 #define V9X_D3D_GA102_VERTEX_WIDE9   3ul
 #define V9X_D3D_GA102_PIXEL_FIRST    4ul
-/* The longest the host test makes of a 2.0 shader is 10,860. */
-#define V9X_D3D_GA102_WORDS_MAX      16384ul
+/* The longest the host test makes of a 2.0 shader is 10,860, and of one of
+ * 3.0's 512 slots 25,000. A 3.0 shader can be written that takes more: its
+ * draws are refused and counted. */
+#define V9X_D3D_GA102_WORDS_MAX      32768ul
 
 typedef struct v9x_d3d_ga102_code {
     /* A V9X_PS11_PROGRAM or a V9X_SM_PROGRAM; null for a combine. */
@@ -1443,6 +1443,17 @@ static const V9X_D3D_GA102_LAYOUT v9x_d3d_ga102_layout9 = {
     V9X_D3D_GA102_AT_VERTICES9
 };
 
+/* The same tables past pixel shader 3.0's constants, 3,456 bytes further on
+ * than 2.0's. */
+#define V9X_D3D_GA102_AT_LATER30     3456ul
+#define V9X_D3D_GA102_CHUNK_WIDE30   440ul
+
+static const V9X_D3D_GA102_LAYOUT v9x_d3d_ga102_layout30 = {
+    V9X_D3D_GA102_AT_HEADERS9 + V9X_D3D_GA102_AT_LATER30,
+    V9X_D3D_GA102_AT_SAMPLERS9 + V9X_D3D_GA102_AT_LATER30,
+    V9X_D3D_GA102_AT_VERTICES9 + V9X_D3D_GA102_AT_LATER30
+};
+
 typedef char v9x_d3d_ga102_assert_tables9[
     (V9X_D3D_GA102_AT_PC + V9X_GA102_PS20_C_WORDS * 4ul <=
      V9X_D3D_GA102_AT_HEADERS9 &&
@@ -1452,9 +1463,17 @@ typedef char v9x_d3d_ga102_assert_tables9[
      V9X_GA102_TABLE_WORDS * 4ul <= V9X_D3D_GA102_AT_VERTICES9 &&
      V9X_D3D_GA102_AT_VERTICES9 + V9X_D3D_GA102_CHUNK_WIDE9 * 3ul *
      V9X_GA102_D3D_WIDE9_BYTES <= V9X_GA102_STREAM_SEGMENT) ? 1 : -1];
+typedef char v9x_d3d_ga102_assert_tables30[
+    (V9X_D3D_GA102_AT_PC + V9X_GA102_PS20_C_MOST * 4ul <=
+     V9X_D3D_GA102_AT_HEADERS9 + V9X_D3D_GA102_AT_LATER30 &&
+     (V9X_D3D_GA102_AT_LATER30 & 0x7ful) == 0ul &&
+     V9X_D3D_GA102_AT_VERTICES9 + V9X_D3D_GA102_AT_LATER30 +
+     V9X_D3D_GA102_CHUNK_WIDE30 * 3ul * V9X_GA102_D3D_WIDE9_BYTES <=
+     V9X_GA102_STREAM_SEGMENT) ? 1 : -1];
 typedef char v9x_d3d_ga102_assert_wide9[
     (V9X_R3D_SHADER9_FLOATS * 4ul == V9X_GA102_D3D_WIDE9_BYTES &&
-     V9X_R3D_SHADER9_SAMPLERS == V9X_GA102_PS20_SAMPLERS) ? 1 : -1];
+     V9X_R3D_SHADER9_SAMPLERS == V9X_GA102_PS20_SAMPLERS &&
+     V9X_R3D_SHADER9_CONSTANTS >= V9X_GA102_PS30_CONSTANTS) ? 1 : -1];
 
 typedef char v9x_d3d_ga102_assert_tables[
     (V9X_D3D_GA102_AT_HEADERS + V9X_D3D_GA102_STAGES *
@@ -2044,8 +2063,8 @@ static int v9x_d3d_ga102_draw_shader(const V9X_R3D_DRAW *draw,
 }
 
 /*
- * DirectX 9's, slice 5: ga102_ps20.c's programs, 1.1 to 2.0, behind the
- * twelve-vector vertex program, with sixteen samplers.
+ * DirectX 9's, slices 5 and 6: ga102_ps20.c's programs, 1.1 to 3.0, behind
+ * the twelve-vector vertex program, with sixteen samplers.
  */
 
 /* Static, as HAL stacks are small. */
@@ -2053,7 +2072,7 @@ static v9x_u32 v9x_d3d_ga102_headers9[V9X_R3D_SHADER9_SAMPLERS *
                                       V9X_GA102_TABLE_WORDS];
 static v9x_u32 v9x_d3d_ga102_samplers9[V9X_R3D_SHADER9_SAMPLERS *
                                        V9X_GA102_TABLE_WORDS];
-static v9x_u32 v9x_d3d_ga102_constants9[V9X_GA102_PS20_C_WORDS];
+static v9x_u32 v9x_d3d_ga102_constants9[V9X_GA102_PS20_C_MOST];
 
 /*
  * The samplers the shader reads into their table entries, as
@@ -2116,6 +2135,7 @@ static v9x_u32 v9x_d3d_ga102_map_samplers9(
 }
 
 static void v9x_d3d_ga102_table9(const V9X_R3D_SHADER9 *shader,
+                                 const struct v9x_ga102_ps20_samplers *needs,
                                  const v9x_u32 *fog)
 {
     static V9X_SM_STAGES stages;
@@ -2129,14 +2149,15 @@ static void v9x_d3d_ga102_table9(const V9X_R3D_SHADER9 *shader,
         stages.luminance[index][0] = shader->luminance[index][0];
         stages.luminance[index][1] = shader->luminance[index][1];
     }
-    v9x_ga102_ps20_constants(shader->program, shader->constants,
+    v9x_ga102_ps20_constants(shader->program, needs, shader->constants,
                              V9X_R3D_SHADER9_CONSTANTS, &stages,
+                             shader->ints, shader->bools,
                              v9x_d3d_ga102_constants9);
     for (index = 0ul; index < 3ul; ++index) {
-        v9x_d3d_ga102_constants9[V9X_GA102_PS20_C_FOG + index] = fog[index];
+        v9x_d3d_ga102_constants9[needs->fog + index] = fog[index];
     }
     for (index = 0ul; index < V9X_R3D_SHADER9_SAMPLERS; ++index) {
-        v9x_d3d_ga102_constants9[V9X_GA102_PS20_C_HANDLE + index] =
+        v9x_d3d_ga102_constants9[needs->handle + index] =
             V9X_GA102_TEXTURE_HANDLE(index, index);
     }
 }
@@ -2183,16 +2204,18 @@ static int v9x_d3d_ga102_shader9_body(const V9X_R3D_DRAW *draw,
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_PROGRAMS);
         return 0;
     }
-    v9x_d3d_ga102_table9(shader, run.state.fog);
+    v9x_d3d_ga102_table9(shader, &samplers, run.state.fog);
     run.draw = draw;
-    run.at = &v9x_d3d_ga102_layout9;
+    run.at = shader->program->major == 3ul ? &v9x_d3d_ga102_layout30 :
+                                             &v9x_d3d_ga102_layout9;
     run.headers = v9x_d3d_ga102_headers9;
     run.samplers = v9x_d3d_ga102_samplers9;
     run.tables = bound != 0ul ? V9X_R3D_SHADER9_SAMPLERS : 0ul;
     run.constants = v9x_d3d_ga102_constants9;
-    run.constant_words = V9X_GA102_PS20_C_WORDS;
+    run.constant_words = samplers.words;
     run.floats = V9X_R3D_SHADER9_FLOATS;
-    run.chunk = V9X_D3D_GA102_CHUNK_WIDE9;
+    run.chunk = shader->program->major == 3ul ? V9X_D3D_GA102_CHUNK_WIDE30 :
+                                                V9X_D3D_GA102_CHUNK_WIDE9;
     run.vertex = V9X_D3D_GA102_VERTEX_WIDE9;
     slot->dirty = 1ul;
     return v9x_d3d_ga102_run_wide(&run, vertices, triangle_count);

@@ -35,6 +35,7 @@ struct insn {
     v9x_u32 pred_write;
     int variable;
     int last;
+    int flow;
 };
 
 struct model {
@@ -81,6 +82,25 @@ static int decode(const v9x_u32 *w, struct insn *insn)
             span_set(&insn->reads[0], field(w, 32u, 8u), 1ul);
         }
         return 1;
+    case 0x006ul: /* vote */
+        insn->pred_write = field(w, 81u, 3u);
+        insn->pred_read = field(w, 87u, 3u);
+        span_set(&insn->writes[0], field(w, 16u, 8u), 1ul);
+        return 1;
+    case 0x022ul: /* fswzadd */
+        span_set(&insn->reads[0], field(w, 24u, 8u), 1ul);
+        span_set(&insn->reads[1], field(w, 64u, 8u), 1ul);
+        span_set(&insn->writes[0], field(w, 16u, 8u), 1ul);
+        return 1;
+    case 0x189ul: /* shfl */
+        insn->variable = 1;
+        span_set(&insn->reads[0], field(w, 24u, 8u), 1ul);
+        span_set(&insn->writes[0], field(w, 16u, 8u), 1ul);
+        return 1;
+    case 0x118ul: /* nop */
+    case 0x147ul: /* bra */
+        insn->flow = 1;
+        return 1;
     case 0x007ul: /* sel */
     case 0x009ul: /* fmnmx */
     case 0x00bul: /* fsetp */
@@ -119,6 +139,7 @@ static int decode(const v9x_u32 *w, struct insn *insn)
         span_set(&insn->writes[0], field(w, 16u, 8u), 1ul);
         return 1;
     case 0x160ul: /* tex */
+    case 0x16cul: /* txd */
         insn->variable = 1;
         for (mask = field(w, 72u, 4u); mask != 0ul; mask >>= 1) {
             parts += mask & 1ul;
@@ -129,7 +150,8 @@ static int decode(const v9x_u32 *w, struct insn *insn)
                  parts > 3ul ? 2ul : 1ul);
         span_set(&insn->reads[0], field(w, 24u, 8u),
                  field(w, 61u, 2u) == 1ul ? 2ul : 3ul);
-        span_set(&insn->reads[1], field(w, 32u, 8u), 1ul);
+        span_set(&insn->reads[1], field(w, 32u, 8u),
+                 op == 0x16cul ? 4ul : 1ul);
         return 1;
     case 0x15bul: /* kill */
         insn->variable = 1;
@@ -175,11 +197,16 @@ static int ready(const struct model *m, const struct insn *insn,
         m->pred_operand[insn->pred_read] > m->now) {
         return 0;
     }
-    if (insn->last) {
+    if (insn->last || insn->flow) {
         for (r = 0ul; r < REGS; ++r) {
             if (m->write_done[r] > m->now || m->read_done[r] > m->now) {
                 return 0;
             }
+        }
+    }
+    for (r = 0ul; insn->flow && r < PREDS; ++r) {
+        if (m->pred_guard[r] > m->now) {
+            return 0;
         }
     }
     return 1;
@@ -228,6 +255,22 @@ static void commit(struct model *m, const struct insn *insn)
     }
 }
 
+/* The instruction a branch at index goes to. */
+static v9x_u32 goes_to(const v9x_u32 *w, v9x_u32 index)
+{
+    v9x_u32 distance = (w[1] >> 2) | (field(w, 64u, 2u) << 30);
+
+    if (field(w, 66u, 16u) != ((distance >> 31) != 0ul ? 0xfffful : 0ul) ||
+        (distance & 3ul) != 0ul) {
+        return 0xfffffffful;
+    }
+    return (index + 1ul + (distance >> 2)) & 0x3ffffffful;
+}
+
+/* A quick read must be VARIABLE_GAP ago by the time a branch is taken: its
+ * own delay covers that. */
+#define BRANCH_HOLD 5ul
+
 v9x_u32 ga102_sh_hazard(const v9x_u32 *words, v9x_u32 count)
 {
     static struct model m;
@@ -270,6 +313,14 @@ v9x_u32 ga102_sh_hazard(const v9x_u32 *words, v9x_u32 count)
         }
         if (field(w, 105u, 4u) == 0ul) {
             return index + 1ul;
+        }
+        if (field(w, 0u, 9u) == 0x147ul) {
+            v9x_u32 to = goes_to(w, index);
+
+            if (field(w, 105u, 4u) < BRANCH_HOLD || to >= count / 4ul ||
+                field(words + to * 4ul, 0u, 9u) != 0x118ul) {
+                return index + 1ul;
+            }
         }
         m.now += field(w, 105u, 4u);
     }
@@ -415,7 +466,8 @@ static int fetch(struct ga102_sim *sim, const v9x_u32 *w,
     v9x_u32 extra = field(w, 32u, 8u);
     v9x_u32 lod = field(w, 87u, 3u);
     v9x_u32 handle = field(w, 40u, 8u) | (field(w, 48u, 6u) << 8);
-    float coords[4];
+    int gradients = field(w, 0u, 9u) == 0x16cul;
+    float coords[8];
     float rgba[4];
     v9x_u32 reg;
     v9x_u32 channel;
@@ -427,13 +479,21 @@ static int fetch(struct ga102_sim *sim, const v9x_u32 *w,
     if ((shape == 1ul ? xyz & 1ul : xyz & 3ul) != 0ul) {
         return stop(sim, "coordinates out of line");
     }
-    if ((lod != 0ul) != (extra != 255ul)) {
+    if (gradients ? lod != 0ul || shape != 1ul || (extra & 3ul) != 0ul :
+                    (lod != 0ul) != (extra != 255ul)) {
         return stop(sim, "a level without its register, or the reverse");
+    }
+    for (channel = 0ul; gradients && channel < 4ul; ++channel) {
+        coords[4ul + channel] = as_float(sim->reg[extra + channel]);
     }
     coords[0] = as_float(sim->reg[xyz]);
     coords[1] = as_float(sim->reg[xyz + 1ul]);
     coords[2] = shape == 1ul ? 0.0f : as_float(sim->reg[xyz + 2ul]);
     coords[3] = extra != 255ul ? as_float(sim->reg[extra]) : 0.0f;
+    if (gradients) {
+        coords[3] = 0.0f;
+        lod = GA102_SIM_LOD_GRADIENTS;
+    }
     texel(handle, shape, lod, coords, rgba);
     for (channel = 0ul; channel < 4ul; ++channel) {
         if ((field(w, 72u, 4u) & (1ul << channel)) == 0ul) {
@@ -465,10 +525,11 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     switch (op) {
     case 0x126ul: /* ipa */
         at = field(w, 64u, 8u);
-        sim->in_read[at] = 1ul;
+        sim->in_read[at] = 1ul + field(w, 78u, 2u);
         write_reg(sim, w, sim->in[at]);
         return 1;
     case 0x160ul: /* tex */
+    case 0x16cul: /* txd */
         return fetch(sim, w, texel);
     case 0x15bul: /* kill */
         sim->killed = 1;
@@ -528,29 +589,144 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     }
 }
 
+/* A predicate of three bits, inverted by the one at not. */
+static int predicate_of(const struct ga102_sim *sim, const v9x_u32 *w,
+                        unsigned int at, unsigned int inverted)
+{
+    v9x_u32 pred = field(w, at, 3u);
+
+    return (pred == 7ul ? 1 : sim->pred[pred]) ^ (int)field(w, inverted, 1u);
+}
+
+/* What takes the quad's four pixels at once: shfl from each one's
+ * neighbour, fswzadd by each one's place, and a vote. */
+static int step_quad(struct ga102_sim *sims, v9x_u32 lanes, const v9x_u32 *w,
+                     const int *holds)
+{
+    v9x_u32 op = field(w, 0u, 9u);
+    v9x_u32 other[4];
+    v9x_u32 lane;
+    v9x_u32 how;
+    float a;
+    float b;
+    int any = 0;
+
+    if (lanes != 4ul) {
+        return stop(sims, "an instruction for a quad, and one pixel");
+    }
+    if (op == 0x006ul) {
+        if (field(w, 72u, 2u) != 1ul || field(w, 16u, 8u) != 255ul) {
+            return stop(sims, "a vote the model does not have");
+        }
+        for (lane = 0ul; lane < 4ul; ++lane) {
+            any = any || (holds[lane] && predicate_of(&sims[lane], w, 87u,
+                                                      90u));
+        }
+        for (lane = 0ul; lane < 4ul; ++lane) {
+            if (holds[lane]) {
+                sims[lane].pred[field(w, 81u, 3u)] = any;
+            }
+        }
+        return 1;
+    }
+    if (op == 0x189ul) {
+        how = field(w, 53u, 5u);
+        if (field(w, 40u, 13u) != 0x1c03ul || field(w, 58u, 2u) != 3ul ||
+            how == 0ul || how > 3ul || field(w, 9u, 3u) != 7ul) {
+            return stop(sims, "a shuffle the model does not have");
+        }
+        for (lane = 0ul; lane < 4ul; ++lane) {
+            if (!holds[lane]) {
+                return stop(sims, "a shuffle that leaves a pixel out");
+            }
+            other[lane] = signed_reg(&sims[lane ^ how], w, 24u, 127u, 127u);
+        }
+        for (lane = 0ul; lane < 4ul; ++lane) {
+            write_reg(&sims[lane], w, other[lane]);
+        }
+        return 1;
+    }
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        a = as_float(signed_reg(&sims[lane], w, 24u, 127u, 127u));
+        b = as_float(signed_reg(&sims[lane], w, 64u, 127u, 127u));
+        how = field(w, 32u + 2u * (3u - (unsigned int)lane), 2u);
+        if (how != 1ul && how != 2ul) {
+            return stop(sims, "a quad sum the model does not have");
+        }
+        if (holds[lane]) {
+            write_reg(&sims[lane], w, as_bits(how == 1ul ? a - b : b - a));
+        }
+    }
+    return 1;
+}
+
+/* Instructions run before a program is taken to be stuck in a loop. */
+#define BUDGET 20000000ul
+
+static int run(struct ga102_sim *sims, v9x_u32 lanes, const v9x_u32 *words,
+               v9x_u32 count, ga102_sim_texel_fn texel)
+{
+    v9x_u32 left = BUDGET;
+    v9x_u32 at = 0ul;
+    const v9x_u32 *w;
+    v9x_u32 lane;
+    v9x_u32 op;
+    int holds[4];
+    int all;
+    int none;
+
+    sims->error = 0;
+    while (at < count / 4ul && left-- != 0ul) {
+        sims->error_at = at;
+        w = words + at * 4ul;
+        op = field(w, 0u, 9u);
+        all = 1;
+        none = 1;
+        for (lane = 0ul; lane < lanes; ++lane) {
+            holds[lane] = predicate_of(&sims[lane], w, 12u, 15u);
+            all = all && holds[lane];
+            none = none && !holds[lane];
+        }
+        ++at;
+        if (op == 0x118ul) {
+            continue;
+        }
+        if (op == 0x147ul || op == 0x14dul) {
+            if (!all && !none) {
+                return stop(sims, "the pixels part");
+            }
+            if (all && op == 0x14dul) {
+                return 1;
+            }
+            if (all) {
+                at = goes_to(w, at - 1ul);
+            }
+            continue;
+        }
+        if (op == 0x006ul || op == 0x189ul || op == 0x022ul) {
+            if (!step_quad(sims, lanes, w, holds)) {
+                return 0;
+            }
+            continue;
+        }
+        for (lane = 0ul; lane < lanes; ++lane) {
+            if (holds[lane] && !step(&sims[lane], w, texel)) {
+                sims->error = sims[lane].error;
+                return 0;
+            }
+        }
+    }
+    return stop(sims, "no exit");
+}
+
 int ga102_sim_run(struct ga102_sim *sim, const v9x_u32 *words, v9x_u32 count,
                   ga102_sim_texel_fn texel)
 {
-    const v9x_u32 *w;
-    v9x_u32 guard;
-    int holds;
+    return run(sim, 1ul, words, count, texel);
+}
 
-    sim->error = 0;
-    for (sim->error_at = 0ul; sim->error_at < count / 4ul;
-         ++sim->error_at) {
-        w = words + sim->error_at * 4ul;
-        guard = field(w, 12u, 3u);
-        holds = guard == 7ul ? 1 : sim->pred[guard];
-        holds ^= (int)field(w, 15u, 1u);
-        if (!holds) {
-            continue;
-        }
-        if (field(w, 0u, 9u) == 0x14dul) {
-            return 1;
-        }
-        if (!step(sim, w, texel)) {
-            return 0;
-        }
-    }
-    return stop(sim, "no exit");
+int ga102_sim_run_quad(struct ga102_sim quad[4], const v9x_u32 *words,
+                       v9x_u32 count, ga102_sim_texel_fn texel)
+{
+    return run(quad, 4ul, words, count, texel);
 }

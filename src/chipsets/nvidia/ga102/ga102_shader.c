@@ -63,15 +63,20 @@
 #define V9X_GA102_SH_OP_FMUL         0x020ul
 #define V9X_GA102_SH_OP_FADD         0x021ul
 #define V9X_GA102_SH_OP_FFMA         0x023ul
+#define V9X_GA102_SH_OP_VOTE         0x806ul
+#define V9X_GA102_SH_OP_FSWZADD      0x822ul
 #define V9X_GA102_SH_OP_FRND         0x107ul
 #define V9X_GA102_SH_OP_MUFU         0x108ul
 #define V9X_GA102_SH_OP_ALD          0x321ul
 #define V9X_GA102_SH_OP_AST          0x322ul
 #define V9X_GA102_SH_OP_IPA          0x326ul
 #define V9X_GA102_SH_OP_NOP          0x918ul
+#define V9X_GA102_SH_OP_BRA          0x947ul
 #define V9X_GA102_SH_OP_EXIT         0x94dul
 #define V9X_GA102_SH_OP_KILL         0x95bul
 #define V9X_GA102_SH_OP_TEX          0xb60ul
+#define V9X_GA102_SH_OP_TXD          0xb6cul
+#define V9X_GA102_SH_OP_SHFL         0xf89ul
 
 /* Rounding, bits 79:78. */
 #define V9X_GA102_SH_ROUND_NEAREST   0ul
@@ -79,6 +84,16 @@
 #define V9X_GA102_SH_ROUND_ZERO      3ul
 /* An f32 where a size is a power of two of bytes. */
 #define V9X_GA102_SH_SIZE_F32        2ul
+
+#define V9X_GA102_SH_VOTE_ANY        1ul
+/* shfl by butterfly: the pixel whose number differs in the bits of the
+ * lane, within four, which bits 12:8 and 4:0 of the bounds say. */
+#define V9X_GA102_SH_SHFL_BFLY       3ul
+#define V9X_GA102_SH_SHFL_QUAD       0x1c03ul
+/* fswzadd's two bits a pixel, the first highest: 1 a - b, 2 b - a. a is the
+ * neighbour's value, so the left or upper pixel takes 1. */
+#define V9X_GA102_SH_SWZ_ACROSS      0x66ul
+#define V9X_GA102_SH_SWZ_DOWN        0x5aul
 
 /*
  * Latencies, in cycles. NAK's Ampere tables give a fixed-latency result
@@ -95,8 +110,18 @@
 /* A variable-latency write must issue two cycles after a fixed-latency
  * read of the same register. Every variable instruction keeps the gap. */
 #define V9X_GA102_SH_GAP_VARIABLE    2ul
-/* Far above any program here; keeps the 16-bit cycle numbers whole. */
-#define V9X_GA102_SH_CYCLE_LIMIT     0xff00ul
+/* Where the count of cycles starts over, which keeps the 16-bit numbers
+ * whole. */
+#define V9X_GA102_SH_CYCLE_LIMIT     0x8000ul
+/* What NVIDIA's own programs give a branch. */
+#define V9X_GA102_SH_HOLD_BRANCH     5ul
+
+/* v9x_ga102_sh_emit's last argument: wait for nothing more than what the
+ * instruction reads and writes; for all that is pending, as a branch or a
+ * label; the same, as the program's end. */
+#define V9X_GA102_SH_PLAIN           0
+#define V9X_GA102_SH_FLOW            1
+#define V9X_GA102_SH_FINISH          2
 
 /* A register span an instruction reads or writes. */
 struct v9x_ga102_sh_span {
@@ -136,6 +161,7 @@ void v9x_ga102_sh_init(struct v9x_ga102_sh *sh, v9x_u32 *words, v9x_u32 max)
     sh->imm_set = 0ul;
     sh->guard = V9X_GA102_SH_PT;
     sh->cycle = 0ul;
+    sh->hold = 1ul;
     for (index = 0ul; index < V9X_GA102_SH_REGS; ++index) {
         sh->ready[index] = 0u;
         sh->write_bars[index] = 0u;
@@ -476,20 +502,50 @@ static void v9x_ga102_sh_record(struct v9x_ga102_sh *sh,
     }
 }
 
+static v9x_u16 v9x_ga102_sh_less(v9x_u16 cycle, v9x_u32 by)
+{
+    return (v9x_u16)(cycle > by ? cycle - by : 0ul);
+}
+
+/* Count the cycles from the last instruction again. What was ready before it
+ * is ready still. */
+static void v9x_ga102_sh_rebase(struct v9x_ga102_sh *sh)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_GA102_SH_REGS; ++index) {
+        sh->ready[index] = v9x_ga102_sh_less(sh->ready[index], sh->cycle);
+    }
+    for (index = 0ul; index < V9X_GA102_SH_PT; ++index) {
+        sh->pred_ready[index] = v9x_ga102_sh_less(sh->pred_ready[index],
+                                                  sh->cycle);
+    }
+    for (index = 0ul; index < V9X_GA102_SH_BARRIERS; ++index) {
+        sh->bar_ready[index] = v9x_ga102_sh_less(sh->bar_ready[index],
+                                                 sh->cycle);
+    }
+    sh->cycle = 0ul;
+}
+
 /*
  * Finish an instruction: its guard and schedule, and the delay of the one
- * before it, which is what holds this one back. finish is exit's: wait for
- * everything still pending.
+ * before it, which is what holds this one back.
  */
 static void v9x_ga102_sh_emit(struct v9x_ga102_sh *sh,
                               struct v9x_ga102_sh_insn *insn, int finish)
 {
     v9x_u32 waits = 0ul;
-    v9x_u32 at = v9x_ga102_sh_needs(sh, insn, &waits);
+    v9x_u32 at;
     v9x_u32 write_bar = V9X_GA102_SH_NO_BAR;
     v9x_u32 read_bar = V9X_GA102_SH_NO_BAR;
     v9x_u32 least = insn->variable ? V9X_GA102_SH_GAP_VARIABLE : 1ul;
     v9x_u32 index;
+
+    if (sh->cycle > V9X_GA102_SH_CYCLE_LIMIT) {
+        v9x_ga102_sh_rebase(sh);
+    }
+    at = v9x_ga102_sh_needs(sh, insn, &waits);
+    least = v9x_ga102_sh_later(least, sh->hold);
 
     if (sh->imm_set != insn->imm_used || sh->ended) {
         sh->invalid = 1ul;
@@ -500,10 +556,15 @@ static void v9x_ga102_sh_emit(struct v9x_ga102_sh *sh,
     if (sh->invalid || sh->overflow) {
         return;
     }
-    if (finish) {
+    if (finish != V9X_GA102_SH_PLAIN) {
         waits = V9X_GA102_SH_ALL_BARS;
         for (index = 0ul; index < V9X_GA102_SH_REGS; ++index) {
             at = v9x_ga102_sh_later(at, sh->ready[index]);
+        }
+    }
+    if (finish == V9X_GA102_SH_FLOW) {
+        for (index = 0ul; index < V9X_GA102_SH_PT; ++index) {
+            at = v9x_ga102_sh_later(at, sh->pred_ready[index]);
         }
     }
 
@@ -535,18 +596,16 @@ static void v9x_ga102_sh_emit(struct v9x_ga102_sh *sh,
         v9x_ga102_sh_refield(&sh->words[sh->count - V9X_GA102_SH_WORDS],
                              V9X_GA102_SH_BIT_DELAY, 4ul, at - sh->cycle);
     }
-    if (at > V9X_GA102_SH_CYCLE_LIMIT) {
-        sh->invalid = 1ul;
-        return;
-    }
     sh->cycle = at;
+    sh->hold = 1ul;
 
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_GUARD, 3ul,
                        sh->guard & 7ul);
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_GUARD_NOT, 1ul,
                        sh->guard >> 3);
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_DELAY, 4ul,
-                       finish ? V9X_GA102_SH_DELAY_MAX : 1ul);
+                       finish == V9X_GA102_SH_FINISH ?
+                           V9X_GA102_SH_DELAY_MAX : 1ul);
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_WRITE_BAR, 3ul, write_bar);
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_READ_BAR, 3ul, read_bar);
     v9x_ga102_sh_field(insn->w, V9X_GA102_SH_BIT_WAIT, 6ul, waits);
@@ -596,7 +655,7 @@ void v9x_ga102_sh_mov(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
     v9x_ga102_sh_middle(sh, &insn, src);
     v9x_ga102_sh_field(insn.w, V9X_GA102_SH_BIT_FORM, 3ul, form);
     v9x_ga102_sh_field(insn.w, 72ul, 4ul, 0xful);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitFADD: a second source that is not a register takes the third's
@@ -617,7 +676,7 @@ void v9x_ga102_sh_fadd(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
     }
     v9x_ga102_sh_field(insn.w, 77ul, 1ul,
                        (dst & V9X_GA102_SH_MOD_SAT) != 0ul);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitFMUL: 84 holds the power of two the result is scaled by, biased by
@@ -638,7 +697,7 @@ static void v9x_ga102_sh_fmul_round(struct v9x_ga102_sh *sh, v9x_u32 dst,
                        (dst & V9X_GA102_SH_MOD_SAT) != 0ul);
     v9x_ga102_sh_field(insn.w, 78ul, 2ul, round);
     v9x_ga102_sh_field(insn.w, 84ul, 3ul, 4ul);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 void v9x_ga102_sh_fmul(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
@@ -673,7 +732,7 @@ void v9x_ga102_sh_fmad(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
     v9x_ga102_sh_form(sh, &insn, a, b, c, 1);
     v9x_ga102_sh_field(insn.w, 77ul, 1ul,
                        (dst & V9X_GA102_SH_MOD_SAT) != 0ul);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitFMNMX: the smaller where the predicate holds, so PT for a minimum
@@ -689,7 +748,7 @@ static void v9x_ga102_sh_fmnmx(struct v9x_ga102_sh *sh, v9x_u32 dst,
     v9x_ga102_sh_dst(sh, &insn, dst, 0ul);
     v9x_ga102_sh_form(sh, &insn, a, b, 0ul, 0);
     v9x_ga102_sh_pred_src(sh, &insn, smaller);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 void v9x_ga102_sh_fmin(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
@@ -724,7 +783,7 @@ void v9x_ga102_sh_fsetp(struct v9x_ga102_sh *sh, v9x_u32 p, v9x_u32 cc,
     v9x_ga102_sh_field(insn.w, 84ul, 3ul, V9X_GA102_SH_PT);
     v9x_ga102_sh_pred_src(sh, &insn, V9X_GA102_SH_PT);
     insn.pred_write = p;
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitSEL. */
@@ -739,7 +798,7 @@ void v9x_ga102_sh_sel(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
     v9x_ga102_sh_dst(sh, &insn, dst, 0ul);
     v9x_ga102_sh_form(sh, &insn, a, b, 0ul, 0);
     v9x_ga102_sh_pred_src(sh, &insn, pred);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* What mufu and frnd share: one source, in the middle field, and a result
@@ -775,7 +834,7 @@ void v9x_ga102_sh_mufu(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 fn,
     }
     v9x_ga102_sh_unary(sh, &insn, dst, src);
     v9x_ga102_sh_field(insn.w, 74ul, 4ul, fn);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitFRND, OP_FLOOR: f32 to f32. */
@@ -788,7 +847,7 @@ void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
     v9x_ga102_sh_field(insn.w, 75ul, 2ul, V9X_GA102_SH_SIZE_F32);
     v9x_ga102_sh_field(insn.w, 78ul, 2ul, V9X_GA102_SH_ROUND_DOWN);
     v9x_ga102_sh_field(insn.w, 84ul, 2ul, V9X_GA102_SH_SIZE_F32);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* What ald and ast share: the address at 40, the word count at 74, and no
@@ -822,7 +881,7 @@ void v9x_ga102_sh_ald(struct v9x_ga102_sh *sh, v9x_u32 reg, v9x_u32 address,
     }
     v9x_ga102_sh_field(insn.w, 32ul, 8ul, V9X_GA102_SH_RZ);
     v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_DST, reg, count, 1);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitAST: the vertex is at 64. */
@@ -837,7 +896,7 @@ void v9x_ga102_sh_ast(struct v9x_ga102_sh *sh, v9x_u32 address, v9x_u32 reg,
     }
     v9x_ga102_sh_field(insn.w, 64ul, 8ul, V9X_GA102_SH_RZ);
     v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC1, reg, count, 0);
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitIPA: no offset register, no predicate result. */
@@ -858,7 +917,7 @@ void v9x_ga102_sh_ipa(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 address,
     v9x_ga102_sh_field(insn.w, 78ul, 2ul, mode);
     v9x_ga102_sh_field(insn.w, 81ul, 3ul, V9X_GA102_SH_PT);
     insn.variable = 1ul;
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 static v9x_u32 v9x_ga102_sh_bits(v9x_u32 mask)
@@ -916,7 +975,150 @@ void v9x_ga102_sh_tex(struct v9x_ga102_sh *sh, v9x_u32 rg, v9x_u32 ba,
     v9x_ga102_sh_field(insn.w, 87ul, 3ul, lod);
     v9x_ga102_sh_field(insn.w, 90ul, 1ul, live);
     insn.variable = 1ul;
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitTXD. The gradients are the second group, as NAK's nak_nir_lower_tex.c
+ * and nouveau's handleTXD have them. */
+void v9x_ga102_sh_tex_gradients(struct v9x_ga102_sh *sh, v9x_u32 rg,
+                                v9x_u32 ba, v9x_u32 coords,
+                                v9x_u32 gradients, v9x_u32 buffer,
+                                v9x_u32 handle, v9x_u32 mask, v9x_u32 live)
+{
+    struct v9x_ga102_sh_insn insn;
+    v9x_u32 parts = v9x_ga102_sh_bits(mask);
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_TXD);
+    if (mask == 0ul || mask > 0xful || buffer > V9X_GA102_SH_BUFFER_MAX ||
+        handle >= 0x4000ul || live > 1ul || coords >= V9X_GA102_SH_RZ ||
+        gradients >= V9X_GA102_SH_RZ || rg >= V9X_GA102_SH_RZ ||
+        (parts > 2ul) != (ba != V9X_GA102_SH_RZ)) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_DST, rg,
+                     parts > 1ul ? 2ul : 1ul, 1);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC2, ba,
+                     parts > 3ul ? 2ul : 1ul, 1);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, coords, 2ul, 0);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC1, gradients, 4ul, 0);
+    v9x_ga102_sh_field(insn.w, 40ul, 14ul, handle);
+    v9x_ga102_sh_field(insn.w, 54ul, 5ul, buffer);
+    v9x_ga102_sh_field(insn.w, 61ul, 2ul, V9X_GA102_SH_TEX_2D);
+    v9x_ga102_sh_field(insn.w, 72ul, 4ul, mask);
+    v9x_ga102_sh_field(insn.w, 81ul, 3ul, V9X_GA102_SH_PT);
+    v9x_ga102_sh_field(insn.w, 90ul, 1ul, live);
+    insn.variable = 1ul;
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitSHFL, lane and bounds both immediate. */
+void v9x_ga102_sh_neighbour(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                            v9x_u32 src, v9x_u32 direction)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_SHFL);
+    if (direction != V9X_GA102_SH_ACROSS && direction != V9X_GA102_SH_DOWN) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_only(sh, src, 0ul);
+    v9x_ga102_sh_dst(sh, &insn, dst, 0ul);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, src, 1ul, 0);
+    v9x_ga102_sh_field(insn.w, 40ul, 13ul, V9X_GA102_SH_SHFL_QUAD);
+    v9x_ga102_sh_field(insn.w, 53ul, 5ul, direction);
+    v9x_ga102_sh_field(insn.w, 58ul, 2ul, V9X_GA102_SH_SHFL_BFLY);
+    v9x_ga102_sh_field(insn.w, 81ul, 3ul, V9X_GA102_SH_PT);
+    insn.variable = 1ul;
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitFSWZADD, as both compilers follow a shfl with it for a derivative. */
+void v9x_ga102_sh_difference(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                             v9x_u32 other, v9x_u32 own, v9x_u32 direction)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_FSWZADD);
+    if (direction != V9X_GA102_SH_ACROSS && direction != V9X_GA102_SH_DOWN) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_only(sh, other, 0ul);
+    v9x_ga102_sh_only(sh, own, 0ul);
+    v9x_ga102_sh_dst(sh, &insn, dst, 0ul);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, other, 1ul, 0);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC2, own, 1ul, 0);
+    v9x_ga102_sh_field(insn.w, 32ul, 8ul,
+                       direction == V9X_GA102_SH_ACROSS ?
+                           V9X_GA102_SH_SWZ_ACROSS : V9X_GA102_SH_SWZ_DOWN);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitVOTE, without the mask it can also give. */
+void v9x_ga102_sh_any(struct v9x_ga102_sh *sh, v9x_u32 p, v9x_u32 pred)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_VOTE);
+    if (p >= V9X_GA102_SH_PT) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_field(insn.w, V9X_GA102_SH_BIT_DST, 8ul, V9X_GA102_SH_RZ);
+    v9x_ga102_sh_field(insn.w, 72ul, 2ul, V9X_GA102_SH_VOTE_ANY);
+    v9x_ga102_sh_field(insn.w, 81ul, 3ul, p);
+    v9x_ga102_sh_pred_src(sh, &insn, pred);
+    insn.pred_write = p;
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* ---- Flow control. ---- */
+
+/* emitNOP, which is what both compilers hang a label on. */
+v9x_u32 v9x_ga102_sh_label(struct v9x_ga102_sh *sh)
+{
+    struct v9x_ga102_sh_insn insn;
+    v9x_u32 at = sh->count;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_NOP);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_FLOW);
+    return at;
+}
+
+/* emitBRA. Until v9x_ga102_sh_target it goes to the next instruction. */
+v9x_u32 v9x_ga102_sh_branch(struct v9x_ga102_sh *sh)
+{
+    struct v9x_ga102_sh_insn insn;
+    v9x_u32 at = sh->count;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_BRA);
+    v9x_ga102_sh_pred_src(sh, &insn, V9X_GA102_SH_PT);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_FLOW);
+    sh->hold = V9X_GA102_SH_HOLD_BRANCH;
+    return at;
+}
+
+/* The distance is from the instruction after, in words, signed, in bits 81
+ * to 34. */
+void v9x_ga102_sh_target(struct v9x_ga102_sh *sh, v9x_u32 branch,
+                         v9x_u32 label)
+{
+    v9x_u32 distance = label - (branch + V9X_GA102_SH_WORDS);
+    v9x_u32 *w = sh->words + branch;
+
+    if (sh->overflow != 0ul || sh->invalid != 0ul) {
+        return;                 /* the places are not the program's */
+    }
+    if (branch >= sh->count || label >= sh->count ||
+        (w[0] & 0xffful) != V9X_GA102_SH_OP_BRA) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_refield(w, 34ul, 30ul, distance & 0x3ffffffful);
+    v9x_ga102_sh_refield(w, 64ul, 18ul,
+                         (distance & 0x80000000ul) != 0ul ? 0x3fffful : 0ul);
 }
 
 /* emitKILL. */
@@ -927,7 +1129,7 @@ void v9x_ga102_sh_kill(struct v9x_ga102_sh *sh)
     v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_KILL);
     v9x_ga102_sh_pred_src(sh, &insn, V9X_GA102_SH_PT);
     insn.variable = 1ul;
-    v9x_ga102_sh_emit(sh, &insn, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 
 /* emitEXIT. The schedule is the one Mesa's built-in GV100 code gives it:
@@ -942,6 +1144,6 @@ void v9x_ga102_sh_exit(struct v9x_ga102_sh *sh)
     }
     v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_EXIT);
     v9x_ga102_sh_pred_src(sh, &insn, V9X_GA102_SH_PT);
-    v9x_ga102_sh_emit(sh, &insn, 1);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_FINISH);
     sh->ended = 1ul;
 }
