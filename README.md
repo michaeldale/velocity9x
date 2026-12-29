@@ -41,12 +41,25 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.13.0
+## Current version: 1.13.1
 
-[Download](releases/1.13.0/README.md) ·
+[Download](releases/1.13.1/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.13.1, fixes only:
+- **HD 2500 to HD 4600 class on a 4K monitor: 1600x1200 is offered again and
+  1024x768 is no longer stretched**, both lost since 1.12.0. Not yet run on a
+  PC that had the fault
+  ([record](docs/decisions/2026-12-29-hd4000-sizes-over-165-mhz.md)).
+- **HD 4600 class: transparent textures stay right after a DirectX 8 or 9
+  program has run**, by sdz (GitHub PR 98)
+  ([record](docs/issues/2026-12-28-hd4600-colour-key-after-ddi8.md)).
+- **`ati`, `nvidia` and `vbe` packages: moving the mouse over a full-screen
+  program no longer brings back old pieces of picture.** Seen and fixed on an
+  HD 7570
+  ([record](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
 
 New in 1.13.0:
 - **HD 4600: hardware transform and lighting, vertex shaders up to 3.0, and
