@@ -164,6 +164,9 @@ unsigned int v9x_run_d3d_raster_tests(void);
  * leave the bytes of drawing them in order. */
 unsigned int v9x_run_d3d_soft_queue_tests(void);
 
+/* tests\host\test_soft_census.c: the counts of a measurement build. */
+unsigned int v9x_run_soft_census_tests(void);
+
 /* tests\host\test_r3d_cull.c: which triangles D3DRENDERSTATE_CULLMODE
  * removes, in screen space where y grows down, and the caps gate. */
 unsigned int v9x_run_r3d_cull_tests(void);
@@ -1788,6 +1791,7 @@ int main(int argc, char **argv)
 #endif
     failures += v9x_run_d3d_raster_tests();
     failures += v9x_run_d3d_soft_queue_tests();
+    failures += v9x_run_soft_census_tests();
     failures += v9x_run_r3d_cull_tests();
     failures += v9x_run_r3d_clip_tests();
     failures += v9x_run_r3d_line_tests();

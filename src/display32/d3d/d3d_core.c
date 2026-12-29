@@ -55,6 +55,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_handles.h"
 #include "d3d_sblock.h"
 #include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_ffvs.h"
@@ -20330,7 +20331,9 @@ DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
     }
     v9x_d3d_dp2_ring_entry = ring;
     v9x_d3d_vbres_call();
+    v9x_d3d_soft_census_call_begin();
     result = v9x_d3d_draw_primitives2_body(data);
+    v9x_d3d_soft_census_call_end();
     v9x_d3d_dp2_ring_entry = 0;
     if (ring != 0) {
         ring->records = v9x_hal->d3d_diagnostics.dp2_records - records_before;

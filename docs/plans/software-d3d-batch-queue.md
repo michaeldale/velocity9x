@@ -1,7 +1,8 @@
 # The software renderer: small triangles on several cores
 
 Status: started 2026-12-29. Step 1, the queue's logic and its host tests, is
-done. Nothing of it is in the HAL yet and no Windows 98 PC has run it.
+done; step 2's counters are built and not run. The queue is not in the HAL and no
+Windows 98 PC has run any of this.
 
 Follows Part 4 of [`w9xsmp-review-improvements.md`](w9xsmp-review-improvements.md)
 and the first trial,
@@ -112,11 +113,18 @@ not repeated.
    on 2, 3, 4 and 8 cores, among them surfaces drawn and then sampled, leave the
    bytes of drawing in order. The cores are played one step at a time, so this
    proves the order of the work and not how real cores see memory.
-2. **Measure before wiring it in**, on the i5-4570 with the trial's HAL: how
+2. **Measure before wiring it in**, on the i5-4570, everything on one core: how
    many batches and triangles a `DrawPrimitives2` call holds, their sizes, and
    the share of a frame spent in batches kept on one core. 3DMark 2000 and one
    game. *Stop if* that share is under 10 %. If most calls hold one or two
    batches, stage A cannot help and stage B has to be decided on first.
+   Prepared 2026-12-29: `V9X_SOFT_CENSUS=1` builds a HAL with the counters, which
+   needs no VelocityCore and writes `C:\V9XDIAG\V9XSOFTQ.INI` every ten seconds.
+   A normal build has none of it.
+   [`run.ps1`](../probe/soft-queue-census-4570/run.ps1) saves the PC's files, runs
+   it and puts them back; `read.py` beside it does the sums. It also separates the
+   time spent making vertices, which stays on core 0 and bounds the gain.
+   `d3d_soft.c`, where that happens, is compiled without optimisation today.
 3. **Stage A in the HAL**, in place of the row sharing in `d3d_soft_rows.c`,
    keeping its opening, closing and loss handling. Still built only with
    `V9X_VELOCITYCORE_ROOT`. The gate: the DB3D frames that repeat on one core

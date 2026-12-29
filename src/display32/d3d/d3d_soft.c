@@ -28,6 +28,7 @@
 #include "d3d_state.h"
 #include "d3d_raster.h"
 #include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "velocity9x/r3d_abi.h"
 
 /*
@@ -1221,6 +1222,10 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     V9X_SOFT_ROWS_STATE sharing;
     V9X_SOFT_ROWS *rows;
     DWORD index;
+#ifdef V9X_SOFT_CENSUS_BUILD
+    DWORD census_started = v9x_rdtsc_low();
+    DWORD census_convert = 0ul;
+#endif
 
     if (draw == 0 || vertices == 0 || v9x_hal == 0) {
         return 0;
@@ -1396,6 +1401,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         V9X_D3D_RASTER_VERTEX *triangle =
             rows != 0 ? v9x_soft_rows_next(rows) : own;
         DWORD corner;
+#ifdef V9X_SOFT_CENSUS_BUILD
+        DWORD census_at = v9x_rdtsc_low();
+#endif
 
         for (corner = 0ul; corner < 3ul; ++corner) {
             const V9X_R3D_VERTEX *source = &vertices[index * 3ul + corner];
@@ -1427,6 +1435,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
             v9x_d3d_soft_normalise_axis(&triangle[0].v1, &triangle[1].v1,
                                         &triangle[2].v1);
         }
+#ifdef V9X_SOFT_CENSUS_BUILD
+        census_convert += v9x_rdtsc_low() - census_at;
+#endif
         if (rows != 0) {
             /* Both refuse the same triangles, so a refusal here leaves
              * nothing of the batch to draw on either side. */
@@ -1444,6 +1455,11 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     if (rows != 0) {
         v9x_soft_rows_end(rows);
     }
+#ifdef V9X_SOFT_CENSUS_BUILD
+    v9x_d3d_soft_census_batch(draw, vertices, triangle_count,
+                              v9x_rdtsc_low() - census_started,
+                              census_convert);
+#endif
     return 1;
 }
 
