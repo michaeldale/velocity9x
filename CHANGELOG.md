@@ -24,8 +24,9 @@ build identifier so exact guest-tested binaries remain traceable.
   program no longer brings back old pieces of picture.** Seen in Flight
   Simulator 98 on an HD 7570 with its menu open, and gone there in our test.
   Changes for the pointer trail its owner sees on the instrument panel are in
-  too, but we could not reproduce that, so it is not confirmed. The other cards
-  have not run this
+  too, but we could not reproduce that, so it is not confirmed. A DirectDraw
+  program drawing in a window under the pointer is up to 0.9 ms a frame slower
+  on three Radeons
   ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
 
 ## 1.13.0 - 2026-12-28
