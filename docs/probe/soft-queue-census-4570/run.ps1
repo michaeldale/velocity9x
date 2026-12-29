@@ -15,6 +15,8 @@ param(
     [string]$Tag = 'run',
     [string]$Package,
     [int]$Seconds = 240,
+    # The size Windows starts in, as 'width,height', for install.
+    [ValidatePattern('^(\d+,\d+)?$')][string]$StartSize,
     [string]$Agent = $env:V9X_AGENT_CTL
 )
 $ErrorActionPreference = 'Stop'
@@ -54,7 +56,12 @@ function Assert-Installed([string]$From) {
     foreach ($name in $names.Keys) {
         $file = Join-Path $From $name
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        $there = (Ctl hash @{ Path = "C:\WINDOWS\SYSTEM\$name" }).Sha256
+        # Again when unread: the PC's network can drop just after a start.
+        for ($try = 0; $try -lt 4; ++$try) {
+            $there = (Ctl hash @{ Path = "C:\WINDOWS\SYSTEM\$name" }).Sha256
+            if ($there) { break }
+            Start-Sleep -Seconds 3
+        }
         if ($there -ne (Get-LocalHash $file)) { $bad += $name }
     }
     if ($bad.Count) { throw "not installed as expected: $($bad -join ', ')" }
@@ -86,10 +93,29 @@ function Install-Set([string]$From, [string]$SystemIni) {
     "boot $($boot.PreviousBootCounter) -> $($boot.BootCounter), desktop=$($desk.DesktopReady)"
     Assert-Installed $From
 }
+$modeKey = 'HKLM\Config\0001\Display\Settings'
+function Get-StartSize {
+    $mode = (Ctl display).SavedMode
+    return "$($mode.Width),$($mode.Height)"
+}
+function Set-StartSize([string]$Size) {
+    if ((Get-StartSize) -eq $Size) { return }
+    $null = Ctl reg @{ Key = $modeKey; Set = $true; Name = 'Resolution'
+        String = $Size }
+    if ((Get-StartSize) -ne $Size) { throw "starting size $Size was not set" }
+}
+function Get-Mode {
+    $mode = (Ctl display).CurrentMode
+    $text = (Ctl cat @{ RemotePath = 'C:\V9XDIAG\V9XHW.INI' }).Text
+    $shadow = [regex]::Match($text, '(?m)^ScreenShadow=(\S+)').Groups[1].Value
+    return "mode=$($mode.Width)x$($mode.Height)x$($mode.BitsPerPixel) ScreenShadow=$shadow"
+}
 function Get-Beat {
-    $null = Ctl exec @{ Application = 'C:\WINDOWS\SYSTEM\V9XTRACE.EXE'
+    $run = Ctl exec @{ Application = 'C:\WINDOWS\SYSTEM\V9XTRACE.EXE'
         Arguments = '-beat'; WorkingDirectory = 'C:\V9XDIAG'; TimeoutSeconds = 30 }
     $values = @{}
+    # Not run: the file is from an earlier boot, its clock too.
+    if (-not $run -or -not $run.Success) { return $values }
     $text = (Ctl cat @{ RemotePath = 'C:\V9XDIAG\V9XBEAT.INI' }).Text
     foreach ($line in ($text -split "`r?`n")) {
         if ($line -match '^([A-Za-z0-9]+)=(\d+)$') {
@@ -121,6 +147,7 @@ switch ($Step) {
             } else { "  not on the PC: $name" }
         }
         Get-Guest 'C:\WINDOWS\SYSTEM.INI' (Join-Path $partial 'SYSTEM.INI')
+        Set-Content -LiteralPath (Join-Path $partial 'start-size.txt') -Value (Get-StartSize)
         Assert-Installed $partial
         Rename-Item -LiteralPath $partial -NewName (Split-Path -Leaf $saved)
         "saved in $saved"
@@ -138,7 +165,9 @@ switch ($Step) {
         $ini = Join-Path $work 'SYSTEM.INI'
         [IO.File]::WriteAllBytes($ini,
             $latin.GetBytes($text.Insert($at + 14, "Direct3D=2`r`nDebugOutput=1`r`n")))
+        if ($StartSize) { Set-StartSize $StartSize }
         Install-Set $Package $ini
+        Get-Mode
     }
     'mark' {
         # 3DMark 2000 aborts when it starts soon after a restart.
@@ -147,15 +176,20 @@ switch ($Step) {
         $null = Ctl exec @{ Application = "$folder\3DMark2000.exe"
             WorkingDirectory = $folder; Detach = $true }
         $null = Ctl wait-window @{ Title = '3DMark2000'; WaitSeconds = 30 }
+        # The Start button of a window centred on the desktop.
+        $desk = (Ctl display).CurrentMode
+        $x = 481 - (1024 - $desk.Width) / 2
+        $y = 408 - (768 - $desk.Height) / 2
         $started = $false
         for ($try = 0; $try -lt 8 -and -not $started; ++$try) {
-            $null = Ctl input @{ Sequence = 'move 481,408; click left' }
+            $null = Ctl input @{ Sequence = "move $x,$y; click left" }
             $window = Ctl wait-window @{ Title = '3DMark - Display Window'
                 WaitSeconds = 5 }
             $started = [bool]$window.Success
         }
         if (-not $started) { throw '3DMark did not start its test' }
         $log = Join-Path $PSScriptRoot "$Tag-3dmark2000.txt"
+        Get-Mode | Tee-Object -FilePath $log
         $end = (Get-Date).AddSeconds($Seconds)
         while ((Get-Date) -lt $end) {
             $beat = Get-Beat
@@ -169,7 +203,9 @@ switch ($Step) {
     }
     'collect' { Save-Counts }
     'restore' {
+        Set-StartSize (Get-Content -LiteralPath (Join-Path $saved 'start-size.txt') -TotalCount 1)
         Install-Set $saved (Join-Path $saved 'SYSTEM.INI')
+        Get-Mode
         $ini = (Ctl hash @{ Path = 'C:\WINDOWS\SYSTEM.INI' }).Sha256
         "SYSTEM.INI as before: $($ini -eq (Get-LocalHash (Join-Path $saved 'SYSTEM.INI')))"
     }

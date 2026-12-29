@@ -1,6 +1,8 @@
 # The software renderer in system memory
 
-Status: proposed 2026-12-29, nothing coded. Step 1 needs no code.
+Status: step 1 done 2026-12-29: a copied mode draws 3DMark 2000 about ten times as
+fast ([record](../decisions/2026-12-29-copied-modes-software-3d-ten-times.md)).
+Nothing coded. Step 2 waits for a decision.
 
 ## Why
 
@@ -15,7 +17,7 @@ Since 1.13.0 a card may run a **copied mode**
 ([record](../decisions/2026-12-27-copied-modes-for-cards-without-flips.md)).
 `fb.linear_base` is then a locked block of system memory. DirectDraw's heap is in
 it, so targets, depth buffers and textures are too, and each flip, blit or unlock
-on the shown page is copied to the screen. It was built for flips. Nobody has
+on the shown page is copied to the screen. It was built for flips. Step 1
 measured what it does for the software renderer.
 
 Who draws Direct3D on the CPU unless told otherwise:
@@ -60,8 +62,8 @@ mode it was.
 *Stop if* the copied mode is not at least twice as fast. *Also read* whether
 surface creations fail for want of room; that decides step 3.
 
-To check first: the 800x600 start needs the desktop changed and put back, which
-`run.ps1` does not do yet.
+**Done 2026-12-29:** 197 cycles a pixel against 1,940. Failed creations were not
+read, so step 3 is still open.
 
 ### 2. The mode Windows started in
 

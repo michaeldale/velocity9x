@@ -8,7 +8,9 @@ the queue's logic and host tests, is done and not in the HAL. A game of small
 triangles was not measured and could reopen it. Drawing in system memory comes
 first ([plan](software-d3d-in-system-memory.md)): it is 11 times as fast a pixel
 ([record](../decisions/2026-12-29-software-renderer-waits-for-video-memory.md)),
-and once pixels are cheap, set-up and waiting may matter as assumed here.
+and once pixels are cheap, set-up and waiting may matter as assumed here. In a
+copied mode small batches are 15.5 % of the time, over the bar
+([record](../decisions/2026-12-29-copied-modes-software-3d-ten-times.md)).
 
 Follows Part 4 of [`w9xsmp-review-improvements.md`](w9xsmp-review-improvements.md)
 and the first trial,
