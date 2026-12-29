@@ -40,6 +40,9 @@ A, which joins batches within one call, finds one batch or none in most calls.
 This is one benchmark. A game made of small triangles could differ, and the plan
 asked for one; none was run.
 
+**Measured the same evening:** video memory reads are the cost, texels most of
+all ([record](2026-12-29-software-renderer-waits-for-video-memory.md)).
+
 ## What it disputes
 
 The plan took the wait and the repeated set-up for the cost of small triangles.

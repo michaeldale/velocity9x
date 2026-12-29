@@ -5,7 +5,10 @@ take 6.5 % of 3DMark 2000's time, under the 10 % set below; a pixel costs about
 1,900 cycles there whatever the triangle's size
 ([record](../decisions/2026-12-29-software-batches-on-the-i5-4570.md)). Step 1,
 the queue's logic and host tests, is done and not in the HAL. A game of small
-triangles was not measured and could reopen it.
+triangles was not measured and could reopen it. Drawing in system memory comes
+first: it is 11 times as fast a pixel
+([record](../decisions/2026-12-29-software-renderer-waits-for-video-memory.md)),
+and once pixels are cheap, set-up and waiting may matter as assumed here.
 
 Follows Part 4 of [`w9xsmp-review-improvements.md`](w9xsmp-review-improvements.md)
 and the first trial,
