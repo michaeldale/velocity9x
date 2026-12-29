@@ -182,6 +182,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\ga102\ga102_shader.c',
         'src\chipsets\nvidia\ga102\ga102_3d.c',
         'src\chipsets\nvidia\ga102\ga102_d3d.c',
+        'src\chipsets\nvidia\ga102\ga102_ps11.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
         'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GA102 3D start-up, its registers and memory given by the caller.
@@ -261,6 +262,8 @@ function Get-V9xHostSourceNames {
         # TeraScale pixel shader 1.x programs
         # (docs\plans\ati-terascale-ps11.md), no I/O.
         'src\chipsets\ati\terascale\ts_ps11.c',
+        # And 2.0 ones (docs\plans\ati-terascale-dx9.md), no I/O.
+        'src\chipsets\ati\terascale\ts_ps20.c',
         # Evergreen PM4 streams: CP bring-up, default state, a batch.
         'src\chipsets\ati\evergreen\eg_3d.c',
         # Cayman (Trinity) shader words and the bring-up shaders, no I/O.
@@ -687,6 +690,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ga102_shader.c',
         'tests\host\test_ga102_3d.c',
         'tests\host\test_ga102_d3d.c',
+        'tests\host\test_ga102_ps11.c',
         'tests\host\test_ga102_files.c',
         'tests\host\test_ga102_gr.c',
         'tests\host\test_ga102_start.c',
@@ -711,6 +715,7 @@ function Get-V9xHostSourceNames {
         'tests\host\ts_sim.c',
         'tests\host\test_ts_sim.c',
         'tests\host\test_ts_ps11.c',
+        'tests\host\test_ts_ps20.c',
         'tests\host\test_eg_3d.c',
         # V9XEG3D /ps11's draws, run in the model before a card.
         'tests\host\test_eg_ps11_draw.c',

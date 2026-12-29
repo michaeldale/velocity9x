@@ -661,6 +661,8 @@ static int v9x_eg_cp_upload_shaders(void)
             count = v9x_eg_shader_two_vs(words);
         } else if (which == V9X_EG_SLOT_VS_WIDE) {
             count = v9x_eg_shader_wide_vs(words);
+        } else if (which == V9X_EG_SLOT_VS_WIDE9) {
+            count = v9x_eg_shader_wide9_vs(words);
         } else {
             count = v9x_eg_shader_d3d_ps(which - V9X_EG_SLOT_PS_FIRST, words);
         }
@@ -984,6 +986,19 @@ int v9x_eg_cp_program_space(DWORD which, volatile DWORD **linear, DWORD *gpu)
     }
     *linear = v9x_eg_cp_window(at);
     *gpu = v9x_eg_cp_window_gpu + at;
+    return 1;
+}
+
+int v9x_eg_cp_program9_space(DWORD at, DWORD bytes, volatile DWORD **linear,
+                             DWORD *gpu)
+{
+    if (bytes > V9X_EG_WINDOW_PROGRAMS9_BYTES ||
+        at > V9X_EG_WINDOW_PROGRAMS9_BYTES - bytes || !v9x_eg_cp_start() ||
+        !v9x_eg_cp_drain(1)) {
+        return 0;
+    }
+    *linear = v9x_eg_cp_window(V9X_EG_WINDOW_PROGRAMS9 + at);
+    *gpu = v9x_eg_cp_window_gpu + V9X_EG_WINDOW_PROGRAMS9 + at;
     return 1;
 }
 

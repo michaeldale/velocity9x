@@ -29,6 +29,7 @@
 #include "velocity9x/vi_shader.h"
 #include "../../src/display32/d3d/d3d_ps.h"
 #include "svga_ps_check.h"
+#include "ts_ps20_check.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
  * effects.ps1), so the host runs the tokens the card row draws. */
@@ -666,6 +667,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
 {
     struct v9x_vi_ps20_desc desc;
     struct v9x_vi_ps20_info info;
+    struct v9x_ts_ps20_case with;
     v9x_status status;
     v9x_u32 q;
     v9x_u32 lane;
@@ -823,6 +825,20 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             ++failures;
             return;
         }
+        /* And as TeraScale's words (ts_ps20_check.h). */
+        with.unbound = unbound_on;
+        with.fog = fog_on;
+        with.texel = texel;
+        with.tolerance = tol;
+        for (c = 0ul; c < 3ul; ++c) {
+            with.fog_rgb[c] = fog_rgb[c];
+        }
+        for (lane = 0ul; lane < LANES; ++lane) {
+            with.fog_factor[lane] = attribute(q * LANES + lane,
+                                              ATTRIBUTES - 1ul, 0ul);
+        }
+        failures += v9x_ts_check_ps20(name, &program, &constants, &quad,
+                                      &result, &with);
 
         /* The model runs the quad at once. In the second quad lane 3 is
          * a helper: not a pixel, so never exported, but run in

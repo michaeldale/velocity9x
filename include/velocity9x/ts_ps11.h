@@ -18,8 +18,8 @@
  *     (bank swizzle VEC_012) no two registers then meet at a read port.
  *   - A group reads one constant at most, so two halves of one constant,
  *     which every generation can fetch.
- *   - Only the four vector slots are used, but for RECIP, which is alone
- *     in its group.
+ *   - Only the four vector slots are used, but for RECIP and the other
+ *     scalar instructions, each alone in its group.
  *   - A clause is at most 128 slots, a group's literal one of them.
  *   - A program has one kill, the last instruction of its last clause, as
  *     AMD's manual asks.
@@ -43,7 +43,17 @@
 #define V9X_TS_OP_KILLGT    8u  /* kill where source 0 > source 1 */
 #define V9X_TS_OP_MULADD    9u  /* three sources from here on: always */
 #define V9X_TS_OP_CNDGT     10u /* writes, no scale, no absolute value */
-#define V9X_TS_OP_COUNT     11u
+/* Pixel shader 2.0's (ts_ps20.h). The scalar ones run in the fifth slot
+ * alone, so like RECIP each is alone in its group. */
+#define V9X_TS_OP_CNDGE     11u /* three sources, as CNDGT */
+#define V9X_TS_OP_FRACT     12u
+#define V9X_TS_OP_RSQ       13u /* scalar */
+#define V9X_TS_OP_RSQ_CLAMPED 14u /* scalar: of 0, FLT_MAX */
+#define V9X_TS_OP_EXP       15u /* scalar: 2 to the source */
+#define V9X_TS_OP_LOG_CLAMPED 16u /* scalar, base 2: of 0, -FLT_MAX */
+#define V9X_TS_OP_SIN       17u /* scalar: of turns, -1 to 1 */
+#define V9X_TS_OP_COS       18u /* scalar, likewise */
+#define V9X_TS_OP_COUNT     19u
 
 /* Where a source comes from. */
 #define V9X_TS_SRC_GPR      0u
@@ -88,6 +98,7 @@ struct v9x_ts_fetch {
     v9x_u8 dst;
     v9x_u8 normalised;      /* bit c: coordinate c runs 0 to 1 */
     v9x_u8 sel[4];
+    v9x_u8 bias;            /* the last select is added to the level */
 };
 
 #define V9X_TS_CLAUSE_ALU     0u
@@ -95,19 +106,28 @@ struct v9x_ts_fetch {
 
 struct v9x_ts_clause {
     v9x_u8 type;
-    v9x_u8 constants;       /* an ALU clause that reads the table */
+    v9x_u8 constants;       /* an ALU clause that reads the table: the */
+                            /* lines of 16 constants it locks          */
+    v9x_u8 line;            /* the first of them; an operand's reg is  */
+                            /* counted from it                         */
     v9x_u16 first;          /* into slot[] or fetch[] */
     v9x_u16 count;
     v9x_u16 length;         /* in slots, literals included */
 };
 
-#define V9X_TS_SLOTS_MAX    768u
-#define V9X_TS_FETCHES_MAX  4u
-#define V9X_TS_CLAUSES_MAX  24u
-#define V9X_TS_INPUTS_MAX   6u
+/* A ps_2_0 program's most: 64 instructions of 12 slots (a mad of three
+ * constants), 32 lookups of 4, and the clears and the fog. */
+#define V9X_TS_SLOTS_MAX    1024u
+#define V9X_TS_FETCHES_MAX  32u
+#define V9X_TS_CLAUSES_MAX  80u
+#define V9X_TS_INPUTS_MAX   11u
+#define V9X_TS_PS11_INPUTS  6u     /* of them, a 1.1 program's */
 #define V9X_TS_CLAUSE_SLOTS 128u
 
-/* What an input is: the parameter the vertex shader exports. */
+#define V9X_TS_NO_DEPTH     0xffffffffu
+
+/* What a 1.1 program's input is: the parameter the vertex shader
+ * exports. */
 #define V9X_TS_PARAM_DIFFUSE  0u
 #define V9X_TS_PARAM_SPECULAR 1u
 #define V9X_TS_PARAM_COORDS   2u    /* + the coordinate set */
@@ -123,6 +143,8 @@ struct v9x_ts_program {
     v9x_u8 input[V9X_TS_INPUTS_MAX]; /* V9X_TS_PARAM_* */
     v9x_u32 gprs;                   /* registers used */
     v9x_u32 colour;                 /* the register exported to target 0 */
+    v9x_u32 depth;                  /* the register whose x is the */
+                                    /* pixel's depth, or NO_DEPTH  */
     v9x_u32 kills;                  /* DB_SHADER_CONTROL KILL_ENABLE */
     v9x_u32 slot_count;
     v9x_u32 fetch_count;

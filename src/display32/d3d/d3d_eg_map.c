@@ -506,8 +506,21 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
         (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul)) {
         lit->op = V9X_EG_D3D_OP_MODULATE_RGB;
     }
+    /* A decal stage the core stated (limits->color_input): the vertex's
+     * colour, the texel's alpha alone or times the vertex's. The DX5 op
+     * beside it is the default MODULATE, so this comes after it. */
+    if (textured && draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+        if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+            lit->op = V9X_EG_D3D_OP_INPUT;
+        } else if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE) {
+            lit->op = V9X_EG_D3D_OP_INPUT_MODULATE;
+        } else {
+            return V9X_D3D_EG_REFUSE_TEXTURE_OP;
+        }
+    }
+    /* The ops past MODULATE have no slot. */
     if (lit->specular != 0ul || lit->fog != 0ul || lit->color_key != 0ul ||
-        lit->op == V9X_EG_D3D_OP_MODULATE_RGB) {
+        lit->op > V9X_EG_D3D_OP_MODULATE) {
         state->vs_gprs = 4ul;
         state->ps_gprs = V9X_EG_D3D_PS_GPRS(lit->color_key);
         state->interpolants = V9X_EG_D3D_INTERPOLANTS(textured);
@@ -586,13 +599,14 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
     return V9X_D3D_EG_REFUSE_NONE;
 }
 
-v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
-                              const V9X_R3D_TEXTURE *sampler,
-                              const V9X_D3D_EG_TEXTURE *texture,
-                              v9x_u32 bound, v9x_u32 heap_gpu,
-                              v9x_u32 depth_bytes,
-                              struct v9x_eg_3d_state *state,
-                              struct v9x_eg_3d_ps11 *ps11)
+/* The two below: stages samplers of them. The vertex shader is theirs. */
+static v9x_u32 v9x_d3d_eg_map_stages(const V9X_R3D_DRAW *draw,
+                                     const V9X_R3D_TEXTURE *sampler,
+                                     const V9X_D3D_EG_TEXTURE *texture,
+                                     v9x_u32 stages, v9x_u32 bound,
+                                     v9x_u32 heap_gpu, v9x_u32 depth_bytes,
+                                     struct v9x_eg_3d_state *state,
+                                     struct v9x_eg_3d_ps11 *ps11)
 {
     v9x_u32 reason;
     v9x_u32 stage;
@@ -604,7 +618,7 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
         return reason;
     }
     ps11->textures = bound;
-    for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
+    for (stage = 0ul; stage < stages; ++stage) {
         if ((bound & (1ul << stage)) == 0ul) {
             continue;
         }
@@ -638,10 +652,42 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
                 (V9X_EG_TEX_CLAMP_LAST_TEXEL << 3);
         }
     }
-    state->vs_gprs = V9X_EG_WIDE_VS_GPRS;
-    state->vertex_stride = V9X_EG_WIDE_STRIDE;
     state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
     return V9X_D3D_EG_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_TEXTURE *sampler,
+                              const V9X_D3D_EG_TEXTURE *texture,
+                              v9x_u32 bound, v9x_u32 heap_gpu,
+                              v9x_u32 depth_bytes,
+                              struct v9x_eg_3d_state *state,
+                              struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason = v9x_d3d_eg_map_stages(
+        draw, sampler, texture, V9X_R3D_SHADER_STAGES, bound, heap_gpu,
+        depth_bytes, state, ps11);
+
+    state->vs_gprs = V9X_EG_WIDE_VS_GPRS;
+    state->vertex_stride = V9X_EG_WIDE_STRIDE;
+    return reason;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader9(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_TEXTURE *sampler,
+                               const V9X_D3D_EG_TEXTURE *texture,
+                               v9x_u32 bound, v9x_u32 heap_gpu,
+                               v9x_u32 depth_bytes,
+                               struct v9x_eg_3d_state *state,
+                               struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason = v9x_d3d_eg_map_stages(
+        draw, sampler, texture, V9X_R3D_SHADER9_SAMPLERS, bound, heap_gpu,
+        depth_bytes, state, ps11);
+
+    state->vs_gprs = V9X_EG_WIDE9_VS_GPRS;
+    state->vertex_stride = V9X_EG_WIDE9_STRIDE;
+    return reason;
 }
 
 /* Swizzles, two bits an output channel. */

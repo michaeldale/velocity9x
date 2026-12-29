@@ -264,7 +264,7 @@ static unsigned int compare(const char *name, const V9X_PS11_PROGRAM *program,
     sampled_with = sample;
 
     for (p = 0ul; p < pixels; ++p) {
-        for (a = 0ul; a < V9X_TS_INPUTS_MAX; ++a) {
+        for (a = 0ul; a < V9X_TS_PS11_INPUTS; ++a) {
             for (c = 0ul; c < 4ul; ++c) {
                 if (a < 2ul) {
                     pixel.v[a][c] = attribute(p, a, c);
@@ -363,7 +363,7 @@ static float pick_float(void)
     return (float)pick(2001ul) / 1000.0f - 1.0f;
 }
 
-static float random_attribute[8][V9X_TS_INPUTS_MAX][4];
+static float random_attribute[8][V9X_TS_PS11_INPUTS][4];
 
 static float random_input(v9x_u32 p, v9x_u32 a, v9x_u32 c)
 {
@@ -555,7 +555,7 @@ static void random_programs(void)
             }
         }
         for (i = 0ul; i < RANDOM_PIXELS; ++i) {
-            for (a = 0ul; a < V9X_TS_INPUTS_MAX; ++a) {
+            for (a = 0ul; a < V9X_TS_PS11_INPUTS; ++a) {
                 for (c = 0ul; c < 4ul; ++c) {
                     random_attribute[i][a][c] = pick_float();
                 }
@@ -619,7 +619,7 @@ static void largest_program(void)
         }
     }
     for (p = 0ul; p < RANDOM_PIXELS; ++p) {
-        for (a = 0ul; a < V9X_TS_INPUTS_MAX; ++a) {
+        for (a = 0ul; a < V9X_TS_PS11_INPUTS; ++a) {
             for (c = 0ul; c < 4ul; ++c) {
                 random_attribute[p][a][c] = 1.0f + 0.25f * pick_float();
             }

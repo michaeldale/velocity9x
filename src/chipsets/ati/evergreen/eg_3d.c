@@ -507,6 +507,8 @@ static const v9x_u32 v9x_eg_default_context[] = {
  * with KILL_ENABLE (bit 6) Z_ORDER is LATE_Z (0). */
 #define EG_DB_SHADER_DEFAULT        0x00000210ul
 #define EG_DB_SHADER_KILL           0x00000240ul
+#define EG_DB_SHADER_Z_EXPORT       0x00000001ul
+#define EG_DB_SHADER_KILL_ENABLE    0x00000040ul
 #define EG_CB_BLEND0_CONTROL        0x28780ul
 #define EG_DB_DEPTH_CONTROL         0x28800ul
 #define EG_PA_CL_VTE_CNTL           0x28818ul
@@ -529,6 +531,7 @@ static const v9x_u32 v9x_eg_default_context[] = {
 #define EG_DB_FORMAT_Z_16           1ul
 #define EG_DB_FORMAT_Z_24           2ul
 #define EG_PS_EXPORTS_COLOR         2ul
+#define EG_PS_EXPORTS_DEPTH         1ul
 #define EG_SPI_SEMANTIC_BITS        8ul          /* SEMANTIC_n per byte */
 #define EG_SPI_PS_INPUT_DEFAULT_1   0x00000100ul /* DEFAULT_VAL(1) */
 #define EG_SPI_PERSP_GRADIENT_ENA   0x10000000ul
@@ -1184,7 +1187,8 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
     words[0] = v9x_eg_3d_base256(state->gpu_high, state->ps_gpu);
     words[1] = state->ps_gprs;
     words[2] = 0ul;
-    words[3] = EG_PS_EXPORTS_COLOR;
+    words[3] = EG_PS_EXPORTS_COLOR |
+               (state->ps_depth != 0ul ? EG_PS_EXPORTS_DEPTH : 0ul);
     v9x_eg_pm4_set_context(stream, EG_SQ_PGM_START_PS, words, 4ul);
     v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_SH_ACTION, EG_SYNC_ALL, 0ul,
                             0ul);
@@ -1299,9 +1303,16 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
     /* A PS that kills needs KILL_ENABLE, and Z after the shader, as Mesa's
      * evergreen_update_db_shader_control sets them; otherwise the default
      * state's value, early Z then late. */
-    v9x_eg_pm4_set_context1(stream, EG_DB_SHADER_CONTROL,
-                            state->kill != 0ul ? EG_DB_SHADER_KILL
-                                               : EG_DB_SHADER_DEFAULT);
+    if (state->ps_depth != 0ul) {
+        /* A depth the shader makes: tested after it, and one export at a
+         * time, as the same function has it. */
+        words[0] = EG_DB_SHADER_Z_EXPORT |
+                   (state->kill != 0ul ? EG_DB_SHADER_KILL_ENABLE : 0ul);
+    } else {
+        words[0] = state->kill != 0ul ? EG_DB_SHADER_KILL
+                                      : EG_DB_SHADER_DEFAULT;
+    }
+    v9x_eg_pm4_set_context1(stream, EG_DB_SHADER_CONTROL, words[0]);
 
     /* The depth buffer: Z16 or Z24 1D tiled, no stencil, the stencil bases
      * on the Z base. Without one, DB_Z_INFO keeps the default state's
@@ -1370,8 +1381,9 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
 #define EG_CB_COLOR0_INFO           0x28c70ul
 #define EG_CB_COMP_SWAP_ALT         0x00008000ul /* COMP_SWAP(1) << 15 */
 #define EG_CB_COMP_SWAP_STD_REV     0x00010000ul /* COMP_SWAP(2) << 15 */
-#define EG_PS11_EXPORTS_MAX         6ul
+#define EG_PS11_EXPORTS_MAX         11ul
 #define EG_SEMANTICS_PER_ID         4ul
+#define EG_PS11_IDS                 3ul
 #define EG_RESOURCE_DWORDS          8ul
 #define EG_SAMPLER_DWORDS           3ul
 /* WORD4 for signed texels: every FORMAT_COMP signed, NUM_FORMAT_ALL NORM
@@ -1435,7 +1447,7 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                 struct v9x_eg_pm4 *stream)
 {
     const struct v9x_eg_3d_texture *texture;
-    v9x_u32 id[2];
+    v9x_u32 id[EG_PS11_IDS];
     v9x_u32 n;
 
     if (state == 0 || ps11 == 0 || stream == 0 ||
@@ -1445,13 +1457,14 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
 
     /* Export n carries semantic n, whether the program reads it or not,
      * and input n takes the semantic the program names. */
-    id[0] = 0ul;
-    id[1] = 0ul;
+    for (n = 0ul; n < EG_PS11_IDS; ++n) {
+        id[n] = 0ul;
+    }
     for (n = 0ul; n < ps11->export_count; ++n) {
         id[n / EG_SEMANTICS_PER_ID] |=
             n << (EG_SPI_SEMANTIC_BITS * (n % EG_SEMANTICS_PER_ID));
     }
-    v9x_eg_pm4_set_context(stream, EG_SPI_VS_OUT_ID_0, id, 2ul);
+    v9x_eg_pm4_set_context(stream, EG_SPI_VS_OUT_ID_0, id, EG_PS11_IDS);
     v9x_eg_pm4_set_context1(stream, EG_SPI_VS_OUT_CONFIG,
                             (ps11->export_count - 1ul) << 1);
     for (n = 0ul; n < ps11->input_count; ++n) {

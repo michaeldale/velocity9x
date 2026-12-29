@@ -50,7 +50,7 @@ typedef struct v9x_ts_gen {
     struct v9x_ts_program *out;
     const V9X_PS11_PROGRAM *program;
     const struct v9x_ts_ps11_desc *desc;
-    v9x_u32 input_reg[V9X_TS_INPUTS_MAX];
+    v9x_u32 input_reg[V9X_TS_PS11_INPUTS];
     v9x_u32 r;                          /* r0; r1 follows */
     v9x_u32 t[V9X_TS_PS11_STAGES];
     v9x_u32 temp[V9X_TS_TEMP_COUNT];
@@ -151,6 +151,7 @@ static struct v9x_ts_clause *v9x_ts_clause_for(V9X_TS_GEN *gen, v9x_u32 type,
     clause = &out->clause[out->clause_count++];
     clause->type = (v9x_u8)type;
     clause->constants = 0u;
+    clause->line = 0u;
     clause->first = (v9x_u16)first;
     clause->count = 0u;
     clause->length = 0u;
@@ -499,6 +500,7 @@ static void v9x_ts_lookup(V9X_TS_GEN *gen, v9x_u32 stage, v9x_u32 reg,
     fetch->unit = (v9x_u8)stage;
     fetch->src = (v9x_u8)reg;
     fetch->dst = (v9x_u8)t;
+    fetch->bias = 0u;
     if (cube != 0u) {
         /* S, T, the face, and S again, which nothing reads. */
         fetch->normalised = 0xfu;
@@ -721,7 +723,7 @@ static void v9x_ts_inputs(V9X_TS_GEN *gen)
         read = 1ul << V9X_TS_PARAM_DIFFUSE;
     }
     out->input_count = 0ul;
-    for (i = 0ul; i < V9X_TS_INPUTS_MAX; ++i) {
+    for (i = 0ul; i < V9X_TS_PS11_INPUTS; ++i) {
         gen->input_reg[i] = 0ul;
         if ((read & (1ul << i)) != 0ul) {
             gen->input_reg[i] = out->input_count;
@@ -873,6 +875,7 @@ v9x_status v9x_ts_ps11_build(const V9X_PS11_PROGRAM *program,
     if (gen.kill_stages != 0ul) {
         v9x_ts_kill(&gen);
     }
+    out->depth = V9X_TS_NO_DEPTH;
     out->kills = gen.kill_stages != 0ul ? 1ul : 0ul;
     out->colour = gen.r;
 

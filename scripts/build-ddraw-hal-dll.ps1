@@ -215,6 +215,8 @@ $sources = @(
     "src\chipsets\nvidia\ga102\ga102_shader.c",
     # Its Direct3D: state, shaders and the draw, host-tested.
     "src\chipsets\nvidia\ga102\ga102_d3d.c",
+    # DirectX 8 pixel shaders as its programs, host-tested.
+    "src\chipsets\nvidia\ga102\ga102_ps11.c",
     "src\display32\d3d\d3d_ga102_map.c",
     "src\display32\d3d\d3d_ga102.c",
     "src\display32\d3d\d3d_nv50_map.c",
@@ -265,6 +267,8 @@ $sources = @(
     # A DirectX 8 pixel shader as a TeraScale program, and the program two
     # texture stages run (d3d_eg.c).
     "src\chipsets\ati\terascale\ts_ps11.c",
+    # And DirectX 9's (docs\plans\ati-terascale-dx9.md).
+    "src\chipsets\ati\terascale\ts_ps20.c",
     # Trinity's Cayman tables, streams and shader relocation.
     "src\chipsets\ati\cayman\cm_3d.c",
     "src\chipsets\ati\cayman\cm_shader.c",

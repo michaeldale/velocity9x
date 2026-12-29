@@ -58,6 +58,9 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 #define V9X_GA102_D3D_TEX_DXT1       6ul
 #define V9X_GA102_D3D_TEX_DXT3       7ul
 #define V9X_GA102_D3D_TEX_DXT5       8ul
+/* Signed, U in the low byte: for pixel shaders alone. */
+#define V9X_GA102_D3D_TEX_Q8W8V8U8   9ul
+#define V9X_GA102_D3D_TEX_V8U8       10ul
 #define V9X_GA102_D3D_TEX_IS_DXT(format) \
     ((format) >= V9X_GA102_D3D_TEX_DXT1 && (format) <= V9X_GA102_D3D_TEX_DXT5)
 
@@ -129,9 +132,28 @@ v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c);
 v9x_status v9x_ga102_d3d_vertex_program(v9x_u32 *words, v9x_u32 max,
                                         v9x_u32 two_units,
                                         struct v9x_ga102_program *program);
+/* The same for a pixel shader's draw (ga102_ps11.h): the position, then six
+ * vectors passed on as varyings 0 to 5, the colours floats too. */
+v9x_status v9x_ga102_d3d_vertex_program_wide(
+    v9x_u32 *words, v9x_u32 max, struct v9x_ga102_program *program);
 v9x_status v9x_ga102_d3d_pixel_program(v9x_u32 *words, v9x_u32 max,
                                        const struct v9x_ga102_d3d_combine *c,
                                        struct v9x_ga102_program *program);
+
+/*
+ * Where programs are kept: one after another in limit bytes, never moved,
+ * until one finds no room and the owner, once the chip is done with them,
+ * starts over. take: 0 when there is no room.
+ */
+struct v9x_ga102_d3d_store {
+    v9x_u32 limit;
+    v9x_u32 at;
+};
+
+void v9x_ga102_d3d_store_reset(struct v9x_ga102_d3d_store *store,
+                               v9x_u32 limit);
+int v9x_ga102_d3d_store_take(struct v9x_ga102_d3d_store *store,
+                             v9x_u32 words, v9x_u32 *offset);
 
 /* The constants, in words. Vertex: x, y scale then x, y offset. */
 #define V9X_GA102_D3D_VC_SCALE       0ul
@@ -203,7 +225,17 @@ struct v9x_ga102_d3d_parts {
     v9x_u32 vertices;        /* V9X_GA102_VERTEX_BYTES each */
     v9x_u32 coordinates;     /* unit 1's, 8 bytes each */
     v9x_u32 count;           /* a multiple of 3 */
+    /* A pixel shader's draw: the vertices are V9X_GA102_D3D_WIDE_BYTES
+     * each, with tables entries (0 for none) and constant_bytes of pixel
+     * constants in place of what the combine says. */
+    v9x_u32 wide;
+    v9x_u32 tables;
+    v9x_u32 constant_bytes;
 };
+
+/* r3d.h's wide vertex: seven vectors of four floats. */
+#define V9X_GA102_D3D_WIDE_VECTORS   7ul
+#define V9X_GA102_D3D_WIDE_BYTES     (V9X_GA102_D3D_WIDE_VECTORS * 16ul)
 
 /* The most words the three below write. */
 #define V9X_GA102_D3D_DRAW_WORDS     256ul

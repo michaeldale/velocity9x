@@ -575,42 +575,54 @@ v9x_u32 v9x_eg_shader_d3d_vs_lit(v9x_u32 textured, v9x_u32 *out)
     return at;
 }
 
-/* The vertex's one element size, and the register of its position. */
+/* The vertex's one element size. */
 #define EG_WIDE_ELEMENT_BYTES 16ul
-#define EG_WIDE_POSITION_GPR  V9X_EG_WIDE_PARAMS
 
-v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
+/* A vertex of a position and params four-float parameters; the position
+ * takes the register after theirs. */
+static v9x_u32 v9x_eg_wide_form(v9x_u32 params, v9x_u32 *out)
 {
     v9x_u32 at = 0ul;
     v9x_u32 fetch_at;
     v9x_u32 n;
 
-    /* The clause, the position's export and each parameter's: eight, so
-     * the fetches follow at once on a 16-byte boundary. */
-    fetch_at = (V9X_EG_WIDE_PARAMS + 2ul) * 2ul;
-    at += v9x_eg_cf_clause(V9X_EG_CF_VC, fetch_at / 2ul,
-                           V9X_EG_WIDE_PARAMS + 1ul, out + at);
-    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0,
-                           EG_WIDE_POSITION_GPR, 1ul, 0ul, 1ul, out + at);
-    for (n = 0ul; n < V9X_EG_WIDE_PARAMS; ++n) {
+    /* The clause, the position's export and each parameter's, then the
+     * fetches on the next 16-byte boundary. */
+    fetch_at = ((params + 2ul) * 2ul + 3ul) & ~3ul;
+    at += v9x_eg_cf_clause(V9X_EG_CF_VC, fetch_at / 2ul, params + 1ul,
+                           out + at);
+    at += v9x_eg_cf_export(V9X_EG_EXPORT_POS, V9X_EG_EXPORT_POS0, params,
+                           1ul, 0ul, 1ul, out + at);
+    for (n = 0ul; n < params; ++n) {
         at += v9x_eg_cf_export(V9X_EG_EXPORT_PARAM, n, n,
-                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
-                               n + 1ul == V9X_EG_WIDE_PARAMS ? 1ul : 0ul,
-                               0ul, out + at);
+                               n + 1ul == params ? 1ul : 0ul,
+                               n + 1ul == params ? 1ul : 0ul, 0ul,
+                               out + at);
     }
+    at = v9x_eg_pad(out, at);
 
     /* R0.x is the index every fetch reads, so the parameter that lands on
      * R0 comes last. */
-    at += v9x_eg_vtx(EG_WIDE_POSITION_GPR, 0ul, EG_WIDE_ELEMENT_BYTES, 1ul,
+    at += v9x_eg_vtx(params, 0ul, EG_WIDE_ELEMENT_BYTES, 1ul,
                      V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
                      V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
-    for (n = V9X_EG_WIDE_PARAMS; n != 0ul; --n) {
+    for (n = params; n != 0ul; --n) {
         at += v9x_eg_vtx(n - 1ul, n * EG_WIDE_ELEMENT_BYTES,
                          EG_WIDE_ELEMENT_BYTES, 1ul,
                          V9X_EG_FMT_32_32_32_32_FLOAT, V9X_EG_SEL_X,
                          V9X_EG_SEL_Y, V9X_EG_SEL_Z, V9X_EG_SEL_W, out + at);
     }
     return at;
+}
+
+v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out)
+{
+    return v9x_eg_wide_form(V9X_EG_WIDE_PARAMS, out);
+}
+
+v9x_u32 v9x_eg_shader_wide9_vs(v9x_u32 *out)
+{
+    return v9x_eg_wide_form(V9X_EG_WIDE9_PARAMS, out);
 }
 
 #define EG_TWO_UV1_OFFSET    32ul
@@ -825,6 +837,16 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
         at += v9x_eg_alu_op2(V9X_EG_ALU_MAX, 1ul, 3ul, 1ul, 3ul, 0ul, 3ul,
                              1ul, out + at);
     }
+    /* The decal stages: R0's colour stays the vertex's, and only alpha is
+     * written, the texel's (the same MAX) or the product. */
+    if (op == V9X_EG_D3D_OP_INPUT) {
+        at += v9x_eg_alu_op2(V9X_EG_ALU_MAX, 1ul, 3ul, 1ul, 3ul, 0ul, 3ul,
+                             1ul, out + at);
+    }
+    if (op == V9X_EG_D3D_OP_INPUT_MODULATE) {
+        at += v9x_eg_alu_op2(V9X_EG_ALU_MUL, 0ul, 3ul, 1ul, 3ul, 0ul, 3ul,
+                             1ul, out + at);
+    }
     /* Specular adds to RGB and saturates; alpha is the op's. */
     if (specular != 0ul) {
         for (slot = 0ul; slot < 3ul; ++slot) {
@@ -876,12 +898,21 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
 static const v9x_u32 v9x_eg_ts_op[V9X_TS_OP_COUNT] = {
     V9X_EG_ALU_ADD, V9X_EG_ALU_MUL, V9X_EG_ALU_MAX, V9X_EG_ALU_MIN,
     V9X_EG_ALU_MOV, V9X_EG_ALU_DOT4, V9X_EG_ALU_CUBE, V9X_EG_ALU_RECIP_IEEE,
-    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT
+    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT,
+    V9X_EG_ALU_CNDGE, V9X_EG_ALU_FRACT, V9X_EG_ALU_RECIPSQRT_IEEE,
+    V9X_EG_ALU_RECIPSQRT_CLAMPED, V9X_EG_ALU_EXP_IEEE,
+    V9X_EG_ALU_LOG_CLAMPED, V9X_EG_ALU_SIN, V9X_EG_ALU_COS
 };
 static const v9x_u32 v9x_eg_ts_src[6] = {
     0ul, V9X_EG_ALU_SRC_KCACHE0, V9X_EG_ALU_SRC_0, V9X_EG_ALU_SRC_1,
     V9X_EG_ALU_SRC_HALF, V9X_EG_ALU_SRC_LITERAL
 };
+
+/* The depth a pixel shader computes: ARRAY_BASE 61 (AMD's manual, page
+ * 10-6), its x alone, the other three masked as Mesa does. */
+#define EG_EXPORT_DEPTH    61ul
+#define EG_EXPORT_SEL_MASK 0xffful
+#define EG_EXPORT_X___     0xff8ul
 
 /* An input's interpolation: a ZW group and an XY group. */
 #define EG_TS_INTERP_SLOTS 8ul
@@ -931,6 +962,7 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
     v9x_u32 at;
     v9x_u32 first;
     v9x_u32 literals = 0ul;
+    v9x_u32 exports;
     v9x_u32 size;
     v9x_u32 c;
     v9x_u32 i;
@@ -942,7 +974,8 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
 
     /* Control flow (the inputs, each clause, the export), then the clauses
      * in order, texture ones on a 16-byte boundary. */
-    first = ((program->clause_count + 2ul) * 2ul + 3ul) & ~3ul;
+    exports = program->depth != V9X_TS_NO_DEPTH ? 2ul : 1ul;
+    first = ((program->clause_count + 1ul + exports) * 2ul + 3ul) & ~3ul;
     size = first + program->input_count * EG_TS_INTERP_SLOTS * 2ul;
     for (c = 0ul; c < program->clause_count; ++c) {
         clause = &program->clause[c];
@@ -980,12 +1013,16 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
                         ((v9x_u32)fetch->sel[2] << 6) |
                         ((v9x_u32)fetch->sel[3] << 9),
                     fetch->normalised, fetch->dst, out + at);
+                if (fetch->bias != 0u) {
+                    out[at - 4ul] ^= V9X_EG_TEX_SAMPLE ^ V9X_EG_TEX_SAMPLE_LB;
+                }
             }
             continue;
         }
         if (clause->constants != 0u) {
-            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul, 0ul,
-                                          1ul, out + cf);
+            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul,
+                                          clause->line,
+                                          clause->constants, out + cf);
         } else {
             cf += v9x_eg_cf_alu(at / 2ul, clause->length, out + cf);
         }
@@ -993,6 +1030,12 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
             at += v9x_eg_ts_slot(&program->slot[clause->first + i],
                                  &literals, out + at);
         }
+    }
+    if (program->depth != V9X_TS_NO_DEPTH) {
+        cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, EG_EXPORT_DEPTH,
+                               program->depth, 0ul, 0ul, 1ul, out + cf);
+        out[cf - 1ul] = (out[cf - 1ul] & ~EG_EXPORT_SEL_MASK) |
+                        EG_EXPORT_X___;
     }
     cf += v9x_eg_cf_export(V9X_EG_EXPORT_PIXEL, 0ul, program->colour, 1ul,
                            1ul, 1ul, out + cf);

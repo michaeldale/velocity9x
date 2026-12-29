@@ -39,6 +39,11 @@
 /* Fetches. */
 #define V9X_EG_VTX_FETCH        0x00ul
 #define V9X_EG_TEX_SAMPLE       0x10ul
+/* SAMPLE with the source's w added to the level: AMD's manual (page
+ * 9-275) says a constant in the instruction is, but Mesa's r600 gives
+ * txb's bias in w (sfn_instr_tex.cpp), and the HD 5450 does that
+ * (V9XD9 Ps20Bias, boot 190). */
+#define V9X_EG_TEX_SAMPLE_LB    0x12ul
 #define V9X_EG_FMT_8_8_8_8      0x1aul
 #define V9X_EG_FMT_32_32_FLOAT  0x1eul
 #define V9X_EG_FMT_32_32_32_32_FLOAT 0x23ul
@@ -114,6 +119,16 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
 #define V9X_EG_ALU_OP3          0x10000ul   /* not a hardware bit */
 #define V9X_EG_ALU_MOV          0x19ul
 #define V9X_EG_ALU_RECIP_IEEE   0x86ul      /* the scalar slot only */
+/* Pixel shader 2.0's, from LLVM 17's R600Instructions.td and
+ * EvergreenInstructions.td; the scalar slot only, but for FRACT. SIN and
+ * COS take turns within -1 and 1. */
+#define V9X_EG_ALU_FRACT        0x10ul
+#define V9X_EG_ALU_EXP_IEEE     0x81ul
+#define V9X_EG_ALU_LOG_CLAMPED  0x82ul
+#define V9X_EG_ALU_RECIPSQRT_CLAMPED 0x87ul
+#define V9X_EG_ALU_RECIPSQRT_IEEE 0x89ul
+#define V9X_EG_ALU_SIN          0x8dul
+#define V9X_EG_ALU_COS          0x8eul
 #define V9X_EG_ALU_DOT4         0xbeul      /* all four vector slots */
 #define V9X_EG_ALU_CUBE         0xc0ul      /* all four vector slots */
 #define V9X_EG_ALU_MULADD       (V9X_EG_ALU_OP3 | 0x14ul)
@@ -218,6 +233,11 @@ v9x_u32 v9x_eg_shader_modulate_ps(v9x_u32 *out);
  * frames.md). The lit PS (v9x_eg_shader_d3d_ps_built) only: it has no
  * slot. */
 #define V9X_EG_D3D_OP_MODULATE_RGB 3ul
+/* A decal stage (the core's V9X_R3D_COLOROP_INPUT, limits->color_input):
+ * the vertex's colour, with alpha the texel's or the texel's times the
+ * vertex's. The lit PS only, likewise. */
+#define V9X_EG_D3D_OP_INPUT        4ul
+#define V9X_EG_D3D_OP_INPUT_MODULATE 5ul
 v9x_u32 v9x_eg_shader_d3d_vs(v9x_u32 textured, v9x_u32 *out);
 v9x_u32 v9x_eg_shader_d3d_ps(v9x_u32 op, v9x_u32 *out);
 
@@ -273,6 +293,14 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
 #define V9X_EG_WIDE_VS_GPRS     7ul
 v9x_u32 v9x_eg_shader_wide_vs(v9x_u32 *out);
 
+/* The same for DirectX 9's wide vertex (r3d.h, V9X_R3D_SHADER9_FLOATS):
+ * the position, then v0, v1, t0 to t7 and the fog factor in x, which are
+ * V9X_TS_PS20_PARAM_*'s eleven. 76 dwords. */
+#define V9X_EG_WIDE9_PARAMS     11ul
+#define V9X_EG_WIDE9_STRIDE     192ul
+#define V9X_EG_WIDE9_VS_GPRS    12ul
+v9x_u32 v9x_eg_shader_wide9_vs(v9x_u32 *out);
+
 /*
  * The vertex shader for a translated pixel shader over Direct3D's own
  * vertices with a second coordinate pair: a D3DTLVERTEX, then tu1 tv1. Four
@@ -304,7 +332,10 @@ v9x_u32 v9x_eg_unorm_float_bits(v9x_u32 value, v9x_u32 max);
 #define V9X_EG_SLOT_VS_LIT_TEXTURED 6ul
 #define V9X_EG_SLOT_VS_TWO       7ul
 #define V9X_EG_SLOT_VS_WIDE      8ul
-#define V9X_EG_SLOT_COUNT        9ul
+/* Longer than a slot, so it is the last, with nothing after it before
+ * V9X_EG_WINDOW_PROGRAMS. */
+#define V9X_EG_SLOT_VS_WIDE9     9ul
+#define V9X_EG_SLOT_COUNT        10ul
 /* Of those, the ones Trinity runs, relocated by v9x_cm_shader_from_eg. */
 #define V9X_EG_SLOT_COUNT_CAYMAN 7ul
 
