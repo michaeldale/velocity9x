@@ -6,6 +6,12 @@
 #include "velocity9x/r3d_abi.h"
 
 #define V9X_D3D_GA102_DEPTH24_MASK 0x00fffffful
+#define V9X_D3D_GA102_STENCIL_MASK 0xff000000ul
+
+/* r3d.h's color_write_off, D3DRS_COLORWRITEENABLE's bits. */
+#define V9X_D3D_GA102_OFF_RED      1ul
+#define V9X_D3D_GA102_OFF_GREEN    2ul
+#define V9X_D3D_GA102_OFF_BLUE     4ul
 
 /* How far a point-sampled tile's coordinates move back, in texels: past the
  * interpolation's rounding, far below what a texel's choice shows. */
@@ -116,14 +122,82 @@ static int v9x_d3d_ga102_compare(v9x_u32 func)
     return func >= V9X_R3D_CMP_NEVER && func <= V9X_R3D_CMP_ALWAYS;
 }
 
+v9x_u32 v9x_d3d_ga102_fill_parts(v9x_u32 mask, v9x_u32 cell_bytes)
+{
+    if (cell_bytes != 4ul) {
+        return mask == 0ul ? V9X_GA102_D3D_CLEAR_DEPTH : 0ul;
+    }
+    switch (mask) {
+    case 0ul:
+        return V9X_GA102_D3D_CLEAR_DEPTH | V9X_GA102_D3D_CLEAR_STENCIL;
+    case V9X_D3D_GA102_DEPTH24_MASK:
+        return V9X_GA102_D3D_CLEAR_DEPTH;
+    case V9X_D3D_GA102_STENCIL_MASK:
+        return V9X_GA102_D3D_CLEAR_STENCIL;
+    default:
+        return 0ul;
+    }
+}
+
+/* One side's stencil states, 0 when one is not Direct3D's. The class takes
+ * its operations, KEEP 1 to DECR 8, by the same numbers. */
+static int v9x_d3d_ga102_stencil_side(v9x_u32 fail, v9x_u32 zfail,
+                                      v9x_u32 pass, v9x_u32 func,
+                                      struct v9x_ga102_d3d_stencil_side *side)
+{
+    if (!v9x_d3d_ga102_compare(func) ||
+        fail < V9X_R3D_STENCILOP_KEEP || fail > V9X_R3D_STENCILOP_DECR ||
+        zfail < V9X_R3D_STENCILOP_KEEP || zfail > V9X_R3D_STENCILOP_DECR ||
+        pass < V9X_R3D_STENCILOP_KEEP || pass > V9X_R3D_STENCILOP_DECR) {
+        return 0;
+    }
+    side->fail = fail;
+    side->zfail = zfail;
+    side->pass = pass;
+    side->func = func;
+    return 1;
+}
+
+static int v9x_d3d_ga102_stencil(const V9X_R3D_STENCIL *from,
+                                 struct v9x_ga102_d3d_stencil *to)
+{
+    if (!v9x_d3d_ga102_stencil_side(from->fail, from->zfail, from->pass,
+                                    from->func, &to->front)) {
+        return 0;
+    }
+    if (from->two_sided != 0ul) {
+        if (!v9x_d3d_ga102_stencil_side(from->ccw_fail, from->ccw_zfail,
+                                        from->ccw_pass, from->ccw_func,
+                                        &to->back)) {
+            return 0;
+        }
+        to->two_sided = 1ul;
+    }
+    to->ref = from->ref & 0xfful;
+    to->mask = from->mask & 0xfful;
+    to->write_mask = from->write_mask & 0xfful;
+    to->enable = 1ul;
+    return 1;
+}
+
 /*
- * Direct3D's blend factors to the class's. Destination alpha is refused:
- * neither target holds alpha the application put there. SRCALPHASAT is a
- * source factor only.
+ * Direct3D's blend factors to the class's. Destination alpha is the
+ * target's where it keeps one (alpha) and one elsewhere, as d3d_hsw_map.c
+ * has it: the top byte of an X8R8G8B8 pixel is not the application's.
+ * SRCALPHASAT is a source factor only.
  */
-static int v9x_d3d_ga102_factor(v9x_u32 factor, int source, v9x_u32 *code)
+static int v9x_d3d_ga102_factor(v9x_u32 factor, int source, v9x_u32 alpha,
+                                v9x_u32 *code)
 {
     switch (factor) {
+    case V9X_R3D_BLEND_DESTALPHA:
+        *code = alpha != 0ul ? V9X_GA102_D3D_BLEND_DST_ALPHA :
+                               V9X_GA102_D3D_BLEND_ONE;
+        return 1;
+    case V9X_R3D_BLEND_INVDESTALPHA:
+        *code = alpha != 0ul ? V9X_GA102_D3D_BLEND_INV_DST_ALPHA :
+                               V9X_GA102_D3D_BLEND_ZERO;
+        return 1;
     case V9X_R3D_BLEND_ZERO:
         *code = V9X_GA102_D3D_BLEND_ZERO;
         return 1;
@@ -514,6 +588,8 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
     unsigned char *bytes = (unsigned char *)state;
     v9x_u32 index;
     v9x_u32 reason;
+    v9x_u32 alpha;
+    int depth_test;
 
     for (index = 0ul; index < sizeof(*state); ++index) {
         bytes[index] = 0u;
@@ -539,9 +615,12 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
     }
     state->scissor.x1 = draw->target.width;
     state->scissor.y1 = draw->target.height;
-    /* The top byte of a 32-bit pixel is not the application's to have
-     * drawn: no alpha writes. */
-    state->color_mask = V9X_GA102_D3D_MASK_RGB;
+    /* Alpha is written where the application asked for a target that keeps
+     * it (A8R8G8B8); the top byte of an X8R8G8B8 pixel is not its own to
+     * have drawn. */
+    alpha = state->target_bytes == 4ul && draw->target_alpha != 0ul ?
+            V9X_GA102_D3D_MASK_ALPHA : 0ul;
+    state->color_mask = V9X_GA102_D3D_MASK_RGB | alpha;
 
     /* An explicit draw's scissor must be a non-empty rectangle inside the
      * target; its write mask names the channels written. */
@@ -566,6 +645,21 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
         if ((draw->write_mask & V9X_R3D_ABI_WRITE_BLUE) != 0ul) {
             state->color_mask |= V9X_GA102_D3D_MASK_BLUE;
         }
+        if ((draw->write_mask & V9X_R3D_ABI_WRITE_ALPHA) != 0ul) {
+            state->color_mask |= alpha;
+        }
+    }
+    if ((draw->color_write_off & V9X_D3D_GA102_OFF_RED) != 0ul) {
+        state->color_mask &= ~V9X_GA102_D3D_MASK_RED;
+    }
+    if ((draw->color_write_off & V9X_D3D_GA102_OFF_GREEN) != 0ul) {
+        state->color_mask &= ~V9X_GA102_D3D_MASK_GREEN;
+    }
+    if ((draw->color_write_off & V9X_D3D_GA102_OFF_BLUE) != 0ul) {
+        state->color_mask &= ~V9X_GA102_D3D_MASK_BLUE;
+    }
+    if ((draw->color_write_off & V9X_R3D_COLOR_WRITE_OFF_ALPHA) != 0ul) {
+        state->color_mask &= ~V9X_GA102_D3D_MASK_ALPHA;
     }
     if (view != 0) {
         if (view->colour.width < draw->target.width ||
@@ -575,9 +669,14 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
         state->target = view->colour;
     }
 
-    /* With Z off the draw needs no buffer, Direct3D's ZENABLE FALSE. */
-    if (draw->depth_enable != 0ul && draw->depth.object != 0) {
-        if (!v9x_d3d_ga102_compare(draw->depth_func)) {
+    /* With Z off the draw needs no buffer, Direct3D's ZENABLE FALSE, but
+     * for its stencil, which that does not turn off. */
+    depth_test = draw->depth_enable != 0ul && draw->depth.object != 0;
+    if (draw->stencil.enable != 0ul && draw->depth.object == 0) {
+        return V9X_D3D_GA102_REFUSE_STENCIL;
+    }
+    if (depth_test || draw->stencil.enable != 0ul) {
+        if (depth_test && !v9x_d3d_ga102_compare(draw->depth_func)) {
             return V9X_D3D_GA102_REFUSE_DEPTH_FUNC;
         }
         if (view != 0) {
@@ -590,16 +689,23 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
             state->zeta_bytes = view->zeta_bytes;
         }
         state->has_zeta = 1ul;
-        state->depth_func = draw->depth_func;
-        state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+        /* Else V9X_GA102_DEPTH_OFF, which is zero, and no writes. */
+        if (depth_test) {
+            state->depth_func = draw->depth_func;
+            state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+        }
     }
-    if (draw->stencil.enable != 0ul) {
+    if (draw->stencil.enable != 0ul &&
+        ((view != 0 && view->zeta_bytes != 4ul) ||
+         !v9x_d3d_ga102_stencil(&draw->stencil, &state->stencil))) {
         return V9X_D3D_GA102_REFUSE_STENCIL;
     }
 
     if (draw->blend_enable != 0ul) {
-        if (!v9x_d3d_ga102_factor(draw->src_blend, 1, &state->blend_src) ||
-            !v9x_d3d_ga102_factor(draw->dst_blend, 0, &state->blend_dst)) {
+        if (!v9x_d3d_ga102_factor(draw->src_blend, 1, alpha,
+                                  &state->blend_src) ||
+            !v9x_d3d_ga102_factor(draw->dst_blend, 0, alpha,
+                                  &state->blend_dst)) {
             return V9X_D3D_GA102_REFUSE_BLEND;
         }
         state->blend = 1ul;

@@ -54,8 +54,13 @@ build identifier so exact guest-tested binaries remain traceable.
   1.3.** The card's drawing engine now runs them, with up to four textures and
   environment and DOT3 bump mapping, cube maps, border colours, 16x
   anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
-  Nature test included. Stencil buffers are not there yet
+  Nature test included
   ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
+- **`nvidia` package, GeForce RTX 3080: stencil buffers, and alpha kept in
+  32-bit render targets.** Games use the first for shadows and mirrors. Tested
+  with our own test program and 3DMark 2001 SE; no game that draws shadows this
+  way has been run
+  ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
