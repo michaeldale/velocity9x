@@ -68,10 +68,13 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. Vertices are still worked out by the processor. On an
-  HD 5450 the project's DirectX 9 tests pass and 3DMark03 and AquaMark 3
-  complete; no DirectX 9 game has run, and nothing has run on another card of
-  the group ([record](docs/decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)).
+  filtering. DirectX 9 programs also get hardware transform and lighting and
+  vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
+  DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
+  processor working out the vertices they gave 553 and 2,395. 3DMark03's
+  processor score fell from 191 to 125. No DirectX 9 game has run, and nothing
+  has run on another card of the group
+  ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
 
 ## 1.13.1 - 2026-12-29
 
