@@ -827,6 +827,7 @@ static void v9x_d3d_vp_feed(const V9X_D3D_CONTEXT *context, v9x_u32 op,
                             v9x_u32 count, const v9x_u8 *payload,
                             v9x_u32 bytes);
 static int v9x_d3d_dp2_for_process(void);
+static int v9x_d3d_runtime8_loaded(void);
 static v9x_u32 v9x_d3d_float_bits(float value);
 static void v9x_d3d_vs_why_log(void);
 static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
@@ -4706,6 +4707,8 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             /* DDI 8: no format, stream or indices until the runtime sets
              * them; a slot another context left must not lend its own. */
             context->ddi8 = level == V9X_D3D_DDI8 ? 1ul : 0ul;
+            context->runtime8 =
+                context->ddi8 != 0ul || v9x_d3d_runtime8_loaded() ? 1ul : 0ul;
             context->fixed_serial = 1ul;
             context->fixed_seen = 0ul;
             context->fixed_generation = 0ul;
@@ -5120,6 +5123,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->pid = 0ul;
     context->ddi7 = 0ul;
     context->ddi8 = 0ul;
+    context->runtime8 = 0ul;
     context->ddi9 = 0ul;
     context->dd_local = 0;
     context->target = 0;
@@ -5227,6 +5231,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
             v9x_d3d_contexts[index].texture_handle = 0ul;
             v9x_d3d_contexts[index].ddi7 = 0ul;
             v9x_d3d_contexts[index].ddi8 = 0ul;
+            v9x_d3d_contexts[index].runtime8 = 0ul;
             v9x_d3d_contexts[index].ddi9 = 0ul;
             v9x_d3d_contexts[index].dd_local = 0;
             v9x_d3d_contexts[index].texture_min = 0ul;
@@ -6307,10 +6312,14 @@ DWORD __stdcall V9xD3dSetRenderTarget(
     }
     set = context != 0 &&
           v9x_d3d_set_target(context, data->lpDDS, data->lpDDSZ);
-    /* A DDI 8 context's depth states are the runtime's, whichever entry
-     * binds its target (v9x_d3d_ddi7_set_target says why). */
+    /* The Direct3D 8 runtime owns the depth states, whichever entry binds
+     * the target (v9x_d3d_ddi7_set_target says why). It comes here on an
+     * engine without DDI 8: Max Payne on the RTX 3080 switches once a frame
+     * with ZWRITEENABLE off, and its sky, drawn before it sends the state
+     * again, wrote depth and hid the walls behind it
+     * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
     if (context != 0) {
-        if (context->ddi8 != 0ul) {
+        if (context->runtime8 != 0ul) {
             context->z_enable = z_enable;
             context->z_write = z_write;
         }
@@ -12602,7 +12611,8 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
      * render-to-texture pass that had them off: the sky wrote its 0.990
      * over the screen and hid everything farther (M-VEYK4N boot 277,
      * records 35-40: no ZENABLE or ZWRITEENABLE between the texture draws
-     * at 0/0 and the sky at 1/1). DDI 7 keeps the rule.
+     * at 0/0 and the sky at 1/1). It is the runtime and not the DDI that
+     * decides (runtime8); a DirectX 7 or older program keeps the rule.
      */
     z_enable = context->z_enable;
     z_write = context->z_write;
@@ -12611,7 +12621,7 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
               context, holder,
               depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
               depth_handle != 0ul);
-    if (context->ddi8 != 0ul) {
+    if (context->runtime8 != 0ul) {
         context->z_enable = z_enable;
         context->z_write = z_write;
     }

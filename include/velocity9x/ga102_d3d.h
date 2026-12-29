@@ -100,6 +100,7 @@ void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
 #define V9X_GA102_D3D_COLOR_MODULATE 1ul   /* C Ct */
 #define V9X_GA102_D3D_COLOR_DECAL    2ul   /* Ct At + C (1 - At) */
 #define V9X_GA102_D3D_COLOR_ADD      3ul   /* C + Ct, at most 1 */
+#define V9X_GA102_D3D_COLOR_MODULATE2X 4ul /* 2 C Ct, at most 1 */
 #define V9X_GA102_D3D_ALPHA_FRAGMENT 0ul   /* A */
 #define V9X_GA102_D3D_ALPHA_REPLACE  1ul   /* At */
 #define V9X_GA102_D3D_ALPHA_MODULATE 2ul   /* A At */

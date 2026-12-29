@@ -61,7 +61,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     2ul,            /* texture_stages */
     1ul,            /* guard_band_ddi6 */
     1ul,            /* dxt_textures */
-    0ul,            /* modulate2x */
+    V9X_D3D_MODULATE2X_ONE | V9X_D3D_MODULATE2X_TWO, /* modulate2x */
     0ul,            /* bump_luminance */
     0ul,            /* batch_triangles */
     0ul,            /* indexed_pool_vertices */
