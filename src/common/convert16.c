@@ -138,6 +138,11 @@ v9x_u16 V9X_LEAF_FAR v9x_convert_room_to_flip(v9x_u32 visible_bytes,
                ? V9X_TRUE : V9X_FALSE;
 }
 
+v9x_u16 V9X_LEAF_FAR v9x_convert_in_first_mode(v9x_u32 ram_bytes)
+{
+    return ram_bytes >= V9X_CONVERT_FIRST_MODE_RAM ? V9X_TRUE : V9X_FALSE;
+}
+
 v9x_u32 V9X_LEAF_FAR v9x_convert_block_bytes(v9x_u32 visible_bytes,
                                              v9x_u32 limit, v9x_u16 attempt)
 {
