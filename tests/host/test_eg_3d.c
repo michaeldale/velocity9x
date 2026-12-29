@@ -1022,9 +1022,113 @@ static void test_draw(void)
           buffer[17] == 0x12345678ul);
 }
 
+/* The states DirectX 9 adds: each written when asked for, and not else. */
+static void test_state9(void)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_pm4 stream;
+    v9x_u32 at;
+
+    fill_state(&state);
+    state.blend_constant = 0ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK(find_reg(buffer, stream.count, 0x28414ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28430ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28814ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28b78ul) == stream.count &&
+          find_reg(buffer, stream.count, 0xa400ul) == stream.count);
+
+    state.has_depth = 1ul;
+    state.depth_32 = 1ul;
+    state.depth_gpu = 0x00300000ul;
+    state.has_stencil = 1ul;
+    state.stencil_gpu = 0x00380000ul;
+    state.stencil_ref = 0x11ul;
+    state.stencil_mask = 0x22ul;
+    state.stencil_write_mask = 0x33ul;
+    state.blend_constant = 1ul;
+    state.blend_color[0] = 1ul;
+    state.blend_color[1] = 2ul;
+    state.blend_color[2] = 3ul;
+    state.blend_color[3] = 4ul;
+    state.poly_offset = 1ul;
+    state.poly_scale = 5ul;
+    state.poly_units = 6ul;
+    state.poly_db_bits = 0xe8ul;
+    state.ps_stack = 9ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count));
+    CHECK(reg_value(buffer, stream.count, 0x28044ul) == 1ul &&
+          reg_value(buffer, stream.count, 0x28048ul) == 0x3000ul &&
+          reg_value(buffer, stream.count, 0x2804cul) == 0x3800ul &&
+          reg_value(buffer, stream.count, 0x28050ul) == 0x3000ul &&
+          reg_value(buffer, stream.count, 0x28054ul) == 0x3800ul);
+    CHECK(reg_value(buffer, stream.count, 0x28430ul) == 0x332211ul &&
+          reg_value(buffer, stream.count, 0x28434ul) == 0x332211ul);
+    for (at = 0ul; at < 4ul; ++at) {
+        CHECK(reg_value(buffer, stream.count, 0x28414ul + 4ul * at) ==
+              at + 1ul);
+    }
+    CHECK(reg_value(buffer, stream.count, 0x28b78ul) == 0xe8ul &&
+          reg_value(buffer, stream.count, 0x28b7cul) == 0ul &&
+          reg_value(buffer, stream.count, 0x28b80ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x28b84ul) == 6ul &&
+          reg_value(buffer, stream.count, 0x28b88ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x28b8cul) == 6ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 0x1804ul);
+    CHECK(reg_value(buffer, stream.count, 0x28844ul) ==
+          (state.ps_gprs | 0x900ul));
+    for (at = 0ul; at + 2ul < stream.count; ++at) {
+        if (buffer[at] == 0xc0016c00ul) {
+            break;
+        }
+    }
+    CHECK(buffer[at + 1ul] == 0ul && buffer[at + 2ul] == 0x01000ffful);
+
+    /* A stencil wants a 24-bit depth beside it and 256 bytes. */
+    state.depth_32 = 0ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.depth_32 = 1ul;
+    state.stencil_gpu = 0x00380080ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* A volume: 8888 rows on 256 bytes, each level's slices together. */
+static void test_volume(void)
+{
+    v9x_u32 offsets[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 16ul, 5ul,
+                                  offsets, slices, pitches, &total) == 1);
+    CHECK(slices[0] == 0x400ul && slices[1] == 0x200ul &&
+          slices[2] == 0x100ul && slices[4] == 0x100ul);
+    CHECK(offsets[0] == 0ul && offsets[1] == 0x4000ul &&
+          offsets[2] == 0x5000ul && offsets[3] == 0x5400ul &&
+          offsets[4] == 0x5600ul && total == 0x5700ul);
+    CHECK(pitches[0] == 64ul && pitches[4] == 64ul);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_5_6_5, 256ul, 1ul, 1ul, 1ul,
+                                  offsets, slices, pitches, &total) == 1 &&
+          pitches[0] == 256ul && total == 0x200ul);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 16ul, 6ul,
+                                  offsets, slices, pitches, &total) == 0);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 6ul, 1ul,
+                                  offsets, slices, pitches, &total) == 0);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_FORMAT_BC1, 32ul, 32ul, 4ul, 1ul,
+                                  offsets, slices, pitches, &total) == 0);
+}
+
 unsigned int v9x_run_eg_3d_tests(void)
 {
     failures = 0u;
+    test_state9();
+    test_volume();
     test_packets();
     test_cp_streams();
     test_gpu_init();

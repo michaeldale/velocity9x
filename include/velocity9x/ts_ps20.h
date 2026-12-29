@@ -1,12 +1,14 @@
 /*
- * DirectX 9 pixel shaders 2.0 for TeraScale (Radeon HD 5000 to HD 7000, not
+ * DirectX 9 pixel shaders, to 3.0, for TeraScale (Radeon HD 5000 to HD 7000, not
  * GCN): step 2 of docs\plans\ati-terascale-dx9.md. A program read by
  * v9x_sm_parse (velocity9x/shader9.h) becomes the list of ALU groups and
  * texture clauses that ts_ps11.h describes, which the generation's encoder
  * writes in its own words (v9x_eg_shader_from_ts, eg_shader.h).
  *
- * All of ps_2_0 but oC1-oC3 is taken, and ps_1_1 to ps_1_4, which DirectX 9
- * hands over in the same tokens. The rest is refused, not mistranslated.
+ * All of ps_2_0 and ps_3_0 but oC1-oC3 is taken, and ps_1_1 to ps_1_4, which
+ * DirectX 9 hands over in the same tokens. The rest is refused, not
+ * mistranslated: ps_2_x, an input that is not a colour or coordinates,
+ * texldd on a cube or volume, and a 3.0 program too long for the list.
  *
  * Pure. Each program is run in the host model of the shader core against
  * the reference interpreter (tests\host\test_ts_ps20.c). The HD 5450
@@ -51,6 +53,16 @@
 #define V9X_TS_PS20_CONSTANTS      48u
 #define V9X_TS_PS20_TABLE_DWORDS   (V9X_TS_PS20_CONSTANTS * 4u)
 
+/* 3.0's table: c0 to c223, then i0 to i15 as floats, a count held to 0 to
+ * 255 in x, and b0 to b15 as 1 or 0 in every channel, then the fog colour. */
+#define V9X_TS_PS30_CONSTS         224u
+#define V9X_TS_PS30_INTS           224u
+#define V9X_TS_PS30_BOOLS          240u
+#define V9X_TS_PS30_FLAGS          16u     /* of each of those two */
+#define V9X_TS_PS30_FOG            256u
+#define V9X_TS_PS30_CONSTANTS      272u
+#define V9X_TS_PS30_TABLE_DWORDS   (V9X_TS_PS30_CONSTANTS * 4u)
+
 struct v9x_ts_ps20_desc {
     v9x_u32 unbound;        /* bit N: sampler N has no texture: its       */
                             /* lookups read (0, 0, 0, 1), unsampled       */
@@ -70,11 +82,17 @@ int v9x_ts_ps20_samples1x(v9x_u32 op);
 /* The table's c0 to c31 for program over the application's c_count
  * constants at c (fewer read as zero), as float bits; the rest is left as
  * it is. For a 1.x program the constants held to [-1, 1], as Direct3D has
- * them, and stages' matrices and luminances (zero when null). */
+ * them, and stages' matrices and luminances (zero when null). For a 3.0 one
+ * ints and bools too, under the shader's defi and defb. */
 void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            const V9X_SM_STAGES *stages,
-                           v9x_u32 table[V9X_TS_PS20_TABLE_DWORDS]);
+                           const v9x_s32 (*ints)[4], const v9x_u32 *bools,
+                           v9x_u32 *table);
+
+/* The dwords of program's table, and where in it the fog colour is. */
+v9x_u32 v9x_ts_ps20_table_dwords(const V9X_SM_PROGRAM *program);
+v9x_u32 v9x_ts_ps20_table_fog(const V9X_SM_PROGRAM *program);
 
 /*
  * program into out. V9X_STATUS_UNSUPPORTED for a shader this does not

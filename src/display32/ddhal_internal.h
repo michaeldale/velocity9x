@@ -666,9 +666,10 @@ int v9x_d3d_g4_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                           DWORD value, int wait);
 /* Evergreen's Z16 is 1D tiled: eng_eg.c's DMA fill takes a whole depth
  * surface and hands any smaller rectangle to d3d\d3d_eg.c, which draws it
- * on the CP. Arguments and outcome as v9x_d3d_hsw_depth_fill, 16-bit only. */
+ * on the CP, as it does every fill of a D24S8. Arguments and outcome as
+ * v9x_d3d_hsw_depth_fill; mask is fill_masked's, 0 for the whole cell. */
 int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait);
+                          DWORD value, DWORD mask, int wait);
 /* GCN's go to the CP whole or in part: eng_vi.c's fill hands every Z16
  * fill to d3d\d3d_vi.c, which draws it, and the SDMA fill takes one only
  * when the CP declines. mask (slice 5f4) is fill_masked's, 0 for the

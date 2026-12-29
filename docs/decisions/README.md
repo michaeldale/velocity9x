@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-29 Pixel shader 3.0 on the HD 5450: V9XD9 passes with it claimed; loops ran no turns until the loop constant was written, which Mesa does and neither it nor AMD's manual calls needed; no DirectX 9 game run](2026-12-29-terascale-ps30.md)
 - [2026-12-29 Pixel shader 2.0 on the HD 5450: V9XD9 passes with it claimed, and the card settles that a biased lookup takes its bias from w, as Mesa has it and AMD's manual does not; no DirectX 9 game run](2026-12-29-terascale-ps20-draws-hd5450.md)
 - [2026-12-29 Pixel shaders 1.1 to 1.4 under DirectX 9 for the HD 5450: matched to the interpreter in the host model only, not in the driver yet](2026-12-29-terascale-ps1x-in-dx9.md)
 - [2026-12-29 Pixel shader 2.0 for the HD 5450, projected and biased lookups, cubes, volumes, texkill and oDepth: matched to the interpreter in the host model only; AMD's manual and Mesa disagree on where a lookup's bias comes from, and the card is to settle it](2026-12-29-terascale-ps20-lookups-kill-depth.md)

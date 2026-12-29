@@ -109,6 +109,7 @@
 #define V9X_EG_P3_ME_INITIALIZE     0x44ul
 #define V9X_EG_P3_PREAMBLE_CNTL     0x4aul
 #define V9X_EG_P3_SET_CONFIG_REG    0x68ul
+#define V9X_EG_P3_SET_LOOP_CONST    0x6cul
 #define V9X_EG_P3_SET_CONTEXT_REG   0x69ul
 #define V9X_EG_P3_SET_RESOURCE      0x6dul
 #define V9X_EG_P3_SET_SAMPLER       0x6eul
@@ -168,11 +169,36 @@
 #define V9X_EG_BLEND_DST_COLOR           8ul
 #define V9X_EG_BLEND_ONE_MINUS_DST_COLOR 9ul
 #define V9X_EG_BLEND_SRC_ALPHA_SATURATE  10ul
+#define V9X_EG_BLEND_CONSTANT            13ul
+#define V9X_EG_BLEND_ONE_MINUS_CONSTANT  14ul
+/* COLOR_COMB_FCN and ALPHA_COMB_FCN: how the two products go together. */
+#define V9X_EG_COMB_ADD           0ul
+#define V9X_EG_COMB_SRC_MINUS_DST 1ul
+#define V9X_EG_COMB_MIN           2ul
+#define V9X_EG_COMB_MAX           3ul
+#define V9X_EG_COMB_DST_MINUS_SRC 4ul
+/* DB_DEPTH_CONTROL's stencil operations. */
+#define V9X_EG_STENCIL_KEEP      0ul
+#define V9X_EG_STENCIL_ZERO      1ul
+#define V9X_EG_STENCIL_REPLACE   2ul
+#define V9X_EG_STENCIL_INCR      3ul
+#define V9X_EG_STENCIL_DECR      4ul
+#define V9X_EG_STENCIL_INVERT    5ul
+#define V9X_EG_STENCIL_INCR_WRAP 6ul
+#define V9X_EG_STENCIL_DECR_WRAP 7ul
 
 /* Sampler addressing (V_03C000_SQ_TEX_*). */
 #define V9X_EG_TEX_WRAP             0ul
 #define V9X_EG_TEX_MIRROR           1ul
 #define V9X_EG_TEX_CLAMP_LAST_TEXEL 2ul
+#define V9X_EG_TEX_MIRROR_ONCE      3ul     /* then the last texel */
+#define V9X_EG_TEX_CLAMP_BORDER     6ul
+/* SQ_TEX_SAMPLER_WORD0's BORDER_COLOR_TYPE: three colours, or the
+ * sampler's own. */
+#define V9X_EG_BORDER_TRANS_BLACK  0ul
+#define V9X_EG_BORDER_OPAQUE_BLACK 1ul
+#define V9X_EG_BORDER_OPAQUE_WHITE 2ul
+#define V9X_EG_BORDER_REGISTER     3ul
 
 /* A PM4 stream being built: dwords up to capacity; past it, nothing is
  * written and overflow is set, so a caller checks once at the end. */
@@ -321,8 +347,25 @@ struct v9x_eg_3d_state {
     v9x_u32 depth_32;
     v9x_u32 depth_pitch;         /* pixels */
     v9x_u32 depth_height;        /* a multiple of 8 */
-    v9x_u32 depth_control;       /* v9x_eg_3d_depth_control */
-    v9x_u32 blend_control;       /* v9x_eg_3d_blend */
+    v9x_u32 depth_control;       /* v9x_eg_3d_depth_control, _stencil */
+    /* Nonzero: an 8-bit stencil plane, 1D tiled and of the depth's pitch
+     * and height, at stencil_gpu; the reference and the two masks. */
+    v9x_u32 has_stencil;
+    v9x_u32 stencil_gpu;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
+    /* Nonzero: a polygon offset, front and back alike: the scale and the
+     * units as floats' bits, and the depth's bits negated, as a byte. */
+    v9x_u32 poly_offset;
+    v9x_u32 poly_scale;
+    v9x_u32 poly_units;
+    v9x_u32 poly_db_bits;
+    v9x_u32 blend_control;       /* v9x_eg_3d_blend, _comb */
+    /* Nonzero: the constant colour, floats' bits, blue first as the
+     * fixed-function shaders export. */
+    v9x_u32 blend_constant;
+    v9x_u32 blend_color[4];
     v9x_u32 alpha_test_control;  /* v9x_eg_3d_alpha_test */
     v9x_u32 alpha_ref;           /* a float's bits */
     v9x_u32 perspective;         /* nonzero: rhw in w, perspective-correct */
@@ -334,6 +377,7 @@ struct v9x_eg_3d_state {
     v9x_u32 interpolants;        /* 1 to V9X_EG_INTERPOLANTS_MAX */
     v9x_u32 kill;                /* nonzero: the PS may kill pixels */
     v9x_u32 ps_depth;            /* nonzero: it exports the depth */
+    v9x_u32 ps_stack;            /* the entries its flow control needs */
     v9x_u32 has_texture;
     v9x_u32 texture_gpu;
     v9x_u32 texture_width;
@@ -345,7 +389,9 @@ struct v9x_eg_3d_state {
      * texture), so W reads the constant 1, as a 565 texture's always
      * does. */
     v9x_u32 texture_opaque;
-    v9x_u32 sampler_word0;       /* v9x_eg_3d_sampler */
+    v9x_u32 sampler_word0;       /* v9x_eg_3d_sampler, _aniso, _border */
+    v9x_u32 lod_bias;            /* signed 5.8 fixed point, 14 bits */
+    v9x_u32 border[4];           /* BORDER_REGISTER's, blue first */
     /* 1 for a single level (linear general, 64-byte rows); more for a
      * chain laid out by v9x_eg_3d_mip_layout, level 1 at mip_gpu, sampled
      * with mip_filter (V9X_EG_MIP_*) over LODs 0 to levels - 1. */
@@ -365,6 +411,16 @@ struct v9x_eg_3d_state {
 v9x_u32 v9x_eg_3d_depth_control(v9x_u32 enable, v9x_u32 write,
                                 v9x_u32 func);
 v9x_u32 v9x_eg_3d_blend(v9x_u32 enable, v9x_u32 src, v9x_u32 dst);
+/* These add bits to the words above and below: V9X_EG_COMB_* to a blend; to
+ * a depth control the stencil test (V9X_EG_FUNC_* and V9X_EG_STENCIL_*), or
+ * with back that of the back faces, when they have their own; to a sampler
+ * the anisotropic filters, ratio 1 to 4 for 2x to 16x, and its border's
+ * type. */
+v9x_u32 v9x_eg_3d_blend_comb(v9x_u32 comb);
+v9x_u32 v9x_eg_3d_stencil(v9x_u32 back, v9x_u32 func, v9x_u32 fail,
+                          v9x_u32 zfail, v9x_u32 pass);
+v9x_u32 v9x_eg_3d_sampler_aniso(v9x_u32 ratio);
+v9x_u32 v9x_eg_3d_sampler_border(v9x_u32 type);
 v9x_u32 v9x_eg_3d_alpha_test(v9x_u32 enable, v9x_u32 func);
 v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
                           v9x_u32 clamp_u, v9x_u32 clamp_v);
@@ -396,7 +452,7 @@ v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
  * tiles both ways and end to end, level 1 at MIP_ADDRESS; its sides must
  * be powers of two.
  */
-#define V9X_EG_MIP_LEVELS_MAX 12u
+#define V9X_EG_MIP_LEVELS_MAX 13u
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
                          v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes);
@@ -421,6 +477,19 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
 int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
                           v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes);
+
+/*
+ * A volume, linear aligned: each level its slices one after another, of
+ * the pitch and rows v9x_eg_3d_mip_layout gives a level of that width and
+ * height, level 1 at MIP_ADDRESS (Linux evergreen_cs.c,
+ * evergreen_cs_track_validate_texture). The sides are powers of two. Fills
+ * each level's offset, a slice's bytes and its pitch in texels; 0 for DXT
+ * and for more levels than the sides allow.
+ */
+int v9x_eg_3d_volume_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
+                            v9x_u32 depth, v9x_u32 levels, v9x_u32 *offsets,
+                            v9x_u32 *slices, v9x_u32 *pitches,
+                            v9x_u32 *total_bytes);
 
 /*
  * DXT textures, 1D_TILED_THIN1 as V9XEG3D /bcmap read them on the HD 5450
@@ -474,7 +543,9 @@ struct v9x_eg_3d_texture {
     v9x_u32 pitch;
     v9x_u32 format;         /* V9X_EG_COLOR_* or V9X_EG_FORMAT_BC* */
     v9x_u32 opaque;         /* nonzero: the fourth field is not alpha */
-    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler */
+    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler, _aniso, _border */
+    v9x_u32 lod_bias;       /* v9x_eg_3d_state's */
+    v9x_u32 border[4];      /* the same, but red first */
     /* As v9x_eg_3d_state's texture_levels, texture_mip_gpu and
      * mip_filter. */
     v9x_u32 levels;
@@ -485,6 +556,8 @@ struct v9x_eg_3d_texture {
     v9x_u32 snorm;
     /* A cube map laid out by v9x_eg_3d_cube_layout. */
     v9x_u32 cube;
+    /* A volume's slices, laid out by v9x_eg_3d_volume_layout; or 0. */
+    v9x_u32 depth;
 };
 struct v9x_eg_3d_ps11 {
     v9x_u32 export_count;   /* the vertex shader's, export n semantic n */
@@ -494,6 +567,10 @@ struct v9x_eg_3d_ps11 {
     struct v9x_eg_3d_texture texture[V9X_EG_PS11_STAGES];
     v9x_u32 constants_gpu;  /* 256-byte aligned */
     v9x_u32 constants_bytes;
+    /* Nonzero: the register the pixel's position, or the sign of its
+     * triangle's facing, is loaded in, plus one. */
+    v9x_u32 position;
+    v9x_u32 face;
 };
 /* state is the one v9x_eg_3d_build_state was given. INVALID_ARGUMENT, with
  * nothing written, for what the hardware cannot take. */

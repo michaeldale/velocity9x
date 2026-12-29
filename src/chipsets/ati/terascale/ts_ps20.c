@@ -1,5 +1,5 @@
 /*
- * Pixel shaders 2.0 and 1.1 to 1.4 as a list of TeraScale groups and
+ * Pixel shaders 1.1 to 3.0 as a list of TeraScale groups and
  * clauses. See
  * velocity9x\ts_ps20.h for what is taken, velocity9x\ts_ps11.h for the list
  * and what it keeps to.
@@ -23,6 +23,8 @@
 #include "velocity9x/ts_ps20.h"
 
 #define V9X_TS20_TEMPS      12u
+#define V9X_TS20_TEMPS30    32u    /* r[]'s size too */
+#define V9X_TS20_INPUTS30   10u
 #define V9X_TS20_SAMPLERS   16u
 #define V9X_TS20_TEXCOORDS  8u
 /* 1.4's r0 to r5; 1.1 to 1.3's r0, r1 and texture registers t0 to t3,
@@ -46,6 +48,17 @@
 /* texld's control: texldp and texldb. */
 #define V9X_TS20_PROJECT    1u
 #define V9X_TS20_BIAS       2u
+/* And two of 3.0's own: texldl and texldd. */
+#define V9X_TS20_LEVEL      3u
+#define V9X_TS20_GRADIENTS  4u
+/* dcl's usages a vertex carries here (d3d9types.h). */
+#define V9X_TS20_USAGE_TEXCOORD 5u
+#define V9X_TS20_USAGE_COLOR    10u
+/* How deep 3.0's flow goes: 24 branches and 4 loops are what the driver
+ * claims, and each call may hold as many again. */
+#define V9X_TS20_LOOPS      4u
+#define V9X_TS20_CALLS      4u
+#define V9X_TS20_FRAMES     64u
 #define V9X_TS20_LINE       16u     /* constants */
 
 /* 1 / (2 pi): SIN and COS take turns, not radians, from R700 on, and want
@@ -55,6 +68,12 @@
 #define V9X_TS20_1_0        0x3f800000ul
 #define V9X_TS20_2_0        0x40000000ul
 
+/* 0 to 9 as floats, for v9x_ts20_relative. */
+static const v9x_u32 v9x_ts20_small[V9X_TS20_INPUTS30] = {
+    0ul, 0x3f800000ul, 0x40000000ul, 0x40400000ul, 0x40800000ul,
+    0x40a00000ul, 0x40c00000ul, 0x40e00000ul, 0x41000000ul, 0x41100000ul
+};
+
 /* Temporaries. */
 #define V9X_TS20_TEMP_WORK   0u     /* scalars, and vectors on their way */
 #define V9X_TS20_TEMP_SOURCE 1u     /* three: a second constant each, or a */
@@ -63,17 +82,30 @@
 #define V9X_TS20_TEMP_KILL   5u     /* the least of texkill's x, y, z */
 #define V9X_TS20_TEMP_RESULT 6u     /* a 1.x result before its range */
 #define V9X_TS20_TEMP_DOTS   7u     /* the texm3x rows' products */
-#define V9X_TS20_TEMP_COUNT  8u
+/* 3.0's. RESULT holds what a predicate then takes or leaves. */
+#define V9X_TS20_TEMP_PRED   8u     /* p0, 1 or 0 a channel */
+#define V9X_TS20_TEMP_POSITION 9u
+#define V9X_TS20_TEMP_FACE   10u
+#define V9X_TS20_TEMP_LOOP   11u    /* four: turns left, aL, its step */
+#define V9X_TS20_TEMP_COUNT  15u
 
 typedef struct v9x_ts20_vec {
     struct v9x_ts_src c[4];
 } V9X_TS20_VEC;
 
+/* An if or a loop not yet ended: its JUMP or ELSE, or its LOOP_START. */
+struct v9x_ts20_frame {
+    v9x_u32 loop;
+    v9x_u32 counts;             /* a loop with an aL */
+    v9x_u32 reg;                /* a loop's LOOP register */
+    v9x_u32 clause;
+};
+
 typedef struct v9x_ts20_gen {
     struct v9x_ts_program *out;
     const struct v9x_ts_ps20_desc *desc;
     v9x_u32 input_reg[V9X_TS_PS20_PARAMS];
-    v9x_u32 r[V9X_TS20_TEMPS];
+    v9x_u32 r[V9X_TS20_TEMPS30];
     v9x_u32 oc;
     v9x_u32 temp[V9X_TS20_TEMP_COUNT];
     v9x_u32 constant;           /* the one this instruction reads in place */
@@ -83,6 +115,12 @@ typedef struct v9x_ts20_gen {
     v9x_u32 legacy;             /* 1.1 to 1.3 */
     v9x_u32 pads;               /* texm3x rows so far, of pad_rows */
     v9x_u32 pad_rows;
+    v9x_u32 sm3;
+    v9x_u32 v_param[V9X_TS20_INPUTS30]; /* 3.0's v#: a PARAM, or NONE */
+    struct v9x_ts20_frame frame[V9X_TS20_FRAMES];
+    v9x_u32 frames;
+    v9x_u32 loops;
+    v9x_u32 branches;
     v9x_u32 unsupported;
     v9x_u32 overflow;
 } V9X_TS20_GEN;
@@ -125,7 +163,7 @@ static void v9x_ts20_reg(V9X_TS20_VEC *vec, v9x_u32 kind, v9x_u32 reg,
 
     v9x_ts20_value(vec, kind, 0u);
     for (c = 0u; c < 4u; ++c) {
-        vec->c[c].reg = (v9x_u8)reg;
+        vec->c[c].reg = (v9x_u16)reg;
         vec->c[c].chan = (v9x_u8)((swizzle >> (2u * c)) & 3u);
     }
 }
@@ -179,6 +217,8 @@ static struct v9x_ts_clause *v9x_ts20_clause(V9X_TS20_GEN *gen, v9x_u32 type,
     clause->first = (v9x_u16)first;
     clause->count = 0u;
     clause->length = 0u;
+    clause->target = V9X_TS_NO_TARGET;
+    clause->pops = 0u;
     return clause;
 }
 
@@ -232,17 +272,16 @@ static void v9x_ts20_group(V9X_TS20_GEN *gen, v9x_u32 op, v9x_u32 dst,
             if (slot->src[s].kind == V9X_TS_SRC_LITERAL) {
                 literals = 1u;
             } else if (slot->src[s].kind == V9X_TS_SRC_CONST) {
-                /* c0 to c31 are two lines, locked together; the fog
-                 * colour's is locked alone. The register is counted from
+                /* The table's lines are locked in pairs, c0 to c31 one of
+                 * them, and the last alone. The register is counted from
                  * the first line locked. */
-                if (slot->src[s].reg >= V9X_TS_PS20_CONSTS) {
-                    line = V9X_TS_PS20_CONSTS / V9X_TS20_LINE;
-                    lines = 1u;
-                    slot->src[s].reg =
-                        (v9x_u8)(slot->src[s].reg - V9X_TS_PS20_CONSTS);
-                } else {
-                    lines = 2u;
-                }
+                line = slot->src[s].reg / (2u * V9X_TS20_LINE) * 2u;
+                lines = (line + 2u) * V9X_TS20_LINE <=
+                                (gen->sm3 != 0ul ? V9X_TS_PS30_CONSTANTS
+                                                 : V9X_TS_PS20_CONSTANTS)
+                            ? 2u : 1u;
+                slot->src[s].reg = (v9x_u16)(slot->src[s].reg -
+                                             line * V9X_TS20_LINE);
             }
         }
     }
@@ -293,7 +332,8 @@ static v9x_u32 v9x_ts20_index(const V9X_TS20_GEN *gen, const V9X_SM_REG *reg,
 {
     v9x_u32 index = (v9x_u32)reg->index + offset;
     v9x_u32 temps = gen->legacy != 0ul ? V9X_TS20_TEMPS11 :
-                    gen->ps1x != 0ul ? V9X_TS20_TEMPS14 : V9X_TS20_TEMPS;
+                    gen->ps1x != 0ul ? V9X_TS20_TEMPS14 :
+                    gen->sm3 != 0ul ? V9X_TS20_TEMPS30 : V9X_TS20_TEMPS;
 
     if (reg->file == V9X_SM_FILE_TEMP && index < temps) {
         return index;
@@ -318,6 +358,29 @@ static v9x_u32 v9x_ts20_source_reg(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
     }
     if (at != V9X_TS20_NONE) {
         return v9x_ts20_take(&gen->r[at], gen->out);
+    }
+    if (gen->sm3 != 0ul) {
+        if (src->file == V9X_SM_FILE_INPUT) {
+            return index < V9X_TS20_INPUTS30 &&
+                           gen->v_param[index] != V9X_TS20_NONE
+                       ? gen->input_reg[gen->v_param[index]]
+                       : V9X_TS20_NONE;
+        }
+        if (src->file == V9X_SM_FILE_CONST) {
+            return index < V9X_TS_PS30_CONSTS ? index : V9X_TS20_NONE;
+        }
+        if (src->file == V9X_SM_FILE_CONSTBOOL) {
+            return index < V9X_TS_PS30_FLAGS ? V9X_TS_PS30_BOOLS + index
+                                             : V9X_TS20_NONE;
+        }
+        if (src->file == V9X_SM_FILE_PREDICATE) {
+            return v9x_ts20_temp(gen, V9X_TS20_TEMP_PRED);
+        }
+        if (src->file == V9X_SM_FILE_MISCTYPE && index < 2u) {
+            return v9x_ts20_temp(gen, index == 0u ? V9X_TS20_TEMP_POSITION
+                                                  : V9X_TS20_TEMP_FACE);
+        }
+        return V9X_TS20_NONE;
     }
     if (src->file == V9X_SM_FILE_INPUT && index < V9X_TS20_COLORS) {
         return gen->input_reg[V9X_TS_PS20_PARAM_COLOR + index];
@@ -369,6 +432,14 @@ static void v9x_ts20_modify(V9X_TS20_GEN *gen, v9x_u32 mod, v9x_u32 n,
         v9x_ts20_value(&k, V9X_TS_SRC_ONE, 0u);
         v9x_ts20_op(gen, V9X_TS_OP_ADD, temp, V9X_TS20_ALL, &less, &k, 0);
         break;
+    case V9X_SM_SRC_ABS:            /* 3.0's: not all instructions can */
+    case V9X_SM_SRC_ABSNEG:
+        v9x_ts20_magnitude(vec);
+        if (mod == V9X_SM_SRC_ABSNEG) {
+            v9x_ts20_negate(vec);
+        }
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, temp, V9X_TS20_ALL, vec, 0, 0);
+        break;
     case V9X_SM_SRC_X2:
         v9x_ts20_op(gen, V9X_TS_OP_ADD, temp, V9X_TS20_ALL, vec, vec, 0);
         break;
@@ -382,34 +453,95 @@ static void v9x_ts20_modify(V9X_TS20_GEN *gen, v9x_u32 mod, v9x_u32 n,
     v9x_ts20_reg(vec, V9X_TS_SRC_GPR, temp, V9X_TS20_XYZW);
 }
 
+/*
+ * v#[aL], in SOURCE + n: of the inputs there are, the one whose number is
+ * aL's more than the register's. The hardware can index its registers, but
+ * the inputs are not in v#'s order there, and this is rare.
+ */
+static void v9x_ts20_relative(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
+                              v9x_u32 n, V9X_TS20_VEC *vec)
+{
+    V9X_TS20_VEC al;
+    V9X_TS20_VEC off;
+    V9X_TS20_VEC v;
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC zero;
+    v9x_u32 temp = v9x_ts20_temp(gen, V9X_TS20_TEMP_SOURCE + n);
+    v9x_u32 work = v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+    v9x_u32 loop = gen->frames;
+    v9x_u32 less;
+    v9x_u32 k;
+
+    while (loop != 0ul && (gen->frame[loop - 1ul].loop == 0u ||
+                           gen->frame[loop - 1ul].counts == 0u)) {
+        --loop;
+    }
+    v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
+    v9x_ts20_reg(vec, V9X_TS_SRC_GPR, temp, src->swizzle);
+    if (loop == 0ul || src->file != V9X_SM_FILE_INPUT ||
+        src->rel_file != V9X_SM_FILE_LOOP) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    v9x_ts20_reg(&al, V9X_TS_SRC_GPR, gen->frame[loop - 1ul].reg, 0x55u);
+    v9x_ts20_value(&off, V9X_TS_SRC_LITERAL, 0u);
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, work, 0u);
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, temp, V9X_TS20_ALL, &zero, 0, 0);
+    for (k = 0u; k < V9X_TS20_INPUTS30; ++k) {
+        if (gen->v_param[k] == V9X_TS20_NONE) {
+            continue;
+        }
+        /* aL + number - k, zero for the one named. */
+        less = k > src->index;
+        for (loop = 0ul; loop < 4ul; ++loop) {
+            off.c[loop].neg = (v9x_u8)less;
+        }
+        v9x_ts20_group(gen, V9X_TS_OP_ADD, work, 0x1u, &al, &off, 0, 0u,
+                       v9x_ts20_small[less != 0u ? k - src->index
+                                                 : src->index - k]);
+        v9x_ts20_reg(&v, V9X_TS_SRC_GPR, gen->input_reg[gen->v_param[k]],
+                     V9X_TS20_XYZW);
+        v9x_ts20_reg(&zero, V9X_TS_SRC_GPR, temp, V9X_TS20_XYZW);
+        v9x_ts20_op(gen, V9X_TS_OP_CNDE, temp, V9X_TS20_ALL, &x, &v, &zero);
+    }
+}
+
 /* Source n of an instruction as an operand, row registers on. The first
  * constant an instruction reads is read in place, and any other through
  * SOURCE + n. */
 static void v9x_ts20_source_at(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
                                v9x_u32 n, v9x_u32 row, V9X_TS20_VEC *vec)
 {
-    v9x_u32 reg = v9x_ts20_source_reg(gen, src, row);
+    v9x_u32 constant = src->file == V9X_SM_FILE_CONST ||
+                       (gen->sm3 != 0ul &&
+                        src->file == V9X_SM_FILE_CONSTBOOL);
+    v9x_u32 reg = V9X_TS20_NONE;
     v9x_u32 temp;
 
-    if (reg == V9X_TS20_NONE) {
-        gen->unsupported = 1ul;
-        v9x_ts20_value(vec, V9X_TS_SRC_ZERO, 0u);
-        return;
+    if (gen->sm3 != 0ul && src->rel != 0u) {
+        v9x_ts20_relative(gen, src, n, vec);
+    } else {
+        reg = v9x_ts20_source_reg(gen, src, row);
+        if (reg == V9X_TS20_NONE) {
+            gen->unsupported = 1ul;
+            v9x_ts20_value(vec, V9X_TS_SRC_ZERO, 0u);
+            return;
+        }
+        v9x_ts20_reg(vec, constant != 0u ? V9X_TS_SRC_CONST : V9X_TS_SRC_GPR,
+                     reg, src->swizzle);
     }
-    v9x_ts20_reg(vec, src->file == V9X_SM_FILE_CONST ? V9X_TS_SRC_CONST
-                                                     : V9X_TS_SRC_GPR,
-                 reg, src->swizzle);
     if (src->mod == V9X_SM_SRC_NEG) {
         v9x_ts20_negate(vec);
     } else if (src->mod != V9X_SM_SRC_NONE) {
-        if (gen->ps1x == 0ul) {
+        if ((src->mod == V9X_SM_SRC_ABS || src->mod == V9X_SM_SRC_ABSNEG)
+                ? gen->sm3 == 0ul : gen->ps1x == 0ul) {
             gen->unsupported = 1ul;
             return;
         }
         v9x_ts20_modify(gen, src->mod, n, vec);
         return;
     }
-    if (src->file != V9X_SM_FILE_CONST) {
+    if (constant == 0u) {
         return;
     }
     if (gen->constant == V9X_TS20_NONE) {
@@ -435,6 +567,9 @@ static v9x_u32 v9x_ts20_destination(V9X_TS20_GEN *gen, const V9X_SM_REG *dst)
     }
     if (dst->file == V9X_SM_FILE_COLOROUT && dst->index == 0u) {
         return v9x_ts20_take(&gen->oc, gen->out);
+    }
+    if (dst->file == V9X_SM_FILE_PREDICATE && gen->sm3 != 0ul) {
+        return v9x_ts20_temp(gen, V9X_TS20_TEMP_PRED);
     }
     if (dst->file == V9X_SM_FILE_DEPTHOUT && dst->index == 0u) {
         return v9x_ts20_take(&gen->od, gen->out);
@@ -792,11 +927,13 @@ static v9x_u32 v9x_ts20_rows11(v9x_u32 op)
 
 /* ---- Lookups ---------------------------------------------------------- */
 
-/* The texture clause the next lookup, of R(src), goes in. A lookup does not
- * see what another in its clause returned, so one that reads such a register
- * starts a new clause. */
+/* The texture clause the next count fetches, of R(a), R(b) and R(c), go in.
+ * A fetch does not see what another in its clause returned, so one that
+ * reads such a register starts a new clause. */
 static struct v9x_ts_clause *v9x_ts20_fetch_clause(V9X_TS20_GEN *gen,
-                                                   v9x_u32 src)
+                                                   v9x_u32 a, v9x_u32 b,
+                                                   v9x_u32 c,
+                                                   v9x_u32 count)
 {
     struct v9x_ts_program *out = gen->out;
     struct v9x_ts_clause *clause;
@@ -805,9 +942,12 @@ static struct v9x_ts_clause *v9x_ts20_fetch_clause(V9X_TS20_GEN *gen,
     if (out->clause_count != 0ul) {
         clause = &out->clause[out->clause_count - 1ul];
         if (clause->type == V9X_TS_CLAUSE_TEXTURE &&
-            clause->count < V9X_TS20_CLAUSE_FETCHES) {
+            clause->count + count <= V9X_TS20_CLAUSE_FETCHES) {
             for (i = 0ul; i < clause->count; ++i) {
-                if (out->fetch[clause->first + i].dst == src) {
+                v9x_u32 dst = out->fetch[clause->first + i].dst;
+
+                if (out->fetch[clause->first + i].op <= V9X_TS_FETCH_GET_V &&
+                    (dst == a || dst == b || dst == c)) {
                     break;
                 }
             }
@@ -874,29 +1014,67 @@ static v9x_u8 v9x_ts20_select(const V9X_TS20_VEC *at, v9x_u32 c)
                                             : at->c[c].chan;
 }
 
+/* The next fetch of the clause, filled but for its op and selects. The room is
+ * v9x_ts20_fetch_clause's to have seen to. */
+static struct v9x_ts_fetch *v9x_ts20_fetch(V9X_TS20_GEN *gen,
+                                           struct v9x_ts_clause *clause,
+                                           v9x_u32 op, v9x_u32 unit,
+                                           const V9X_TS20_VEC *at,
+                                           v9x_u32 dst)
+{
+    struct v9x_ts_program *out = gen->out;
+    struct v9x_ts_fetch *fetch;
+    v9x_u32 c;
+
+    if (clause == 0 || out->fetch_count == V9X_TS_FETCHES_MAX) {
+        gen->overflow = 1ul;
+        return 0;
+    }
+    ++clause->count;
+    ++clause->length;
+    fetch = &out->fetch[out->fetch_count++];
+    fetch->op = (v9x_u8)op;
+    fetch->unit = (v9x_u8)unit;
+    fetch->src = (v9x_u8)at->c[0].reg;
+    fetch->dst = (v9x_u8)dst;
+    fetch->normalised = V9X_TS20_ALL;
+    for (c = 0u; c < 4u; ++c) {
+        fetch->sel[c] = v9x_ts20_select(at, c);
+    }
+    return fetch;
+}
+
 /*
- * Sampler's texture at the coordinates at, a register's channels, into dst's
- * channels of mask. control is texld's: plain, divided by w or biased by it.
+ * Sampler's texture at the coordinates coords, a register's channels, into
+ * dst's channels of mask, its result swizzled. control is texld's (plain,
+ * divided by w or biased by it), LEVEL for a level in w, or GRADIENTS with h
+ * and v the coordinates' steps across and down.
  */
 static void v9x_ts20_lookup(V9X_TS20_GEN *gen, v9x_u32 sampler,
                             const V9X_TS20_VEC *coords, v9x_u32 control,
-                            v9x_u32 dst, v9x_u32 mask, v9x_u32 clamp)
+                            const V9X_TS20_VEC *h, const V9X_TS20_VEC *v,
+                            v9x_u32 swizzle, v9x_u32 dst, v9x_u32 mask,
+                            v9x_u32 clamp)
 {
-    struct v9x_ts_program *out = gen->out;
+    static const v9x_u8 ops[5] = {
+        V9X_TS_FETCH_SAMPLE, V9X_TS_FETCH_SAMPLE, V9X_TS_FETCH_SAMPLE_LB,
+        V9X_TS_FETCH_SAMPLE_L, V9X_TS_FETCH_SAMPLE_G
+    };
     struct v9x_ts_clause *clause;
     struct v9x_ts_fetch *fetch;
     V9X_TS20_VEC value;
     V9X_TS20_VEC one;
     V9X_TS20_VEC at = *coords;
-    v9x_u32 biased = control == V9X_TS20_BIAS;
+    v9x_u32 with_w = control == V9X_TS20_BIAS || control == V9X_TS20_LEVEL;
     v9x_u32 kind = gen->kind[sampler];
-    v9x_u32 src;
     v9x_u32 into;
 
     if ((gen->desc->unbound & (1ul << sampler)) != 0ul) {
         v9x_ts20_value(&value, V9X_TS_SRC_ZERO, 0u);
         v9x_ts20_value(&one, V9X_TS_SRC_ONE, 0u);
         value.c[3] = one.c[3];
+        at = value;
+        v9x_ts20_reorder(&value, &at, swizzle);
         v9x_ts20_op(gen, V9X_TS_OP_MOV, dst, mask, &value, 0, 0);
         return;
     }
@@ -904,65 +1082,132 @@ static void v9x_ts20_lookup(V9X_TS20_GEN *gen, v9x_u32 sampler,
         v9x_ts20_project(gen, &at);
     }
     if (kind == V9X_TS20_SAMPLER_CUBE) {
-        v9x_ts20_cube(gen, &at, biased);
+        v9x_ts20_cube(gen, &at, with_w);
     }
-    src = at.c[0].reg;
 
     /* The lookup writes four channels, unclamped; anything less is moved. */
-    into = clamp == 0u && mask == V9X_TS20_ALL
+    into = clamp == 0u && mask == V9X_TS20_ALL && swizzle == V9X_TS20_XYZW
                ? dst : v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
-    clause = v9x_ts20_fetch_clause(gen, src);
-    if (clause == 0 || out->fetch_count == V9X_TS_FETCHES_MAX) {
-        gen->overflow = 1ul;
+    if (control == V9X_TS20_GRADIENTS) {
+        /* The two steps and the lookup they are for stay together. */
+        clause = v9x_ts20_fetch_clause(gen, at.c[0].reg, h->c[0].reg,
+                                       v->c[0].reg, 3ul);
+        (void)v9x_ts20_fetch(gen, clause, V9X_TS_FETCH_SET_H, sampler, h, 0u);
+        (void)v9x_ts20_fetch(gen, clause, V9X_TS_FETCH_SET_V, sampler, v, 0u);
+    } else {
+        clause = v9x_ts20_fetch_clause(gen, at.c[0].reg, at.c[0].reg,
+                                       at.c[0].reg, 1ul);
+    }
+    fetch = v9x_ts20_fetch(gen, clause, ops[control], sampler, &at, into);
+    if (fetch == 0) {
         return;
     }
-    ++clause->count;
-    ++clause->length;
-    fetch = &out->fetch[out->fetch_count++];
-    fetch->unit = (v9x_u8)sampler;
-    fetch->src = (v9x_u8)src;
-    fetch->dst = (v9x_u8)into;
-    fetch->bias = (v9x_u8)biased;
     fetch->normalised = kind == V9X_TS20_SAMPLER_CUBE ? 0xfu :
                         kind == V9X_TS20_SAMPLER_VOLUME ? 0x7u : 0x3u;
-    fetch->sel[0] = v9x_ts20_select(&at, 0u);
-    fetch->sel[1] = v9x_ts20_select(&at, 1u);
-    fetch->sel[2] = kind == V9X_TS20_SAMPLER_2D ? V9X_TS_SEL_ZERO
-                                                : v9x_ts20_select(&at, 2u);
-    fetch->sel[3] = biased != 0u || kind == V9X_TS20_SAMPLER_CUBE
-                        ? v9x_ts20_select(&at, 3u) : V9X_TS_SEL_ZERO;
+    if (kind == V9X_TS20_SAMPLER_2D) {
+        fetch->sel[2] = V9X_TS_SEL_ZERO;
+    }
+    if (with_w == 0u && kind != V9X_TS20_SAMPLER_CUBE) {
+        fetch->sel[3] = V9X_TS_SEL_ZERO;
+    }
     if (into != dst) {
-        v9x_ts20_reg(&value, V9X_TS_SRC_GPR, into, V9X_TS20_XYZW);
+        v9x_ts20_reg(&value, V9X_TS_SRC_GPR, into, swizzle);
         v9x_ts20_group(gen, V9X_TS_OP_MOV, dst, mask, &value, 0, 0, clamp,
                        0ul);
     }
 }
 
-/* 2.0's texld, texldp and texldb. */
-static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+/* Source n as a register's channels with no sign or magnitude of their own,
+ * which is all a fetch can read. */
+static void v9x_ts20_plain(V9X_TS20_GEN *gen, const V9X_SM_REG *src,
+                           v9x_u32 n, V9X_TS20_VEC *vec)
 {
-    V9X_TS20_VEC at;
-    const V9X_SM_REG *coord = &inst->src[0];
-    v9x_u32 sampler = inst->src[1].index;
-    v9x_u32 dst = v9x_ts20_destination(gen, &inst->dst);
-    v9x_u32 src;
+    v9x_u32 temp;
 
-    if (dst == V9X_TS20_NONE || inst->control > V9X_TS20_BIAS ||
-        inst->sources != 2u || inst->src[1].swizzle != V9X_TS20_XYZW ||
-        coord->file == V9X_SM_FILE_CONST || sampler >= V9X_TS20_SAMPLERS) {
+    v9x_ts20_source_at(gen, src, n, 0u, vec);
+    if (vec->c[0].kind == V9X_TS_SRC_GPR && vec->c[0].neg == 0u &&
+        vec->c[0].abs == 0u) {
+        return;
+    }
+    temp = v9x_ts20_temp(gen, V9X_TS20_TEMP_SOURCE + n);
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, temp, V9X_TS20_ALL, vec, 0, 0);
+    v9x_ts20_reg(vec, V9X_TS_SRC_GPR, temp, V9X_TS20_XYZW);
+}
+
+/* 2.0's and 3.0's texld, texldp and texldb, and 3.0's texldl, texldd, dsx and
+ * dsy, into R(dst). */
+static void v9x_ts20_texld(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
+                           v9x_u32 dst)
+{
+    struct v9x_ts_clause *clause;
+    V9X_TS20_VEC at;
+    V9X_TS20_VEC h;
+    V9X_TS20_VEC v;
+    v9x_u32 sampler = inst->src[1].index;
+    v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u;
+    v9x_u32 control = inst->control;
+    V9X_SM_REG coords;
+    v9x_u32 negate;
+    v9x_u32 into;
+
+    gen->constant = V9X_TS20_NONE;
+    if (inst->op == V9X_SM_OP_DSX || inst->op == V9X_SM_OP_DSY) {
+        /* The register as it is, and its sign on the result: in a branch
+         * the pixels held back do not write a temporary, but they are
+         * still the others' neighbours. A constant has no steps. */
+        coords = inst->src[0];
+        negate = coords.mod == V9X_SM_SRC_NEG;
+        coords.mod = negate != 0u ? V9X_SM_SRC_NONE : coords.mod;
+        if (coords.file == V9X_SM_FILE_CONST) {
+            v9x_ts20_value(&at, V9X_TS_SRC_ZERO, 0u);
+            v9x_ts20_op(gen, V9X_TS_OP_MOV, dst, inst->dst.mask, &at, 0, 0);
+            return;
+        }
+        v9x_ts20_plain(gen, &coords, 0u, &at);
+        into = clamp == 0u && negate == 0u &&
+                       inst->dst.mask == V9X_TS20_ALL
+                   ? dst : v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK);
+        clause = v9x_ts20_fetch_clause(gen, at.c[0].reg, at.c[0].reg,
+                                       at.c[0].reg, 1ul);
+        (void)v9x_ts20_fetch(gen, clause,
+                             inst->op == V9X_SM_OP_DSX ? V9X_TS_FETCH_GET_H
+                                                       : V9X_TS_FETCH_GET_V,
+                             0u, &at, into);
+        if (into != dst) {
+            v9x_ts20_reg(&at, V9X_TS_SRC_GPR, into, V9X_TS20_XYZW);
+            if (negate != 0u) {
+                v9x_ts20_negate(&at);
+            }
+            v9x_ts20_group(gen, V9X_TS_OP_MOV, dst, inst->dst.mask, &at, 0, 0,
+                           clamp, 0ul);
+        }
+        return;
+    }
+    if (control > V9X_TS20_BIAS || inst->sources < 2u ||
+        inst->src[1].rel != 0u || sampler >= V9X_TS20_SAMPLERS ||
+        gen->kind[sampler] < V9X_TS20_SAMPLER_2D ||
+        gen->kind[sampler] > V9X_TS20_SAMPLER_VOLUME) {
         gen->unsupported = 1ul;
         return;
     }
-    src = v9x_ts20_source_reg(gen, coord, 0u);
-    if (gen->kind[sampler] < V9X_TS20_SAMPLER_2D ||
-        gen->kind[sampler] > V9X_TS20_SAMPLER_VOLUME ||
-        src == V9X_TS20_NONE || coord->mod != V9X_SM_SRC_NONE) {
-        gen->unsupported = 1ul;
-        return;
+    v9x_ts20_plain(gen, &inst->src[0], 0u, &at);
+    h = at;
+    v = at;
+    if (inst->op == V9X_SM_OP_TEXLDL) {
+        control = V9X_TS20_LEVEL;
+    } else if (inst->op == V9X_SM_OP_TEXLDD) {
+        /* A cube's would have to go through the face's own axes. */
+        if (inst->sources != 4u ||
+            gen->kind[sampler] != V9X_TS20_SAMPLER_2D) {
+            gen->unsupported = 1ul;
+            return;
+        }
+        control = V9X_TS20_GRADIENTS;
+        v9x_ts20_plain(gen, &inst->src[2], 1u, &h);
+        v9x_ts20_plain(gen, &inst->src[3], 2u, &v);
     }
-    v9x_ts20_reg(&at, V9X_TS_SRC_GPR, src, coord->swizzle);
-    v9x_ts20_lookup(gen, sampler, &at, inst->control, dst, inst->dst.mask,
-                    (inst->dst.mod & V9X_SM_DST_SAT) != 0u);
+    v9x_ts20_lookup(gen, sampler, &at, control, &h, &v, inst->src[1].swizzle,
+                    dst, inst->dst.mask, clamp);
 }
 
 /* texkill: x, y and z of its register as they are now, or at 1.1 to 1.3 of
@@ -1150,7 +1395,8 @@ static void v9x_ts20_texture14(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
                        (inst->dst.mod & V9X_SM_DST_SAT) != 0u, 0ul);
         return;
     }
-    v9x_ts20_lookup(gen, stage, &at, 0u, dst, inst->dst.mask,
+    v9x_ts20_lookup(gen, stage, &at, 0u, 0, 0, V9X_TS20_XYZW, dst,
+                    inst->dst.mask,
                     (inst->dst.mod & V9X_SM_DST_SAT) != 0u);
 }
 
@@ -1194,7 +1440,8 @@ static void v9x_ts20_texbem(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
     v9x_ts20_reorder(&x, &n, 0x55u);
     v9x_ts20_reg(&m, V9X_TS_SRC_CONST, V9X_TS_PS20_BUMP + stage, 0x0eu);
     v9x_ts20_op(gen, V9X_TS_OP_MULADD, address, 0x3u, &x, &m, at);
-    v9x_ts20_lookup(gen, stage, at, 0u, dst, V9X_TS20_ALL, 0u);
+    v9x_ts20_lookup(gen, stage, at, 0u, 0, 0, V9X_TS20_XYZW, dst,
+                    V9X_TS20_ALL, 0u);
     if (inst->op == V9X_SM_OP_TEXBEM) {
         return;
     }
@@ -1384,7 +1631,7 @@ static void v9x_ts20_texture11(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
                     inst->op == V9X_SM_OP_TEX && cube == 0u &&
                             (gen->desc->projected & (1ul << stage)) != 0ul
                         ? V9X_TS20_PROJECT : 0u,
-                    dst, V9X_TS20_ALL, 0u);
+                    0, 0, V9X_TS20_XYZW, dst, V9X_TS20_ALL, 0u);
 }
 
 /* ---- The whole program ------------------------------------------------ */
@@ -1396,12 +1643,506 @@ static int v9x_ts20_is_declaration(v9x_u32 op)
            op == V9X_SM_OP_DEFI || op == V9X_SM_OP_DEFB;
 }
 
+/* ---- Shader 3.0's flow control ---------------------------------------- */
+
+/*
+ * Each piece of flow control is a clause of its own (ts_ps11.h). JUMP and
+ * ELSE never pop: they go to the ELSE or the POP that ends their branch, which
+ * is right whether the hardware pops before it tests, as AMD's manual says of
+ * them, or only when it jumps, as Mesa's compiler has it.
+ */
+static v9x_u32 v9x_ts20_flow(V9X_TS20_GEN *gen, v9x_u32 type, v9x_u32 pops)
+{
+    v9x_u32 at = gen->out->clause_count;
+    struct v9x_ts_clause *clause = v9x_ts20_clause(gen, type, 0ul);
+
+    if (clause != 0) {
+        clause->pops = (v9x_u8)pops;
+        clause->target = V9X_TS_NO_TARGET;
+    }
+    return at;
+}
+
+static void v9x_ts20_target(V9X_TS20_GEN *gen, v9x_u32 clause, v9x_u32 target)
+{
+    if (gen->overflow == 0ul) {
+        gen->out->clause[clause].target = (v9x_u16)target;
+    }
+}
+
+/* The stack the program needs, in the hardware's entries, with loops and
+ * branches this deep: Mesa's callstack_update_max_depth, a loop counted as a
+ * whole row of eight, which is the widest (Cedar's). */
+static void v9x_ts20_stack(V9X_TS20_GEN *gen)
+{
+    v9x_u32 entries = (gen->loops * 8ul + gen->branches + 1ul + 3ul) / 4ul;
+
+    if (entries > gen->out->stack) {
+        gen->out->stack = entries;
+    }
+}
+
+/* From here on only the pixels for which op holds of a's and b's first slots;
+ * the clause that skips the rest when none does, for v9x_ts20_branch_end. */
+static v9x_u32 v9x_ts20_branch(V9X_TS20_GEN *gen, v9x_u32 op,
+                               const V9X_TS20_VEC *a, const V9X_TS20_VEC *b)
+{
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC y;
+
+    v9x_ts20_reorder(&x, a, 0u);
+    v9x_ts20_reorder(&y, b, 0u);
+    ++gen->branches;
+    v9x_ts20_stack(gen);
+    (void)v9x_ts20_flow(gen, V9X_TS_CLAUSE_PUSH, 0u);
+    v9x_ts20_op(gen, op, v9x_ts20_temp(gen, V9X_TS20_TEMP_WORK), 0x1u, &x, &y,
+                0);
+    return v9x_ts20_flow(gen, V9X_TS_CLAUSE_JUMP, 0u);
+}
+
+/* skip is the JUMP, or the ELSE after it. */
+static void v9x_ts20_branch_end(V9X_TS20_GEN *gen, v9x_u32 skip)
+{
+    v9x_ts20_target(gen, skip, v9x_ts20_flow(gen, V9X_TS_CLAUSE_POP, 1u));
+    --gen->branches;
+}
+
+/* A comparison's instruction, V9X_SM_CMP_*, and whether its sources change
+ * places: there is no less-than. set is SETGT and its kin, else PRED_SET*. */
+static v9x_u32 v9x_ts20_compare(v9x_u32 control, v9x_u32 set, v9x_u32 *swap)
+{
+    *swap = control == V9X_SM_CMP_LT || control == V9X_SM_CMP_LE;
+    switch (control) {
+    case V9X_SM_CMP_GT:
+    case V9X_SM_CMP_LT:
+        return set != 0u ? V9X_TS_OP_SETGT : V9X_TS_OP_PRED_SETGT;
+    case V9X_SM_CMP_GE:
+    case V9X_SM_CMP_LE:
+        return set != 0u ? V9X_TS_OP_SETGE : V9X_TS_OP_PRED_SETGE;
+    case V9X_SM_CMP_EQ:
+        return set != 0u ? V9X_TS_OP_SETE : V9X_TS_OP_PRED_SETE;
+    default:
+        return set != 0u ? V9X_TS_OP_SETNE : V9X_TS_OP_PRED_SETNE;
+    }
+}
+
+/* ifc's and breakc's test, or that of a boolean constant or the predicate
+ * (if, callnz, breakp), in flag. */
+static v9x_u32 v9x_ts20_test(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
+                             const V9X_SM_REG *flag)
+{
+    V9X_TS20_VEC a;
+    V9X_TS20_VEC b;
+    V9X_SM_REG plain;
+    v9x_u32 swap;
+    v9x_u32 op;
+
+    gen->constant = V9X_TS20_NONE;
+    if (flag == 0) {
+        v9x_ts20_source_at(gen, &inst->src[0], 0u, 0u, &a);
+        v9x_ts20_source_at(gen, &inst->src[1], 1u, 0u, &b);
+        op = v9x_ts20_compare(inst->control, 0u, &swap);
+        return swap != 0u ? v9x_ts20_branch(gen, op, &b, &a)
+                          : v9x_ts20_branch(gen, op, &a, &b);
+    }
+    plain = *flag;
+    plain.mod = V9X_SM_SRC_NONE;
+    if (flag->mod != V9X_SM_SRC_NONE && flag->mod != V9X_SM_SRC_NOT) {
+        gen->unsupported = 1ul;
+    }
+    v9x_ts20_source_at(gen, &plain, 0u, 0u, &a);
+    v9x_ts20_value(&b, V9X_TS_SRC_ZERO, 0u);
+    return v9x_ts20_branch(gen, flag->mod == V9X_SM_SRC_NOT
+                                    ? V9X_TS_OP_PRED_SETE
+                                    : V9X_TS_OP_PRED_SETNE, &a, &b);
+}
+
+/* The innermost loop's clause, or NONE. */
+static v9x_u32 v9x_ts20_in_loop(const V9X_TS20_GEN *gen)
+{
+    v9x_u32 n;
+
+    for (n = gen->frames; n != 0ul; --n) {
+        if (gen->frame[n - 1ul].loop != 0u) {
+            return n - 1ul;
+        }
+    }
+    return V9X_TS20_NONE;
+}
+
+static struct v9x_ts20_frame *v9x_ts20_frame_push(V9X_TS20_GEN *gen)
+{
+    if (gen->frames == V9X_TS20_FRAMES) {
+        gen->unsupported = 1ul;
+        return 0;
+    }
+    return &gen->frame[gen->frames++];
+}
+
+/*
+ * rep and loop. LOOP + depth holds the turns left, aL and its step, from i#;
+ * a turn begins by leaving the loop when none are left, so one of no turns
+ * runs none.
+ */
+static void v9x_ts20_loop(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    const V9X_SM_REG *count = &inst->src[inst->op == V9X_SM_OP_LOOP ? 1 : 0];
+    struct v9x_ts20_frame *frame;
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC one;
+    V9X_TS20_VEC zero;
+    v9x_u32 reg;
+    v9x_u32 skip;
+
+    if (gen->loops == V9X_TS20_LOOPS || count->file != V9X_SM_FILE_CONSTINT ||
+        count->index >= V9X_TS_PS30_FLAGS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    frame = v9x_ts20_frame_push(gen);
+    if (frame == 0) {
+        return;
+    }
+    reg = v9x_ts20_temp(gen, V9X_TS20_TEMP_LOOP + gen->loops);
+    v9x_ts20_reg(&x, V9X_TS_SRC_CONST, V9X_TS_PS30_INTS + count->index,
+                 V9X_TS20_XYZW);
+    v9x_ts20_op(gen, V9X_TS_OP_MOV, reg, V9X_TS20_RGB, &x, 0, 0);
+    ++gen->loops;
+    v9x_ts20_stack(gen);
+    frame->loop = 1u;
+    frame->counts = inst->op == V9X_SM_OP_LOOP;
+    frame->reg = reg;
+    frame->clause = v9x_ts20_flow(gen, V9X_TS_CLAUSE_LOOP_START, 0u);
+
+    v9x_ts20_reg(&x, V9X_TS_SRC_GPR, reg, 0u);
+    v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
+    skip = v9x_ts20_branch(gen, V9X_TS_OP_PRED_SETGE, &zero, &x);
+    (void)v9x_ts20_flow(gen, V9X_TS_CLAUSE_BREAK, 0u);
+    v9x_ts20_branch_end(gen, skip);
+    v9x_ts20_value(&one, V9X_TS_SRC_ONE, 1u);
+    v9x_ts20_op(gen, V9X_TS_OP_ADD, reg, 0x1u, &x, &one, 0);
+}
+
+static void v9x_ts20_loop_end(V9X_TS20_GEN *gen)
+{
+    struct v9x_ts20_frame *frame;
+    V9X_TS20_VEC al;
+    V9X_TS20_VEC step;
+    v9x_u32 end;
+    v9x_u32 n;
+
+    if (gen->frames == 0ul || gen->frame[gen->frames - 1ul].loop == 0u) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    frame = &gen->frame[--gen->frames];
+    if (frame->counts != 0u) {
+        v9x_ts20_reg(&al, V9X_TS_SRC_GPR, frame->reg, 0x55u);
+        v9x_ts20_reg(&step, V9X_TS_SRC_GPR, frame->reg, 0xaau);
+        v9x_ts20_op(gen, V9X_TS_OP_ADD, frame->reg, 0x2u, &al, &step, 0);
+    }
+    end = v9x_ts20_flow(gen, V9X_TS_CLAUSE_LOOP_END, 0u);
+    v9x_ts20_target(gen, end, frame->clause + 1ul);
+    v9x_ts20_target(gen, frame->clause, end + 1ul);
+    /* Its breaks: those of the loops inside it have theirs already. */
+    for (n = frame->clause; gen->overflow == 0ul && n < end; ++n) {
+        if (gen->out->clause[n].type == V9X_TS_CLAUSE_BREAK &&
+            gen->out->clause[n].target == V9X_TS_NO_TARGET) {
+            v9x_ts20_target(gen, n, end);
+        }
+    }
+    --gen->loops;
+}
+
+static void v9x_ts20_walk30(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program,
+                            v9x_u32 from, v9x_u32 calls);
+
+/* A subroutine's body in place of the call. */
+static void v9x_ts20_call(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program,
+                          const V9X_SM_INST *inst, v9x_u32 calls)
+{
+    v9x_u32 skip = V9X_TS20_NONE;
+    v9x_u32 at;
+
+    for (at = 0ul; at < program->count; ++at) {
+        if (program->inst[at].op == V9X_SM_OP_LABEL &&
+            program->inst[at].src[0].index == inst->src[0].index) {
+            break;
+        }
+    }
+    if (at == program->count || calls == V9X_TS20_CALLS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    if (inst->op == V9X_SM_OP_CALLNZ) {
+        skip = v9x_ts20_test(gen, inst, &inst->src[1]);
+    }
+    v9x_ts20_walk30(gen, program, at + 1ul, calls + 1ul);
+    if (skip != V9X_TS20_NONE) {
+        v9x_ts20_branch_end(gen, skip);
+    }
+}
+
+/* setp: 1 or 0 in each channel of the mask. */
+static void v9x_ts20_setp(V9X_TS20_GEN *gen, const V9X_SM_INST *inst,
+                          v9x_u32 dst)
+{
+    V9X_TS20_VEC a;
+    V9X_TS20_VEC b;
+    v9x_u32 swap;
+    v9x_u32 op = v9x_ts20_compare(inst->control, 1u, &swap);
+
+    gen->constant = V9X_TS20_NONE;
+    v9x_ts20_source_at(gen, &inst->src[0], 0u, 0u, &a);
+    v9x_ts20_source_at(gen, &inst->src[1], 1u, 0u, &b);
+    v9x_ts20_op(gen, op, dst, inst->dst.mask, swap != 0u ? &b : &a,
+                swap != 0u ? &a : &b, 0);
+}
+
+/*
+ * An instruction that writes a register. Under a predicate it writes
+ * PREDICATED instead, and then each channel is taken from there or left by
+ * the predicate's.
+ */
+static void v9x_ts20_write30(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    V9X_TS20_VEC p;
+    V9X_TS20_VEC made;
+    V9X_TS20_VEC old;
+    v9x_u32 predicated = (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
+    v9x_u32 dst = v9x_ts20_destination(gen, &inst->dst);
+    v9x_u32 into = predicated != 0u
+                       ? v9x_ts20_temp(gen, V9X_TS20_TEMP_RESULT) : dst;
+    v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u;
+
+    if (dst == V9X_TS20_NONE) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    switch (inst->op) {
+    case V9X_SM_OP_SETP:
+        v9x_ts20_setp(gen, inst, into);
+        break;
+    case V9X_SM_OP_TEX:
+    case V9X_SM_OP_TEXLDL:
+    case V9X_SM_OP_TEXLDD:
+    case V9X_SM_OP_DSX:
+    case V9X_SM_OP_DSY:
+        v9x_ts20_texld(gen, inst, into);
+        break;
+    default:
+        v9x_ts20_compute(gen, inst, into, clamp);
+        break;
+    }
+    if (predicated == 0u) {
+        return;
+    }
+    v9x_ts20_reg(&p, V9X_TS_SRC_GPR, v9x_ts20_temp(gen, V9X_TS20_TEMP_PRED),
+                 inst->pred.swizzle);
+    v9x_ts20_reg(&made, V9X_TS_SRC_GPR, into, V9X_TS20_XYZW);
+    v9x_ts20_reg(&old, V9X_TS_SRC_GPR, dst, V9X_TS20_XYZW);
+    if (inst->pred.mod == V9X_SM_SRC_NOT) {
+        v9x_ts20_op(gen, V9X_TS_OP_CNDGT, dst, inst->dst.mask, &p, &old,
+                    &made);
+    } else {
+        v9x_ts20_op(gen, V9X_TS_OP_CNDGT, dst, inst->dst.mask, &p, &made,
+                    &old);
+    }
+}
+
+/* The program from instruction from to its ret, or for the main program to
+ * the first label. */
+static void v9x_ts20_walk30(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program,
+                            v9x_u32 from, v9x_u32 calls)
+{
+    struct v9x_ts20_frame *frame;
+    v9x_u32 base = gen->frames;
+    v9x_u32 skip;
+    v9x_u32 i;
+
+    for (i = from; i < program->count && gen->unsupported == 0ul &&
+                   gen->overflow == 0ul; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (v9x_ts20_is_declaration(inst->op)) {
+            continue;
+        }
+        switch (inst->op) {
+        case V9X_SM_OP_RET:
+        case V9X_SM_OP_LABEL:
+            if (gen->frames != base) {
+                gen->unsupported = 1ul;
+            }
+            return;
+        case V9X_SM_OP_IF:
+        case V9X_SM_OP_IFC:
+            skip = v9x_ts20_test(gen, inst, inst->op == V9X_SM_OP_IF
+                                                ? &inst->src[0] : 0);
+            frame = v9x_ts20_frame_push(gen);
+            if (frame != 0) {
+                frame->loop = 0u;
+                frame->clause = skip;
+            }
+            break;
+        case V9X_SM_OP_ELSE:
+            if (gen->frames == base || gen->frame[gen->frames - 1ul].loop) {
+                gen->unsupported = 1ul;
+                return;
+            }
+            skip = v9x_ts20_flow(gen, V9X_TS_CLAUSE_ELSE, 0u);
+            v9x_ts20_target(gen, gen->frame[gen->frames - 1ul].clause, skip);
+            gen->frame[gen->frames - 1ul].clause = skip;
+            break;
+        case V9X_SM_OP_ENDIF:
+            if (gen->frames == base || gen->frame[gen->frames - 1ul].loop) {
+                gen->unsupported = 1ul;
+                return;
+            }
+            v9x_ts20_branch_end(gen, gen->frame[--gen->frames].clause);
+            break;
+        case V9X_SM_OP_REP:
+        case V9X_SM_OP_LOOP:
+            v9x_ts20_loop(gen, inst);
+            break;
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+            if (gen->frames == base) {
+                gen->unsupported = 1ul;
+                return;
+            }
+            v9x_ts20_loop_end(gen);
+            break;
+        case V9X_SM_OP_BREAK:
+        case V9X_SM_OP_BREAKC:
+        case V9X_SM_OP_BREAKP:
+            if (v9x_ts20_in_loop(gen) == V9X_TS20_NONE) {
+                gen->unsupported = 1ul;
+                return;
+            }
+            skip = inst->op == V9X_SM_OP_BREAK
+                       ? V9X_TS20_NONE
+                       : v9x_ts20_test(gen, inst,
+                                       inst->op == V9X_SM_OP_BREAKP
+                                           ? &inst->src[0] : 0);
+            (void)v9x_ts20_flow(gen, V9X_TS_CLAUSE_BREAK, 0u);
+            if (skip != V9X_TS20_NONE) {
+                v9x_ts20_branch_end(gen, skip);
+            }
+            break;
+        case V9X_SM_OP_CALL:
+        case V9X_SM_OP_CALLNZ:
+            v9x_ts20_call(gen, program, inst, calls);
+            break;
+        case V9X_SM_OP_TEXKILL:
+            v9x_ts20_texkill(gen, inst);
+            break;
+        default:
+            v9x_ts20_write30(gen, inst);
+            break;
+        }
+    }
+    if (gen->frames != base) {
+        gen->unsupported = 1ul;
+    }
+}
+
+/* What a 3.0 program finds before its first instruction: vPos, vFace, p0
+ * false, and texkill's least at zero, which kills nothing. */
+static void v9x_ts20_start30(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
+{
+    V9X_TS20_VEC x;
+    V9X_TS20_VEC one;
+    V9X_TS20_VEC minus;
+    V9X_TS20_VEC zero;
+    v9x_u32 kills = 0ul;
+    v9x_u32 predicates = 0ul;
+    v9x_u32 reg;
+    v9x_u32 i;
+
+    v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
+    if (gen->out->position != V9X_TS_NO_REGISTER) {
+        /* The hardware's is the pixel's centre, a half on from Direct3D 9's
+         * whole numbers. z and w, undefined, are zero. */
+        reg = v9x_ts20_temp(gen, V9X_TS20_TEMP_POSITION);
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, gen->out->position, V9X_TS20_XYZW);
+        v9x_ts20_op(gen, V9X_TS_OP_FLOOR, reg, 0x3u, &x, 0, 0);
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, reg, 0xcu, &zero, 0, 0);
+    }
+    if (gen->out->face != V9X_TS_NO_REGISTER) {
+        reg = v9x_ts20_temp(gen, V9X_TS20_TEMP_FACE);
+        v9x_ts20_reg(&x, V9X_TS_SRC_GPR, gen->out->face, 0u);
+        v9x_ts20_value(&one, V9X_TS_SRC_ONE, 0u);
+        v9x_ts20_value(&minus, V9X_TS_SRC_ONE, 1u);
+        v9x_ts20_op(gen, V9X_TS_OP_CNDGT, reg, V9X_TS20_ALL, &x, &one,
+                    &minus);
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        kills |= program->inst[i].op == V9X_SM_OP_TEXKILL;
+        predicates |= program->inst[i].op == V9X_SM_OP_SETP ||
+                      program->inst[i].src[0].file == V9X_SM_FILE_PREDICATE ||
+                      program->inst[i].src[1].file == V9X_SM_FILE_PREDICATE ||
+                      (program->inst[i].flags & V9X_SM_INST_PREDICATED) != 0u;
+    }
+    if (predicates != 0ul) {
+        v9x_ts20_op(gen, V9X_TS_OP_MOV,
+                    v9x_ts20_temp(gen, V9X_TS20_TEMP_PRED), V9X_TS20_ALL,
+                    &zero, 0, 0);
+    }
+    if (kills != 0ul) {
+        v9x_ts20_op(gen, V9X_TS_OP_MOV,
+                    v9x_ts20_temp(gen, V9X_TS20_TEMP_KILL), V9X_TS20_RGB,
+                    &zero, 0, 0);
+    }
+}
+
+
+/* 3.0's dcl of an input: v# is the parameter its usage names. A register
+ * declared twice, for two halves, is taken only as the same one. */
+static void v9x_ts20_declare30(V9X_TS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    v9x_u32 param = V9X_TS20_NONE;
+
+    if (inst->imm[0] == V9X_TS20_USAGE_COLOR &&
+        inst->imm[1] < V9X_TS20_COLORS) {
+        param = V9X_TS_PS20_PARAM_COLOR + inst->imm[1];
+    } else if (inst->imm[0] == V9X_TS20_USAGE_TEXCOORD &&
+               inst->imm[1] < V9X_TS20_TEXCOORDS) {
+        param = V9X_TS_PS20_PARAM_TEXTURE + inst->imm[1];
+    }
+    if (param == V9X_TS20_NONE || inst->dst.index >= V9X_TS20_INPUTS30 ||
+        (gen->v_param[inst->dst.index] != V9X_TS20_NONE &&
+         gen->v_param[inst->dst.index] != param)) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    gen->v_param[inst->dst.index] = param;
+}
+
+/* The parameters a 3.0 operand may read: with v#[aL], any of them. */
+static v9x_u32 v9x_ts20_reads30(const V9X_TS20_GEN *gen,
+                                const V9X_SM_REG *reg)
+{
+    v9x_u32 read = 0ul;
+    v9x_u32 k;
+
+    for (k = 0ul; reg->file == V9X_SM_FILE_INPUT && k < V9X_TS20_INPUTS30;
+         ++k) {
+        if ((k == reg->index || reg->rel != 0u) &&
+            gen->v_param[k] != V9X_TS20_NONE) {
+            read |= 1ul << gen->v_param[k];
+        }
+    }
+    return read;
+}
+
 /* The inputs the program reads, in V9X_TS_PS20_PARAM_* order, a register
  * each, and what each sampler is declared. The hardware wants one input at
  * least. */
 static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
 {
     struct v9x_ts_program *out = gen->out;
+    v9x_u32 position = 0ul;
+    v9x_u32 face = 0ul;
     v9x_u32 read = 0ul;
     v9x_u32 i;
     v9x_u32 s;
@@ -1417,6 +2158,20 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
+        if (inst->op == V9X_SM_OP_DCL && gen->sm3 != 0ul &&
+            inst->dst.file == V9X_SM_FILE_INPUT) {
+            v9x_ts20_declare30(gen, inst);
+            continue;
+        }
+        if (inst->op == V9X_SM_OP_DCL && gen->sm3 != 0ul &&
+            inst->dst.file == V9X_SM_FILE_MISCTYPE) {
+            if (inst->dst.index == 0u) {
+                position = 1ul;
+            } else {
+                face = 1ul;
+            }
+            continue;
+        }
         if (inst->op == V9X_SM_OP_DCL) {
             if (inst->dst.file == V9X_SM_FILE_SAMPLER &&
                 inst->dst.index < V9X_TS20_SAMPLERS) {
@@ -1430,8 +2185,10 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
         for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
             const V9X_SM_REG *src = &inst->src[s];
 
-            if (src->file == V9X_SM_FILE_INPUT &&
-                src->index < V9X_TS20_COLORS) {
+            if (gen->sm3 != 0ul) {
+                read |= v9x_ts20_reads30(gen, src);
+            } else if (src->file == V9X_SM_FILE_INPUT &&
+                       src->index < V9X_TS20_COLORS) {
                 read |= 1ul << (V9X_TS_PS20_PARAM_COLOR + src->index);
             } else if (src->file == V9X_SM_FILE_TEXTURE &&
                        gen->legacy == 0ul && src->index < V9X_TS20_TEXCOORDS) {
@@ -1439,6 +2196,9 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
             }
         }
         /* texkill's register is written as a destination. */
+        if (gen->sm3 != 0ul && inst->op == V9X_SM_OP_TEXKILL) {
+            read |= v9x_ts20_reads30(gen, &inst->dst);
+        }
         if (inst->op == V9X_SM_OP_TEXKILL &&
             inst->dst.file == V9X_SM_FILE_TEXTURE &&
             inst->dst.index < V9X_TS20_TEXCOORDS) {
@@ -1470,6 +2230,8 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
         }
     }
     out->gprs = out->input_count;
+    out->position = position != 0ul ? out->gprs++ : V9X_TS_NO_REGISTER;
+    out->face = face != 0ul ? out->gprs++ : V9X_TS_NO_REGISTER;
 }
 
 /*
@@ -1483,9 +2245,14 @@ static void v9x_ts20_inputs(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
 static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
 {
     V9X_TS20_VEC zero;
-    v9x_u32 written[V9X_TS20_TEMPS];
+    v9x_u32 written[V9X_TS20_TEMPS30];
+    v9x_u32 at_call[V9X_TS20_TEMPS30];
     v9x_u32 clear = 0ul;
     v9x_u32 colour = 0ul;
+    v9x_u32 depth = 0ul;        /* oDepth named, and surely written */
+    v9x_u32 called = 0ul;
+    v9x_u32 deep = 0ul;         /* ifs and loops open, or a subroutine */
+    v9x_u32 sure;
     v9x_u32 columns;
     v9x_u32 rows;
     v9x_u32 mask;
@@ -1494,8 +2261,9 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
     v9x_u32 s;
     v9x_u32 n;
 
-    for (i = 0ul; i < V9X_TS20_TEMPS; ++i) {
+    for (i = 0ul; i < V9X_TS20_TEMPS30; ++i) {
         written[i] = 0ul;
+        at_call[i] = 0ul;
     }
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
@@ -1509,6 +2277,31 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
                 written[n] |= written[n] != 0ul ? 0x8ul : 0ul;
             }
             continue;
+        }
+        /* 3.0: what is written in a branch, a loop or a subroutine may not
+         * have been, and a subroutine sees only what was before the first
+         * call. */
+        switch (inst->op) {
+        case V9X_SM_OP_CALL:
+        case V9X_SM_OP_CALLNZ:
+            for (n = 0ul; called == 0ul && n < V9X_TS20_TEMPS30; ++n) {
+                at_call[n] = written[n];
+            }
+            called = 1ul;
+            continue;
+        case V9X_SM_OP_LABEL:
+            for (n = 0ul; n < V9X_TS20_TEMPS30; ++n) {
+                written[n] = at_call[n];
+            }
+            deep = 0x100ul;
+            continue;
+        case V9X_SM_OP_ENDIF:
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+            deep -= deep != 0ul ? 1ul : 0ul;
+            continue;
+        default:
+            break;
         }
         /* These read what they name as a destination, or at 1.1 to 1.3
          * its coordinate set. */
@@ -1534,13 +2327,29 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
                 }
             }
         }
-        at = v9x_ts20_index(gen, &inst->dst, 0u);
-        if (inst->op == V9X_SM_OP_TEXM3X2PAD ||
+        if (inst->op == V9X_SM_OP_IF || inst->op == V9X_SM_OP_IFC ||
+            inst->op == V9X_SM_OP_REP || inst->op == V9X_SM_OP_LOOP) {
+            ++deep;
+            continue;
+        }
+        if ((inst->flags & V9X_SM_INST_HAS_DST) == 0u ||
+            inst->op == V9X_SM_OP_TEXM3X2PAD ||
             inst->op == V9X_SM_OP_TEXM3X3PAD ||
             inst->op == V9X_SM_OP_TEXM3X2DEPTH) {
-            continue;           /* their register is not written */
+            continue;           /* no register written */
         }
-        if (at != V9X_TS20_NONE) {
+        /* A predicate leaves what was there, which is then read. */
+        at = v9x_ts20_index(gen, &inst->dst, 0u);
+        if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u &&
+            at != V9X_TS20_NONE && (inst->dst.mask & ~written[at]) != 0ul) {
+            clear |= 1ul << at;
+        }
+        sure = deep == 0ul && (inst->flags & V9X_SM_INST_PREDICATED) == 0u;
+        if (inst->dst.file == V9X_SM_FILE_DEPTHOUT) {
+            depth |= sure != 0ul ? 3ul : 1ul;
+        } else if (sure == 0ul) {
+            continue;
+        } else if (at != V9X_TS20_NONE) {
             written[at] |= inst->dst.mask;
         } else if (inst->dst.file == V9X_SM_FILE_COLOROUT) {
             colour |= inst->dst.mask;
@@ -1551,7 +2360,7 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
         clear |= 1ul;
     }
     v9x_ts20_value(&zero, V9X_TS_SRC_ZERO, 0u);
-    for (i = 0ul; i < V9X_TS20_TEMPS; ++i) {
+    for (i = 0ul; i < V9X_TS20_TEMPS30; ++i) {
         if ((clear & (1ul << i)) != 0ul) {
             v9x_ts20_op(gen, V9X_TS_OP_MOV,
                         v9x_ts20_take(&gen->r[i], gen->out), V9X_TS20_ALL,
@@ -1561,6 +2370,10 @@ static void v9x_ts20_clear(V9X_TS20_GEN *gen, const V9X_SM_PROGRAM *program)
     if (gen->ps1x == 0ul && colour != V9X_TS20_ALL) {
         v9x_ts20_op(gen, V9X_TS_OP_MOV, v9x_ts20_take(&gen->oc, gen->out),
                     V9X_TS20_ALL, &zero, 0, 0);
+    }
+    if (depth == 1ul) {
+        v9x_ts20_op(gen, V9X_TS_OP_MOV, v9x_ts20_take(&gen->od, gen->out),
+                    0x1u, &zero, 0, 0);
     }
 }
 
@@ -1576,7 +2389,9 @@ static void v9x_ts20_fog(V9X_TS20_GEN *gen)
     v9x_ts20_reg(&colour, V9X_TS_SRC_GPR, gen->oc, V9X_TS20_XYZW);
     v9x_ts20_group(gen, V9X_TS_OP_MOV, gen->oc, V9X_TS20_ALL, &colour, 0, 0,
                    1u, 0ul);
-    v9x_ts20_reg(&fog, V9X_TS_SRC_CONST, V9X_TS_PS20_FOG, V9X_TS20_XYZW);
+    v9x_ts20_reg(&fog, V9X_TS_SRC_CONST,
+                 gen->sm3 != 0ul ? V9X_TS_PS30_FOG : V9X_TS_PS20_FOG,
+                 V9X_TS20_XYZW);
     v9x_ts20_negate(&fog);
     v9x_ts20_op(gen, V9X_TS_OP_ADD, work, V9X_TS20_RGB, &colour, &fog, 0);
     v9x_ts20_negate(&fog);
@@ -1618,6 +2433,7 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     }
     if (program->pixel == 0ul ||
         !((program->major == 2ul && program->minor == 0ul) ||
+          (program->major == 3ul && program->minor == 0ul) ||
           (program->major == 1ul && program->minor >= 1ul &&
            program->minor <= 4ul))) {
         return V9X_STATUS_UNSUPPORTED;
@@ -1634,9 +2450,16 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     gen.legacy = gen.ps1x != 0ul && program->minor < 4ul;
     gen.pads = 0ul;
     gen.pad_rows = 0ul;
+    gen.sm3 = program->major == 3ul;
+    gen.frames = 0ul;
+    gen.loops = 0ul;
+    gen.branches = 0ul;
+    for (i = 0ul; i < V9X_TS20_INPUTS30; ++i) {
+        gen.v_param[i] = V9X_TS20_NONE;
+    }
     gen.unsupported = 0ul;
     gen.overflow = 0ul;
-    for (i = 0ul; i < V9X_TS20_TEMPS; ++i) {
+    for (i = 0ul; i < V9X_TS20_TEMPS30; ++i) {
         gen.r[i] = V9X_TS20_NONE;
     }
     for (i = 0ul; i < V9X_TS20_TEMP_COUNT; ++i) {
@@ -1646,10 +2469,15 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     out->fetch_count = 0ul;
     out->clause_count = 0ul;
     out->kills = 0ul;
+    out->stack = 0ul;
     v9x_ts20_inputs(&gen, program);
     v9x_ts20_clear(&gen, program);
 
-    for (i = 0ul; i < program->count; ++i) {
+    if (gen.sm3 != 0ul) {
+        v9x_ts20_start30(&gen, program);
+        v9x_ts20_walk30(&gen, program, 0ul, 0ul);
+    }
+    for (i = 0ul; gen.sm3 == 0ul && i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
         const V9X_SM_INST *pair = 0;
 
@@ -1679,7 +2507,13 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
                 v9x_ts20_arithmetic1x(&gen, inst, pair);
             }
         } else if (inst->op == V9X_SM_OP_TEX) {
-            v9x_ts20_texld(&gen, inst);
+            v9x_u32 dst = v9x_ts20_destination(&gen, &inst->dst);
+
+            if (dst == V9X_TS20_NONE) {
+                gen.unsupported = 1ul;
+            } else {
+                v9x_ts20_texld(&gen, inst, dst);
+            }
         } else if (inst->op == V9X_SM_OP_TEXKILL) {
             v9x_ts20_texkill(&gen, inst);
         } else {
@@ -1728,16 +2562,85 @@ static v9x_u32 v9x_ts20_held(v9x_u32 bits)
     return size > V9X_TS20_1_0 ? V9X_TS20_1_0 | (bits & 0x80000000ul) : bits;
 }
 
+/* i# as the loops want it: the turns held to 0 to 255, aL's start, its
+ * step. */
+static void v9x_ts20_int(const v9x_s32 *value, v9x_u32 *out)
+{
+    v9x_s32 turns = value[0] < 0l ? 0l : value[0] > 255l ? 255l : value[0];
+
+    out[0] = v9x_ts20_float_bits((float)turns);
+    out[1] = v9x_ts20_float_bits((float)value[1]);
+    out[2] = v9x_ts20_float_bits((float)value[2]);
+    out[3] = 0ul;
+}
+
+static void v9x_ts20_bool(v9x_u32 value, v9x_u32 *out)
+{
+    v9x_u32 i;
+
+    for (i = 0ul; i < 4ul; ++i) {
+        out[i] = value != 0ul ? V9X_TS20_1_0 : 0ul;
+    }
+}
+
+static void v9x_ts20_flags(const V9X_SM_PROGRAM *program,
+                           const v9x_s32 (*ints)[4], const v9x_u32 *bools,
+                           v9x_u32 *table)
+{
+    static const v9x_s32 none[4];
+    v9x_s32 value[4];
+    v9x_u32 k;
+    v9x_u32 i;
+
+    for (k = 0ul; k < V9X_TS_PS30_FLAGS; ++k) {
+        v9x_ts20_int(ints != 0 ? ints[k] : none,
+                     table + (V9X_TS_PS30_INTS + k) * 4ul);
+        v9x_ts20_bool(bools != 0 ? bools[k] : 0ul,
+                      table + (V9X_TS_PS30_BOOLS + k) * 4ul);
+    }
+    for (k = 0ul; k < program->count; ++k) {
+        const V9X_SM_INST *inst = &program->inst[k];
+
+        if (inst->dst.index >= V9X_TS_PS30_FLAGS) {
+            continue;
+        }
+        if (inst->op == V9X_SM_OP_DEFI) {
+            for (i = 0ul; i < 4ul; ++i) {
+                value[i] = (v9x_s32)inst->imm[i];
+            }
+            v9x_ts20_int(value, table + (V9X_TS_PS30_INTS +
+                                         inst->dst.index) * 4ul);
+        } else if (inst->op == V9X_SM_OP_DEFB) {
+            v9x_ts20_bool(inst->imm[0], table + (V9X_TS_PS30_BOOLS +
+                                                 inst->dst.index) * 4ul);
+        }
+    }
+}
+
+v9x_u32 v9x_ts_ps20_table_dwords(const V9X_SM_PROGRAM *program)
+{
+    return program->major == 3ul ? V9X_TS_PS30_TABLE_DWORDS
+                                 : V9X_TS_PS20_TABLE_DWORDS;
+}
+
+v9x_u32 v9x_ts_ps20_table_fog(const V9X_SM_PROGRAM *program)
+{
+    return (program->major == 3ul ? V9X_TS_PS30_FOG : V9X_TS_PS20_FOG) * 4ul;
+}
+
 void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            const V9X_SM_STAGES *stages,
-                           v9x_u32 table[V9X_TS_PS20_TABLE_DWORDS])
+                           const v9x_s32 (*ints)[4], const v9x_u32 *bools,
+                           v9x_u32 *table)
 {
+    v9x_u32 consts = program->major == 3ul ? V9X_TS_PS30_CONSTS
+                                           : V9X_TS_PS20_CONSTS;
     v9x_u32 at;
     v9x_u32 k;
     v9x_u32 i;
 
-    for (k = 0ul; k < V9X_TS_PS20_CONSTS; ++k) {
+    for (k = 0ul; k < consts; ++k) {
         at = (V9X_TS_PS20_CONST + k) * 4ul;
         for (i = 0ul; i < 4ul; ++i) {
             table[at + i] = c != 0 && k < c_count
@@ -1747,13 +2650,15 @@ void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
     for (k = 0ul; k < program->count; ++k) {
         const V9X_SM_INST *inst = &program->inst[k];
 
-        if (inst->op == V9X_SM_OP_DEF &&
-            inst->dst.index < V9X_TS_PS20_CONSTS) {
+        if (inst->op == V9X_SM_OP_DEF && inst->dst.index < consts) {
             at = (V9X_TS_PS20_CONST + inst->dst.index) * 4ul;
             for (i = 0ul; i < 4ul; ++i) {
                 table[at + i] = inst->imm[i];
             }
         }
+    }
+    if (program->major == 3ul) {
+        v9x_ts20_flags(program, ints, bools, table);
     }
     if (program->major != 1ul) {
         return;

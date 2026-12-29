@@ -53,7 +53,20 @@
 #define V9X_TS_OP_LOG_CLAMPED 16u /* scalar, base 2: of 0, -FLT_MAX */
 #define V9X_TS_OP_SIN       17u /* scalar: of turns, -1 to 1 */
 #define V9X_TS_OP_COS       18u /* scalar, likewise */
-#define V9X_TS_OP_COUNT     19u
+/* Pixel shader 3.0's: 1 or 0, and the four that also take the pixels for
+ * which they do not hold out of what follows. Each of those is the last
+ * group of its clause. */
+#define V9X_TS_OP_CNDE      19u /* three sources, as CNDGT */
+#define V9X_TS_OP_FLOOR     20u
+#define V9X_TS_OP_SETE      21u
+#define V9X_TS_OP_SETGT     22u
+#define V9X_TS_OP_SETGE     23u
+#define V9X_TS_OP_SETNE     24u
+#define V9X_TS_OP_PRED_SETE 25u
+#define V9X_TS_OP_PRED_SETGT 26u
+#define V9X_TS_OP_PRED_SETGE 27u
+#define V9X_TS_OP_PRED_SETNE 28u
+#define V9X_TS_OP_COUNT     29u
 
 /* Where a source comes from. */
 #define V9X_TS_SRC_GPR      0u
@@ -70,8 +83,8 @@
 #define V9X_TS_SCALE_DIV2   3u
 
 struct v9x_ts_src {
+    v9x_u16 reg;            /* a constant's place in a 3.0 table is past 255 */
     v9x_u8 kind;
-    v9x_u8 reg;
     v9x_u8 chan;
     v9x_u8 neg;
     v9x_u8 abs;             /* taken before neg */
@@ -98,11 +111,36 @@ struct v9x_ts_fetch {
     v9x_u8 dst;
     v9x_u8 normalised;      /* bit c: coordinate c runs 0 to 1 */
     v9x_u8 sel[4];
-    v9x_u8 bias;            /* the last select is added to the level */
+    v9x_u8 op;              /* V9X_TS_FETCH_* */
 };
+
+/* What a fetch does: a lookup, its last coordinate added to the level, or
+ * the level itself, or with the steps of the coordinates the two SETs
+ * before it in its clause gave; or the steps across and down of its source
+ * between the pixels of a quad. */
+#define V9X_TS_FETCH_SAMPLE    0u
+#define V9X_TS_FETCH_SAMPLE_LB 1u
+#define V9X_TS_FETCH_SAMPLE_L  2u
+#define V9X_TS_FETCH_SAMPLE_G  3u
+#define V9X_TS_FETCH_GET_H     4u
+#define V9X_TS_FETCH_GET_V     5u
+#define V9X_TS_FETCH_SET_H     6u
+#define V9X_TS_FETCH_SET_V     7u
 
 #define V9X_TS_CLAUSE_ALU     0u
 #define V9X_TS_CLAUSE_TEXTURE 1u
+/* Flow control, a clause of nothing each. target is the clause a jump goes
+ * to: for LOOP_START the one after its LOOP_END, for LOOP_END the one after
+ * its LOOP_START, for BREAK the LOOP_END, for JUMP and ELSE the ELSE or POP
+ * of their branch. pops is POP's. */
+#define V9X_TS_CLAUSE_LOOP_START 2u
+#define V9X_TS_CLAUSE_LOOP_END   3u
+#define V9X_TS_CLAUSE_BREAK      4u
+#define V9X_TS_CLAUSE_JUMP       5u
+#define V9X_TS_CLAUSE_PUSH       6u
+#define V9X_TS_CLAUSE_ELSE       7u
+#define V9X_TS_CLAUSE_POP        8u
+#define V9X_TS_NO_TARGET         0xffffu
 
 struct v9x_ts_clause {
     v9x_u8 type;
@@ -113,18 +151,22 @@ struct v9x_ts_clause {
     v9x_u16 first;          /* into slot[] or fetch[] */
     v9x_u16 count;
     v9x_u16 length;         /* in slots, literals included */
+    v9x_u16 target;         /* flow control's */
+    v9x_u8 pops;
 };
 
 /* A ps_2_0 program's most: 64 instructions of 12 slots (a mad of three
- * constants), 32 lookups of 4, and the clears and the fog. */
-#define V9X_TS_SLOTS_MAX    1024u
-#define V9X_TS_FETCHES_MAX  32u
-#define V9X_TS_CLAUSES_MAX  80u
+ * constants), 32 lookups of 4, and the clears and the fog. A ps_3_0 one of
+ * 512 instructions can need more than this and is then refused. */
+#define V9X_TS_SLOTS_MAX    4096u
+#define V9X_TS_FETCHES_MAX  512u
+#define V9X_TS_CLAUSES_MAX  1024u
 #define V9X_TS_INPUTS_MAX   11u
 #define V9X_TS_PS11_INPUTS  6u     /* of them, a 1.1 program's */
 #define V9X_TS_CLAUSE_SLOTS 128u
 
 #define V9X_TS_NO_DEPTH     0xffffffffu
+#define V9X_TS_NO_REGISTER  0xffffffffu
 
 /* What a 1.1 program's input is: the parameter the vertex shader
  * exports. */
@@ -133,7 +175,7 @@ struct v9x_ts_clause {
 #define V9X_TS_PARAM_COORDS   2u    /* + the coordinate set */
 
 /*
- * A translated program. About 20 KB, so the caller keeps one and does not
+ * A translated program. About 170 KB, so the caller keeps one and does not
  * put it on a stack. Input n is in register n before the first clause: on
  * R6xx and R7xx the SPI loads it there, on Evergreen the encoder's first
  * clause does.
@@ -146,6 +188,11 @@ struct v9x_ts_program {
     v9x_u32 depth;                  /* the register whose x is the */
                                     /* pixel's depth, or NO_DEPTH  */
     v9x_u32 kills;                  /* DB_SHADER_CONTROL KILL_ENABLE */
+    /* 3.0: the registers the pixel's position and its triangle's facing
+     * are loaded in, or NO_REGISTER; and the stack its flow needs. */
+    v9x_u32 position;
+    v9x_u32 face;
+    v9x_u32 stack;
     v9x_u32 slot_count;
     v9x_u32 fetch_count;
     v9x_u32 clause_count;

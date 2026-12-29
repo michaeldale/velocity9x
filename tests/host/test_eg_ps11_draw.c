@@ -468,6 +468,28 @@ static void test_refusals(void)
     good.texture[1].levels = 1ul;
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
     CHECK(v9x_eg_3d_build_ps11(&state, &good, &stream) == V9X_STATUS_OK);
+
+    /* A channel left alone and the constant colour, both in the shader's
+     * order, red first, where the state's is blue first. */
+    for (n = 0ul; n < 8ul; ++n) {
+        state.masked_channels = n;
+        state.blend_constant = 1ul;
+        state.blend_color[0] = 0x10ul;
+        state.blend_color[1] = 0x11ul;
+        state.blend_color[2] = 0x12ul;
+        state.blend_color[3] = 0x13ul;
+        v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+        CHECK(v9x_eg_3d_build_ps11(&state, &good, &stream) == V9X_STATUS_OK);
+        CHECK(read_packets(stream.count));
+        CHECK(context[0x105ul] == 0x12ul && context[0x106ul] == 0x11ul &&
+              context[0x107ul] == 0x10ul && context[0x108ul] == 0x13ul);
+        CHECK(n == 0ul ||
+              context[0x8eul] == (((n & 1ul) != 0ul ? 0ul : 4ul) |
+                                  ((n & 2ul) != 0ul ? 0ul : 2ul) |
+                                  ((n & 4ul) != 0ul ? 0ul : 1ul)));
+    }
+    state.masked_channels = 0ul;
+    state.blend_constant = 0ul;
     v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
     for (n = 0ul; n < 17ul; ++n) {
         ps11 = good;
@@ -526,6 +548,63 @@ static void test_refusals(void)
           resource[8ul + 5ul] == 5ul);
     CHECK(FIELD(sampler[3], 15, 2) == 2ul &&
           sampler[4] == ((5ul * 256ul) << 12));
+
+    /* A volume: dimension 3D, its slices, linear aligned at one level
+     * too; its bias; and a border colour of its own, written to sampler
+     * 1's registers behind the pixels before. */
+    ps11 = good;
+    ps11.texture[1].width = 16ul;
+    ps11.texture[1].height = 16ul;
+    ps11.texture[1].pitch = 64ul;
+    ps11.texture[1].depth = 8ul;
+    ps11.texture[1].lod_bias = 0x3e80ul;
+    ps11.texture[1].sampler_word0 = v9x_eg_3d_sampler(1ul, 1ul, 6ul, 6ul) |
+                                    v9x_eg_3d_sampler_border(3ul);
+    for (n = 0ul; n < 4ul; ++n) {
+        ps11.texture[1].border[n] = 0x100ul + n;
+    }
+    ps11.position = 5ul;
+    ps11.face = 6ul;
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(FIELD(resource[8ul], 0, 3) == 2ul &&
+          FIELD(resource[8ul + 1ul], 0, 14) == 15ul &&
+          FIELD(resource[8ul + 1ul], 14, 13) == 7ul &&
+          FIELD(resource[8ul + 1ul], 28, 4) == 1ul &&
+          resource[8ul + 5ul] == 0ul && sampler[5] == 0x3e80ul);
+    {
+        v9x_u32 border = 0ul;
+        v9x_u32 loaded = 0ul;
+
+        for (n = 0ul; n + 8ul < stream.count; ++n) {
+            if (packets[n] == 0xc0004600ul && packets[n + 1ul] == 0x410ul &&
+                packets[n + 2ul] == 0xc0056800ul &&
+                packets[n + 3ul] == (0xa400ul - 0x8000ul) / 4ul &&
+                packets[n + 4ul] == 1ul && packets[n + 5ul] == 0x100ul &&
+                packets[n + 8ul] == 0x103ul) {
+                ++border;
+            }
+            /* POSITION_ENA and register 4; FRONT_FACE_ENA and 5. */
+            if (packets[n] == 0xc0016900ul &&
+                ((packets[n + 1ul] == 0x1b3ul &&
+                  FIELD(packets[n + 2ul], 8, 7) == (1ul | (4ul << 2))) ||
+                 (packets[n + 1ul] == 0x1b4ul &&
+                  packets[n + 2ul] == 0x5100ul) ||
+                 (packets[n + 1ul] == 0x1b6ul &&
+                  packets[n + 2ul] == 1ul))) {
+                ++loaded;
+            }
+        }
+        CHECK(border == 1ul && loaded == 3ul);
+    }
+    ps11.texture[1].cube = 1ul;
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    ps11.texture[1].cube = 0ul;
+    ps11.position = 33ul;
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
 
     /* Signed: all four FORMAT_COMPs, red from the low byte, and an 8_8's
      * blue 0 and alpha 1. */
