@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-30 HD 5450: one bush of solid blue in the Far Cry demo after a swim; not known to be ours](2026-12-30-far-cry-blue-bush-after-water.md)
 - [2026-12-29 Software Direct3D claims specular highlights and does not draw them on DrawPrimitive; V9XDDP reads 0 on the i5-4570's vbe package, and did in September](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Execute buffers: the core folds fog into the vertex colour and a hardware engine may draw it again; found by reading, measured on no card](2026-12-29-execute-buffers-fold-fog-an-engine-draws-again.md)
 - [2026-12-29 RTX 3080 (M-Y594FB): Half-Life 2, the first DirectX 9 game there, draws right at 15 frames a second at 1920x1080; 47% of the time the CPU waits for the card and 21% for the monitor, not for vertices; colour clears that go through plain memory are suspected, not proved](2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)

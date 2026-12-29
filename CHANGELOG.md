@@ -129,9 +129,16 @@ build identifier so exact guest-tested binaries remain traceable.
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
   DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
-  processor score fell from 191 to 125. No DirectX 9 game has run, and nothing
-  has run on another card of the group
+  processor score fell from 191 to 125. The Far Cry demo's level draws, at 7
+  to 13 frames a second; nothing has run on another card of the group
   ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
+- **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
+  of the picture,** on every card that draws them: the Far Cry demo's trees and
+  sea were missing. There is room for 1,024. On the same Radeons and on the GCN
+  ones, DirectX 9 fixed-function draws also get coordinates made from the
+  vertex's position, and texture matrices, which were ignored: the demo's
+  ground was flat. Run on an HD 5450 only
+  ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 
 ## 1.13.1 - 2026-12-29
 
