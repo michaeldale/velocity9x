@@ -1,5 +1,6 @@
 # Decision records
 - [2026-12-30 Software Direct3D draws specular highlights, added after the texture and before the fog: V9XDDP's two checks go from 0 to 1 on the i5-4570; none seen in 3DMark 2000's frames, no game run](2026-12-30-software-d3d-specular.md)
+- [2026-12-30 Far Cry on the HD 5450 runs at 15.8 fps for the driver's cost per draw, not the card: 87% of the time is in our DLL, over a third of it reading a register twice for each of 2,698 submissions a frame; a trial that keeps the value gives 20.8](2026-12-30-hd5450-far-cry-frame-time.md)
 - [2026-12-30 The Far Cry demo on the HD 5450: its trees, sea and ground were missing for want of room for its 345 pixel shaders and for two stage states looked for under the wrong number; both fixed, it draws at 7 to 13 fps](2026-12-30-hd5450-far-cry-demo.md)
 - [2026-12-29 The Mobility Radeon HD 4570 (M92, an RV710): surveyed, and ported from the HD 4670 with the RV710's microcode, setup and no vertex cache; 2D, Direct3D, OpenGL and Glide right on the first install, 3DMark 2000 1671, no game run](2026-12-29-m92-mobility-hd4570.md)
 - [2026-12-29 Software Direct3D draws fog: 3DMark 2000's far trees fade into the sky as on the HD 4600, and V9XD32 and V9XDDP pass their fog checks on the i5-4570; the execute-buffer path was not run, no game run](2026-12-29-software-d3d-fog.md)
