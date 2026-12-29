@@ -85,8 +85,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
   2.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card; no DirectX 9 game has run, and
-  vertices are still worked out by the processor
+  The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
+  but runs at 15 frames a second at 1920x1080; no other DirectX 9 game has run
   ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
 - **Cards with pixel shaders: no more dots where a surface is drawn in two
   passes.** Max Payne showed white dots on a wall seen through a doorway. The
