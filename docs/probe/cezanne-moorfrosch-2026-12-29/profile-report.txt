@@ -1,0 +1,90 @@
+Samples 373440 of 373440 in [0, 2147483647) ms
+
+By module:
+  97.7%    364904  V9XHAL.DLL
+   1.5%      5666  KERNEL32.DLL
+   0.5%      2031  MF-XXL.EXE
+   0.2%       611  DDRAW.DLL
+   0.0%       159  16-bit cs=033F base=80718000
+   0.0%        37  WINMM.DLL
+   0.0%         9  16-bit cs=003B base=FFFFFFFF
+   0.0%         9  DSOUND.DLL
+   0.0%         6  16-bit cs=015F base=000107A0
+   0.0%         5  ADVAPI32.DLL
+   0.0%         2  unknown
+   0.0%         1  16-bit cs=0167 base=00091200
+
+V9XHAL.DLL by object (share of all samples):
+  97.7%    364754  frame_grab
+   0.0%        70  eng_soc15
+   0.0%        56  vi_sdma
+   0.0%         8  flip_cursor
+   0.0%         3  vi_shader
+   0.0%         2  d3d_vi_map
+   0.0%         2  d3d_core
+   0.0%         2  eng_nv3
+   0.0%         1  sdma41
+   0.0%         1  eng_mga
+   0.0%         1  si_shader
+   0.0%         1  d3d_shader9
+   0.0%         1  eg_dma
+   0.0%         1  rs690_scanout
+   0.0%         1  vi_ps20
+
+V9XHAL.DLL by nearest public symbol:
+  97.7%    364754  frame_grab!v9x_frame_grab_due_
+   0.0%        70  eng_soc15!v9x_soc15_hdp_invalidate_
+   0.0%        56  vi_sdma!v9x_vi_fb_start_
+   0.0%         8  flip_cursor!v9x_flip_cursor_draw_
+   0.0%         2  d3d_vi_map!v9x_d3d_vi_gfx9_layout_
+   0.0%         2  eng_nv3!v9x_nv3_scanout_active_
+   0.0%         2  d3d_core!v9x_d3d_color_key_find_
+   0.0%         2  vi_shader!v9x_vi_shader_solid_vs_
+   0.0%         1  eng_mga!v9x_mga_scanout_active_
+   0.0%         1  rs690_scanout!v9x_rs690_scanout_reset_
+   0.0%         1  sdma41!v9x_sdma41_wptr_
+   0.0%         1  d3d_shader9!v9x_sm_parse_
+   0.0%         1  eg_dma!v9x_eg_dma_plan_fill_
+   0.0%         1  vi_ps20!v9x_vi_ps20_build_
+   0.0%         1  si_shader!v9x_si_shader_wide_vs_gfx9_
+   0.0%         1  vi_shader!v9x_vi_shader_d3d_ps_built_
+
+Timeline (10000 ms windows): top three modules
+    0.0s  V9XHAL.DLL 96%, 16-bit cs=033F base=80718000 2%, MF-XXL.EXE 1%
+   10.0s  V9XHAL.DLL 99%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+   20.0s  V9XHAL.DLL 100%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+   30.0s  V9XHAL.DLL 99%, MF-XXL.EXE 0%, KERNEL32.DLL 0%
+   40.0s  V9XHAL.DLL 99%, MF-XXL.EXE 0%, KERNEL32.DLL 0%
+   50.0s  V9XHAL.DLL 98%, MF-XXL.EXE 1%, KERNEL32.DLL 1%
+   60.0s  V9XHAL.DLL 98%, KERNEL32.DLL 2%, MF-XXL.EXE 0%
+   70.0s  V9XHAL.DLL 98%, KERNEL32.DLL 2%, MF-XXL.EXE 0%
+   80.0s  V9XHAL.DLL 100%, KERNEL32.DLL 0%
+   90.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 1%
+  100.0s  V9XHAL.DLL 90%, KERNEL32.DLL 9%, MF-XXL.EXE 1%
+  110.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, MF-XXL.EXE 0%
+  120.0s  V9XHAL.DLL 94%, KERNEL32.DLL 6%, MF-XXL.EXE 1%
+  130.0s  V9XHAL.DLL 95%, KERNEL32.DLL 4%, MF-XXL.EXE 1%
+  140.0s  V9XHAL.DLL 93%, KERNEL32.DLL 6%, MF-XXL.EXE 1%
+  150.0s  V9XHAL.DLL 95%, KERNEL32.DLL 4%, MF-XXL.EXE 0%
+  160.0s  V9XHAL.DLL 98%, MF-XXL.EXE 1%, KERNEL32.DLL 1%
+  170.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  180.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  190.0s  V9XHAL.DLL 100%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+  200.0s  V9XHAL.DLL 99%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+  210.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  220.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  230.0s  V9XHAL.DLL 100%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+  240.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  250.0s  V9XHAL.DLL 95%, KERNEL32.DLL 3%, MF-XXL.EXE 2%
+  260.0s  V9XHAL.DLL 96%, KERNEL32.DLL 3%, MF-XXL.EXE 1%
+  270.0s  V9XHAL.DLL 99%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+  280.0s  V9XHAL.DLL 97%, MF-XXL.EXE 2%, KERNEL32.DLL 1%
+  290.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  300.0s  V9XHAL.DLL 98%, MF-XXL.EXE 1%, KERNEL32.DLL 1%
+  310.0s  V9XHAL.DLL 94%, DDRAW.DLL 6%, KERNEL32.DLL 0%
+  320.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  330.0s  V9XHAL.DLL 99%, KERNEL32.DLL 1%, MF-XXL.EXE 0%
+  340.0s  V9XHAL.DLL 98%, MF-XXL.EXE 1%, KERNEL32.DLL 1%
+  350.0s  V9XHAL.DLL 99%, KERNEL32.DLL 0%, MF-XXL.EXE 0%
+  360.0s  V9XHAL.DLL 98%, MF-XXL.EXE 1%, KERNEL32.DLL 0%
+  370.0s  V9XHAL.DLL 95%, KERNEL32.DLL 4%, MF-XXL.EXE 1%
