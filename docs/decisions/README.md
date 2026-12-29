@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-29 Pixel shader 2.0 for the HD 5450, straight-line programs: translated and matched to the interpreter in the host model only, not in the driver yet](2026-12-29-terascale-ps20-straight-line.md)
 - [2026-12-29 The decal stage on the HD 5450: a stage with the vertex's colour and the texture's alpha lost its cut-out because the engine never said it draws one; now V9XD9 passes as a whole there; Trinity gets it untested, the GMA 950 still has the gap](2026-12-29-terascale-decal-stage.md)
 - [2026-12-29 DDI 9 on the HD 5450, shaders unchanged: scissor and sized points pass; DDI 9 alone broke the z cut of pre-transformed triangles, which the runtime then leaves to the driver, and the core's cut fixes it; no DirectX 9 game run](2026-12-29-terascale-ddi9-hd5450.md)
 - [2026-12-29 1.13.1 before release: seven PCs and the vbe package on an eighth run, nothing that passed in 1.13.0 fails; windowed DirectDraw presents 0.6 to 0.9 ms slower on three Radeons from the pointer fix](2026-12-29-1.13.1-release-checks.md)

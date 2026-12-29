@@ -1,7 +1,9 @@
 # Radeon HD 5000 to HD 7000 (not GCN): DirectX 9, pixel shaders 2.0 and 3.0
 
 Date: 2026-12-29. Status: step 1 done on the HD 5450
-([record](../decisions/2026-12-29-terascale-ddi9-hd5450.md)); steps 2 to 6 not started.
+([record](../decisions/2026-12-29-terascale-ddi9-hd5450.md)); step 2 done on the
+host ([record](../decisions/2026-12-29-terascale-ps20-straight-line.md)); steps 3
+to 6 not started.
 
 Follows [`ati-terascale-ps11.md`](ati-terascale-ps11.md), whose translator
 list, encoder, shader-core model and draw path this extends, and
@@ -39,7 +41,7 @@ is checked against AMD's manual, Mesa or LLVM in the step that needs it.
 
 | | ps_2_0 / ps_3_0 | Evergreen | Consequence |
 |---|---|---|---|
-| Arithmetic | 64 / 512 slots | clauses of 128 slots | Size is bounded by our 4 KB program slot and the list's 768 slots; both must grow (step 4, step 5) |
+| Arithmetic | 64 / 512 slots | clauses of 128 slots | Size is bounded by our 4 KB program slot, which must grow (step 4), and the list's 1024 slots, enough for 2.0 (step 5 for 3.0) |
 | Temporaries | r0-r11 / r0-r31 | about 120 registers a thread | They fit. The register split between shader stages is set for few registers; a program of 21 has run (measured, 1.1 plan step 3) |
 | Constants | c0-c31 / c0-c223 | constant buffer, locked in lines of 16 | A clause locks two lines, so a program reading widely needs more clauses |
 | rcp, rsq, exp, log, sin, cos | | the fifth (scalar) slot | New instructions; reciprocal exists |

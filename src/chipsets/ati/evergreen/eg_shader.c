@@ -886,7 +886,10 @@ v9x_u32 v9x_eg_shader_d3d_ps_built(const struct v9x_eg_d3d_ps *ps,
 static const v9x_u32 v9x_eg_ts_op[V9X_TS_OP_COUNT] = {
     V9X_EG_ALU_ADD, V9X_EG_ALU_MUL, V9X_EG_ALU_MAX, V9X_EG_ALU_MIN,
     V9X_EG_ALU_MOV, V9X_EG_ALU_DOT4, V9X_EG_ALU_CUBE, V9X_EG_ALU_RECIP_IEEE,
-    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT
+    V9X_EG_ALU_KILLGT, V9X_EG_ALU_MULADD, V9X_EG_ALU_CNDGT,
+    V9X_EG_ALU_CNDGE, V9X_EG_ALU_FRACT, V9X_EG_ALU_RECIPSQRT_IEEE,
+    V9X_EG_ALU_RECIPSQRT_CLAMPED, V9X_EG_ALU_EXP_IEEE,
+    V9X_EG_ALU_LOG_CLAMPED, V9X_EG_ALU_SIN, V9X_EG_ALU_COS
 };
 static const v9x_u32 v9x_eg_ts_src[6] = {
     0ul, V9X_EG_ALU_SRC_KCACHE0, V9X_EG_ALU_SRC_0, V9X_EG_ALU_SRC_1,
@@ -994,8 +997,9 @@ v9x_status v9x_eg_shader_from_ts(const struct v9x_ts_program *program,
             continue;
         }
         if (clause->constants != 0u) {
-            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul, 0ul,
-                                          1ul, out + cf);
+            cf += v9x_eg_cf_alu_constants(at / 2ul, clause->length, 0ul,
+                                          clause->line,
+                                          clause->constants, out + cf);
         } else {
             cf += v9x_eg_cf_alu(at / 2ul, clause->length, out + cf);
         }

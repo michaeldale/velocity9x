@@ -1,0 +1,767 @@
+/*
+ * The TeraScale pixel shader 2.0 translator (src\chipsets\ati\terascale\
+ * ts_ps20.c) and the Evergreen words made from its list: each program run
+ * in the shader core model (ts_sim.c) and held to the reference interpreter
+ * (src\display32\d3d\d3d_shader9_ref.c). Step 2 of docs\plans\
+ * ati-terascale-dx9.md.
+ *
+ * The named programs are test_vi_ps20.c's, which hands each one here as it
+ * runs it. One the translator does not take yet must be refused; which those
+ * are is worked out here from the program, so a refusal that should not be
+ * is a failure and not a skipped case. This file adds random programs and
+ * the limits.
+ *
+ * What it cannot show is the hardware disagreeing with the model: that waits
+ * for the probe and the card.
+ */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ts_ps20_check.h"
+#include "ts_sim.h"
+#include "velocity9x/eg_shader.h"
+#include "velocity9x/ts_ps20.h"
+
+static unsigned int failures;
+#define CHECK(e) do { if (!(e)) { ++failures; \
+    printf("FAIL %s:%u: %s\n", __FILE__, (unsigned int)__LINE__, #e); \
+} } while (0)
+
+#define PROGRAM_DWORDS 4096ul
+/* Past this a random program's result is not compared: its rounding has
+ * been magnified with it. */
+#define WILD           1.0e4
+
+static struct v9x_ts_program list;
+static struct v9x_ts_sim sim;
+static v9x_u32 code[PROGRAM_DWORDS];
+static v9x_u32 table[V9X_TS_PS20_TABLE_DWORDS];
+
+static v9x_u32 programs;
+static v9x_u32 refused;
+static v9x_u32 most_words;
+static v9x_u32 most_gprs;
+static v9x_u32 most_slots;
+static v9x_u32 most_clauses;
+
+static v9x_ts_texel_fn sampled_with;
+static v9x_u32 sampled_unbound;
+static const char *sampler_wrong;
+
+static v9x_u32 as_bits(float value)
+{
+    v9x_u32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/* Asked of the bits: Open Watcom's `x < limit` is true for a NaN. */
+static int finite(float value)
+{
+    return (as_bits(value) & 0x7f800000ul) != 0x7f800000ul;
+}
+
+static int near_to(float got, float want, float tolerance)
+{
+    double scale = fabs((double)want) > 1.0 ? fabs((double)want) : 1.0;
+
+    if (as_bits(got) == as_bits(want)) {
+        return 1;
+    }
+    return finite(got) && finite(want) &&
+           fabs((double)got - (double)want) <= (double)tolerance * scale;
+}
+
+static void sim_sample(void *user, v9x_u32 unit, v9x_u32 normalised,
+                       const float coords[4], float rgba[4])
+{
+    (void)user;
+    if (unit > 15ul || (sampled_unbound & (1ul << unit)) != 0ul) {
+        sampler_wrong = "a sampler with no texture sampled";
+    }
+    if (normalised != 3ul) {
+        sampler_wrong = "coordinates not normalised";
+    }
+    if (coords[2] != 0.0f || coords[3] != 0.0f) {
+        sampler_wrong = "a flat texture given a third coordinate";
+    }
+    sampled_with(unit, 2ul, coords, 0.0f, rgba);
+}
+
+/* What step 2 takes. */
+static int taken(const V9X_SM_PROGRAM *program)
+{
+    v9x_u32 i;
+
+    if (program->pixel == 0ul || program->major != 2ul ||
+        program->minor != 0ul) {
+        return 0;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op == V9X_SM_OP_TEXKILL ||
+            (inst->op == V9X_SM_OP_TEX && inst->control != 0u) ||
+            (inst->op == V9X_SM_OP_DCL &&
+             inst->dst.file == V9X_SM_FILE_SAMPLER && inst->imm[2] != 2ul) ||
+            ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+             (inst->dst.file == V9X_SM_FILE_DEPTHOUT ||
+              (inst->dst.file == V9X_SM_FILE_COLOROUT &&
+               inst->dst.index != 0u)))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int scalar_op(v9x_u32 op)
+{
+    return op == V9X_TS_OP_RECIP || op == V9X_TS_OP_RSQ ||
+           op == V9X_TS_OP_RSQ_CLAMPED || op == V9X_TS_OP_EXP ||
+           op == V9X_TS_OP_LOG_CLAMPED || op == V9X_TS_OP_SIN ||
+           op == V9X_TS_OP_COS;
+}
+
+/* What ts_ps11.h promises of every list, whichever encoder reads it. */
+static const char *list_broken(void)
+{
+    const struct v9x_ts_slot *slot;
+    const struct v9x_ts_clause *clause;
+    long reg[3];
+    long constant = -1l;
+    v9x_u32 c;
+    v9x_u32 i;
+    v9x_u32 s;
+    v9x_u32 group = 0ul;
+
+    reg[0] = reg[1] = reg[2] = -1l;
+    for (c = 0ul; c < list.clause_count; ++c) {
+        clause = &list.clause[c];
+        if (clause->count == 0u || clause->length > V9X_TS_CLAUSE_SLOTS) {
+            return "a clause empty or too long";
+        }
+        for (i = 0ul; clause->type == V9X_TS_CLAUSE_ALU && i < clause->count;
+             ++i) {
+            slot = &list.slot[clause->first + i];
+            ++group;
+            for (s = 0ul; s < 3ul; ++s) {
+                if (slot->src[s].kind == V9X_TS_SRC_GPR) {
+                    if (reg[s] != -1l && reg[s] != (long)slot->src[s].reg) {
+                        return "two registers in one source position";
+                    }
+                    reg[s] = (long)slot->src[s].reg;
+                } else if (slot->src[s].kind == V9X_TS_SRC_CONST) {
+                    if (constant != -1l &&
+                        constant != (long)slot->src[s].reg) {
+                        return "two constants in one group";
+                    }
+                    constant = (long)slot->src[s].reg;
+                    if (slot->src[s].reg >= clause->constants * 16u) {
+                        return "a constant its clause did not lock";
+                    }
+                }
+            }
+            if (scalar_op(slot->op) && (group != 1ul || slot->last == 0u)) {
+                return "a scalar instruction not alone";
+            }
+            if (slot->last != 0u) {
+                group = 0ul;
+                reg[0] = reg[1] = reg[2] = -1l;
+                constant = -1l;
+            }
+        }
+        if (group != 0ul) {
+            return "a clause ends inside a group";
+        }
+    }
+    return 0;
+}
+
+static void note_largest(v9x_u32 words)
+{
+    ++programs;
+    most_words = words > most_words ? words : most_words;
+    most_gprs = list.gprs > most_gprs ? list.gprs : most_gprs;
+    most_slots = list.slot_count > most_slots ? list.slot_count : most_slots;
+    most_clauses = list.clause_count > most_clauses ? list.clause_count
+                                                    : most_clauses;
+}
+
+/* Input a of lane, in V9X_TS_PS20_PARAM_* numbers. */
+static float input_of(const V9X_SM_QUAD *quad,
+                      const struct v9x_ts_ps20_case *with, v9x_u32 lane,
+                      v9x_u32 a, v9x_u32 c)
+{
+    if (a == V9X_TS_PS20_PARAM_FOG) {
+        return with->fog_factor[lane];
+    }
+    return a < V9X_TS_PS20_PARAM_TEXTURE
+               ? quad->v[lane][a][c]
+               : quad->t[lane][a - V9X_TS_PS20_PARAM_TEXTURE][c];
+}
+
+static unsigned int check_lane(const char *name, const V9X_SM_QUAD *quad,
+                               const V9X_SM_RESULT *result,
+                               const struct v9x_ts_ps20_case *with,
+                               v9x_u32 lane, v9x_u32 words)
+{
+    float want;
+    v9x_u32 a;
+    v9x_u32 c;
+
+    v9x_ts_sim_reset(&sim, V9X_TS_SIM_PIXEL, list.gprs);
+    sim.params_in = list.input_count;
+    for (a = 0ul; a < list.input_count; ++a) {
+        for (c = 0ul; c < 4ul; ++c) {
+            sim.param_in[a][c] = input_of(quad, with, lane, list.input[a], c);
+        }
+    }
+    sim.constants[0] = (const float *)table;
+    sim.constant_count[0] = V9X_TS_PS20_CONSTANTS;
+    sim.sample = sim_sample;
+    sampler_wrong = 0;
+    if (!v9x_ts_sim_run(&sim, code, words)) {
+        printf("FAIL ts_ps20 %s: the model stopped at dword %lu of %lu "
+               "(%s)\n", name, (unsigned long)sim.error_at,
+               (unsigned long)words, sim.error);
+        return 1u;
+    }
+    if (sampler_wrong != 0) {
+        printf("FAIL ts_ps20 %s: pixel %lu: %s\n", name, (unsigned long)lane,
+               sampler_wrong);
+        return 1u;
+    }
+    for (c = 0ul; c < 4ul; ++c) {
+        want = result->oc[lane][0][c];
+        if (with->fog != 0ul) {
+            want = want < 0.0f ? 0.0f : want > 1.0f ? 1.0f : want;
+            if (c < 3ul) {
+                want = (want - with->fog_rgb[c]) * with->fog_factor[lane] +
+                       with->fog_rgb[c];
+            }
+        }
+        if (!near_to(sim.colour[c], want, with->tolerance)) {
+            printf("FAIL ts_ps20 %s: pixel %lu channel %lu: program %g, "
+                   "interpreter %g\n", name, (unsigned long)lane,
+                   (unsigned long)c, (double)sim.colour[c], (double)want);
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
+unsigned int v9x_ts_check_ps20(const char *name,
+                               const V9X_SM_PROGRAM *program,
+                               const V9X_SM_CONSTANTS *constants,
+                               const V9X_SM_QUAD *quad,
+                               const V9X_SM_RESULT *result,
+                               const struct v9x_ts_ps20_case *with)
+{
+    struct v9x_ts_ps20_desc desc;
+    const char *broken;
+    v9x_status status;
+    v9x_u32 words = 0ul;
+    v9x_u32 lane;
+    v9x_u32 c;
+
+    desc.unbound = with->unbound;
+    desc.fog = with->fog;
+    status = v9x_ts_ps20_build(program, &desc, &list);
+    if (!taken(program)) {
+        ++refused;
+        if (status != V9X_STATUS_UNSUPPORTED) {
+            printf("FAIL ts_ps20 %s: status %lu, not refused\n", name,
+                   (unsigned long)status);
+            return 1u;
+        }
+        return 0u;
+    }
+    if (status != V9X_STATUS_OK) {
+        printf("FAIL ts_ps20 %s: does not translate (status %lu)\n", name,
+               (unsigned long)status);
+        return 1u;
+    }
+    broken = list_broken();
+    if (broken != 0) {
+        printf("FAIL ts_ps20 %s: %s\n", name, broken);
+        return 1u;
+    }
+    status = v9x_eg_shader_from_ts(&list, code, PROGRAM_DWORDS, &words);
+    if (status != V9X_STATUS_OK) {
+        printf("FAIL ts_ps20 %s: does not encode (status %lu)\n", name,
+               (unsigned long)status);
+        return 1u;
+    }
+    note_largest(words);
+
+    /* The fog constant is the caller's; the ones nobody writes are junk. */
+    memset(table, 0xcc, sizeof(table));
+    v9x_ts_ps20_constants(program, constants->c, constants->c_count, table);
+    for (c = 0ul; c < 3ul && with->fog != 0ul; ++c) {
+        table[V9X_TS_PS20_FOG * 4u + c] = as_bits(with->fog_rgb[c]);
+    }
+    sampled_with = with->texel;
+    sampled_unbound = with->unbound;
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        if (check_lane(name, quad, result, with, lane, words) != 0u) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
+/* ---- Random programs ------------------------------------------------- */
+
+static v9x_u32 seed;
+
+static v9x_u32 pick(v9x_u32 count)
+{
+    seed = seed * 1664525ul + 1013904223ul;
+    return ((seed >> 16) & 0x7ffful) % count;
+}
+
+/* -1 to 1. */
+static float pick_float(void)
+{
+    return (float)pick(2001ul) / 1000.0f - 1.0f;
+}
+
+static v9x_u32 token[1024];     /* the longest here is 535 */
+static v9x_u32 used;
+static V9X_SM_INST parsed[256];
+
+static void put(v9x_u32 value)
+{
+    if (used < sizeof(token) / sizeof(token[0])) {
+        token[used++] = value;
+    }
+}
+
+#define FILEBITS(f) ((((v9x_u32)(f) & 7ul) << 28) | \
+                     ((((v9x_u32)(f) >> 3) & 3ul) << 11))
+#define OP(op, length) ((v9x_u32)(op) | ((v9x_u32)(length) << 24))
+#define DST(f, n, mask) (0x80000000ul | FILEBITS(f) | (n) | \
+                         ((v9x_u32)(mask) << 16))
+#define SRC(f, n, swz) (0x80000000ul | FILEBITS(f) | (n) | \
+                        ((v9x_u32)(swz) << 16))
+#define SAT     0x00100000ul
+#define NEGATE  0x01000000ul
+#define XYZW    0xe4ul
+#define PS_2_0  0xffff0200ul
+#define END     0x0000fffful
+#define RANDOM_TEMPS 5ul
+
+static v9x_u32 live;        /* r registers written whole */
+
+/* A source: with exact, an input or a constant only, whose value both sides
+ * hold bit for bit. */
+static v9x_u32 pick_source(int exact)
+{
+    v9x_u32 modifier = pick(3ul) == 0ul ? NEGATE : 0ul;
+    v9x_u32 swizzle = pick(3ul) == 0ul ? pick(256ul) : XYZW;
+    v9x_u32 n;
+
+    switch (pick(exact ? 3ul : 6ul)) {
+    case 0ul:
+        return SRC(V9X_SM_FILE_CONST, pick(32ul), swizzle) | modifier;
+    case 1ul:
+        return SRC(V9X_SM_FILE_TEXTURE, pick(8ul), swizzle) | modifier;
+    case 2ul:
+        return SRC(V9X_SM_FILE_INPUT, pick(2ul), swizzle) | modifier;
+    default:
+        n = pick(RANDOM_TEMPS);
+        while ((live & (1ul << n)) == 0ul) {
+            n = (n + 1ul) % RANDOM_TEMPS;
+        }
+        return SRC(V9X_SM_FILE_TEMP, n, swizzle) | modifier;
+    }
+}
+
+/*
+ * One instruction. frc and cmp jump, and so are asked only of values both
+ * sides hold exactly; rcp, rsq, log, exp and pow, which can grow without
+ * limit, always saturate.
+ */
+static void random_instruction(void)
+{
+    static const struct {
+        v9x_u8 op;
+        v9x_u8 sources;
+        v9x_u8 mask;
+        v9x_u8 kind;        /* 1 src0 exact, 2 saturate, 3 replicated */
+    } forms[] = {
+        { V9X_SM_OP_MOV, 1u, 15u, 0u }, { V9X_SM_OP_ADD, 2u, 15u, 0u },
+        { V9X_SM_OP_SUB, 2u, 15u, 0u }, { V9X_SM_OP_MUL, 2u, 15u, 0u },
+        { V9X_SM_OP_MAD, 3u, 15u, 0u }, { V9X_SM_OP_MIN, 2u, 15u, 0u },
+        { V9X_SM_OP_MAX, 2u, 15u, 0u }, { V9X_SM_OP_LRP, 3u, 15u, 0u },
+        { V9X_SM_OP_ABS, 1u, 15u, 0u }, { V9X_SM_OP_DP3, 2u, 15u, 0u },
+        { V9X_SM_OP_DP4, 2u, 15u, 0u }, { V9X_SM_OP_CRS, 2u, 7u, 0u },
+        { V9X_SM_OP_FRC, 1u, 15u, 1u }, { V9X_SM_OP_CMP, 3u, 15u, 1u },
+        { V9X_SM_OP_RCP, 1u, 15u, 3u }, { V9X_SM_OP_RSQ, 1u, 15u, 3u },
+        { V9X_SM_OP_EXP, 1u, 15u, 3u }, { V9X_SM_OP_LOG, 1u, 15u, 3u },
+        { V9X_SM_OP_NRM, 1u, 15u, 2u }, { V9X_SM_OP_MAD, 3u, 15u, 0u }
+    };
+    v9x_u32 form = pick(sizeof(forms) / sizeof(forms[0]));
+    v9x_u32 dst = pick(RANDOM_TEMPS);
+    v9x_u32 mask = forms[form].mask;
+    v9x_u32 kind = forms[form].kind;
+    v9x_u32 source;
+    v9x_u32 at;
+    v9x_u32 s;
+
+    /* Part of a register only once all of it was written. */
+    if ((live & (1ul << dst)) != 0ul) {
+        mask &= pick(15ul) + 1ul;
+        mask = mask == 0ul ? 1ul : mask;
+    } else if (mask != 15ul) {
+        return;
+    }
+    put(OP(forms[form].op, forms[form].sources + 1ul));
+    at = used;
+    put(0ul);
+    for (s = 0ul; s < forms[form].sources; ++s) {
+        source = pick_source(s == 0ul && (kind == 1ul || kind == 3ul));
+        if (kind == 3ul) {
+            source = (source & ~0x00ff0000ul) | ((pick(4ul) * 0x55ul) << 16);
+        }
+        put(source);
+    }
+    token[at] = DST(V9X_SM_FILE_TEMP, dst, mask) |
+                (kind >= 2ul || pick(2ul) != 0ul ? SAT : 0ul);
+    if (mask == 15ul) {
+        live |= 1ul << dst;
+    }
+}
+
+static void random_lookup(void)
+{
+    v9x_u32 dst = pick(RANDOM_TEMPS);
+
+    put(OP(V9X_SM_OP_TEX, 3ul));
+    put(DST(V9X_SM_FILE_TEMP, dst, 15ul));
+    /* Half of them of a register, r0 or the one they write: a lookup that
+     * depends on an earlier one. */
+    put(pick(2ul) == 0ul
+            ? SRC(V9X_SM_FILE_TEXTURE, pick(8ul), XYZW)
+            : SRC(V9X_SM_FILE_TEMP, (live & (1ul << dst)) != 0ul ? dst : 0ul,
+                  XYZW));
+    put(SRC(V9X_SM_FILE_SAMPLER, pick(16ul), XYZW));
+    live |= 1ul << dst;
+}
+
+static void random_texel(v9x_u32 sampler, v9x_u32 count, const float *coords,
+                         float bias, float rgba[4])
+{
+    double s = 0.3 * (double)sampler + (double)bias;
+    v9x_u32 k;
+
+    for (k = 0ul; k < count; ++k) {
+        s += (double)coords[k] * (0.31 + 0.17 * (double)k);
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        rgba[k] = (float)(0.5 + 0.45 * sin(s + 0.7 * (double)k));
+    }
+}
+
+static int random_wild;
+static v9x_u32 random_unbound;
+
+static void random_interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
+                                      float rgba[4])
+{
+    (void)user;
+    if ((random_unbound & (1ul << req->sampler)) != 0ul) {
+        rgba[0] = rgba[1] = rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        return;
+    }
+    if (!finite(req->coord[0]) || !finite(req->coord[1]) ||
+        fabs((double)req->coord[0]) > 100.0 ||
+        fabs((double)req->coord[1]) > 100.0) {
+        random_wild = 1;
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
+        return;
+    }
+    random_texel(req->sampler, 2ul, req->coord, 0.0f, rgba);
+}
+
+/* The declarations every program here starts with: t0-t7, v0, v1, s0-s15. */
+static void put_declarations(void)
+{
+    v9x_u32 i;
+
+    used = 0ul;
+    put(PS_2_0);
+    for (i = 0ul; i < 8ul; ++i) {
+        put(OP(V9X_SM_OP_DCL, 2ul));
+        put(0x80000000ul);
+        put(DST(V9X_SM_FILE_TEXTURE, i, 15ul));
+    }
+    for (i = 0ul; i < 2ul; ++i) {
+        put(OP(V9X_SM_OP_DCL, 2ul));
+        put(0x80000000ul);
+        put(DST(V9X_SM_FILE_INPUT, i, 15ul));
+    }
+    for (i = 0ul; i < 16ul; ++i) {
+        put(OP(V9X_SM_OP_DCL, 2ul));
+        put(0x90000000ul);
+        put(DST(V9X_SM_FILE_SAMPLER, i, 15ul));
+    }
+}
+
+/* The program in token[], over random constants and inputs, against the
+ * interpreter. 0 where the interpreter's own numbers grew too wild to
+ * compare. */
+static int hold(const char *name, v9x_u32 fog, v9x_u32 unbound)
+{
+    static float constants_c[32][4];
+    static V9X_SM_QUAD quad;
+    static V9X_SM_RESULT result;
+    V9X_SM_CONSTANTS constants;
+    V9X_SM_PROGRAM program;
+    struct v9x_ts_ps20_case with;
+    v9x_u32 where;
+    v9x_u32 i;
+    v9x_u32 k;
+    v9x_u32 c;
+
+    memset(&program, 0, sizeof(program));
+    program.inst = parsed;
+    program.room = (v9x_u32)(sizeof(parsed) / sizeof(parsed[0]));
+    if (v9x_sm_parse(token, used, &program, &where) != V9X_SM_OK) {
+        printf("FAIL ts_ps20 %s: does not parse at %lu\n", name,
+               (unsigned long)where);
+        ++failures;
+        return 1;
+    }
+    for (k = 0ul; k < 32ul; ++k) {
+        for (c = 0ul; c < 4ul; ++c) {
+            constants_c[k][c] = pick_float();
+        }
+    }
+    memset(&constants, 0, sizeof(constants));
+    constants.c = (const float (*)[4])constants_c;
+    constants.c_count = 32ul;
+    memset(&quad, 0, sizeof(quad));
+    memset(&result, 0, sizeof(result));
+    for (i = 0ul; i < V9X_SM_LANES; ++i) {
+        for (c = 0ul; c < 4ul; ++c) {
+            for (k = 0ul; k < 2ul; ++k) {
+                quad.v[i][k][c] = pick_float();
+            }
+            for (k = 0ul; k < 8ul; ++k) {
+                quad.t[i][k][c] = 2.0f * pick_float();
+            }
+        }
+        with.fog_factor[i] = 0.5f + 0.5f * pick_float();
+    }
+    with.unbound = unbound;
+    random_unbound = unbound;
+    with.fog = fog;
+    for (c = 0ul; c < 3ul; ++c) {
+        with.fog_rgb[c] = 0.5f + 0.5f * pick_float();
+    }
+    with.texel = random_texel;
+    with.tolerance = 2.0e-3f;
+
+    random_wild = 0;
+    if (v9x_sm_run(&program, &constants, &quad, random_interpreter_sample, 0,
+                   &result) != V9X_SM_OK) {
+        printf("FAIL ts_ps20 %s: the interpreter does not run it\n", name);
+        ++failures;
+        return 1;
+    }
+    for (i = 0ul; i < V9X_SM_LANES; ++i) {
+        for (c = 0ul; c < 4ul; ++c) {
+            if (!finite(result.oc[i][0][c]) ||
+                fabs((double)result.oc[i][0][c]) > WILD) {
+                random_wild = 1;
+            }
+        }
+    }
+    if (random_wild) {
+        return 0;
+    }
+    failures += v9x_ts_check_ps20(name, &program, &constants, &quad, &result,
+                                  &with);
+    return 1;
+}
+
+#define RANDOM_PROGRAMS 1500ul
+
+static void random_programs(void)
+{
+    char name[32];
+    v9x_u32 compared = 0ul;
+    v9x_u32 n;
+    v9x_u32 i;
+
+    seed = 20291229ul;
+    for (n = 0ul; n < RANDOM_PROGRAMS && failures < 5u; ++n) {
+        put_declarations();
+        live = 1ul;
+        put(OP(V9X_SM_OP_MOV, 2ul));
+        put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+        put(SRC(V9X_SM_FILE_TEXTURE, pick(8ul), XYZW));
+        for (i = 4ul + pick(20ul); i != 0ul; --i) {
+            if (pick(5ul) == 0ul) {
+                random_lookup();
+            } else {
+                random_instruction();
+            }
+        }
+        put(OP(V9X_SM_OP_MOV, 2ul));
+        put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+        put(pick_source(0));
+        put(END);
+        sprintf(name, "random %lu", (unsigned long)n);
+        compared += (v9x_u32)hold(name, pick(3ul) == 0ul ? 1ul : 0ul,
+                                  pick(4ul) == 0ul ? pick(0x7ffful) : 0ul);
+    }
+    /* Most must have been compared, or this showed nothing. */
+    CHECK(failures != 0u || compared > RANDOM_PROGRAMS * 9ul / 10ul);
+}
+
+/* What neither the corpus nor the random programs ask. */
+static void leftovers(void)
+{
+    seed = 5ul;
+
+    /* An empty sampler's alpha is one. */
+    put_declarations();
+    put(OP(V9X_SM_OP_TEX, 3ul));
+    put(DST(V9X_SM_FILE_TEMP, 2ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 0ul, XYZW));
+    put(SRC(V9X_SM_FILE_SAMPLER, 5ul, XYZW));
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEMP, 2ul, XYZW));
+    put(END);
+    CHECK(hold("an empty sampler", 0ul, 1ul << 5) == 1);
+
+    /* r3.zw and oC0.w are never written: zero. */
+    put_declarations();
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_TEMP, 3ul, 3ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 0ul, XYZW));
+    put(OP(V9X_SM_OP_ADD, 3ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 7ul));
+    put(SRC(V9X_SM_FILE_TEMP, 3ul, XYZW));
+    put(SRC(V9X_SM_FILE_CONST, 1ul, XYZW));
+    put(END);
+    CHECK(hold("registers part written", 0ul, 0ul) == 1);
+
+    /* dp2add's third source is one channel, its first slot's. */
+    put_declarations();
+    put(OP(V9X_SM_OP_DP2ADD, 4ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 0ul, XYZW));
+    put(SRC(V9X_SM_FILE_TEXTURE, 1ul, XYZW));
+    put(SRC(V9X_SM_FILE_CONST, 4ul, 0x1bul));
+    put(END);
+    CHECK(hold("dp2add of c4.wzyx", 0ul, 0ul) == 1);
+}
+
+/*
+ * ps_2_0's most: 32 lookups, each of the last one's result, and 64
+ * arithmetic instructions, all but the last a mad of three constants, which
+ * takes the most slots of any. It must fit the list.
+ */
+static void longest(void)
+{
+    v9x_u32 i;
+    v9x_u32 n = 0ul;
+
+    seed = 77ul;
+    put_declarations();
+    for (i = 0ul; i < 32ul; ++i) {
+        put(OP(V9X_SM_OP_TEX, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+        put(i == 0ul ? SRC(V9X_SM_FILE_TEXTURE, 3ul, XYZW)
+                     : SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+        put(SRC(V9X_SM_FILE_SAMPLER, i & 15ul, XYZW));
+        for (; n < 2ul * (i + 1ul) && n < 63ul; ++n) {
+            put(OP(V9X_SM_OP_MAD, 4ul));
+            put(DST(V9X_SM_FILE_TEMP, 1ul + (n & 1ul), 15ul));
+            put(SRC(V9X_SM_FILE_CONST, n & 31ul, XYZW));
+            put(SRC(V9X_SM_FILE_CONST, (n + 9ul) & 31ul, XYZW));
+            put(SRC(V9X_SM_FILE_CONST, (n + 20ul) & 31ul, XYZW));
+        }
+    }
+    put(OP(V9X_SM_OP_MAD, 4ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+    put(SRC(V9X_SM_FILE_TEMP, 1ul, XYZW));
+    put(SRC(V9X_SM_FILE_TEMP, 2ul, XYZW));
+    put(END);
+    CHECK(hold("the longest ps_2_0", 1ul, 0ul) == 1);
+    CHECK(list.slot_count == 63ul * 12ul + 4ul + 10ul);
+    CHECK(list.fetch_count == 32ul);
+}
+
+/* ---- Limits ----------------------------------------------------------- */
+
+/* One dword too few is refused, and the words past the room not written; a
+ * null argument is refused. */
+static void limits(void)
+{
+    V9X_SM_PROGRAM program;
+    struct v9x_ts_ps20_desc desc;
+    v9x_u32 needed = 0ul;
+    v9x_u32 words = 0ul;
+    v9x_u32 where;
+
+    used = 0ul;
+    put(PS_2_0);
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_CONST, 31ul, XYZW));
+    put(END);
+    memset(&program, 0, sizeof(program));
+    program.inst = parsed;
+    program.room = (v9x_u32)(sizeof(parsed) / sizeof(parsed[0]));
+    CHECK(v9x_sm_parse(token, used, &program, &where) == V9X_SM_OK);
+    memset(&desc, 0, sizeof(desc));
+    CHECK(v9x_ts_ps20_build(&program, &desc, &list) == V9X_STATUS_OK);
+    CHECK(list.input_count == 1ul && list.kills == 0ul);
+    CHECK(v9x_eg_shader_from_ts(&list, code, PROGRAM_DWORDS, &needed) ==
+          V9X_STATUS_OK);
+    if (needed == 0ul) {
+        return;
+    }
+    code[needed - 1ul] = 0xdeadbeeful;
+    CHECK(v9x_eg_shader_from_ts(&list, code, needed - 1ul, &words) ==
+          V9X_STATUS_INSUFFICIENT_MEMORY);
+    CHECK(code[needed - 1ul] == 0xdeadbeeful);
+
+    CHECK(v9x_ts_ps20_build(0, &desc, &list) == V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ts_ps20_build(&program, 0, &list) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    program.major = 3ul;
+    CHECK(v9x_ts_ps20_build(&program, &desc, &list) ==
+          V9X_STATUS_UNSUPPORTED);
+}
+
+/* Runs after v9x_run_vi_ps20_tests, whose corpus it counts. */
+unsigned int v9x_run_ts_ps20_tests(void)
+{
+    v9x_u32 named = programs;
+
+    failures = 0u;
+    /* test_vi_ps20.c's straight-line 2.0 shaders, two quads each. */
+    CHECK(named >= 30ul);
+    CHECK(refused != 0ul);
+    limits();
+    leftovers();
+    longest();
+    random_programs();
+    printf("INFO ts_ps20: %lu named runs and %lu random, %lu refused; at "
+           "most %lu dwords, %lu registers, %lu slots, %lu clauses\n",
+           (unsigned long)named, (unsigned long)(programs - named),
+           (unsigned long)refused, (unsigned long)most_words,
+           (unsigned long)most_gprs, (unsigned long)most_slots,
+           (unsigned long)most_clauses);
+    return failures;
+}

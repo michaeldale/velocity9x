@@ -54,7 +54,13 @@
 #define TS_KILLGT           0x2dul
 #define TS_KILLGE           0x2eul
 #define TS_KILLNE           0x2ful
+#define TS_EXP_IEEE         0x81ul
+#define TS_LOG_CLAMPED      0x82ul
 #define TS_RECIP_IEEE       0x86ul
+#define TS_RSQ_CLAMPED      0x87ul
+#define TS_RSQ_IEEE         0x89ul
+#define TS_SIN              0x8dul
+#define TS_COS              0x8eul
 #define TS_DOT4             0xbeul
 #define TS_CUBE             0xc0ul
 #define TS_INTERP_XY        0xd6ul
@@ -63,6 +69,9 @@
 #define TS_CNDE             (TS_OP3 | 0x19ul)
 #define TS_CNDGT            (TS_OP3 | 0x1aul)
 #define TS_CNDGE            (TS_OP3 | 0x1bul)
+
+/* FLT_MAX's bits. */
+#define TS_LARGEST          0x7f7ffffful
 
 /* Where an instruction may run (r600_isa.c's Evergreen column). */
 #define TS_SLOT_ANY         1u
@@ -198,7 +207,13 @@ static v9x_u32 ts_op_slots(v9x_u32 op, v9x_u32 *sources)
     case TS_MOV:
         *sources = 1ul;
         return TS_SLOT_ANY;
+    case TS_EXP_IEEE:
+    case TS_LOG_CLAMPED:
     case TS_RECIP_IEEE:
+    case TS_RSQ_CLAMPED:
+    case TS_RSQ_IEEE:
+    case TS_SIN:
+    case TS_COS:
         *sources = 1ul;
         return TS_SLOT_SCALAR;
     case TS_DOT4:
@@ -645,6 +660,55 @@ static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
     return kill ? 1.0f : 0.0f;
 }
 
+/*
+ * What only the scalar slot runs. 0 where the model does not know: a root
+ * or logarithm of a negative, or a sine or cosine of more than one turn,
+ * which LLVM 17 (R600ISelLowering.cpp, LowerTrig) keeps from the hardware.
+ * The clamped forms give the largest finite number for an infinity.
+ */
+static int ts_scalar(struct v9x_ts_sim *sim, const struct ts_slot *slot,
+                     float *out)
+{
+    double x = (double)slot->value[0];
+    const double turn = 6.283185307179586;
+
+    switch (slot->op) {
+    case TS_RECIP_IEEE:
+        *out = x == 0.0 ? (float)HUGE_VAL : 1.0f / slot->value[0];
+        return 1;
+    case TS_EXP_IEEE:
+        *out = x >= 128.0 ? (float)HUGE_VAL :
+               x < -149.0 ? 0.0f : (float)pow(2.0, x);
+        return 1;
+    case TS_LOG_CLAMPED:
+        if (x < 0.0) {
+            return ts_fail(sim, slot->at, "logarithm of a negative");
+        }
+        *out = x == 0.0 ? -ts_float(TS_LARGEST) :
+                          (float)(log(x) / log(2.0));
+        return 1;
+    case TS_RSQ_IEEE:
+    case TS_RSQ_CLAMPED:
+        if (x < 0.0) {
+            return ts_fail(sim, slot->at, "root of a negative");
+        }
+        *out = x != 0.0 ? (float)(1.0 / sqrt(x)) :
+               slot->op == TS_RSQ_CLAMPED ? ts_float(TS_LARGEST) :
+                                            (float)HUGE_VAL;
+        return 1;
+    case TS_SIN:
+    case TS_COS:
+        if (!(x >= -1.0 && x <= 1.0)) {
+            return ts_fail(sim, slot->at, "sine of more than a turn");
+        }
+        *out = (float)(slot->op == TS_SIN ? sin(x * turn) : cos(x * turn));
+        return 1;
+    default:
+        *out = ts_execute(sim, slot);
+        return 1;
+    }
+}
+
 /* One group: every source is read before any result is written. */
 static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
                         v9x_u32 count, const struct ts_kcache *kcache,
@@ -696,11 +760,8 @@ static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
             }
         }
     }
-    if (unit[4] != NULL) {
-        result[4] = unit[4]->op == TS_RECIP_IEEE ?
-                    (unit[4]->value[0] == 0.0f ? (float)HUGE_VAL :
-                     1.0f / unit[4]->value[0]) :
-                    ts_execute(sim, unit[4]);
+    if (unit[4] != NULL && !ts_scalar(sim, unit[4], &result[4])) {
+        return 0;
     }
     for (n = 0ul; n < 5ul; ++n) {
         if (unit[n] != NULL && unit[n]->write != 0ul &&

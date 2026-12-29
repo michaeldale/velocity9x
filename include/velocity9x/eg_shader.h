@@ -114,6 +114,16 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
 #define V9X_EG_ALU_OP3          0x10000ul   /* not a hardware bit */
 #define V9X_EG_ALU_MOV          0x19ul
 #define V9X_EG_ALU_RECIP_IEEE   0x86ul      /* the scalar slot only */
+/* Pixel shader 2.0's, from LLVM 17's R600Instructions.td and
+ * EvergreenInstructions.td; the scalar slot only, but for FRACT. SIN and
+ * COS take turns within -1 and 1. */
+#define V9X_EG_ALU_FRACT        0x10ul
+#define V9X_EG_ALU_EXP_IEEE     0x81ul
+#define V9X_EG_ALU_LOG_CLAMPED  0x82ul
+#define V9X_EG_ALU_RECIPSQRT_CLAMPED 0x87ul
+#define V9X_EG_ALU_RECIPSQRT_IEEE 0x89ul
+#define V9X_EG_ALU_SIN          0x8dul
+#define V9X_EG_ALU_COS          0x8eul
 #define V9X_EG_ALU_DOT4         0xbeul      /* all four vector slots */
 #define V9X_EG_ALU_CUBE         0xc0ul      /* all four vector slots */
 #define V9X_EG_ALU_MULADD       (V9X_EG_ALU_OP3 | 0x14ul)

@@ -557,6 +557,22 @@ static void test_alu_words(void)
     alu_begin(&alu, V9X_EG_ALU_RECIP_IEEE, 2ul, 2ul, 1ul);
     alu_src(&alu, 0ul, 2ul, 2ul, 0ul, 1ul);
     check_alu(&alu, 0x80000802ul, 0x40404311ul);
+    /* The same operands under pixel shader 2.0's: LLVM 17's opcodes, moved
+     * by hand to bits 7 to 17. */
+    alu.inst = V9X_EG_ALU_FRACT;
+    check_alu(&alu, 0x80000802ul, 0x40400811ul);
+    alu.inst = V9X_EG_ALU_EXP_IEEE;
+    check_alu(&alu, 0x80000802ul, 0x40404091ul);
+    alu.inst = V9X_EG_ALU_LOG_CLAMPED;
+    check_alu(&alu, 0x80000802ul, 0x40404111ul);
+    alu.inst = V9X_EG_ALU_RECIPSQRT_CLAMPED;
+    check_alu(&alu, 0x80000802ul, 0x40404391ul);
+    alu.inst = V9X_EG_ALU_RECIPSQRT_IEEE;
+    check_alu(&alu, 0x80000802ul, 0x40404491ul);
+    alu.inst = V9X_EG_ALU_SIN;
+    check_alu(&alu, 0x80000802ul, 0x40404691ul);
+    alu.inst = V9X_EG_ALU_COS;
+    check_alu(&alu, 0x80000802ul, 0x40404711ul);
 
     alu_begin(&alu, V9X_EG_ALU_MOV, 5ul, 0ul, 1ul);
     alu_src(&alu, 0ul, V9X_EG_ALU_SRC_KCACHE0 + 31ul, 3ul, 1ul, 0ul);
