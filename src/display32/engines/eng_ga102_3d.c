@@ -536,7 +536,7 @@ static int v9x_ga102_3d_attach(void)
                        V9X_GA102_KIND_GENERIC);
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES,
-                       V9X_GA102_KIND_GENERIC);
+                       V9X_GA102_KIND_S8Z24);
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA16,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES,
                        V9X_GA102_KIND_Z16);

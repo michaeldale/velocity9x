@@ -791,6 +791,7 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x0e04ul) == 0x02800000ul);
     CHECK(once(&push, 0ul, 0x0e08ul) == 0x01e00000ul);
     CHECK(once(&push, 0ul, 0x1538ul) == 0ul);       /* no Z buffer */
+    CHECK(once(&push, 0ul, 0x1380ul) == 0ul);       /* no stencil */
     CHECK(once(&push, 0ul, 0x12ccul) == 0ul);
     CHECK(once(&push, 0ul, 0x12ecul) == 0ul);
     CHECK(once(&push, 0ul, 0x1360ul) == 0ul);
@@ -835,7 +836,9 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x18000000ul);
-    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x0aul);
+    /* S8Z24: depth the low 24 bits, stencil the top byte. */
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x16ul);
+    CHECK(once(&push, 0ul, 0x1380ul) == 0ul);
     CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
     CHECK(once(&push, 0ul, 0x1538ul) == 1ul);
     CHECK(once(&push, 0ul, 0x130cul) == 4ul);
@@ -877,6 +880,69 @@ static void test_draw(void)
     CHECK(once(&push, 0ul, 0x1c10ul) == 0ul);
     CHECK(once(&push, 0ul, 0x157cul) == 3ul);
     CHECK(value_of(&push, 0ul, 0x2380ul, &times) == 256ul && times == 2ul);
+    /* A stencil on both sides, the longest draw there is: clockwise is
+     * the front, so the back's methods are Direct3D's CCW states. */
+    state.stencil.enable = 1ul;
+    state.stencil.two_sided = 1ul;
+    state.stencil.front.fail = 1ul;
+    state.stencil.front.zfail = 7ul;
+    state.stencil.front.pass = 3ul;
+    state.stencil.front.func = 8ul;
+    state.stencil.back.fail = 2ul;
+    state.stencil.back.zfail = 8ul;
+    state.stencil.back.pass = 6ul;
+    state.stencil.back.func = 4ul;
+    state.stencil.ref = 0x12ul;
+    state.stencil.mask = 0x34ul;
+    state.stencil.write_mask = 0x56ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1380ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1384ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x1388ul) == 7ul);
+    CHECK(once(&push, 0ul, 0x138cul) == 3ul);
+    CHECK(once(&push, 0ul, 0x1390ul) == 8ul);
+    CHECK(once(&push, 0ul, 0x1394ul) == 0x12ul);
+    CHECK(once(&push, 0ul, 0x1398ul) == 0x34ul);
+    CHECK(once(&push, 0ul, 0x139cul) == 0x56ul);
+    CHECK(once(&push, 0ul, 0x1594ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x191cul) == 0x900ul);
+    CHECK(once(&push, 0ul, 0x1598ul) == 2ul);
+    CHECK(once(&push, 0ul, 0x159cul) == 8ul);
+    CHECK(once(&push, 0ul, 0x15a0ul) == 6ul);
+    CHECK(once(&push, 0ul, 0x15a4ul) == 4ul);
+    CHECK(once(&push, 0ul, 0x0f54ul) == 0x12ul);
+    CHECK(once(&push, 0ul, 0x0f58ul) == 0x56ul);
+    CHECK(once(&push, 0ul, 0x0f5cul) == 0x34ul);
+    /* One side: the other's test is off, not left as it was. */
+    state.stencil.two_sided = 0ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1594ul) == 0ul);
+    /* The stencil without the depth test: the buffer is bound still. */
+    state.depth_func = 0ul;
+    state.depth_write = 0ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x1538ul) == 1ul);
+    CHECK(once(&push, 0ul, 0x12ccul) == 0ul);
+    CHECK(once(&push, 0ul, 0x12e8ul) == 0ul);
+    CHECK(once(&push, 0ul, 0x1380ul) == 1ul);
+    state.depth_func = 4ul;
+    state.depth_write = 1ul;
+    /* Not without a buffer that has one. */
+    state.has_zeta = 0ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.has_zeta = 1ul;
+    state.zeta_bytes = 2ul;
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.zeta_bytes = 4ul;
+    state.stencil.enable = 0ul;
     /* No texture bound: no tables. */
     parts.tables = 0ul;
     v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
@@ -958,24 +1024,49 @@ static void test_clear_copy(void)
     rect.x1 = 110ul;
     rect.y1 = 70ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
-                                     0x3f800000ul) == V9X_STATUS_OK);
-    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x0aul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0fe8ul) == 0x16ul);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x10000000ul);
     CHECK(once(&push, 0ul, 0x121cul) == 0ul);
     CHECK(once(&push, 0ul, 0x0d6cul) == 0x006e000aul);
     CHECK(once(&push, 0ul, 0x0d70ul) == 0x00460014ul);
     CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
     CHECK(once(&push, 0ul, 0x19d0ul) == 1ul);
+    /* The stencil alone, and both. */
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0da0ul) == 0x5aul);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 2ul);
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect,
+              V9X_GA102_D3D_CLEAR_DEPTH | V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0x5aul) == V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
+    CHECK(once(&push, 0ul, 0x0da0ul) == 0x5aul);
+    CHECK(once(&push, 0ul, 0x19d0ul) == 3ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, 0ul, 0ul, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
     rect.x1 = 641ul;
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 4ul, &rect,
-                                     0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 4ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0ul, 0ul) == V9X_STATUS_INVALID_ARGUMENT);
     /* The same of a 16-bit one; the value is a float's bits still. */
     rect.x1 = 110ul;
     state.target.pitch = 1280ul;
     v9x_ga102_push_init(&push, buffer, 128ul);
-    CHECK(v9x_ga102_d3d_push_clear_z(&push, &state.target, 2ul, &rect,
-                                     0x3f800000ul) == V9X_STATUS_OK);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 2ul, &rect, V9X_GA102_D3D_CLEAR_STENCIL,
+              0x3f800000ul, 0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    v9x_ga102_push_init(&push, buffer, 128ul);
+    CHECK(v9x_ga102_d3d_push_clear_zeta(
+              &push, &state.target, 2ul, &rect, V9X_GA102_D3D_CLEAR_DEPTH,
+              0x3f800000ul, 0ul) == V9X_STATUS_OK);
     CHECK(once(&push, 0ul, 0x0fe8ul) == 0x13ul);
     CHECK(once(&push, 0ul, 0x1228ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0d90ul) == 0x3f800000ul);
