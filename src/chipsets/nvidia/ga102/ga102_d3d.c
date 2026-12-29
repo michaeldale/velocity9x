@@ -46,16 +46,16 @@ void v9x_ga102_d3d_tiled(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
                                        *block);
 }
 
-int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
-                        v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
-                        v9x_u32 *blocks, v9x_u32 *total)
+/* The levels of a chain, and *end where the last one ends. */
+static int v9x_ga102_d3d_levels(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                                v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
+                                v9x_u32 *blocks, v9x_u32 *end)
 {
     v9x_u32 longest = width > height ? width : height;
     v9x_u32 level;
     v9x_u32 across;
     v9x_u32 down;
     v9x_u32 at = 0ul;
-    v9x_u32 align;
 
     if (width == 0ul || height == 0ul ||
         longest > V9X_GA102_D3D_TEXTURE_MAX || levels == 0ul ||
@@ -77,13 +77,46 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
         width = width > 1ul ? width >> 1 : 1ul;
         height = height > 1ul ? height >> 1 : 1ul;
     }
-    align = V9X_GA102_D3D_CHAIN_ALIGN;
-    if (align < (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES) <<
-                blocks[0]) {
-        align = (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES) <<
-                blocks[0];
+    *end = at;
+    return 1;
+}
+
+/* A block's bytes. */
+static v9x_u32 v9x_ga102_d3d_block_bytes(v9x_u32 block)
+{
+    return (V9X_GA102_D3D_TILE_BYTES * V9X_GA102_D3D_TILE_LINES) << block;
+}
+
+int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                        v9x_u32 bytes, v9x_u32 edge, v9x_u32 *offsets,
+                        v9x_u32 *blocks, v9x_u32 *total)
+{
+    v9x_u32 end;
+    v9x_u32 align;
+
+    if (!v9x_ga102_d3d_levels(width, height, levels, bytes, edge, offsets,
+                              blocks, &end)) {
+        return 0;
     }
-    *total = v9x_ga102_d3d_up(at, align);
+    align = v9x_ga102_d3d_block_bytes(blocks[0]);
+    if (align < V9X_GA102_D3D_CHAIN_ALIGN) {
+        align = V9X_GA102_D3D_CHAIN_ALIGN;
+    }
+    *total = v9x_ga102_d3d_up(end, align);
+    return 1;
+}
+
+int v9x_ga102_d3d_cube(v9x_u32 side, v9x_u32 levels, v9x_u32 bytes,
+                       v9x_u32 edge, v9x_u32 *offsets, v9x_u32 *blocks,
+                       v9x_u32 *step)
+{
+    v9x_u32 end;
+
+    if (!v9x_ga102_d3d_levels(side, side, levels, bytes, edge, offsets,
+                              blocks, &end)) {
+        return 0;
+    }
+    *step = v9x_ga102_d3d_up(end, v9x_ga102_d3d_block_bytes(blocks[0]));
     return 1;
 }
 
@@ -98,6 +131,7 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 #define V9X_GA102_D3D_DXT23          0x25ul
 #define V9X_GA102_D3D_DXT45          0x26ul
 #define V9X_GA102_D3D_G8R8           0x18ul
+#define V9X_GA102_D3D_R16            0x1bul
 /* All four components normalised integers, bits 18:7, or signed ones. */
 #define V9X_GA102_D3D_UNORM          0x00024900ul
 #define V9X_GA102_D3D_SNORM          0x00012480ul
@@ -108,6 +142,7 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 #define V9X_GA102_D3D_SOURCE_RGBA    0x58d00000ul
 /* x and y, then zero and one: what the other engines read V8U8 as. */
 #define V9X_GA102_D3D_SOURCE_RG01    0x70d00000ul
+#define V9X_GA102_D3D_SOURCE_RRR1    0x74900000ul
 
 #define V9X_GA102_D3D_VERSION_PITCH  0x00400000ul
 #define V9X_GA102_D3D_VERSION_BLOCK  0x00600000ul
@@ -119,6 +154,8 @@ int v9x_ga102_d3d_chain(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 /* The border from the sampler; two-dimensional, without mipmaps or with. */
 #define V9X_GA102_D3D_2D_NO_MIPMAP   0xe3800000ul
 #define V9X_GA102_D3D_2D             0xe0800000ul
+/* The type, bits 26:23, a cube's 3. */
+#define V9X_GA102_D3D_CUBEMAP        0xe1800000ul
 #define V9X_GA102_D3D_NORMALIZED     0x80000000ul
 #define V9X_GA102_D3D_SPREAD         0x03000000ul
 #define V9X_GA102_D3D_VIEW_LAST_SHIFT 4u
@@ -158,6 +195,9 @@ static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
     case V9X_GA102_D3D_TEX_V8U8:
         return V9X_GA102_D3D_G8R8 | V9X_GA102_D3D_SNORM |
                V9X_GA102_D3D_SOURCE_RG01;
+    case V9X_GA102_D3D_TEX_L16:
+        return V9X_GA102_D3D_R16 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_RRR1;
     default:
         return 0ul;
     }
@@ -172,7 +212,9 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
     if (components == 0ul || texture->width == 0ul ||
         texture->height == 0ul ||
         texture->width > V9X_GA102_D3D_TEXTURE_MAX ||
-        texture->height > V9X_GA102_D3D_TEXTURE_MAX) {
+        texture->height > V9X_GA102_D3D_TEXTURE_MAX ||
+        (texture->cube != 0ul &&
+         (texture->tiled == 0ul || texture->width != texture->height))) {
         return 0;
     }
     header[0] = components;
@@ -203,7 +245,9 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
     header[3] = V9X_GA102_D3D_QUALITY |
                 (texture->block << V9X_GA102_D3D_BLOCK_SHIFT) |
                 (last << V9X_GA102_D3D_LEVELS_SHIFT);
-    header[4] = V9X_GA102_D3D_2D | (texture->width - 1ul);
+    header[4] = (texture->cube != 0ul ? V9X_GA102_D3D_CUBEMAP :
+                                        V9X_GA102_D3D_2D) |
+                (texture->width - 1ul);
     header[7] = last << V9X_GA102_D3D_VIEW_LAST_SHIFT;
     return 1;
 }
@@ -219,23 +263,86 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
 #define V9X_GA102_D3D_MIP_SHIFT      6u
 /* The largest level of detail, 4.8 fixed point in bits 23:12. */
 #define V9X_GA102_D3D_MAX_LOD_SHIFT  20u
+/* Anisotropy: the ratio's code, the minifying filter 3, and the hint nvk
+ * gives with it (nvk_sampler.c, "matching nouveau"). */
+#define V9X_GA102_D3D_ANISO_SHIFT    20u
+#define V9X_GA102_D3D_MIN_ANISO      3ul
+#define V9X_GA102_D3D_TRILIN_SHIFT   26u
+/* The bias, 5.8 signed fixed point in bits 24:12. */
+#define V9X_GA102_D3D_BIAS_SHIFT     12u
+#define V9X_GA102_D3D_BIAS_MASK      0x1ffful
+#define V9X_GA102_D3D_BIAS_LEAST     0x1000ul
+#define V9X_GA102_D3D_BIAS_MOST      0x0ffful
+
+/* A float's bits as that field, rounded towards zero and held to its range;
+ * 0 for what is not a number. In integers: this file uses no floats. */
+static v9x_u32 v9x_ga102_d3d_bias(v9x_u32 bits)
+{
+    v9x_u32 exponent = (bits >> 23) & 0xfful;
+    v9x_u32 fraction = bits & 0x007ffffful;
+    int negative = (bits & 0x80000000ul) != 0ul;
+    v9x_u32 value;
+
+    if (exponent == 0xfful && fraction != 0ul) {
+        return 0ul;
+    }
+    /* 16 and up, past either end; and under a 256th. */
+    if (exponent >= 131ul) {
+        return negative ? V9X_GA102_D3D_BIAS_LEAST : V9X_GA102_D3D_BIAS_MOST;
+    }
+    if (exponent < 119ul) {
+        return 0ul;
+    }
+    /* The value times 256: 1.fraction by 2 to the exponent less 127. */
+    value = (fraction | 0x00800000ul) >> (142ul - exponent);
+    return negative ? (0ul - value) & V9X_GA102_D3D_BIAS_MASK : value;
+}
+
+/* nvk's codes: half the ratio, but 6 for 12 and 7 for 16. */
+static v9x_u32 v9x_ga102_d3d_aniso_code(v9x_u32 ratio)
+{
+    if (ratio >= 16ul) {
+        return 7ul;
+    }
+    return ratio >= 12ul ? 6ul : ratio >> 1;
+}
+
+static v9x_u32 v9x_ga102_d3d_trilin(v9x_u32 ratio)
+{
+    if (ratio >= 12ul || ratio < 2ul) {
+        return 0ul;
+    }
+    return ratio >= 4ul ? 6ul : 4ul;
+}
 
 void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
                                  const struct v9x_ga102_d3d_sampler *sampler)
 {
+    v9x_u32 minify = sampler->min_linear != 0ul ? 2ul : 1ul;
     v9x_u32 index;
 
     for (index = 0ul; index < V9X_GA102_TABLE_WORDS; ++index) {
         words[index] = 0ul;
     }
+    if (sampler->anisotropy >= 2ul) {
+        minify = V9X_GA102_D3D_MIN_ANISO;
+    }
     words[0] = V9X_GA102_D3D_SAMPLER_BASE | sampler->wrap_u |
                (sampler->wrap_v << V9X_GA102_D3D_WRAP_V_SHIFT) |
-               (sampler->wrap_u << V9X_GA102_D3D_WRAP_P_SHIFT);
+               (sampler->wrap_u << V9X_GA102_D3D_WRAP_P_SHIFT) |
+               (v9x_ga102_d3d_aniso_code(sampler->anisotropy) <<
+                V9X_GA102_D3D_ANISO_SHIFT);
     words[1] = V9X_GA102_D3D_FILTER_BASE |
                (sampler->mag_linear != 0ul ? 2ul : 1ul) |
-               ((sampler->min_linear != 0ul ? 2ul : 1ul) <<
-                V9X_GA102_D3D_MIN_SHIFT) |
-               ((sampler->mip + 1ul) << V9X_GA102_D3D_MIP_SHIFT);
+               (minify << V9X_GA102_D3D_MIN_SHIFT) |
+               ((sampler->mip + 1ul) << V9X_GA102_D3D_MIP_SHIFT) |
+               (v9x_ga102_d3d_bias(sampler->lod_bias) <<
+                V9X_GA102_D3D_BIAS_SHIFT) |
+               (v9x_ga102_d3d_trilin(sampler->anisotropy) <<
+                V9X_GA102_D3D_TRILIN_SHIFT);
+    for (index = 0ul; index < 4ul; ++index) {
+        words[4ul + index] = sampler->border[index];
+    }
     if (sampler->mip != V9X_GA102_D3D_MIP_NONE && sampler->levels > 1ul) {
         words[2] = (sampler->levels - 1ul) << V9X_GA102_D3D_MAX_LOD_SHIFT;
     }

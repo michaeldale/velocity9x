@@ -39,6 +39,8 @@ typedef struct v9x_d3d_ga102_texture {
     v9x_u32 tiled_address;
     v9x_u32 tiled_levels;
     v9x_u32 tiled_block;
+    /* A cube map, its tiled copy all six faces'. */
+    v9x_u32 cube;
 } V9X_D3D_GA102_TEXTURE;
 
 /* Where the draw goes: the tiled copy of its target, and the tiled Z when

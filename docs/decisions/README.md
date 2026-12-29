@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-29 RTX 3080: cube maps right on the first run, so 3DMark 2001 SE's Nature draws; border, mirror-once, level bias and 16x anisotropy exact by a new V9XD32 row; L6V5U5, which Mesa lists as part signed, is read all unsigned and withdrawn](2026-12-29-ga102-cube-maps-and-samplers.md)
 - [2026-12-29 3DMark03 to a score on the GMA 950, 51: Game Test 4 stopped since 2026-12-07 on a 640 x 480 depth buffer the driver never offered the pool, which had 31 of 32 MiB free; then on L16 volumes, now sampled; the single-texturing fill rate reads N/A](2026-12-29-gen3-depth-of-any-width-in-the-pool.md)
 - [2026-12-29 3DMark03 and AquaMark 3 on the HD 5450: both complete, 553 and 2,395, once A8R8G8B8 targets keep their alpha and L16 is sampled; frames look right but for pale patches in one AquaMark sky, not known to be ours](2026-12-29-hd5450-3dmark03-aquamark3.md)
 - [2026-12-29 Pixel shader 3.0 on the HD 5450: V9XD9 passes with it claimed; loops ran no turns until the loop constant was written, which Mesa does and neither it nor AMD's manual calls needed; no DirectX 9 game run](2026-12-29-terascale-ps30.md)

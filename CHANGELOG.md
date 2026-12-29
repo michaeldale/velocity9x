@@ -47,8 +47,10 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
-  environment and DOT3 bump mapping. Cube maps and stencil buffers are not
-  there yet.
+  environment and DOT3 bump mapping, cube maps, border colours, 16x
+  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
+  Nature test included. Stencil buffers are not there yet
+  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
