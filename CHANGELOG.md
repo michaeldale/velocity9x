@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.14.0 - not yet released
+
 ## 1.13.1 - 2026-12-29
 
 - **`intel-gma` package, HD 2500 to HD 4600 class on a monitor above 165 MHz,
