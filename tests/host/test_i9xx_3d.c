@@ -5098,6 +5098,9 @@ typedef char v9x_test_xrgb8888_code[
     V9X_I9XX_MAPSURF_32BIT_XRGB8888 == 0x00000190ul ? 1 : -1];
 typedef char v9x_test_qwvu8888_code[
     V9X_I9XX_MAPSURF_32BIT_QWVU8888 == 0x000001a0ul ? 1 : -1];
+/* MAPSURF_16BIT (2 << 7) with MT_16BIT_L16 (8 << 3), Mesa's i915_reg.h. */
+typedef char v9x_test_l16_code[
+    V9X_I9XX_MAPSURF_16BIT_L16 == 0x00000140ul ? 1 : -1];
 typedef char v9x_test_88dvdu_code[
     V9X_I9XX_MAPSURF_16BIT_88DVDU == 0x00000128ul ? 1 : -1];
 
@@ -5115,6 +5118,9 @@ static void test_map_state_32bit_and_signed(void)
           V9X_FALSE);
     CHECK(v9x_i9xx_map_format_known(V9X_I9XX_MAPSURF_16BIT_88DVDU) !=
           V9X_FALSE);
+    CHECK(v9x_i9xx_map_format_known(V9X_I9XX_MAPSURF_16BIT_L16) !=
+          V9X_FALSE);
+    CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_16BIT_L16) == 2ul);
     CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_32BIT_QWVU8888) == 4ul);
     CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_16BIT_88DVDU) == 2ul);
     CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_16BIT_RGB565) == 2ul);
@@ -5196,6 +5202,19 @@ static void test_i9xx_surface_map_formats(void)
     CHECK(v9x_d3d_i9xx_map_format(d3dformat, 63ul, 32ul, 0ul, 0ul, 0ul, 0ul,
                                   &format, &bytes) == V9X_TRUE);
     CHECK(format == V9X_I9XX_MAPSURF_32BIT_QWVU8888 && bytes == 4ul);
+    /* L16: D3DFMT 81 by either flag, or DirectX 7's luminance with 16
+     * bits and no alpha; not 8-bit luminance, nor one with an alpha. */
+    CHECK(v9x_d3d_i9xx_map_format(d3dformat, 81ul, 0ul, 0ul, 0ul, 0ul, 0ul,
+                                  &format, &bytes) != V9X_FALSE &&
+          format == V9X_I9XX_MAPSURF_16BIT_L16 && bytes == 2ul);
+    CHECK(v9x_d3d_i9xx_map_format(0x00020000ul, 0ul, 16ul, 0x0000fffful, 0ul,
+                                  0ul, 0ul, &format, &bytes) != V9X_FALSE &&
+          format == V9X_I9XX_MAPSURF_16BIT_L16 && bytes == 2ul);
+    CHECK(v9x_d3d_i9xx_map_format(0x00020000ul, 0ul, 8ul, 0x000000fful, 0ul,
+                                  0ul, 0ul, &format, &bytes) == V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_map_format(0x00020000ul | alpha, 0ul, 16ul,
+                                  0x000000fful, 0ul, 0ul, 0xff00ul, &format,
+                                  &bytes) == V9X_FALSE);
     CHECK(v9x_d3d_i9xx_map_format(fourcc, 63ul, 0ul, 0ul, 0ul, 0ul, 0ul,
                                   &format, &bytes) == V9X_TRUE);
     CHECK(format == V9X_I9XX_MAPSURF_32BIT_QWVU8888);

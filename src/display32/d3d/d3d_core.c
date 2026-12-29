@@ -3465,6 +3465,33 @@ DWORD v9x_d3d_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                        list[0]->lpGbl->fpVidMem,
                        (DWORD)list[0]->lpGbl->lPitch);
     }
+    /* A Z buffer or a render-target texture: the engine's answer, its size
+     * and where it went; and for one the engine left or refused, the
+     * largest block each heap could still give. 3DMark03's Game Test 4 on
+     * the GMA 950 stopped on a Z buffer from 2026-12-07 with nothing on
+     * record saying which was short. */
+    if (data->dwSCnt != 0ul && list != 0 && list[0] != 0 &&
+        list[0]->lpGbl != 0 &&
+        (list[0]->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) == 0ul &&
+        ((list[0]->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul ||
+         (list[0]->ddsCaps & (V9X_DDSCAPS_TEXTURE | V9X_DDSCAPS_3DDEVICE)) ==
+             (V9X_DDSCAPS_TEXTURE | V9X_DDSCAPS_3DDEVICE))) {
+        int placed = result == V9X_DDHAL_DRIVER_HANDLED &&
+                     data->ddRVal == V9X_DD_OK;
+
+        v9x_d3d_vol_log(placed ? "target-placed" : "target-left",
+                        list[0]->ddsCaps, v9x_d3d_surface_size_of(list[0]),
+                        placed ? list[0]->lpGbl->fpVidMem -
+                                     v9x_hal->fb.linear_base : 0ul,
+                        placed ? (DWORD)list[0]->lpGbl->lPitch : 0ul);
+        if (!placed) {
+            v9x_d3d_vol_log("target-room",
+                            v9x_d3d_place_largest(data->lpDD, 0),
+                            v9x_d3d_place_largest(data->lpDD, 1),
+                            v9x_hal->fb.vram_bytes,
+                            v9x_hal->engine.pool_bytes);
+        }
+    }
     if ((caps2 & V9X_DDSCAPS2_VOLUME) != 0ul) {
         v9x_d3d_vol_log("vol-created", result, data->ddRVal,
                        list[0]->lpGbl != 0 ? list[0]->lpGbl->fpVidMem : 0ul,

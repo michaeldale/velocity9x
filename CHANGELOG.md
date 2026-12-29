@@ -38,6 +38,13 @@ build identifier so exact guest-tested binaries remain traceable.
     Tournament's detail textures use depth bias, and they look the same
     without it. The other three chips have not run any of this
     ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
+- **`intel-gma` package, the same chips: a depth buffer no longer runs out of
+  video memory while there is room elsewhere.** 3DMark03 stopped at Game Test
+  4 with "Could not create render target depth-stencil surface". It asked for
+  640x480, a width the driver only tried in the chip's own small memory. That
+  test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
+  test needs, are new too
+  ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
   environment and DOT3 bump mapping. Cube maps and stencil buffers are not

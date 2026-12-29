@@ -47,10 +47,13 @@ the machine's clock with two downloads opened in the same second,
 is about when it stopped. Two downloads had overlapped earlier on that boot,
 between tests, without harm.
 
+Boots 532 and 533, the same evening with later HALs, ran Game Test 3 through
+as well, again without traffic: three clean runs.
+
 What this leaves:
 
-- The driver alone does not stop the machine every time. One clean run does
-  not clear it.
+- The driver alone does not stop the machine every time. Three clean runs make
+  it less likely, and do not clear it.
 - The transfers over USB under 3D load are as good a suspect. This machine's
   two earlier stops were `KeBugCheckEx FE`, the USB driver's
   ([issue](2026-11-13-netbook-usb-bugcheck-fe-at-idle.md)).

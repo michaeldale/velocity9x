@@ -236,7 +236,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     /* COLR_BUF_ARGB8888 keeps the alpha drawn; DST_ALPHA reads it where
      * the target is A8R8G8B8 (v9x_d3d_i9xx_target_alpha). */
     1ul,                        /* alpha_targets          */
-    0ul,                        /* luminance16            */
+    1ul,                        /* luminance16: MT_16BIT_L16 */
     0ul,                        /* depth32_shift          */
     0ul,                        /* color_input            */
     0ul,                        /* specular_fog_program   */
@@ -1762,14 +1762,37 @@ static DWORD v9x_d3d_i9xx_create_depth(V9X_DDHAL_CREATESURFACEDATA *data)
         }
     }
     natural = (((DWORD)surface->lpGbl->wWidth * bytes) + 7ul) & ~7ul;
-    if (natural == 0ul || (natural & (natural - 1ul)) != 0ul) {
+    if (natural == 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    offsets[0] = 0ul;
+    if ((natural & (natural - 1ul)) != 0ul) {
+        /*
+         * DirectDraw's own, where it has always gone, while stolen memory
+         * has the room; the block is only asked for and given back. Else
+         * the pool, which DirectDraw does not put a Z buffer in.
+         */
+        pitch = (natural + V9X_D3D_I9XX_Z_PAD_BYTES - 1ul) &
+                ~(V9X_D3D_I9XX_Z_PAD_BYTES - 1ul);
+        if (pitch > v9x_d3d_i9xx_limits.target_pitch_max ||
+            v9x_d3d_place_room(data->lpDD, pitch,
+                               (DWORD)surface->lpGbl->wHeight)) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        if (v9x_d3d_place_block_pool(data, V9X_I9XX_SANDBOX_PAGE_BYTES,
+                                     pitch, (DWORD)surface->lpGbl->wHeight,
+                                     offsets, &base) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        ++v9x_hal->d3d_diagnostics.z_placed;
+        v9x_hal->d3d_diagnostics.z_placed_pitch = pitch;
+        data->ddRVal = V9X_DD_OK;
+        return V9X_DDHAL_DRIVER_HANDLED;
     }
     pitch = natural + V9X_D3D_I9XX_Z_PAD_BYTES;
     if (pitch > v9x_d3d_i9xx_limits.target_pitch_max) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    offsets[0] = 0ul;
     /*
      * Stolen memory first, where Z has always been and is measured; the
      * texture pool when stolen memory has no room. 8 MiB stolen does not

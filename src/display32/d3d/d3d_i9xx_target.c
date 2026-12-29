@@ -562,6 +562,9 @@ v9x_u16 v9x_d3d_i9xx_map_format(v9x_u32 flags, v9x_u32 fourcc,
                bits == 16ul && red == 0x0000001ful &&
                green == 0x000003e0ul && blue == 0x0000fc00ul) {
         code = V9X_D3D_I9XX_D3DFMT_L6V5U5;
+    } else if ((flags & V9X_D3D_I9XX_DDPF_LUMINANCE) != 0ul && !has_alpha &&
+               bits == 16ul && red == 0x0000fffful) {
+        code = V9X_D3D_I9XX_D3DFMT_L16;
     }
     if (code == V9X_D3D_I9XX_D3DFMT_Q8W8V8U8) {
         format = V9X_I9XX_MAPSURF_32BIT_QWVU8888;
@@ -571,6 +574,8 @@ v9x_u16 v9x_d3d_i9xx_map_format(v9x_u32 flags, v9x_u32 fourcc,
         format = V9X_I9XX_MAPSURF_16BIT_655LDVDU;
     } else if (code == V9X_D3D_I9XX_D3DFMT_X8L8V8U8) {
         format = V9X_I9XX_MAPSURF_32BIT_XLVU8888;
+    } else if (code == V9X_D3D_I9XX_D3DFMT_L16) {
+        format = V9X_I9XX_MAPSURF_16BIT_L16;
     } else if (code == V9X_D3D_I9XX_FOURCC_DXT1 ||
                code == V9X_D3D_I9XX_FOURCC_DXT3 ||
                code == V9X_D3D_I9XX_FOURCC_DXT5) {
