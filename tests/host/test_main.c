@@ -360,6 +360,8 @@ unsigned int v9x_run_blt_key_tests(void);
 
 /* tests\host\test_blt_mask.c: masked 32-bit fills (depth or stencil only). */
 unsigned int v9x_run_blt_mask_tests(void);
+/* tests\host\test_blt_present.c: which copies the Blt callback takes. */
+unsigned int v9x_run_blt_present_tests(void);
 
 /* tests\host\test_i9xx_mmio.c: read-only Gen3 fingerprint decoding. */
 unsigned int v9x_run_i9xx_mmio_tests(void);
@@ -1860,6 +1862,7 @@ int main(int argc, char **argv)
     failures += v9x_run_frame_grab_tests();
     failures += v9x_run_blt_key_tests();
     failures += v9x_run_blt_mask_tests();
+    failures += v9x_run_blt_present_tests();
     failures += v9x_run_i9xx_mmio_tests();
     failures += v9x_run_i9xx_gtt_tests();
     failures += v9x_run_intel_hsw_tests();

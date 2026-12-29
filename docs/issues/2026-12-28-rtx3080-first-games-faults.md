@@ -3,10 +3,9 @@
 **Status: open; 1 not seen since the 16-bit Z buffer, longer play owed. 2 fixed
 (boot 46), 4 fixed (boot 47). 3 reported only. 5 traced to
 the game's sound loading, not ours. 6 fixed by measurement
-(boot 51), the owner's look owed. 7 open: the green background. 8 (Max
-Payne) walls fixed, confirmed by the owner. 9 (Hitman 2) still wrong by the
-owner's look on `rt8-2`; one fault found since. 10 (Max Payne's health figure
-and black comic strips) fixed on boot 62. 11 to 13 new from the owner's list
+(boot 51), the owner's look owed. 7 fixed (boot 62), confirmed by the owner. 8 (Max
+Payne) walls fixed, confirmed by the owner. 9 (Hitman 2) and 10 (Max Payne's health
+figure and black comic strips) fixed on boot 62, confirmed by the owner. 11 to 13 new from the owner's list
 of 2026-12-29.** By the owner of M-Y594FB in the remote-help
 chat, 2026-12-28 (GitHub issue 89).
 
@@ -356,7 +355,8 @@ reads the vertex-alpha flag for a decal now, which it had ignored.
   ([before](../probe/ga102-dx8-2026-12-29/boot60-hitman2-text-box.png)) is
   gone ([after](../probe/ga102-dx8-2026-12-29/boot62-hitman2-text.png)). Its
   menu fog and the "Anathema" save were not reached.
-- Hitman: Codename 47's green text background (7) may be the same; not tried.
+- Hitman: Codename 47's green text background (7) was the same: the owner,
+  on boot 62, "the green background of the text is gone".
 
 The HD 4600 (i5-4570) passes its 11 release probe runs with the fix, DirectX 9
 included. No other card has run it.
@@ -370,3 +370,47 @@ Environment bump mapping, DOT3 bump mapping
 advanced pixel shader now run. **Nature and the plain pixel shader test are
 still "not supported by hardware".** Cube maps, which the driver does not offer
 here yet, are the likely reason; slice 3 of the plan will show it.
+
+### The same with vsync set off, and a question for later
+
+Michael asked for a run without vsync. Same boot, build and settings, with
+`[Velocity9x] VSync=2` for the run and the owner's `VSync=1` (always on) put
+back after it:
+
+| | VSync=1 | VSync=2 |
+|---|---|---|
+| Score | 5,984 | 5,923 |
+| Car Chase, low / high | 84.6 / 42.6 | 84.7 / 41.9 |
+| Dragothic, low / high | 85.1 / 36.5 | 84.0 / 36.1 |
+| Lobby, low / high | 135.5 / 67.5 | 134.4 / 66.6 |
+| Environment bump / DOT3 | 106.5 / 91.7 | 106.5 / 90.7 |
+| Vertex shader / advanced pixel shader | 42.2 / 43.6 | 41.6 / 42.9 |
+
+([vsync off](../probe/ga102-dx8-2026-12-29/boot62-3dmark2001-vsync-off-results.png);
+one run each, pictures and a snapshot taken during both.)
+
+They are the same within a run's noise, because **"always on" does not
+wait for the refresh in this mode.** On boot 60 with `VSync=1`, Max Payne at
+1024x768 made 6,304 flips between two snapshots and `FlipStillDrawing` did not
+move (18,285,700 in
+[both](../probe/ga102-dx8-2026-12-29/snapshot-mp-hud.INI)
+[of them](../probe/ga102-dx8-2026-12-29/snapshot-mp-strip.INI)); at 1920x1080
+it had risen by millions
+([snapshot](../probe/ga102-dx8-2026-12-29/snapshot-mp-ps2.INI)). A mode that is
+copied or converted to the screen is shown at once (`v9x_flip_body`,
+`ddhal_core.c`). So neither score is one with vsync. **Open, to review with
+Michael:** whether "Always on" should wait in those modes too; as it is, they
+can tear with it set.
+
+## The owner on boot 62: the pictures are right
+
+Max Payne: "no issues in my limited testing so far. UI is fine and so is the
+comic view". Hitman: Codename 47: the green background is gone from the
+briefing and the weapon menu. Hitman 2, each marked fixed: the menu's fog, the
+"Anathema" level's brightness and sky, and two faults the list of the day did
+not have, a newspaper's shadow that was solid black and credits that were
+invisible.
+
+Hitman 2 had meanwhile dropped to "around 1 fps". That is another fault, in
+every card offered DirectX 8, fixed on boot 63 at 67 frames a second
+([issue](2026-12-29-ddi8-windowed-presents-by-the-cpu.md)).
