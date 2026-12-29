@@ -67,3 +67,32 @@ mapped to a module), and whether the pool can be excluded.
 Stays open for 1.0 and is named in the README's known issues. Twice in
 about 90 boots, not reproduced, Velocity9x not excluded. Named in the
 README's list of faults seen once and not reproduced.
+
+## 2026-12-29: a third, at a restart (boot 538)
+
+Michael photographed it
+([photo](../probe/netbook-usb-bugcheck-2026-12-29/boot538-photo.jpg)):
+
+```
+KEBUGCHECKEX:  called by ff030db3
+Error code is fe
+Parameters: 2 c1ba8ce0 c1900500 c1a889d0
+
+System halted.
+```
+
+- The caller, the code and the first parameter are boot 325's.
+- It came on the way up from a `reset`, about 20:20, before the agent
+  answered. The agent was counting 537 before it and 539 after. No 3D had
+  run on that boot.
+- The driver was the display set of boot 530 with a new V9XHAL.DLL, which only
+  a Direct3D or DirectDraw program loads.
+- The restart followed an evening of large downloads and about ten resets.
+  Whether either matters is not known.
+
+**About 21:02, boot 539:** the machine stopped answering, ping included, as a
+1.7 MB download from it began. 3DMark03 had finished and its score window was
+on the desktop: nothing was drawing. The client's first reply was not a valid
+frame ("Invalid V9XR frame magic"), so the bytes were already wrong. The
+screen has not been read. No large transfer from this machine is safe until
+the adapter or its driver is changed.

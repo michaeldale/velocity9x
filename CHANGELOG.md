@@ -45,6 +45,11 @@ build identifier so exact guest-tested binaries remain traceable.
   test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
   test needs, are new too
   ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
+- **`intel-gma` package, the same chips: pixel shaders 1.2 to 1.4 in DirectX 9
+  no longer lose their results.** Surfaces lit by such shaders came out smooth
+  or solid white. 3DMark03's Game Test 2 now shows its textures and bump maps
+  on a GMA 950
+  ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
   1.3.** The card's drawing engine now runs them, with up to four textures and
   environment and DOT3 bump mapping. Cube maps and stencil buffers are not
