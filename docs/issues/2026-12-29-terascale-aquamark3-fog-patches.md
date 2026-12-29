@@ -18,7 +18,22 @@ and so do the other scenes looked at.
 Whether AquaMark draws the scene so. The frames kept from the t630's Radeon,
 which draws AquaMark 3 right, have none from this scene.
 
+## 2026-12-29, later: a frame without them
+
+With the vertices shaded by the card (boot 200,
+[record](../decisions/2026-12-29-terascale-vertex-shaders.md)) frame 3914 of
+the same scene has a smooth sky
+([frame](../probe/terascale-vertex-hd5450-2026-12-29/aquamark3-fog-frame-3914.png)).
+It lies between the two that had the patches, but it is neither of them, so
+this does not say they are gone.
+
+A likely cause, not tested: until commit `5aea52550` the core drew the back
+faces of every draw under a pixel shader whose vertices the processor had
+shaded, on every card
+([issue](2026-12-29-rtx3080-dragothic-archers-covered.md)). The run with the
+patches was one of those; the card culls for itself.
+
 ## Next
 
-Take frames 3870 and 4120 on the t630 (R7E) and compare. If they differ, look
-at how the sky and the fog are drawn there: which shader, blend and fog state.
+Take frames 3870 and 4120 again on the HD 5450. If the patches are gone, close
+this.

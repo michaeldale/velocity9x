@@ -1183,6 +1183,73 @@ static void test_depth_clip_wide(void)
                                     scratch, result) < 0);
 }
 
+/*
+ * Two passes of one surface, the first a plain vertex's and the second a
+ * pixel shader's, are cut by different functions and must land on the same
+ * bits: a step apart in depth, a LESSEQUAL second pass is lost in a speckle
+ * (Max Payne on the RTX 3080, docs\issues\2026-12-29-two-passes-cut-
+ * apart.md).
+ */
+static float clip_pick(unsigned long *seed, float low, float high)
+{
+    *seed = *seed * 1103515245ul + 12345ul;
+    return low + (high - low) *
+        (float)(long)((*seed >> 8) & 0xfffffful) / 16777216.0f;
+}
+
+static void test_both_cut_alike(void)
+{
+    static V9X_R3D_VERTEX plain[3];
+    static V9X_R3D_VERTEX plain_cut[V9X_R3D_CLIP_MAX_VERTICES];
+    static float wide[3u * V9X_R3D_SHADER_FLOATS];
+    static float wide_cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    static const V9X_R3D_RECT rect = { 996.0f, 142.0f, 1041.0f, 462.0f };
+    unsigned long seed = 12345ul;
+    unsigned long apart = 0ul;
+    unsigned int n;
+    int depth;
+    int count;
+    int i;
+    int k;
+
+    for (n = 0u; n < 20000u; ++n) {
+        /* Every other one across the near plane instead of the edges. */
+        depth = (n & 1u) != 0u;
+        for (i = 0; i < 3; ++i) {
+            plain[i].sx = clip_pick(&seed, -200.0f, 1800.0f);
+            plain[i].sy = clip_pick(&seed, -200.0f, 1200.0f);
+            plain[i].sz = depth ? clip_pick(&seed, -0.5f, 1.0f)
+                                : clip_pick(&seed, 0.99f, 0.9999f);
+            plain[i].rhw = clip_pick(&seed, 0.001f, 0.05f);
+            wide[i * (int)V9X_R3D_SHADER_FLOATS] = plain[i].sx;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 1] = plain[i].sy;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 2] = plain[i].sz;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 3] = plain[i].rhw;
+        }
+        count = depth ? v9x_r3d_clip_depth(plain, plain_cut)
+                      : v9x_r3d_clip_triangle_rect(plain, &rect, plain_cut);
+        CLCHECK((depth ? v9x_r3d_clip_depth_wide(
+                                wide, V9X_R3D_SHADER_FLOATS, scratch,
+                                wide_cut)
+                          : v9x_r3d_clip_wide_rect(wide, &rect, scratch,
+                                                   wide_cut)) == count);
+        for (i = 0; i < count; ++i) {
+            const float *from = &plain_cut[i].sx;
+
+            for (k = 0; k < 4; ++k) {
+                if (*(const v9x_u32 *)&from[k] !=
+                    *(const v9x_u32 *)&wide_cut[
+                        i * (int)V9X_R3D_SHADER_FLOATS + k]) {
+                    ++apart;
+                }
+            }
+        }
+    }
+    CLCHECK(apart == 0ul);
+}
+
 unsigned int v9x_run_r3d_clip_tests(void)
 {
     test_rect_clip();
@@ -1212,6 +1279,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_wide_clip_floats();
     test_depth_clip();
     test_depth_clip_wide();
+    test_both_cut_alike();
     if (clip_failures == 0u) {
         puts("PASS: neutral core clipper and list builder");
     }

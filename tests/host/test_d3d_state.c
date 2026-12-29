@@ -683,6 +683,45 @@ static void test_texel_alpha(void)
            V9X_R3D_ABI_ALPHAOP_FRAGMENT);
 }
 
+static void test_blend_pair(void)
+{
+    v9x_u32 src;
+    v9x_u32 dst;
+    v9x_u32 a;
+    v9x_u32 b;
+
+    /* All eleven on either side, as they are: glows are ONE with ONE and
+     * SRCALPHA with ONE. */
+    for (a = V9X_R3D_BLEND_ZERO; a <= V9X_R3D_BLEND_SRCALPHASAT; ++a) {
+        for (b = V9X_R3D_BLEND_ZERO; b <= V9X_R3D_BLEND_SRCALPHASAT; ++b) {
+            src = 77ul;
+            dst = 77ul;
+            SCHECK(v9x_d3d_state_blend_pair(a, b, &src, &dst) == 1ul);
+            SCHECK(src == a && dst == b);
+        }
+    }
+    /* The shorthands, whatever the destination says. */
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHSRCALPHA,
+                                    V9X_R3D_BLEND_ZERO, &src, &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_SRCALPHA && dst == V9X_R3D_BLEND_INVSRCALPHA);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHINVSRCALPHA, 0ul, &src,
+                                    &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_INVSRCALPHA && dst == V9X_R3D_BLEND_SRCALPHA);
+
+    src = 77ul;
+    dst = 77ul;
+    SCHECK(v9x_d3d_state_blend_pair(0ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE, 0ul, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE,
+                                    V9X_R3D_BLEND_BOTHSRCALPHA, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(14ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(src == 77ul && dst == 77ul);
+}
+
 static void test_alpha_tests(void)
 {
     SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_GREATER) == 1ul);
@@ -868,6 +907,7 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_stage2_fold();
     test_stage0_alpha_diffuse();
     test_texel_alpha();
+    test_blend_pair();
     test_alpha_tests();
     test_values_match_d3dtypes();
     test_every_field_routes();

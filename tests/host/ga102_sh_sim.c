@@ -73,8 +73,9 @@ static int decode(const v9x_u32 *w, struct insn *insn)
     insn->pred_write = PREDS;
     switch (op) {
     case 0x002ul: /* mov */
+    case 0x107ul: /* frnd */
     case 0x108ul: /* mufu */
-        insn->variable = op == 0x108ul;
+        insn->variable = op != 0x002ul;
         span_set(&insn->writes[0], field(w, 16u, 8u), 1ul);
         if (form == 1ul) {
             span_set(&insn->reads[0], field(w, 32u, 8u), 1ul);
@@ -126,7 +127,8 @@ static int decode(const v9x_u32 *w, struct insn *insn)
                  parts > 1ul ? 2ul : 1ul);
         span_set(&insn->writes[1], field(w, 64u, 8u),
                  parts > 3ul ? 2ul : 1ul);
-        span_set(&insn->reads[0], field(w, 24u, 8u), 2ul);
+        span_set(&insn->reads[0], field(w, 24u, 8u),
+                 field(w, 61u, 2u) == 1ul ? 2ul : 3ul);
         span_set(&insn->reads[1], field(w, 32u, 8u), 1ul);
         return 1;
     case 0x15bul: /* kill */
@@ -384,13 +386,16 @@ static void write_float(struct ga102_sim *sim, const v9x_u32 *w, float value)
     write_reg(sim, w, as_bits(value));
 }
 
+/* A turn in radians. */
+#define TURN 6.283185307179586
+
 static int mufu(struct ga102_sim *sim, const v9x_u32 *w, float x)
 {
     double y;
 
     switch (field(w, 74u, 4u)) {
-    case 0ul: y = cos((double)x); break;
-    case 1ul: y = sin((double)x); break;
+    case 0ul: y = cos((double)x * TURN); break;
+    case 1ul: y = sin((double)x * TURN); break;
     case 2ul: y = pow(2.0, (double)x); break;
     case 3ul: y = log((double)x) / log(2.0); break;
     case 4ul: y = 1.0 / (double)x; break;
@@ -406,28 +411,30 @@ static int fetch(struct ga102_sim *sim, const v9x_u32 *w,
                  ga102_sim_texel_fn texel)
 {
     v9x_u32 shape = field(w, 61u, 2u);
-    v9x_u32 xy = field(w, 24u, 8u);
-    v9x_u32 rest = field(w, 32u, 8u);
+    v9x_u32 xyz = field(w, 24u, 8u);
+    v9x_u32 extra = field(w, 32u, 8u);
+    v9x_u32 lod = field(w, 87u, 3u);
     v9x_u32 handle = field(w, 40u, 8u) | (field(w, 48u, 6u) << 8);
-    float coords[3];
+    float coords[4];
     float rgba[4];
     v9x_u32 reg;
     v9x_u32 channel;
     v9x_u32 done = 0ul;
 
-    if (texel == 0 || field(w, 87u, 3u) != 0ul || field(w, 54u, 5u) != 0ul) {
+    if (texel == 0 || lod == 1ul || lod > 3ul || field(w, 54u, 5u) != 0ul) {
         return stop(sim, "a fetch the model does not have");
     }
-    coords[0] = as_float(sim->reg[xy]);
-    coords[1] = as_float(sim->reg[xy + 1ul]);
-    coords[2] = 0.0f;
-    if ((shape == 1ul) != (rest == 255ul)) {
-        return stop(sim, "a third coordinate the shape does not take");
+    if ((shape == 1ul ? xyz & 1ul : xyz & 3ul) != 0ul) {
+        return stop(sim, "coordinates out of line");
     }
-    if (rest != 255ul) {
-        coords[2] = as_float(sim->reg[rest]);
+    if ((lod != 0ul) != (extra != 255ul)) {
+        return stop(sim, "a level without its register, or the reverse");
     }
-    texel(handle, shape, coords, rgba);
+    coords[0] = as_float(sim->reg[xyz]);
+    coords[1] = as_float(sim->reg[xyz + 1ul]);
+    coords[2] = shape == 1ul ? 0.0f : as_float(sim->reg[xyz + 2ul]);
+    coords[3] = extra != 255ul ? as_float(sim->reg[extra]) : 0.0f;
+    texel(handle, shape, lod, coords, rgba);
     for (channel = 0ul; channel < 4ul; ++channel) {
         if ((field(w, 72u, 4u) & (1ul << channel)) == 0ul) {
             continue;
@@ -496,8 +503,9 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     case 0x00bul: /* fsetp */
         sim->pred[field(w, 81u, 3u)] = compare(field(w, 76u, 4u), a, b);
         return 1;
-    case 0x020ul: /* fmul */
-        write_float(sim, w, a * b);
+    case 0x020ul: /* fmul: with bit 76 a zero wins */
+        write_float(sim, w, field(w, 76u, 1u) != 0ul &&
+                                    (a == 0.0f || b == 0.0f) ? 0.0f : a * b);
         return 1;
     case 0x021ul: /* fadd */
         write_float(sim, w, a + b);
@@ -505,6 +513,13 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     case 0x023ul: /* ffma */
         write_float(sim, w, form == 2ul || form == 3ul ? a * c + b :
                                                          a * b + c);
+        return 1;
+    case 0x107ul: /* frnd: f32 to f32, downwards */
+        if (field(w, 75u, 2u) != 2ul || field(w, 84u, 2u) != 2ul ||
+            field(w, 78u, 2u) != 1ul) {
+            return stop(sim, "a rounding the model does not have");
+        }
+        write_reg(sim, w, as_bits((float)floor((double)b)));
         return 1;
     case 0x108ul:
         return mufu(sim, w, b);

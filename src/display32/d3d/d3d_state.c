@@ -198,6 +198,25 @@ v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
                                                 : V9X_R3D_ABI_ALPHAOP_REPLACE;
 }
 
+v9x_u32 v9x_d3d_state_blend_pair(v9x_u32 src, v9x_u32 dst, v9x_u32 *src_out,
+                                 v9x_u32 *dst_out)
+{
+    if (src == V9X_R3D_BLEND_BOTHSRCALPHA) {
+        src = V9X_R3D_BLEND_SRCALPHA;
+        dst = V9X_R3D_BLEND_INVSRCALPHA;
+    } else if (src == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+        src = V9X_R3D_BLEND_INVSRCALPHA;
+        dst = V9X_R3D_BLEND_SRCALPHA;
+    }
+    if (src < V9X_R3D_BLEND_ZERO || src > V9X_R3D_BLEND_SRCALPHASAT ||
+        dst < V9X_R3D_BLEND_ZERO || dst > V9X_R3D_BLEND_SRCALPHASAT) {
+        return 0ul;
+    }
+    *src_out = src;
+    *dst_out = dst;
+    return 1ul;
+}
+
 v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func)
 {
     return enable != 0ul && func >= V9X_R3D_CMP_NEVER &&

@@ -83,3 +83,17 @@ whether it stops again, are not known.
 plug and unplug the monitor on the HD 4600 output while 3DMark03 runs, and
 note the time of each move. On the t630, power it on, note whether it had
 frozen or switched off, and which output the monitor uses.
+
+## 2026-12-29: a third Radeon, at the idle desktop
+
+W9QI0DAD (HD 5450, Cedar `1002:68F9`), boot 196, answered its agent after
+V9XD9 `/hwvs` had finished, then nothing, ping included, a few minutes
+later. Michael had unplugged its monitor about then and thinks that was
+the cause. The time of the unplug was not noted, and it was not repeated.
+It was restarted by hand (boot 198). This differs from the i5-4570's idle
+unplug, which did not stop it, in that the monitor was on the Radeon.
+
+That boot was the first of a build that shades vertices on the card
+([plan](../plans/ati-terascale-vertex.md)), and had drawn with it minutes
+before, so the build is not ruled out. The unplug at an idle desktop that
+has run no 3D, step 1 above, is the test to do on this machine.

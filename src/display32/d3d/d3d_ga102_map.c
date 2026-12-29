@@ -32,6 +32,17 @@ static v9x_u32 v9x_d3d_ga102_bits(double value)
     return converted.bits;
 }
 
+static float v9x_d3d_ga102_float(v9x_u32 bits)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.bits = bits;
+    return converted.value;
+}
+
 /* n of full, both small, as a float's bits. */
 static v9x_u32 v9x_d3d_ga102_part(v9x_u32 n, v9x_u32 full)
 {
@@ -225,8 +236,89 @@ static int v9x_d3d_ga102_factor(v9x_u32 factor, int source, v9x_u32 alpha,
     case V9X_R3D_BLEND_SRCALPHASAT:
         *code = V9X_GA102_D3D_BLEND_SRC_ALPHA_SAT;
         return source;
+    case V9X_R3D_BLEND_BLENDFACTOR:
+        *code = V9X_GA102_D3D_BLEND_CONSTANT;
+        return 1;
+    case V9X_R3D_BLEND_INVBLENDFACTOR:
+        *code = V9X_GA102_D3D_BLEND_INV_CONSTANT;
+        return 1;
     }
     return 0;
+}
+
+/* A D3DCOLOR as four floats' bits, red first. */
+static void v9x_d3d_ga102_color(v9x_u32 color, v9x_u32 *out)
+{
+    out[0] = v9x_d3d_ga102_part((color >> 16) & 0xfful, 255ul);
+    out[1] = v9x_d3d_ga102_part((color >> 8) & 0xfful, 255ul);
+    out[2] = v9x_d3d_ga102_part(color & 0xfful, 255ul);
+    out[3] = v9x_d3d_ga102_part((color >> 24) & 0xfful, 255ul);
+}
+
+/* The blend's equation, factors and constant. BOTH* as the source states
+ * both factors, whatever the destination's says. */
+static int v9x_d3d_ga102_blend(const V9X_R3D_DRAW *draw, v9x_u32 alpha,
+                               struct v9x_ga102_d3d_state *state)
+{
+    v9x_u32 source = draw->src_blend;
+    v9x_u32 dest = draw->dst_blend;
+
+    switch (draw->blend_op) {
+    case 0ul:
+    case V9X_R3D_BLENDOP_ADD:
+        state->blend_op = V9X_GA102_D3D_BLEND_OP_ADD;
+        break;
+    case V9X_R3D_BLENDOP_SUBTRACT:
+        state->blend_op = V9X_GA102_D3D_BLEND_OP_SUBTRACT;
+        break;
+    case V9X_R3D_BLENDOP_REVSUBTRACT:
+        state->blend_op = V9X_GA102_D3D_BLEND_OP_REVSUBTRACT;
+        break;
+    case V9X_R3D_BLENDOP_MIN:
+        state->blend_op = V9X_GA102_D3D_BLEND_OP_MIN;
+        break;
+    case V9X_R3D_BLENDOP_MAX:
+        state->blend_op = V9X_GA102_D3D_BLEND_OP_MAX;
+        break;
+    default:
+        return 0;
+    }
+    if (source == V9X_R3D_BLEND_BOTHSRCALPHA) {
+        source = V9X_R3D_BLEND_SRCALPHA;
+        dest = V9X_R3D_BLEND_INVSRCALPHA;
+    } else if (source == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+        source = V9X_R3D_BLEND_INVSRCALPHA;
+        dest = V9X_R3D_BLEND_SRCALPHA;
+    }
+    if (!v9x_d3d_ga102_factor(source, 1, alpha, &state->blend_src) ||
+        !v9x_d3d_ga102_factor(dest, 0, alpha, &state->blend_dst)) {
+        return 0;
+    }
+    v9x_d3d_ga102_color(draw->blend_factor, state->blend_color);
+    state->blend = 1ul;
+    return 1;
+}
+
+/* Steps of a depth buffer, a normalised integer's. */
+#define V9X_D3D_GA102_STEPS_Z16    65536.0f
+#define V9X_D3D_GA102_STEPS_Z24    16777216.0f
+
+/* Direct3D 9's depth bias is in depth, the class's in the buffer's steps;
+ * both count the slope alike. */
+static void v9x_d3d_ga102_depth_bias(const V9X_R3D_DRAW *draw,
+                                     struct v9x_ga102_d3d_state *state)
+{
+    float bias = v9x_d3d_ga102_float(draw->depth_bias);
+    float slope = v9x_d3d_ga102_float(draw->slope_bias);
+
+    if (bias == 0.0f && slope == 0.0f) {
+        return;
+    }
+    state->depth_offset = 1ul;
+    state->depth_units = v9x_d3d_ga102_bits(
+        (double)(bias * (state->zeta_bytes == 2ul ? V9X_D3D_GA102_STEPS_Z16 :
+                                                    V9X_D3D_GA102_STEPS_Z24)));
+    state->depth_slope = draw->slope_bias;
 }
 
 /*
@@ -356,9 +448,10 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
      * all. */
     dxt = V9X_GA102_D3D_TEX_IS_DXT(texture->format);
     tiled = texture->tiled_address != 0ul && texture->tiled_levels != 0ul &&
-            (dxt || texture->cube != 0ul ||
+            (dxt || texture->cube != 0ul || texture->depth != 0ul ||
              state.mip != V9X_GA102_D3D_MIP_NONE);
     view.cube = texture->cube;
+    view.depth = texture->depth;
     view.format = texture->format;
     view.width = texture->width;
     view.height = texture->height;
@@ -369,7 +462,7 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         view.block = texture->tiled_block;
         view.levels = texture->tiled_levels;
     } else {
-        if (dxt || texture->cube != 0ul ||
+        if (dxt || texture->cube != 0ul || texture->depth != 0ul ||
             (texture->pitch % V9X_D3D_GA102_PITCH_ALIGN) != 0ul ||
             texture->pitch < texture->width *
                 v9x_d3d_ga102_bytes_per_texel(texture->format) ||
@@ -389,14 +482,7 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
     }
     state.anisotropy = sampler->anisotropy;
     state.lod_bias = sampler->lod_bias;
-    /* A D3DCOLOR: alpha, red, green, blue from the top byte down. */
-    state.border[0] = v9x_d3d_ga102_part((sampler->border >> 16) & 0xfful,
-                                         255ul);
-    state.border[1] = v9x_d3d_ga102_part((sampler->border >> 8) & 0xfful,
-                                         255ul);
-    state.border[2] = v9x_d3d_ga102_part(sampler->border & 0xfful, 255ul);
-    state.border[3] = v9x_d3d_ga102_part((sampler->border >> 24) & 0xfful,
-                                         255ul);
+    v9x_d3d_ga102_color(sampler->border, state.border);
     v9x_ga102_d3d_sampler_words(words, &state);
     return V9X_D3D_GA102_REFUSE_NONE;
 }
@@ -499,6 +585,17 @@ static int v9x_d3d_ga102_combine_ops(v9x_u32 color_op, v9x_u32 alpha_op,
 static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
                                   struct v9x_ga102_d3d_combine *combine)
 {
+    /* A decal stage the core states (limits->color_input): the vertex's
+     * colour, the texel's alpha alone or times the vertex's. */
+    if (draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+        combine->color[0] = V9X_GA102_D3D_COLOR_INPUT;
+        if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+            combine->alpha[0] = V9X_GA102_D3D_ALPHA_REPLACE;
+            return 1;
+        }
+        combine->alpha[0] = V9X_GA102_D3D_ALPHA_MODULATE;
+        return draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE;
+    }
     switch (draw->texture.op) {
     case V9X_R3D_TEXOP_DECAL:
     case V9X_R3D_TEXOP_COPY:
@@ -545,8 +642,10 @@ static v9x_u32 v9x_d3d_ga102_map_units(const V9X_R3D_DRAW *draw,
             v9x_d3d_ga102_format_signed(texture[index].format)) {
             return V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT;
         }
-        /* The core gives a cube's stage a program of its own. */
-        if (texture != 0 && texture[index].cube != 0ul) {
+        /* The core gives a cube's stage a program of its own; a volume is
+         * a shader's alone. */
+        if (texture != 0 && (texture[index].cube != 0ul ||
+                             texture[index].depth != 0ul)) {
             return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
         }
         reason = v9x_d3d_ga102_map_texture(
@@ -693,6 +792,7 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
         if (depth_test) {
             state->depth_func = draw->depth_func;
             state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+            v9x_d3d_ga102_depth_bias(draw, state);
         }
     }
     if (draw->stencil.enable != 0ul &&
@@ -702,13 +802,9 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
     }
 
     if (draw->blend_enable != 0ul) {
-        if (!v9x_d3d_ga102_factor(draw->src_blend, 1, alpha,
-                                  &state->blend_src) ||
-            !v9x_d3d_ga102_factor(draw->dst_blend, 0, alpha,
-                                  &state->blend_dst)) {
+        if (!v9x_d3d_ga102_blend(draw, alpha, state)) {
             return V9X_D3D_GA102_REFUSE_BLEND;
         }
-        state->blend = 1ul;
     }
     if (draw->alpha_test_enable != 0ul) {
         if (!v9x_d3d_ga102_compare(draw->alpha_func)) {

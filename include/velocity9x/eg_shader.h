@@ -143,6 +143,10 @@ v9x_u32 v9x_eg_tex_sample_normalised(v9x_u32 src_gpr, v9x_u32 dst_gpr,
 #define V9X_EG_ALU_SETGT        0x09ul
 #define V9X_EG_ALU_SETGE        0x0aul
 #define V9X_EG_ALU_SETNE        0x0bul
+#define V9X_EG_ALU_LSHR_INT      0x16ul
+#define V9X_EG_ALU_AND_INT       0x30ul
+#define V9X_EG_ALU_FLT_TO_INT    0x50ul
+#define V9X_EG_ALU_INT_TO_FLT    0x9bul
 #define V9X_EG_ALU_PRED_SETE    0x20ul
 #define V9X_EG_ALU_PRED_SETGT   0x21ul
 #define V9X_EG_ALU_PRED_SETGE   0x22ul

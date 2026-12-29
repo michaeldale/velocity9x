@@ -27,6 +27,10 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: every blend is offered.** 3DMark 2000's
+  landscape is lit as on an HD 4600, where it was one dark green, and glows no
+  longer stand in black boxes. The same cards as below; seen on the same PC
+  ([record](docs/decisions/2026-12-29-software-d3d-all-blends.md)).
 - **Direct3D drawn on the CPU: textures with see-through parts are cut out.**
   3DMark 2000's trees stood in black boxes and its cockpit panels were solid
   black. This is the `vbe` package, and cards without a 3D engine in the
@@ -74,6 +78,17 @@ build identifier so exact guest-tested binaries remain traceable.
   with our own test program and 3DMark 2001 SE; no game that draws shadows this
   way has been run
   ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
+  2.0.** New with it are volume textures, all five blend operations, blending
+  by a constant colour, two-sided stencil and textures up to 4096 pixels.
+  The project's DirectX 9 tests pass on the card; no DirectX 9 game has run, and
+  vertices are still worked out by the processor
+  ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+- **Cards with pixel shaders: no more dots where a surface is drawn in two
+  passes.** Max Payne showed white dots on a wall seen through a doorway. The
+  two passes were cut to the doorway by different code and ended up a hair
+  apart in depth. Seen right on a GeForce RTX 3080; no other card has run it
+  ([issue](docs/issues/2026-12-29-two-passes-cut-apart.md)).
 - **Cards with pixel shaders: surfaces facing away are no longer drawn.** Games
   ask for that to be left out, and the driver ignored it for everything drawn
   through a pixel shader, so a wall could cover the picture when the camera
@@ -106,10 +121,13 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
   with pixel shaders to 3.0.** New for every Direct3D program on them are a
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. Vertices are still worked out by the processor. On an
-  HD 5450 the project's DirectX 9 tests pass and 3DMark03 and AquaMark 3
-  complete; no DirectX 9 game has run, and nothing has run on another card of
-  the group ([record](docs/decisions/2026-12-29-hd5450-3dmark03-aquamark3.md)).
+  filtering. DirectX 9 programs also get hardware transform and lighting and
+  vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
+  DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
+  processor working out the vertices they gave 553 and 2,395. 3DMark03's
+  processor score fell from 191 to 125. No DirectX 9 game has run, and nothing
+  has run on another card of the group
+  ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
 
 ## 1.13.1 - 2026-12-29
 

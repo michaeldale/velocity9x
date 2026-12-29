@@ -72,7 +72,8 @@
 #define V9X_GA102_SH_CC_NEU          0xdul
 #define V9X_GA102_SH_CC_GEU          0xeul
 
-/* v9x_ga102_sh_mufu's functions, f32. */
+/* v9x_ga102_sh_mufu's functions, f32. The cosine and sine take turns, not
+ * radians: both compilers multiply by 1 over 2 pi first. */
 #define V9X_GA102_SH_MUFU_COS        0ul
 #define V9X_GA102_SH_MUFU_SIN        1ul
 #define V9X_GA102_SH_MUFU_EX2        2ul
@@ -93,6 +94,7 @@
 #define V9X_GA102_SH_LOD_AUTO        0ul
 #define V9X_GA102_SH_LOD_ZERO        1ul
 #define V9X_GA102_SH_LOD_BIAS        2ul
+#define V9X_GA102_SH_LOD_LEVEL       3ul
 
 #define V9X_GA102_SH_WORDS           4ul
 #define V9X_GA102_SH_BARRIERS        6ul
@@ -150,6 +152,11 @@ void v9x_ga102_sh_fmul(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
  * varying's multiply by w needs. */
 void v9x_ga102_sh_fmul_rz(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                           v9x_u32 b);
+/* The same, but zero times anything is zero, infinity too: DirectX's. */
+void v9x_ga102_sh_fmul_dnz(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
+                           v9x_u32 b);
+/* dst = the largest whole number not above src; src any file. */
+void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src);
 /* dst = a * b + c, fused; one of b and c may be a constant or immediate. */
 void v9x_ga102_sh_fmad(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                        v9x_u32 b, v9x_u32 c);
@@ -181,15 +188,16 @@ void v9x_ga102_sh_ast(struct v9x_ga102_sh *sh, v9x_u32 address, v9x_u32 reg,
 void v9x_ga102_sh_ipa(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 address,
                       v9x_u32 mode);
 /*
- * A texture fetch. The handle is the word at c<buffer>[handle * 4]. x and
- * y come from the even register xy and the next; z, for 3D and cube, or
- * the bias, from the registers at rest (RZ when there is neither). The
+ * A texture fetch. The handle is the word at c<buffer>[handle * 4]. The
+ * coordinates come from the registers at coords: x and y from an even one
+ * and the next, or x, y and z, for 3D and cube, from a multiple of 4 on. A
+ * bias or a level is in the register extra, RZ when there is neither. The
  * components mask selects go in order to the even register rg and the
  * next, then to the even register ba and the next (RZ if two or fewer).
  * live: no later fetch takes its level of detail from this one's result.
  */
 void v9x_ga102_sh_tex(struct v9x_ga102_sh *sh, v9x_u32 rg, v9x_u32 ba,
-                      v9x_u32 xy, v9x_u32 rest, v9x_u32 buffer,
+                      v9x_u32 coords, v9x_u32 extra, v9x_u32 buffer,
                       v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
                       v9x_u32 mask, v9x_u32 live);
 
