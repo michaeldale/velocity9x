@@ -6,6 +6,11 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.14.0 - not yet released
 
+- **`ati` package: the Mobility Radeon HD 4570 (`1002:9553`) gets hardware
+  DirectDraw, Direct3D, OpenGL and Glide.** It ran on the generic `vbe` driver
+  before. On one tester's laptop every probe draws right and 3DMark 2000
+  completes at 1671. No game has been run, and there is no DirectX 9
+  ([record](docs/decisions/2026-12-29-m92-mobility-hd4570.md)).
 - **`intel-gma` package, HD 2500 and HD 4000 (Ivy Bridge): faster Direct3D,
   and DirectX 9 with shader model 3.0.** From sdz (GitHub PR 97). These chips
   now draw most of Direct3D the way the HD 4600 does. New on them are hardware
@@ -151,7 +156,8 @@ build identifier so exact guest-tested binaries remain traceable.
   sea were missing. There is room for 1,024. On the same Radeons and on the GCN
   ones, DirectX 9 fixed-function draws also get coordinates made from the
   vertex's position, and texture matrices, which were ignored: the demo's
-  ground was flat. Run on an HD 5450 only
+  ground was flat. The game was run on an HD 5450; a test program shows both
+  faults and both fixes on a GCN Radeon (R7E)
   ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 
 ## 1.13.1 - 2026-12-29

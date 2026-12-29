@@ -53,6 +53,7 @@
 #define V9X_DEVICE_RV610     0x94c3ul /* HD 2400 Pro, read for its survey */
 #define V9X_DEVICE_RS880M    0x9712ul /* Mobility HD 4200, the same */
 #define V9X_DEVICE_RV730     0x9490ul /* HD 4670 (R7xx), the same */
+#define V9X_DEVICE_M92       0x9553ul /* Mobility HD 4570 (R7xx) */
 
 #define V9X_ST_ATI             0x00000001ul
 #define V9X_ST_BASE_INVALID    0x00000002ul
@@ -614,8 +615,10 @@ static DWORD v9x_find_device(void)
                 ((id >> 16) == V9X_DEVICE_RV630 ||
                  (id >> 16) == V9X_DEVICE_RV610 ||
                  (id >> 16) == V9X_DEVICE_RS880M ||
-                 (id >> 16) == V9X_DEVICE_RV730)) {
-                v9x_is_r7 = (id >> 16) == V9X_DEVICE_RV730;
+                 (id >> 16) == V9X_DEVICE_RV730 ||
+                 (id >> 16) == V9X_DEVICE_M92)) {
+                v9x_is_r7 = (id >> 16) == V9X_DEVICE_RV730 ||
+                            (id >> 16) == V9X_DEVICE_M92;
                 return config;
             }
         }

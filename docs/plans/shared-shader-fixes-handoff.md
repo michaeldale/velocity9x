@@ -70,7 +70,8 @@ DDI 8 card before this commit is of the CPU's copy, not of the card.**
 Draws through a shader ignored the cull mode on every card
 ([record](../issues/2026-12-29-rtx3080-dragothic-archers-covered.md)). Fixed in
 the core and in the three engines that read vertices in place. Left to do: run
-V9XD9's `Cull9` on Haswell and a GCN Radeon, V9XD32's `Cull` on the rest.
+V9XD9's `Cull9` on Haswell, V9XD32's `Cull` on the rest. A GCN Radeon (the
+t630) ran both right on 2026-12-30.
 
 ## Tools
 

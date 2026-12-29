@@ -11,7 +11,10 @@ param(
     [string]$Rs780FirmwareDirectory,
     # The RV730's (HD 4670, R7xx), fetched 2026-12-16 from the same tree:
     # R7xx sizes, the ME one image and not three (rv770_cp_load_microcode).
-    [string]$Rv730FirmwareDirectory
+    [string]$Rv730FirmwareDirectory,
+    # The RV710's (Mobility HD 4570, M92), fetched 2026-12-29 from the same
+    # tree: its PFP is byte-identical to the RV730's, its ME is its own.
+    [string]$Rv710FirmwareDirectory
 )
 
 # Generates src\chipsets\ati\r600\r6_cp_microcode.c, the R6xx command
@@ -105,6 +108,25 @@ foreach ($name in $expectedRv730.Keys) {
     }
 }
 
+if (-not $Rv710FirmwareDirectory) {
+    $Rv710FirmwareDirectory = Join-Path $repoRoot 'build\external\rv710'
+}
+$expectedRv710 = @{
+    # The RV730's PFP hash: the same image.
+    'RV710_pfp.bin' = '7fd6822683b36a31173b42faa12a1cf2ab99b90db6bbca5fa8ca72ecedc833d5'
+    'RV710_me.bin'  = '91f43071fd815b2d89722338923b6dc7e201752a2cab28d33b3b5152d251aa13'
+}
+foreach ($name in $expectedRv710.Keys) {
+    $path = Join-Path $Rv710FirmwareDirectory $name
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "Missing $path."
+    }
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $expectedRv710[$name]) {
+        throw "$name has SHA-256 $hash, expected $($expectedRv710[$name])."
+    }
+}
+
 function Format-V9xMicrocode {
     param([string]$Path, [int]$Dwords, [string]$Symbol)
     $bytes = [IO.File]::ReadAllBytes($Path)
@@ -160,6 +182,11 @@ $output = @(
     " * $($expectedRv730['RV730_pfp.bin']))",
     ' * and radeon/RV730_me.bin (1360 dwords, SHA-256',
     " * $($expectedRv730['RV730_me.bin'])).",
+    ' *',
+    ' * The Mobility HD 4570 (M92, an RV710) takes the same PFP',
+    ' * (radeon/RV710_pfp.bin has the RV730''s SHA-256) and its own ME,',
+    ' * radeon/RV710_me.bin (SHA-256',
+    " * $($expectedRv710['RV710_me.bin'])).",
     ' * Do not edit: regenerate from the .bin files.',
     ' *',
     ' * linux-firmware WHENCE: "Licence: Redistributable. See LICENSE.radeon',
@@ -188,6 +215,8 @@ $output += ''
 $output += Format-V9xMicrocode -Path (Join-Path $Rv730FirmwareDirectory 'RV730_pfp.bin') -Dwords 848 -Symbol 'v9x_r7_rv730_pfp_microcode'
 $output += ''
 $output += Format-V9xMicrocode -Path (Join-Path $Rv730FirmwareDirectory 'RV730_me.bin') -Dwords 1360 -Symbol 'v9x_r7_rv730_me_microcode'
+$output += ''
+$output += Format-V9xMicrocode -Path (Join-Path $Rv710FirmwareDirectory 'RV710_me.bin') -Dwords 1360 -Symbol 'v9x_r7_rv710_me_microcode'
 
 $target = Join-Path $repoRoot 'src\chipsets\ati\r600\r6_cp_microcode.c'
 [IO.File]::WriteAllText($target, (($output -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)

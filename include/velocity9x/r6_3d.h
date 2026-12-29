@@ -220,9 +220,16 @@ void v9x_r6_pm4_pad(struct v9x_r6_pm4 *stream);
 #define V9X_R6_CHIP_RV630               0ul
 #define V9X_R6_CHIP_RV610               1ul
 #define V9X_R6_CHIP_RV730               2ul
+/* The Mobility HD 4570 (M92), an RV710: the RV730's branches with
+ * CHIP_RV710's numbers, and the RV610's lack of a vertex cache. */
+#define V9X_R6_CHIP_RV710               3ul
+#define V9X_R6_CHIP_IS_R7XX(chip) \
+    ((chip) == V9X_R6_CHIP_RV730 || (chip) == V9X_R6_CHIP_RV710)
+#define V9X_R6_CHIP_HAS_NO_VC(chip) \
+    ((chip) == V9X_R6_CHIP_RV610 || (chip) == V9X_R6_CHIP_RV710)
 
 /* r600_cp_start's ME_INITIALIZE: word 2 3 (R6xx), the chip's hardware
- * contexts less one (8 on the RV630 and RV730, 4 on the RV610),
+ * contexts less one (8 on the RV630 and RV730, 4 on the RV610 and RV710),
  * DEVICE_ID(1). Word 2 is 0 from the RV770 on. 7 dwords. */
 #define V9X_R6_ME_INITIALIZE_DWORDS     7ul
 void v9x_r6_3d_me_initialize(struct v9x_r6_pm4 *stream, v9x_u32 chip);
@@ -258,6 +265,7 @@ extern const struct v9x_r6_reg_update
  * many entries the chip's has, at most V9X_R6_GPU_INIT_COUNT_MAX. */
 const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip);
 #define V9X_R7_RV730_GPU_INIT_COUNT 42u
+#define V9X_R7_RV710_GPU_INIT_COUNT 42u
 #define V9X_R6_GPU_INIT_COUNT_MAX   42u
 v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip);
 
@@ -270,6 +278,7 @@ v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip);
  * chips, whose setup was measured without any.
  */
 #define V9X_R7_RV730_GOLDEN_COUNT 145u
+#define V9X_R7_RV710_GOLDEN_COUNT 81u
 const struct v9x_r6_reg_update *v9x_r6_3d_golden_table(v9x_u32 chip,
                                                        v9x_u32 *count);
 
@@ -284,7 +293,8 @@ v9x_u32 v9x_r6_rv630_tiling_config(v9x_u32 ramcfg);
  * with PIPE_TILING(0). BACKEND_MAP stays 0: one render backend on each.
  * The RV730's is rv770_gpu_init's from MC_ARB_RAMCFG, which the caller
  * passes as ramcfg: four tile pipes, and r6xx_remap_render_backend's 50h
- * for four pipes on two enabled backends. */
+ * for four pipes on two enabled backends. The RV710's has two pipes on one
+ * backend, map 0. */
 v9x_u32 v9x_r6_3d_tiling_config(v9x_u32 chip, v9x_u32 ramcfg);
 
 /* The chip's table written through the ring as SET_CONFIG_REG, one packet

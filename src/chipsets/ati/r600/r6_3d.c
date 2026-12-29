@@ -236,8 +236,78 @@ static const struct v9x_r6_reg_update
     { V9X_R6_VC_ENHANCE, 0ul, 0ul }
 };
 
+/*
+ * The RV710's (rv770_gpu_init, CHIP_RV710: 2 pipes, 2 tile pipes, 2 SIMDs,
+ * 1 backend, 256 GPRs, 192 threads, 256 stack entries, 4 contexts, no
+ * vertex cache): the RV730's registers in the RV730's order.
+ */
+/* Color 128, position 16, SMX 112, each / 4 - 1. */
+#define R7_SX_EXPORT_RV710      0x001b031ful
+/* SC_PRIM 40h, HIZ_TILE 30h, EARLYZ_TILE 130h. */
+#define R7_PA_SC_FIFO_RV710     0x13030040ul
+/* As the RV730's with CACHE_FIFO_SIZE(16 * 1). */
+#define R7_SQ_MS_FIFO_RV710     0x08e00110ul
+#define R7_SQ_CONFIG_RV710      (R7_SQ_CONFIG_INIT & ~R6_SQ_VC_ENABLE)
+/* 96 PS and VS GPRs; 48 clause temporaries in a four-bit field: 0. */
+#define R7_SQ_GPR_1_RV710       0x00600060ul
+#define R7_SQ_GPR_2_RV710       0x001c001cul
+/* 96 PS, 48 VS, 16 GS, 24 ES threads. */
+#define R7_SQ_THREAD_RV710      0x18103060ul
+#define R7_SQ_DYN_GPR_RV710     0x98989898ul /* 256 * 38 / 64, four times */
+/* CACHE_INVALIDATION(TC_ONLY) | AUTO_INVLD_EN(ES_AND_GS_AUTO) */
+#define R7_VGT_CACHE_RV710      0x000000c1ul
+#define R7_VGT_GS_PER_ES_RV710  160ul /* 128 + 32 */
+#define R7_DYN_GPR_RV710(n) \
+    { V9X_R7_SQ_DYN_GPR_SIZE_SIMD_AB_0 + 4ul * (n), 0ul, R7_SQ_DYN_GPR_RV710 }
+
+static const struct v9x_r6_reg_update
+    v9x_r7_rv710_gpu_init[V9X_R7_RV710_GPU_INIT_COUNT] = {
+    { V9X_R6_GRBM_CNTL, 0ul, R6_GRBM_CNTL_VALUE },
+    /* Two active pipes: no DISABLE_INTERP_1. */
+    { V9X_R6_SPI_CONFIG_CNTL, 0ul, 0ul },
+    { V9X_R6_GB_TILING_CONFIG, 0ul, 0ul },
+    { V9X_R7_CGTS_TCC_DISABLE, 0ul, 0ul },
+    { V9X_R7_CGTS_USER_TCC_DISABLE, 0ul, 0ul },
+    { V9X_R6_TA_CNTL_AUX, 0xfffffffful, R7_TA_CNTL_AUX_SET },
+    { V9X_R7_SX_DEBUG_1, 0xfffffffful, R7_SX_DEBUG_1_SET },
+    { V9X_R7_SMX_DC_CTL0, R7_SMX_DC_CTL0_KEEP, R7_SMX_DC_CTL0_SET },
+    { V9X_R7_SMX_EVENT_CTL, 0ul, R7_SMX_EVENT_CTL_VALUE },
+    { V9X_R7_SMX_SAR_CTL0, 0ul, R7_SMX_SAR_CTL0_VALUE },
+    { V9X_R7_DB_DEBUG3, R7_DB_DEBUG3_KEEP, R7_DB_DEBUG3_SET },
+    { V9X_R7_DB_DEBUG4, 0xfffffffful, R7_DB_DEBUG4_SET },
+    { V9X_R7_SX_EXPORT_BUFFER_SIZES, 0ul, R7_SX_EXPORT_RV710 },
+    { V9X_R7_PA_SC_FIFO_SIZE, 0ul, R7_PA_SC_FIFO_RV710 },
+    { V9X_R6_PA_SC_MULTI_CHIP_CNTL, 0ul, 0ul },
+    { V9X_R6_VGT_NUM_INSTANCES, 0ul, 1ul },
+    { V9X_R6_SPI_CONFIG_CNTL_1, 0ul, 4ul }, /* VTX_DONE_DELAY(4) */
+    { V9X_R6_SQ_MS_FIFO_SIZES, 0ul, R7_SQ_MS_FIFO_RV710 },
+    { V9X_R6_SQ_CONFIG, R6_SQ_CONFIG_KEEP_RV610, R7_SQ_CONFIG_RV710 },
+    { V9X_R6_SQ_GPR_RESOURCE_MGMT_1, 0ul, R7_SQ_GPR_1_RV710 },
+    { V9X_R6_SQ_GPR_RESOURCE_MGMT_2, 0ul, R7_SQ_GPR_2_RV710 },
+    { V9X_R6_SQ_THREAD_RESOURCE_MGMT, 0ul, R7_SQ_THREAD_RV710 },
+    { V9X_R6_SQ_STACK_RESOURCE_MGMT_1, 0ul, R7_SQ_STACK_INIT },
+    { V9X_R6_SQ_STACK_RESOURCE_MGMT_2, 0ul, R7_SQ_STACK_INIT },
+    R7_DYN_GPR_RV710(0ul), R7_DYN_GPR_RV710(1ul),
+    R7_DYN_GPR_RV710(2ul), R7_DYN_GPR_RV710(3ul),
+    R7_DYN_GPR_RV710(4ul), R7_DYN_GPR_RV710(5ul),
+    R7_DYN_GPR_RV710(6ul), R7_DYN_GPR_RV710(7ul),
+    { V9X_R7_PA_SC_FORCE_EOV_MAX_CNTS, 0ul, R7_FORCE_EOV_VALUE },
+    { V9X_R6_VGT_CACHE_INVALIDATION, 0ul, R7_VGT_CACHE_RV710 },
+    { V9X_R6_VGT_ES_PER_GS, 0ul, R6_VGT_ES_PER_GS_VALUE },
+    { V9X_R6_VGT_GS_PER_ES, 0ul, R7_VGT_GS_PER_ES_RV710 },
+    { V9X_R6_VGT_GS_PER_VS, 0ul, R6_VGT_GS_PER_VS_VALUE },
+    { V9X_R6_VGT_GS_VERTEX_REUSE, 0ul, R6_VGT_GS_REUSE_VALUE },
+    { V9X_R6_PA_SC_LINE_STIPPLE_STATE, 0ul, 0ul },
+    { V9X_R7_TCP_CNTL, 0ul, 0ul },
+    { V9X_R6_PA_CL_ENHANCE, 0ul, R6_PA_CL_ENHANCE_VALUE },
+    { V9X_R6_VC_ENHANCE, 0ul, 0ul }
+};
+
 const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip)
 {
+    if (chip == V9X_R6_CHIP_RV710) {
+        return v9x_r7_rv710_gpu_init;
+    }
     if (chip == V9X_R6_CHIP_RV730) {
         return v9x_r7_rv730_gpu_init;
     }
@@ -403,9 +473,104 @@ static const struct v9x_r6_reg_update
     { 0x3f94ul, 0x00000000ul, 0x00000000ul }
 };
 
+/* The same for CHIP_RV710, with the same three left out. */
+static const struct v9x_r6_reg_update
+    v9x_r7_rv710_golden[V9X_R7_RV710_GOLDEN_COUNT] = {
+    /* r7xx_golden_registers */
+    { 0x8d00ul, 0x00000000ul, 0x0e0e0074ul },
+    { 0x8d04ul, 0x00000000ul, 0x013a2b34ul },
+    { 0x9508ul, 0x00000000ul, 0x00000002ul },
+    { 0x8b20ul, 0x00000000ul, 0x00000000ul },
+    { 0x88c4ul, 0x00000000ul, 0x000000c2ul },
+    { 0x9058ul, 0x00000000ul, 0x0fffc40ful },
+    { 0x240cul, 0x00000000ul, 0x00000380ul },
+    { 0x2650ul, 0xfffbfffful, 0x00000000ul },
+    { 0x20bcul, 0xfffbfffful, 0x00000000ul },
+    /* r7xx_golden_dyn_gpr_registers */
+    { 0x8db0ul, 0x00000000ul, 0x98989898ul },
+    { 0x8db4ul, 0x00000000ul, 0x98989898ul },
+    { 0x8db8ul, 0x00000000ul, 0x98989898ul },
+    { 0x8dbcul, 0x00000000ul, 0x98989898ul },
+    { 0x8dc0ul, 0x00000000ul, 0x98989898ul },
+    { 0x8dc4ul, 0x00000000ul, 0x98989898ul },
+    { 0x8dc8ul, 0x00000000ul, 0x98989898ul },
+    { 0x8dccul, 0x00000000ul, 0x98989898ul },
+    { 0x88c4ul, 0x00000000ul, 0x00000082ul },
+    /* rv710_golden_registers */
+    { 0x3f90ul, 0xff00fffful, 0x00fc0000ul },
+    { 0x9148ul, 0xff00fffful, 0x00fc0000ul },
+    { 0x3f94ul, 0xff00fffful, 0x00fc0000ul },
+    { 0x914cul, 0xff00fffful, 0x00fc0000ul },
+    { 0x0b4cul, 0xffffffdful, 0x00000020ul },
+    { 0xa180ul, 0x00000000ul, 0x00003f3ful },
+    /* rv710_mgcg_init */
+    { 0x8bccul, 0x00000000ul, 0x13030040ul },
+    { 0x5448ul, 0x00000000ul, 0x00000100ul },
+    { 0x55e4ul, 0x00000000ul, 0x00000100ul },
+    { 0x160cul, 0x00000000ul, 0x00000100ul },
+    { 0x5644ul, 0x00000000ul, 0x00000100ul },
+    { 0xc164ul, 0x00000000ul, 0x00000100ul },
+    { 0x8a18ul, 0x00000000ul, 0x00000100ul },
+    { 0x897cul, 0x00000000ul, 0x08000100ul },
+    { 0x8b28ul, 0x00000000ul, 0x3c000100ul },
+    { 0x9144ul, 0x00000000ul, 0x00000100ul },
+    { 0x9a1cul, 0x00000000ul, 0x00010000ul },
+    { 0x9a50ul, 0x00000000ul, 0x00000100ul },
+    { 0x9a1cul, 0x00000000ul, 0x00000000ul },
+    { 0x9870ul, 0x00000000ul, 0x00000100ul },
+    { 0x8d58ul, 0x00000000ul, 0x00000100ul },
+    { 0x9500ul, 0x00000000ul, 0x00000000ul },
+    { 0x9510ul, 0x00000000ul, 0x00000100ul },
+    { 0x9500ul, 0x00000000ul, 0x00000001ul },
+    { 0x9510ul, 0x00000000ul, 0x00000100ul },
+    { 0x9500ul, 0x00000000ul, 0x00008000ul },
+    { 0x9490ul, 0x00000000ul, 0x00000000ul },
+    { 0x949cul, 0x00000000ul, 0x00000100ul },
+    { 0x9490ul, 0x00000000ul, 0x00000001ul },
+    { 0x949cul, 0x00000000ul, 0x00000100ul },
+    { 0x9490ul, 0x00000000ul, 0x00008000ul },
+    { 0x9604ul, 0x00000000ul, 0x00000000ul },
+    { 0x9654ul, 0x00000000ul, 0x00000100ul },
+    { 0x9604ul, 0x00000000ul, 0x00000001ul },
+    { 0x9654ul, 0x00000000ul, 0x00000100ul },
+    { 0x9604ul, 0x00000000ul, 0x80000000ul },
+    { 0x9030ul, 0x00000000ul, 0x00000100ul },
+    { 0x9034ul, 0x00000000ul, 0x00000100ul },
+    { 0x9038ul, 0x00000000ul, 0x00000100ul },
+    { 0x903cul, 0x00000000ul, 0x00000100ul },
+    { 0x9040ul, 0x00000000ul, 0x00000100ul },
+    { 0xa200ul, 0x00000000ul, 0x00000100ul },
+    { 0xa204ul, 0x00000000ul, 0x00000100ul },
+    { 0xa208ul, 0x00000000ul, 0x00000100ul },
+    { 0xa20cul, 0x00000000ul, 0x00000100ul },
+    { 0x971cul, 0x00000000ul, 0x00000100ul },
+    { 0x915cul, 0x00000000ul, 0x00020001ul },
+    { 0x9174ul, 0x00000000ul, 0x00000003ul },
+    { 0x9178ul, 0x00000000ul, 0x00050001ul },
+    { 0x917cul, 0x00000000ul, 0x00030002ul },
+    { 0x918cul, 0x00000000ul, 0x00000004ul },
+    { 0x9190ul, 0x00000000ul, 0x00070006ul },
+    { 0x9194ul, 0x00000000ul, 0x00050001ul },
+    { 0x9198ul, 0x00000000ul, 0x00030002ul },
+    { 0x91a8ul, 0x00000000ul, 0x00000004ul },
+    { 0x91acul, 0x00000000ul, 0x00070006ul },
+    { 0x91e8ul, 0x00000000ul, 0x00000001ul },
+    { 0x9294ul, 0x00000000ul, 0x00000001ul },
+    { 0x929cul, 0x00000000ul, 0x00000002ul },
+    { 0x92a0ul, 0x00000000ul, 0x00040003ul },
+    { 0x9150ul, 0x00000000ul, 0x4d940000ul },
+    /* rv770_gpu_init: CGTS_SYS_TCC_DISABLE and CGTS_USER_SYS_TCC_DISABLE. */
+    { 0x3f90ul, 0x00000000ul, 0x00000000ul },
+    { 0x3f94ul, 0x00000000ul, 0x00000000ul }
+};
+
 const struct v9x_r6_reg_update *v9x_r6_3d_golden_table(v9x_u32 chip,
                                                        v9x_u32 *count)
 {
+    if (chip == V9X_R6_CHIP_RV710) {
+        *count = V9X_R7_RV710_GOLDEN_COUNT;
+        return v9x_r7_rv710_golden;
+    }
     if (chip == V9X_R6_CHIP_RV730) {
         *count = V9X_R7_RV730_GOLDEN_COUNT;
         return v9x_r7_rv730_golden;
@@ -416,6 +581,9 @@ const struct v9x_r6_reg_update *v9x_r6_3d_golden_table(v9x_u32 chip,
 
 v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip)
 {
+    if (chip == V9X_R6_CHIP_RV710) {
+        return V9X_R7_RV710_GPU_INIT_COUNT;
+    }
     return chip == V9X_R6_CHIP_RV730 ? V9X_R7_RV730_GPU_INIT_COUNT :
                                        V9X_R6_RV630_GPU_INIT_COUNT;
 }
@@ -459,15 +627,17 @@ v9x_u32 v9x_r6_rv630_tiling_config(v9x_u32 ramcfg)
 #define R7_RAMCFG_BURST_SHIFT   9
 #define R7_TILING_PIPE_4        0x00000004ul /* PIPE_TILING(2) */
 #define R7_TILING_BACKEND_MAP   0x00500000ul /* pipes 0-3: 0, 0, 1, 1 */
+/* The RV710's: PIPE_TILING(1), both pipes on backend 0. */
+#define R7_TILING_RV710         0x00000002ul
 
-static v9x_u32 v9x_r7_rv730_tiling_config(v9x_u32 ramcfg)
+static v9x_u32 v9x_r7_tiling_config(v9x_u32 pipes_and_map, v9x_u32 ramcfg)
 {
     v9x_u32 rows = (ramcfg & R7_RAMCFG_ROWS_MASK) >> R7_RAMCFG_ROWS_SHIFT;
 
     if (rows > R6_ROW_TILING_MAX) {
         rows = R6_ROW_TILING_MAX;
     }
-    return R7_TILING_PIPE_4 | R7_TILING_BACKEND_MAP |
+    return pipes_and_map |
            ((ramcfg & R7_RAMCFG_BANKS_MASK) != 0ul ?
                 1ul << R6_TILING_BANK_SHIFT : 0ul) |
            (((ramcfg & R7_RAMCFG_BURST_MASK) >> R7_RAMCFG_BURST_SHIFT) <<
@@ -479,7 +649,11 @@ static v9x_u32 v9x_r7_rv730_tiling_config(v9x_u32 ramcfg)
 v9x_u32 v9x_r6_3d_tiling_config(v9x_u32 chip, v9x_u32 ramcfg)
 {
     if (chip == V9X_R6_CHIP_RV730) {
-        return v9x_r7_rv730_tiling_config(ramcfg);
+        return v9x_r7_tiling_config(R7_TILING_PIPE_4 | R7_TILING_BACKEND_MAP,
+                                    ramcfg);
+    }
+    if (chip == V9X_R6_CHIP_RV710) {
+        return v9x_r7_tiling_config(R7_TILING_RV710, ramcfg);
     }
     /* One tile pipe is PIPE_TILING(0): the same word without the RV630's
      * two-pipe field. */
@@ -604,7 +778,7 @@ void v9x_r6_pm4_pad(struct v9x_r6_pm4 *stream)
  * max_hw_contexts - 1, PACKET3_ME_INITIALIZE_DEVICE_ID(1), 0, 0. */
 #define R6_ME_INIT_WORD2        0x3ul
 #define R6_RV630_HW_CONTEXTS    8ul
-#define R6_RV610_HW_CONTEXTS    4ul
+#define R6_RV610_HW_CONTEXTS    4ul /* and the RV710's */
 #define R6_ME_INIT_DEVICE_ID    0x00010000ul
 
 void v9x_r6_3d_me_initialize(struct v9x_r6_pm4 *stream, v9x_u32 chip)
@@ -613,9 +787,10 @@ void v9x_r6_3d_me_initialize(struct v9x_r6_pm4 *stream, v9x_u32 chip)
                    v9x_r6_pm4_header(V9X_R6_P3_ME_INITIALIZE,
                                      V9X_R6_ME_INITIALIZE_DWORDS - 1ul));
     v9x_r6_pm4_put(stream, 0x1ul);
-    v9x_r6_pm4_put(stream, chip == V9X_R6_CHIP_RV730 ? 0ul :
+    v9x_r6_pm4_put(stream, V9X_R6_CHIP_IS_R7XX(chip) ? 0ul :
                                                        R6_ME_INIT_WORD2);
-    v9x_r6_pm4_put(stream, (chip == V9X_R6_CHIP_RV610 ?
+    v9x_r6_pm4_put(stream, (chip == V9X_R6_CHIP_RV610 ||
+                                    chip == V9X_R6_CHIP_RV710 ?
                                 R6_RV610_HW_CONTEXTS :
                                 R6_RV630_HW_CONTEXTS) - 1ul);
     v9x_r6_pm4_put(stream, R6_ME_INIT_DEVICE_ID);
@@ -761,6 +936,10 @@ void v9x_r6_3d_gpu_init(struct v9x_r6_pm4 *stream, v9x_u32 chip,
  * R700_VPORT_SCISSOR_ENABLE. PS_GROUPING(1). */
 #define R7_SQ_THREAD_XF86           0x00003cbcul
 #define R7_SQ_STACK_1_XF86          0x00800080ul
+/* RV710 (CHIP_FAMILY_RV710): "no VC"; 192 PS, 56 VS and 4 temporary GPRs;
+ * 144 PS and 48 VS threads; the RV730's stack entries. */
+#define R7_SQ_GPR_1_XF86_RV710      0x403800c0ul
+#define R7_SQ_THREAD_XF86_RV710     0x00003090ul
 #define R7_TA_CNTL_AUX_XF86         0x07000002ul
 #define R7_PS_FLUSH_XF86            0x00004000ul
 #define R7_DB_WATERMARKS_VALUE      0x00420204ul
@@ -814,7 +993,7 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
                              v9x_u32 fs_gpu)
 {
     v9x_u32 values[R6_ZERO_RUN_MAX];
-    v9x_u32 r7xx = chip == V9X_R6_CHIP_RV730 ? 1ul : 0ul;
+    v9x_u32 r7xx = V9X_R6_CHIP_IS_R7XX(chip) ? 1ul : 0ul;
     v9x_u32 inactive;
     v9x_u32 pipes;
     v9x_u32 index;
@@ -864,11 +1043,13 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     /* r600_sq_setup with xf86's numbers for the chip. They differ from
      * r600_gpu_init's split (44/44/2 GPRs, 18 or 17 GS and ES; 79/78/4/31
      * threads), which this replaces as xf86 replaces the kernel's. */
-    values[0] = chip == V9X_R6_CHIP_RV610 ? R6_SQ_CONFIG_XF86_RV610 :
-                                            R6_SQ_CONFIG_XF86;
-    values[1] = R6_SQ_GPR_1_XF86;
+    values[0] = V9X_R6_CHIP_HAS_NO_VC(chip) ? R6_SQ_CONFIG_XF86_RV610 :
+                                              R6_SQ_CONFIG_XF86;
+    values[1] = chip == V9X_R6_CHIP_RV710 ? R7_SQ_GPR_1_XF86_RV710 :
+                                            R6_SQ_GPR_1_XF86;
     values[2] = 0ul;
     values[3] = chip == V9X_R6_CHIP_RV610 ? R6_SQ_THREAD_XF86_RV610 :
+                chip == V9X_R6_CHIP_RV710 ? R7_SQ_THREAD_XF86_RV710 :
                 r7xx != 0ul ? R7_SQ_THREAD_XF86 : R6_SQ_THREAD_XF86;
     values[4] = r7xx != 0ul ? R7_SQ_STACK_1_XF86 : R6_SQ_STACK_1_VALUE;
     values[5] = r7xx != 0ul ? 0ul : R6_SQ_STACK_2_VALUE;
