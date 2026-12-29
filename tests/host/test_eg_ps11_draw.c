@@ -606,6 +606,16 @@ static void test_refusals(void)
     CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) ==
           V9X_STATUS_INVALID_ARGUMENT);
 
+    /* L16: its one channel in red, green and blue, alpha 1. */
+    ps11 = good;
+    ps11.texture[1].format = V9X_EG_FORMAT_16;
+    ps11.texture[1].pitch = 32ul;           /* 64-byte rows */
+    v9x_eg_pm4_begin(&stream, packets, STREAM_DWORDS);
+    CHECK(v9x_eg_3d_build_ps11(&state, &ps11, &stream) == V9X_STATUS_OK);
+    CHECK(read_packets(stream.count));
+    CHECK(resource[8ul + 4ul] == 0x0a000000ul &&
+          FIELD(resource[8ul + 7ul], 0, 6) == 5ul);
+
     /* Signed: all four FORMAT_COMPs, red from the low byte, and an 8_8's
      * blue 0 and alpha 1. */
     ps11 = good;

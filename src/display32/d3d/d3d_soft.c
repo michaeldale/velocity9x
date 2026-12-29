@@ -28,6 +28,7 @@
 #include "d3d_state.h"
 #include "d3d_raster.h"
 #include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "velocity9x/r3d_abi.h"
 
 /*
@@ -460,12 +461,14 @@ static int v9x_d3d_soft_texture_setup(const V9X_R3D_DRAW *draw,
     }
     texture->pitch = (DWORD)surface->lpGbl->lPitch;
     texture->width = size;
-    /* Legacy MODULATE leaves vertex alpha alone. MODULATEALPHA is the same
-     * RGB product and multiplies the texel and vertex alpha as Direct3D
-     * specifies; RGB565 decodes as opaque, so that case is the identity. */
-    texture->alpha = draw->texture.op == V9X_R3D_TEXOP_MODULATEALPHA
-        ? V9X_D3D_RASTER_TEXALPHA_MODULATE
-        : V9X_D3D_RASTER_TEXALPHA_IGNORE;
+    /* The texel's alpha where Direct3D takes it; the numbers are the
+     * rasterizer's (v9x_assert_soft_explicit_numbers). Until 2026-12-29 only
+     * MODULATEALPHA did, and what a texture cuts out was drawn solid. */
+    texture->alpha = v9x_d3d_state_texel_alpha(
+        draw->texture.op, draw->texture.alpha_diffuse,
+        format == V9X_D3D_RASTER_TEXFMT_ARGB1555 ||
+        format == V9X_D3D_RASTER_TEXFMT_ARGB4444 ||
+        format == V9X_D3D_RASTER_TEXFMT_ARGB8888 ? 1ul : 0ul);
     /* Level 0 only, as this engine has always sampled: the mip filters it
      * maps to point and linear stay that way until a gate says otherwise. */
     texture->mip = V9X_D3D_RASTER_MIP_NONE;
@@ -550,8 +553,6 @@ static int v9x_d3d_soft_ready(void)
  *     CLAMP is published because clamping is what it actually does.
  *   - The four mip filter caps. Nothing selects a mip level; a mipmapped
  *     surface is accepted and its top level sampled.
- *   - D3DPTEXTURECAPS_ALPHA, and every alpha blend cap. Both texture formats
- *     carry alpha and the sampler decodes neither.
  *   - D3DPTEXTURECAPS_PERSPECTIVE. Interpolation is linear in screen space.
  *   - D3DPTBLENDCAPS_COPY. Distinguished from DECAL only by alpha.
  *   - The fog caps. The core folds fog into the vertex colour before the
@@ -621,6 +622,9 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPCMPCAPS_EQUAL | V9X_D3DPCMPCAPS_LESSEQUAL |
         V9X_D3DPCMPCAPS_GREATER | V9X_D3DPCMPCAPS_NOTEQUAL |
         V9X_D3DPCMPCAPS_GREATEREQUAL | V9X_D3DPCMPCAPS_ALWAYS;
+    /* The alpha test has the same eight. */
+    shared->d3d_global.hwCaps.dpcTriCaps.dwAlphaCmpCaps =
+        shared->d3d_global.hwCaps.dpcTriCaps.dwZCmpCaps;
     /*
      * Source and destination blend. Four of these are what S3's own ViRGE
      * driver publishes (98DDK D3DDRV.C:239-242) - ONE with ZERO is opaque
@@ -635,10 +639,8 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
      * refuses any pair outside these rather than substituting one, so what
      * is published is exactly what it will do.
      *
-     * The alpha comes from the vertex colour's top byte only. There is still
-     * no D3DPTEXTURECAPS_ALPHA below, because the sampler still discards a
-     * texel's alpha - a texture-alpha blend is a separate change with its own
-     * pixel test.
+     * The alpha is the vertex colour's top byte, the texel's or their
+     * product (v9x_d3d_state_texel_alpha).
      */
     shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
         V9X_D3DPBLENDCAPS_ONE | V9X_D3DPBLENDCAPS_SRCALPHA |
@@ -666,7 +668,8 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureCaps =
-        V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY;
+        V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY |
+        V9X_D3DPTEXTURECAPS_ALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureFilterCaps =
         V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureBlendCaps =
@@ -718,11 +721,8 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     shared->texture_formats[0].ddpfPixelFormat.dwSize =
         sizeof(V9X_DDPIXELFORMAT);
     /*
-     * DDPF_ALPHAPIXELS is set although the sampler ignores alpha, and that is
-     * not the advertise-then-ignore pattern: it describes the surface layout
-     * an application must create, not a capability the engine offers. Omitting
-     * it would describe a format with a spare bit and no way to say which.
-     * What is not claimed is D3DPTEXTURECAPS_ALPHA, which is the capability.
+     * DDPF_ALPHAPIXELS describes the surface an application must create; that
+     * the sampler reads the alpha is D3DPTEXTURECAPS_ALPHA above.
      */
     shared->texture_formats[0].ddpfPixelFormat.dwFlags =
         V9X_DDPF_RGB | V9X_DDPF_ALPHAPIXELS;
@@ -752,9 +752,7 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     /*
      * RGB565, third and last, and the one entry the ViRGE's list does not
      * carry. No DDPF_ALPHAPIXELS and no alpha mask: the format has no alpha
-     * bit to describe, which is a statement about the layout rather than about
-     * this engine's alpha support - that is still absent from
-     * D3DPTEXTURECAPS_ALPHA above.
+     * bit to describe.
      *
      * It is published because it is the display's own format, so it is what an
      * application converting a bitmap for a 16-bit screen will produce, and
@@ -1221,6 +1219,10 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     V9X_SOFT_ROWS_STATE sharing;
     V9X_SOFT_ROWS *rows;
     DWORD index;
+#ifdef V9X_SOFT_CENSUS_BUILD
+    DWORD census_started = v9x_rdtsc_low();
+    DWORD census_convert = 0ul;
+#endif
 
     if (draw == 0 || vertices == 0 || v9x_hal == 0) {
         return 0;
@@ -1368,10 +1370,12 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     wrapping = texture_arg != 0 &&
                texture.address == V9X_D3D_RASTER_ADDRESS_WRAP;
 
-    /* The alpha test and fog, for explicit draws only: Direct3D's caps on
-     * this engine publish neither, and a D3D draw keeps meaning what it
-     * meant. The reference is a byte on this path (the interface's). */
-    if (explicit_draw && draw->alpha_test_enable != 0ul) {
+    /* The alpha test, on both paths: the reference is the low byte, as on
+     * every engine. Fog for explicit draws only: Direct3D's is in the vertex
+     * colour already. */
+    if (explicit_draw ? draw->alpha_test_enable != 0ul
+                      : v9x_d3d_state_alpha_tests(draw->alpha_test_enable,
+                                                  draw->alpha_func) != 0ul) {
         alpha_test.compare = draw->alpha_func;
         alpha_test.reference = (v9x_s32)(draw->alpha_ref & 0xfful);
         alpha_test_arg = &alpha_test;
@@ -1396,6 +1400,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         V9X_D3D_RASTER_VERTEX *triangle =
             rows != 0 ? v9x_soft_rows_next(rows) : own;
         DWORD corner;
+#ifdef V9X_SOFT_CENSUS_BUILD
+        DWORD census_at = v9x_rdtsc_low();
+#endif
 
         for (corner = 0ul; corner < 3ul; ++corner) {
             const V9X_R3D_VERTEX *source = &vertices[index * 3ul + corner];
@@ -1427,6 +1434,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
             v9x_d3d_soft_normalise_axis(&triangle[0].v1, &triangle[1].v1,
                                         &triangle[2].v1);
         }
+#ifdef V9X_SOFT_CENSUS_BUILD
+        census_convert += v9x_rdtsc_low() - census_at;
+#endif
         if (rows != 0) {
             /* Both refuse the same triangles, so a refusal here leaves
              * nothing of the batch to draw on either side. */
@@ -1444,6 +1454,11 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     if (rows != 0) {
         v9x_soft_rows_end(rows);
     }
+#ifdef V9X_SOFT_CENSUS_BUILD
+    v9x_d3d_soft_census_batch(draw, vertices, triangle_count,
+                              v9x_rdtsc_low() - census_started,
+                              census_convert);
+#endif
     return 1;
 }
 
@@ -1480,10 +1495,6 @@ static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
      * vertex colour, but a neutral caller setting this bit asks for the
      * post-texture operation. This adapter does not pass one yet. */
     if (draw->fog_enable != 0ul) {
-        return 0;
-    }
-    if (draw->alpha_test_enable != 0ul &&
-        draw->alpha_func != V9X_R3D_CMP_ALWAYS) {
         return 0;
     }
     if (draw->texture.object != 0) {

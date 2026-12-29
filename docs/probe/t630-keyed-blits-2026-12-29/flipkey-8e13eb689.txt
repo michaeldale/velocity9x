@@ -1,0 +1,6 @@
+mode hr=00000000
+flip chain hr=00000000
+sprite hr=00000000 back=yes
+400 frames in 11201 ms, 35.7 a second, hr=00000000
+checked 8 back buffers, wrong pixels 0, locks failed 0
+RESULT PASS

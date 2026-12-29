@@ -55,6 +55,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_handles.h"
 #include "d3d_sblock.h"
 #include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_ffvs.h"
@@ -14027,6 +14028,7 @@ typedef struct v9x_d3d_ps_batch {
     V9X_R3D_SHADER shader;
     DWORD triangles;
     int table_fog;
+    unsigned long cull;     /* V9X_R3D_CULL_*, for the draw's triangles */
 } V9X_D3D_PS_BATCH;
 
 static V9X_D3D_PS_BATCH v9x_d3d_ps_batch;
@@ -14368,6 +14370,24 @@ static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
     }
 }
 
+/*
+ * Whether the draw's cull mode removes the triangle at three corners as the
+ * runtime left them: XYZRHW leads every layout v9x_dp2_fvf_layout accepts,
+ * so the screen position is each corner's first two floats. The walker
+ * hands every strip's triangles over with one winding. Asked before the
+ * wide vertices are built, which a back face then does not cost.
+ */
+static int v9x_d3d_corners_culled(unsigned long mode, const v9x_u8 *a,
+                                  const v9x_u8 *b, const v9x_u8 *c)
+{
+    const float *p = (const float *)a;
+    const float *q = (const float *)b;
+    const float *r = (const float *)c;
+
+    return mode != V9X_R3D_CULL_NONE &&
+           v9x_r3d_cull_triangle(mode, p[0], p[1], q[0], q[1], r[0], r[1]);
+}
+
 static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                                 const v9x_u8 *b, const v9x_u8 *c)
 {
@@ -14376,6 +14396,9 @@ static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                  batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
     DWORD index;
 
+    if (v9x_d3d_corners_culled(batch->cull, a, b, c)) {
+        return;
+    }
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, a,
                            out);
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, b,
@@ -14567,6 +14590,7 @@ static void v9x_d3d_ps_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->triangles = 0ul;
     batch->table_fog = v9x_d3d_fog_table_active(context->fog_enable,
                                                 &context->fog_table);
+    batch->cull = v9x_d3d_cull_mode(context);
     v9x_d3d_describe_draw(ops, context, &batch->draw);
     batch->shader.program = &shader->program;
     batch->shader.serial = shader->serial;
@@ -14859,6 +14883,7 @@ typedef struct v9x_d3d_ps9_batch {
     v9x_u32 sets[V9X_D3D_PS9_TEXCOORDS];
     DWORD triangles;
     int table_fog;
+    unsigned long cull;     /* V9X_R3D_CULL_*, for the draw's triangles */
 } V9X_D3D_PS9_BATCH;
 
 static V9X_D3D_PS9_BATCH v9x_d3d_ps9_batch;
@@ -15039,6 +15064,9 @@ static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
     float *out = v9x_d3d_ps9_vertices +
                  batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
 
+    if (v9x_d3d_corners_culled(batch->cull, a, b, c)) {
+        return;
+    }
     v9x_d3d_ps9_corner(batch, a, out);
     v9x_d3d_ps9_corner(batch, b, out + V9X_R3D_SHADER9_FLOATS);
     v9x_d3d_ps9_corner(batch, c, out + 2ul * V9X_R3D_SHADER9_FLOATS);
@@ -15206,6 +15234,7 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->triangles = 0ul;
     batch->table_fog = v9x_d3d_fog_table_active(context->fog_enable,
                                                 &context->fog_table);
+    batch->cull = v9x_d3d_cull_mode(context);
     v9x_d3d_describe_draw(ops, context, &batch->draw);
     batch->shader.program = &shader->program;
     batch->shader.serial = shader->serial;
@@ -15501,6 +15530,7 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
      * here, and draw a draw that left [0, 1] itself (docs\decisions\
      * 2026-12-21-gcn-3dmark03-where-the-frame-goes.md). */
     fetch.z_clip = v9x_d3d_depth_clipped(context) ? 1ul : 0ul;
+    fetch.cull = batch->cull;
 
     v9x_d3d_flip_guard(ops, batch->draw.target.offset);
     drawn = ops->draw_shader9_fetch(&batch->draw, &batch->shader, &fetch);
@@ -20357,7 +20387,9 @@ DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
     }
     v9x_d3d_dp2_ring_entry = ring;
     v9x_d3d_vbres_call();
+    v9x_d3d_soft_census_call_begin();
     result = v9x_d3d_draw_primitives2_body(data);
+    v9x_d3d_soft_census_call_end();
     v9x_d3d_dp2_ring_entry = 0;
     if (ring != 0) {
         ring->records = v9x_hal->d3d_diagnostics.dp2_records - records_before;

@@ -1,7 +1,9 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: started. Slices 1 and 2 run on the card: V9XD32
-passes with every pixel shader program it has but the cube ones (boot 60).
+Date: 2026-12-29. Status: slices 1 to 4 run on the card: V9XD32 passes with
+every pixel shader program it offers a format for, cubes among them, and with
+stencil and alpha targets, and 3DMark 2001 SE runs whole, Nature included.
+Slice 5, DirectX 9, is next and not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -19,12 +21,14 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 |---|---|---|---|
 | Pixel shaders 1.0 to 1.3 | yes | yes, boot 60 | 1, 2 |
 | DirectX 8 device (DDI 8) | yes | yes, boot 60 | 2 |
-| Cube maps | yes | no | 3 |
+| Cube maps | yes | yes, boot 64 | 3 |
 | Signed bump formats Q8W8V8U8, V8U8 | yes | yes, boot 60 | 2 |
-| L6V5U5, L16 | yes | no | 3 |
-| Border colour, anisotropy, level bias | yes | no | 3 |
-| Stencil (D24S8) | yes | no | 4 |
-| Destination alpha in A8R8G8B8 targets | yes | no | 4 |
+| L6V5U5 (BUMPENVMAPLUMINANCE) | yes | no: read all unsigned | 3 |
+| L16 | yes | written, DirectX 9 only, not run | 3, 5 |
+| Border colour, mirror-once, anisotropy, level bias | yes | yes, boot 64 | 3 |
+| Stencil (D24S8) | yes | yes, boot 67 | 4 |
+| Two-sided stencil, DirectX 9 only | yes | written, not run | 4, 5 |
+| Destination alpha in A8R8G8B8 targets | yes | yes, boot 67 | 4 |
 | Pixel shaders 1.4 and 2.0, DirectX 9 device (DDI 9) | yes | no | 5 |
 | Volume textures | yes | no | 5 |
 | Pixel shaders 3.0 | yes | no | 6 |
@@ -68,8 +72,16 @@ decides.
 3. **Texture kinds.** Cubes tiled as six layers, L6V5U5, L16, border colour,
    anisotropy and level bias. Gate: V9XD32's cube programs, and 3DMark 2001
    SE's Nature.
+   **Done 2026-12-29, boot 64**
+   ([record](../decisions/2026-12-29-ga102-cube-maps-and-samplers.md)): cubes
+   and samplers exact, Nature runs, 7,007. L6V5U5 is withdrawn, and L16 waits
+   for DirectX 9 to be tried.
 4. **Stencil and alpha targets.** Z24S8 in place of the float Z for a 32-bit
    buffer, stencil state, two-sided stencil; alpha kept in a 32-bit target.
+   **Done 2026-12-29, boot 67**
+   ([record](../decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)):
+   V9XD32's stencil row and a new alpha row exact, 3DMark 2001 SE as before,
+   7,003. Two-sided stencil waits for DirectX 9 to be tried.
 5. **DirectX 9 with pixel shaders 2.0.** Encoder additions first, each held to
    both Mesa encoders: fraction, derivatives, explicit level and bias beside a
    third coordinate, depth output. Then 1.4 and 2.0, volumes, `ddi9`.

@@ -6,6 +6,11 @@ Evidence:
 [`../probe/gen3-dx9-vertex-buffers-netbook-2026-12-22/`](../probe/gen3-dx9-vertex-buffers-netbook-2026-12-22/),
 `3dmark03-frames-boot495.png`, `-boot497.png` and `-boot498.png`.
 
+**Closed 2026-12-29**, fixed in two parts: DirectX 9's states
+([record](../decisions/2026-12-29-gen3-dx9-states.md)) and the registers of
+1.x shaders ([record](../decisions/2026-12-29-gen3-has-three-u-registers.md)).
+Complete frames of Game Tests 2, 3 and 4 look right.
+
 ## Seen
 
 - Screenshots of Game Test 2 (Battle of Proxycon) and Game Test 3 (Troll's
@@ -27,7 +32,9 @@ Game Test 3 light through a window on shelves and floor, in one
 ([`frames`](../probe/gen3-3dmark03-merged-2026-12-29/)). Which of the four
 does it was not tried.
 
-Still open: most surfaces show no texture detail, and one Game Test 3
+Fixed the same day: the missing texture detail was a register the part does
+not have ([record](../decisions/2026-12-29-gen3-has-three-u-registers.md)).
+As first written: most surfaces show no texture detail, and one Game Test 3
 screenshot has a white patch behind a door. Most of the Game Test 2 ones carry
 3DMark's status bar, so they are probably finished frames. The machine then
 stopped

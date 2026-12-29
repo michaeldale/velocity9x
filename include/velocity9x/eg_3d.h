@@ -132,6 +132,7 @@
 
 /* Colour buffer and texture formats (V_028C70_COLOR_*; the texture's
  * FMT_ numbers are the same). */
+#define V9X_EG_FORMAT_16            0x05ul /* L16, sampled only */
 #define V9X_EG_COLOR_8_8            0x07ul /* sampled signed only */
 #define V9X_EG_COLOR_5_6_5          0x08ul
 #define V9X_EG_COLOR_1_5_5_5        0x0aul

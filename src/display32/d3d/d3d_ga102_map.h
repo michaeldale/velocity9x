@@ -39,6 +39,8 @@ typedef struct v9x_d3d_ga102_texture {
     v9x_u32 tiled_address;
     v9x_u32 tiled_levels;
     v9x_u32 tiled_block;
+    /* A cube map, its tiled copy all six faces'. */
+    v9x_u32 cube;
 } V9X_D3D_GA102_TEXTURE;
 
 /* Where the draw goes: the tiled copy of its target, and the tiled Z when
@@ -46,7 +48,7 @@ typedef struct v9x_d3d_ga102_texture {
 typedef struct v9x_d3d_ga102_view {
     struct v9x_ga102_d3d_surface colour;
     struct v9x_ga102_d3d_surface zeta;
-    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for ZF32 */
+    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */
     v9x_u32 with_zeta;
 } V9X_D3D_GA102_VIEW;
 
@@ -58,7 +60,8 @@ typedef struct v9x_d3d_ga102_view {
 #define V9X_D3D_GA102_REFUSE_BLEND           4ul
 #define V9X_D3D_GA102_REFUSE_ALPHA_FUNC      5ul
 #define V9X_D3D_GA102_REFUSE_DEPTH_SURFACE   6ul
-#define V9X_D3D_GA102_REFUSE_STENCIL         7ul  /* the Z buffer has none */
+/* The Z buffer has no stencil, or a state is not one of Direct3D's. */
+#define V9X_D3D_GA102_REFUSE_STENCIL         7ul
 #define V9X_D3D_GA102_REFUSE_COLOR_KEY       8ul
 #define V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT  9ul
 #define V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE   10ul
@@ -105,5 +108,10 @@ void v9x_d3d_ga102_screen_triangle(V9X_R3D_VERTEX *out,
 /* A Z buffer's cell as the HAL composes it, of 2 bytes or 4 (the low 24
  * bits), as the bits of the float the tiled Z holds. */
 v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes);
+
+/* The V9X_GA102_D3D_CLEAR_* parts of a cell that mask's bits are, 0 for all
+ * of it: a 32-bit cell's depth is its low 24 bits, its stencil the top
+ * byte. 0 for a mask that is part of either. */
+v9x_u32 v9x_d3d_ga102_fill_parts(v9x_u32 mask, v9x_u32 cell_bytes);
 
 #endif

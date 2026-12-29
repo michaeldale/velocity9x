@@ -229,6 +229,21 @@ static void test_a_copied_mode_needs_a_back_buffer(void)
     CVCHECK(v9x_convert_room_to_flip(0ul, 0ul) == V9X_FALSE);
 }
 
+static void test_the_first_mode_is_copied_with_the_ram_for_it(void)
+{
+    /* 128 MiB as Windows reports it, less what the BIOS keeps, and less
+     * 8 MiB for a chipset's own video. */
+    CVCHECK(v9x_convert_in_first_mode(0x08000000ul) == V9X_TRUE);
+    CVCHECK(v9x_convert_in_first_mode(0x07ff0000ul) == V9X_TRUE);
+    CVCHECK(v9x_convert_in_first_mode(0x07800000ul) == V9X_TRUE);
+    CVCHECK(v9x_convert_in_first_mode(0x077ff000ul) == V9X_FALSE);
+    CVCHECK(v9x_convert_in_first_mode(0x06000000ul) == V9X_FALSE);
+    CVCHECK(v9x_convert_in_first_mode(0x04000000ul) == V9X_FALSE);
+    CVCHECK(v9x_convert_in_first_mode(0xfffff000ul) == V9X_TRUE);
+    /* A size nobody could read is taken for a small machine's. */
+    CVCHECK(v9x_convert_in_first_mode(0ul) == V9X_FALSE);
+}
+
 static void test_gdi_shows_only_on_the_page_on_screen(void)
 {
     CVCHECK(v9x_convert_gdi_shows(0ul, 0ul, 0u) == V9X_TRUE);
@@ -404,6 +419,7 @@ unsigned int v9x_run_convert16_tests(void)
     test_a_copy_stays_inside_its_rect();
     test_the_block_is_a_quarter_of_ram();
     test_a_copied_mode_needs_a_back_buffer();
+    test_the_first_mode_is_copied_with_the_ram_for_it();
     test_a_same_depth_copy_moves_the_bytes();
     return convert_failures;
 }

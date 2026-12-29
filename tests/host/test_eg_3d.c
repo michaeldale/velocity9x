@@ -690,7 +690,7 @@ static void test_state(void)
     CHECK(v9x_eg_3d_build_state(&state, &stream) ==
           V9X_STATUS_INVALID_ARGUMENT);
     fill_state(&state);
-    state.texture_format = 0x05ul;
+    state.texture_format = 0x06ul;
     CHECK(v9x_eg_3d_build_state(&state, &stream) ==
           V9X_STATUS_INVALID_ARGUMENT);
     /* A texture row is a whole number of 64 bytes, measured on M-BXMFA8
@@ -816,7 +816,7 @@ static void test_mip(void)
     /* Too many levels for the edges, or an unsampled format: refused. */
     CHECK(v9x_eg_3d_mip_layout(V9X_EG_COLOR_8_8_8_8, 32ul, 32ul, 7ul,
                                offsets, pitches, &total) == 0);
-    CHECK(v9x_eg_3d_mip_layout(0x05ul, 32ul, 32ul, 2ul, offsets, pitches,
+    CHECK(v9x_eg_3d_mip_layout(0x06ul, 32ul, 32ul, 2ul, offsets, pitches,
                                &total) == 0);
 
     /* A chained texture: linear aligned, MIP_ADDRESS, LAST_LEVEL, the mip

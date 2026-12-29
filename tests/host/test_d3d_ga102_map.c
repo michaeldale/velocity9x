@@ -104,6 +104,26 @@ static void test_target(void)
 
     draw.target.format = V9X_R3D_FORMAT_XRGB8888;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.target_bytes == 4ul);
+    CHECK(state.color_mask == V9X_GA102_D3D_MASK_RGB);
+    /* An A8R8G8B8 one keeps its alpha, unless that is masked off. */
+    draw.target_alpha = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask ==
+              (V9X_GA102_D3D_MASK_RGB | V9X_GA102_D3D_MASK_ALPHA));
+    draw.color_write_off = V9X_R3D_COLOR_WRITE_OFF_ALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask == V9X_GA102_D3D_MASK_RGB);
+    /* D3DRS_COLORWRITEENABLE's red and blue off. */
+    draw.color_write_off = 5ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask ==
+              (V9X_GA102_D3D_MASK_GREEN | V9X_GA102_D3D_MASK_ALPHA));
+    draw.color_write_off = 0ul;
+    /* A 16-bit target has none to keep. */
+    draw.target.format = V9X_R3D_FORMAT_RGB565;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask == V9X_GA102_D3D_MASK_RGB);
+    draw.target_alpha = 0ul;
     draw.target.format = V9X_R3D_FORMAT_XRGB1555;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TARGET);
 
@@ -141,6 +161,14 @@ static void test_explicit(void)
     draw.write_mask = V9X_R3D_ABI_WRITE_GREEN;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
           state.color_mask == V9X_GA102_D3D_MASK_GREEN);
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    draw.write_mask = V9X_R3D_ABI_WRITE_GREEN | V9X_R3D_ABI_WRITE_ALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask == V9X_GA102_D3D_MASK_GREEN);
+    draw.target_alpha = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.color_mask ==
+              (V9X_GA102_D3D_MASK_GREEN | V9X_GA102_D3D_MASK_ALPHA));
     draw.scissor_right = 641ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_EXPLICIT);
     draw.scissor_right = 10ul;
@@ -183,10 +211,6 @@ static void test_depth(void)
     draw.depth.object = 0;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.has_zeta == 0ul);
 
-    base();
-    draw.stencil.enable = 1ul;
-    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
-
     CHECK(v9x_d3d_ga102_depth_bits(0ul, 2ul) == 0ul);
     CHECK(v9x_d3d_ga102_depth_bits(0xfffful, 2ul) == float_bits(1.0f));
     CHECK(v9x_d3d_ga102_depth_bits(0x3333ul, 2ul) == float_bits(0.2f));
@@ -197,13 +221,95 @@ static void test_depth(void)
           float_bits((float)(8388608.0 / 16777215.0)));
 }
 
+static void base_stencil(void)
+{
+    base();
+    draw.depth.object = &object;
+    draw.depth_enable = 1ul;
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.stencil.ref = 0x1a5ul;
+    draw.stencil.fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCR;
+    draw.stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+    draw.stencil.mask = 0xfffffffful;
+    draw.stencil.write_mask = 0xffffff0ful;
+}
+
+static void test_stencil(void)
+{
+    base_stencil();
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(state.stencil.enable == 1ul && state.stencil.two_sided == 0ul &&
+          state.stencil.front.func == V9X_R3D_CMP_EQUAL &&
+          state.stencil.front.fail == 1ul &&
+          state.stencil.front.zfail == 7ul &&
+          state.stencil.front.pass == 3ul && state.stencil.ref == 0xa5ul &&
+          state.stencil.mask == 0xfful && state.stencil.write_mask == 0x0ful);
+
+    /* ZENABLE FALSE: the stencil still tests, and nothing tests depth. */
+    draw.depth_enable = 0ul;
+    draw.depth_write = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.has_zeta == 1ul &&
+          state.zeta.address == 0x18000000ul && state.depth_func == 0ul &&
+          state.depth_write == 0ul && state.stencil.enable == 1ul);
+
+    /* Counter-clockwise triangles by their own states. */
+    base_stencil();
+    draw.stencil.two_sided = 1ul;
+    draw.stencil.ccw_func = V9X_R3D_CMP_ALWAYS;
+    draw.stencil.ccw_fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.ccw_zfail = V9X_R3D_STENCILOP_DECR;
+    draw.stencil.ccw_pass = V9X_R3D_STENCILOP_KEEP;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.stencil.two_sided == 1ul &&
+          state.stencil.back.func == V9X_R3D_CMP_ALWAYS &&
+          state.stencil.back.fail == 1ul && state.stencil.back.zfail == 8ul &&
+          state.stencil.back.pass == 1ul);
+    draw.stencil.ccw_pass = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
+    draw.stencil.two_sided = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+
+    /* Values Direct3D has not, and buffers without one. */
+    draw.stencil.pass = 9ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
+    base_stencil();
+    draw.stencil.func = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
+    base_stencil();
+    view.zeta_bytes = 2ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
+    base_stencil();
+    view.with_zeta = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_DEPTH_SURFACE);
+    base_stencil();
+    draw.depth.object = 0;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_STENCIL);
+}
+
+/* Which parts of a cell a fill's mask names. */
+static void test_fill_parts(void)
+{
+    CHECK(v9x_d3d_ga102_fill_parts(0ul, 4ul) ==
+          (V9X_GA102_D3D_CLEAR_DEPTH | V9X_GA102_D3D_CLEAR_STENCIL));
+    CHECK(v9x_d3d_ga102_fill_parts(0ul, 2ul) == V9X_GA102_D3D_CLEAR_DEPTH);
+    CHECK(v9x_d3d_ga102_fill_parts(0x00fffffful, 4ul) ==
+          V9X_GA102_D3D_CLEAR_DEPTH);
+    CHECK(v9x_d3d_ga102_fill_parts(0xff000000ul, 4ul) ==
+          V9X_GA102_D3D_CLEAR_STENCIL);
+    CHECK(v9x_d3d_ga102_fill_parts(0x0f000000ul, 4ul) == 0ul);
+    CHECK(v9x_d3d_ga102_fill_parts(0xff000000ul, 2ul) == 0ul);
+}
+
 static void test_blend(void)
 {
     static const v9x_u32 codes[12] = {
         0ul, V9X_GA102_D3D_BLEND_ZERO, V9X_GA102_D3D_BLEND_ONE,
         V9X_GA102_D3D_BLEND_SRC_COLOR, V9X_GA102_D3D_BLEND_INV_SRC_COLOR,
         V9X_GA102_D3D_BLEND_SRC_ALPHA, V9X_GA102_D3D_BLEND_INV_SRC_ALPHA,
-        0ul, 0ul, V9X_GA102_D3D_BLEND_DST_COLOR,
+        V9X_GA102_D3D_BLEND_ONE, V9X_GA102_D3D_BLEND_ZERO,
+        V9X_GA102_D3D_BLEND_DST_COLOR,
         V9X_GA102_D3D_BLEND_INV_DST_COLOR, V9X_GA102_D3D_BLEND_SRC_ALPHA_SAT
     };
     v9x_u32 factor;
@@ -229,6 +335,16 @@ static void test_blend(void)
                   state.blend_dst == codes[factor]);
         }
     }
+
+    /* Destination alpha is one where the target keeps none (above), and
+     * the target's where it does. */
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    draw.target_alpha = 1ul;
+    draw.src_blend = V9X_R3D_BLEND_DESTALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_INVDESTALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.blend_src == V9X_GA102_D3D_BLEND_DST_ALPHA &&
+          state.blend_dst == V9X_GA102_D3D_BLEND_INV_DST_ALPHA);
 }
 
 static void test_alpha(void)
@@ -285,10 +401,37 @@ static void test_texture(void)
     v9x_ga102_d3d_sampler_words(words, &sampler);
     CHECK(memcmp(words, samplers, sizeof(words)) == 0);
     draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE;
-    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_v = V9X_GA102_D3D_MIRROR_ONCE;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    /* The border's colour, a D3DCOLOR, as red, green, blue, alpha. */
+    draw.texture.address_v = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.border = 0x00ff3300ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    sampler.wrap_v = V9X_GA102_D3D_BORDER;
+    sampler.border[0] = float_bits(1.0f);
+    sampler.border[1] = float_bits(0.2f);
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    sampler.border[0] = 0ul;
+    sampler.border[1] = 0ul;
+    draw.texture.border = 0ul;
+    /* The bias and the ratio go as they come. */
     draw.texture.address_v = 0ul;
+    draw.texture.lod_bias = float_bits(-0.5f);
+    draw.texture.anisotropy = 4ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     sampler.wrap_v = V9X_GA102_D3D_WRAP;
+    sampler.lod_bias = float_bits(-0.5f);
+    sampler.anisotropy = 4ul;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    sampler.lod_bias = 0ul;
+    sampler.anisotropy = 0ul;
+    draw.texture.lod_bias = 0ul;
+    draw.texture.anisotropy = 0ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     v9x_ga102_d3d_sampler_words(words, &sampler);
 
     /* A mip filter without a copy reads level 0; with one, the copy. */
@@ -349,7 +492,7 @@ static void test_texture_refusals(void)
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_OP);
     draw.texture.op = V9X_R3D_TEXOP_DECAL;
-    draw.texture.address = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.address = V9X_R3D_ADDRESS_MIRRORONCE + 1ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_ADDRESS);
     draw.texture.address = V9X_R3D_ADDRESS_CLAMP;
     draw.texture.wrap_v = 1ul;
@@ -406,6 +549,32 @@ static void test_stage(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT);
     CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
                                     words) == V9X_D3D_GA102_REFUSE_NONE);
+}
+
+/* A cube: from its tiled copy whatever the filter, edges held, and only
+ * under a shader. */
+static void test_cube(void)
+{
+    v9x_u32 header[V9X_GA102_TABLE_WORDS];
+    v9x_u32 words[V9X_GA102_TABLE_WORDS];
+
+    base();
+    bind(&draw.texture);
+    texture[0].height = 64ul;
+    texture[0].cube = 1ul;
+    /* No room in the pool, so no copy: nothing to sample. */
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) ==
+          V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+    texture[0].tiled_address = 0x09000000ul;
+    texture[0].tiled_levels = 7ul;
+    texture[0].tiled_block = 3ul;
+    CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
+                                    words) == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(header[1] == 0x09000000ul && header[4] == 0xe180003ful);
+    /* Bound as WRAP; clamped on all three axes. */
+    CHECK((words[0] & 0x1fful) == 0x092ul);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
 }
 
 static void test_combine(void)
@@ -614,12 +783,15 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_target();
     test_explicit();
     test_depth();
+    test_stencil();
+    test_fill_parts();
     test_blend();
     test_alpha();
     test_texture();
     test_texture_refusals();
     test_decal_alpha();
     test_stage();
+    test_cube();
     test_combine();
     test_key();
     test_screen_triangle();

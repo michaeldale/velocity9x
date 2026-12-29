@@ -288,6 +288,11 @@ typedef struct v9x_hw16_device {
  * too and each flip is copied to the screen (a copied mode,
  * velocity9x\convert16.h). In a family built with V9X_CONVERT_16BPP. */
 #define V9X_HW16_SCREEN_SHADOW_COPY 3u
+/* The same, and in the mode Windows started in too on a machine with the RAM
+ * for it (v9x_convert_in_first_mode): for a chip with no engine at all here,
+ * whose 3D the CPU draws. Not the RTX 3080, whose engines and flips serve
+ * that mode. */
+#define V9X_HW16_SCREEN_SHADOW_COPY_FIRST 4u
 
 /* VBE 4F02h mode-set flags. The S3 BIOS wants the S3/VBE no-clear bit; the
  * generic linear-framebuffer bit is what a tier-0 card needs. */

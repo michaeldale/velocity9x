@@ -25,8 +25,11 @@ $sources = @((Join-Path $repoRoot 'tools\diag\software_bench_win32.c'), [IO.Path
 $objects = @()
 for ($index = 0; $index -lt $sources.Count; ++$index) {
     $object = Join-Path $output "source$index.obj"
-    # Match HAL code generation, with the executable (not DLL) target.
-    & $compiler '-bt=nt' '-zq' '-wx' '-we' '-zl' '-s' `
+    # Match HAL code generation, with the executable (not DLL) target: the
+    # rasterizer is optimised there (build-ddraw-hal-dll.ps1).
+    $optimise = @()
+    if ($index -eq 1) { $optimise = @('-ox') }
+    & $compiler '-bt=nt' '-zq' '-wx' '-we' '-zl' '-s' @optimise `
         "-i=$(Join-Path $repoRoot 'include')" "-i=$(Join-Path $repoRoot 'src\display32\d3d')" `
         "-dV9X_BUILD_ID=`"$BuildId`"" "-fo=$object" $sources[$index]
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $($sources[$index])" }

@@ -39,6 +39,7 @@
 #define V9X_D3D_GA102_DXT_EDGE       4ul
 /* DirectX 7's bump maps, as d3d_nv50.c has it. */
 #define V9X_D3D_GA102_DDPF_BUMPDUDV  0x00080000ul
+#define V9X_D3D_GA102_DDPF_LUMINANCE 0x00020000ul
 
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
  * clips nor moves the vertices. A target is at most what a slot holds. */
@@ -65,19 +66,21 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     1ul,            /* guard_band_ddi6 */
     1ul,            /* dxt_textures */
     V9X_D3D_MODULATE2X_ONE | V9X_D3D_MODULATE2X_TWO, /* modulate2x */
-    0ul,            /* bump_luminance */
+    /* bump_luminance: none. L6V5U5 by Mesa's table entry, two components
+     * signed and one not, came out of the sampler all unsigned (boot 64,
+     * docs\decisions\2026-12-29-ga102-cube-maps-and-samplers.md). */
+    0ul,
     0ul,            /* batch_triangles */
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits: a float Z has none here */
+    8ul,            /* stencil_bits */
     0ul,            /* dx9_features */
-    0ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
-    0ul,            /* depth32_shift */
+    1ul,            /* alpha_targets */
+    1ul,            /* luminance16 */
+    0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
     0ul,            /* color_input */
     0ul,            /* specular_fog_program */
-    1ul             /* cube_textures_off: none is placed yet, slice 3 of
-                     * docs\plans\nvidia-ga102-dx8-dx9.md */
+    0ul             /* cube_textures_off */
 };
 
 /* As d3d_nv50.c's, whose measurement was on another chip: a triangle with
@@ -104,7 +107,7 @@ typedef struct v9x_d3d_ga102_depth {
     DWORD used;
     DWORD offset;           /* its DirectDraw memory's */
     DWORD cell;             /* the application's, 2 or 4 bytes */
-    DWORD bytes;            /* the slot's: 2 is Z16, 4 is ZF32 */
+    DWORD bytes;            /* the slot's: 2 is Z16, 4 is S8Z24 */
     struct v9x_ga102_d3d_surface tiled;
 } V9X_D3D_GA102_DEPTH;
 
@@ -194,6 +197,14 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
                 *bytes_out = 2ul;
                 return V9X_GA102_D3D_TEX_V8U8;
             }
+            /* L16 the same way, as d3d_hsw_map.c met it. */
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_LUMINANCE) != 0ul &&
+                (format->dwFlags & V9X_DDPF_ALPHAPIXELS) == 0ul &&
+                format->dwRGBBitCount == 16ul &&
+                format->dwRBitMask == 0xfffful) {
+                *bytes_out = 2ul;
+                return V9X_GA102_D3D_TEX_L16;
+            }
             return V9X_GA102_D3D_TEX_NONE;
         }
         if (format->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
@@ -203,6 +214,10 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
         if (format->dwFourCC == V9X_D3DFMT_V8U8) {
             *bytes_out = 2ul;
             return V9X_GA102_D3D_TEX_V8U8;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_L16) {
+            *bytes_out = 2ul;
+            return V9X_GA102_D3D_TEX_L16;
         }
         *bytes_out = 16ul;
         if (format->dwFourCC == V9X_D3DFMT_DXT1) {
@@ -280,7 +295,9 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
     tri->dwRasterCaps = V9X_D3DPRASTERCAPS_ZTEST |
                         V9X_D3DPRASTERCAPS_SUBPIXEL |
                         V9X_D3DPRASTERCAPS_FOGVERTEX |
-                        V9X_D3DPRASTERCAPS_FOGTABLE;
+                        V9X_D3DPRASTERCAPS_FOGTABLE |
+                        V9X_D3DPRASTERCAPS_ANISOTROPY |
+                        V9X_D3DPRASTERCAPS_MIPMAPLODBIAS;
     tri->dwZCmpCaps =
         V9X_D3DPCMPCAPS_NEVER | V9X_D3DPCMPCAPS_LESS |
         V9X_D3DPCMPCAPS_EQUAL | V9X_D3DPCMPCAPS_LESSEQUAL |
@@ -291,6 +308,7 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
         V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
         V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA |
         V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR;
     tri->dwDestBlendCaps = tri->dwSrcBlendCaps;
     tri->dwShadeCaps =
@@ -307,14 +325,28 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
                                V9X_D3DPTFILTERCAPS_MIPNEAREST |
                                V9X_D3DPTFILTERCAPS_MIPLINEAR |
                                V9X_D3DPTFILTERCAPS_LINEARMIPNEAREST |
-                               V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR;
+                               V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR |
+                               /* DirectX 6's, which 3DMark 2000 looks for
+                                * before it calls a card anisotropic
+                                * (d3d_hsw.c); magnifying is linear. */
+                               V9X_D3DPTFILTERCAPS_MINFPOINT |
+                               V9X_D3DPTFILTERCAPS_MINFLINEAR |
+                               V9X_D3DPTFILTERCAPS_MINFANISOTROPIC |
+                               V9X_D3DPTFILTERCAPS_MIPFPOINT |
+                               V9X_D3DPTFILTERCAPS_MIPFLINEAR |
+                               V9X_D3DPTFILTERCAPS_MAGFPOINT |
+                               V9X_D3DPTFILTERCAPS_MAGFLINEAR |
+                               V9X_D3DPTFILTERCAPS_MAGFANISOTROPIC;
     tri->dwTextureBlendCaps = V9X_D3DPTBLENDCAPS_DECAL |
                               V9X_D3DPTBLENDCAPS_MODULATE |
                               V9X_D3DPTBLENDCAPS_MODULATEALPHA |
                               V9X_D3DPTBLENDCAPS_COPY;
     tri->dwTextureAddressCaps = V9X_D3DPTADDRESSCAPS_WRAP |
                                 V9X_D3DPTADDRESSCAPS_MIRROR |
-                                V9X_D3DPTADDRESSCAPS_CLAMP;
+                                V9X_D3DPTADDRESSCAPS_CLAMP |
+                                V9X_D3DPTADDRESSCAPS_BORDER |
+                                V9X_D3DPTADDRESSCAPS_INDEPENDENTUV |
+                                V9X_D3DPTADDRESSCAPS_MIRRORONCE;
 
     shared->d3d_extended_caps.dwSize = sizeof(V9X_D3DHAL_D3DEXTENDEDCAPS);
     shared->d3d_extended_caps.dwMinTextureWidth =
@@ -616,6 +648,11 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
  * write to one makes the copy stale. Blocks are taken first fit. A texture
  * that finds no room is drawn from level 0, a DXT one not at all. A row of
  * DXT blocks is copied as A8R8G8B8 pixels of the same bytes.
+ *
+ * A cube is six records in a row, a face each, whose copies lie side by side
+ * in one piece of the pool as the sampler wants them
+ * (v9x_ga102_d3d_cube): a write makes its own face stale, and a face goes
+ * with its own surface. The cube is known by +X, the first.
  */
 #define V9X_D3D_GA102_MIPS           512ul
 #define V9X_D3D_GA102_POOL_ALIGN     0x2000ul   /* a block 16 tiles tall */
@@ -637,6 +674,7 @@ typedef struct v9x_d3d_ga102_mip {
     DWORD pool_offset;
     DWORD pool_bytes;
     DWORD dirty;
+    DWORD cube;             /* 0, or a cube's face and 1 */
 } V9X_D3D_GA102_MIP;
 
 static V9X_D3D_GA102_MIP v9x_d3d_ga102_mips[V9X_D3D_GA102_MIPS];
@@ -659,7 +697,10 @@ static DWORD v9x_d3d_ga102_pool_take(DWORD bytes)
             if (mip->used != 0ul &&
                 candidate < mip->pool_offset + mip->pool_bytes &&
                 mip->pool_offset < candidate + bytes) {
-                candidate = mip->pool_offset + mip->pool_bytes;
+                /* A face ends where the next one starts, on less. */
+                candidate = (mip->pool_offset + mip->pool_bytes +
+                             V9X_D3D_GA102_POOL_ALIGN - 1ul) &
+                            ~(V9X_D3D_GA102_POOL_ALIGN - 1ul);
                 moved = 1;
             }
         }
@@ -738,6 +779,38 @@ static int v9x_d3d_ga102_mip_copy(V9X_D3D_GA102_MIP *mip)
     return 1;
 }
 
+/* A record's surfaces and shape, its place in the pool already set. */
+static void v9x_d3d_ga102_mip_fill(V9X_D3D_GA102_MIP *slot,
+                                   V9X_DD_SURFACE_LCL **levels, DWORD count,
+                                   DWORD bytes, DWORD edge)
+{
+    V9X_D3D_DIAGNOSTICS *diagnostics = &v9x_hal->d3d_diagnostics;
+    V9X_D3D_GA102_MIP *stale;
+    DWORD index;
+
+    for (index = 0ul; index < count; ++index) {
+        slot->linear[index] = v9x_surface_sample_offset(levels[index]);
+        slot->linear_pitch[index] = (DWORD)levels[index]->lpGbl->lPitch;
+    }
+    slot->base = slot->linear[0];
+    stale = v9x_d3d_ga102_mip_at(slot->base);
+    if (stale != 0) {
+        stale->used = 0ul;
+        diagnostics->nv50_pool_used -= stale->pool_bytes;
+    }
+    slot->levels = count;
+    slot->width = (DWORD)levels[0]->lpGbl->wWidth;
+    slot->height = (DWORD)levels[0]->lpGbl->wHeight;
+    slot->bytes = bytes;
+    slot->edge = edge;
+    slot->dirty = 1ul;
+    slot->used = 1ul;
+    diagnostics->nv50_pool_used += slot->pool_bytes;
+    if (diagnostics->nv50_pool_used > diagnostics->nv50_pool_peak) {
+        diagnostics->nv50_pool_peak = diagnostics->nv50_pool_used;
+    }
+}
+
 /* A chain of several levels, or any DXT texture, just placed. */
 static void v9x_d3d_ga102_mip_create(V9X_DDHAL_CREATESURFACEDATA *data,
                                      DWORD bytes, DWORD edge)
@@ -745,7 +818,6 @@ static void v9x_d3d_ga102_mip_create(V9X_DDHAL_CREATESURFACEDATA *data,
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
     V9X_D3D_DIAGNOSTICS *diagnostics = &v9x_hal->d3d_diagnostics;
     V9X_D3D_GA102_MIP *slot = 0;
-    V9X_D3D_GA102_MIP *stale;
     v9x_u32 total;
     DWORD index;
 
@@ -771,27 +843,8 @@ static void v9x_d3d_ga102_mip_create(V9X_DDHAL_CREATESURFACEDATA *data,
         ++diagnostics->nv50_pool_refused;
         return;
     }
-    for (index = 0ul; index < data->dwSCnt; ++index) {
-        slot->linear[index] = v9x_surface_sample_offset(list[index]);
-        slot->linear_pitch[index] = (DWORD)list[index]->lpGbl->lPitch;
-    }
-    slot->base = slot->linear[0];
-    stale = v9x_d3d_ga102_mip_at(slot->base);
-    if (stale != 0) {
-        stale->used = 0ul;
-        diagnostics->nv50_pool_used -= stale->pool_bytes;
-    }
-    slot->levels = data->dwSCnt;
-    slot->width = (DWORD)list[0]->lpGbl->wWidth;
-    slot->height = (DWORD)list[0]->lpGbl->wHeight;
-    slot->bytes = bytes;
-    slot->edge = edge;
-    slot->dirty = 1ul;
-    slot->used = 1ul;
-    diagnostics->nv50_pool_used += slot->pool_bytes;
-    if (diagnostics->nv50_pool_used > diagnostics->nv50_pool_peak) {
-        diagnostics->nv50_pool_peak = diagnostics->nv50_pool_used;
-    }
+    slot->cube = 0ul;
+    v9x_d3d_ga102_mip_fill(slot, list, data->dwSCnt, bytes, edge);
 }
 
 /* ---- The colour slots. ---- */
@@ -989,6 +1042,34 @@ static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_depth_at(DWORD offset)
 
 /* ---- The draw. ---- */
 
+/* A cube's copy brought up to date, what was drawn into its faces first.
+ * 0 when it could not be, or a face is gone. */
+static int v9x_d3d_ga102_cube_copy(V9X_D3D_GA102_MIP *first)
+{
+    V9X_D3D_GA102_SLOT *slot;
+    V9X_D3D_GA102_MIP *mip;
+    DWORD face;
+    DWORD level;
+
+    for (face = 0ul; face < V9X_GA102_D3D_CUBE_FACES; ++face) {
+        mip = first + face;
+        if (mip->used == 0ul || mip->cube != face + 1ul ||
+            mip->pool_offset < first->pool_offset) {
+            return 0;
+        }
+        for (level = 0ul; level < mip->levels; ++level) {
+            slot = v9x_d3d_ga102_slot_of(mip->linear[level]);
+            if (slot != 0 && !v9x_d3d_ga102_flush(slot)) {
+                return 0;
+            }
+        }
+        if (!v9x_d3d_ga102_mip_copy(mip)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* The bound texture as the map takes it. update: its copies are brought up
  * to date, for a draw rather than a question. */
 static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
@@ -1008,6 +1089,7 @@ static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->tiled_address = 0ul;
     texture->tiled_levels = 0ul;
     texture->tiled_block = 0ul;
+    texture->cube = 0ul;
     if (surface == 0 || surface->lpGbl == 0 ||
         (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
         (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
@@ -1035,7 +1117,14 @@ static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (void)v9x_d3d_ga102_flush(slot);
     }
     mip = v9x_d3d_ga102_mip_at(offset);
-    if (mip != 0 && (!update || v9x_d3d_ga102_mip_copy(mip))) {
+    /* +X's top is the surface a stage names; another face alone is an
+     * ordinary texture. */
+    if (mip != 0 && mip->cube == 1ul) {
+        texture->cube = 1ul;
+    }
+    if (mip != 0 &&
+        (!update || (texture->cube != 0ul ? v9x_d3d_ga102_cube_copy(mip) :
+                                            v9x_d3d_ga102_mip_copy(mip)))) {
         texture->tiled_address = V9X_GA102_VM_POOL + mip->pool_offset;
         texture->tiled_levels = mip->levels;
         texture->tiled_block = mip->blocks[0];
@@ -1351,7 +1440,8 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_view(const V9X_R3D_DRAW *draw,
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_TARGET);
         return 0;
     }
-    if (draw->depth_enable != 0ul && draw->depth.object != 0) {
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0) {
         depth = v9x_d3d_ga102_depth_at(draw->depth.offset);
     }
     view->colour = slot->tiled;
@@ -1446,6 +1536,8 @@ static int v9x_d3d_ga102_draw(const V9X_R3D_DRAW *draw,
  *
  * A lookup with three coordinates into a bound texture that is no cube
  * would be a volume's, which is not placed here: refused.
+ *
+ * The core marks no stage a cube: the engine knows one by where it put it.
  */
 
 /* Static, as HAL stacks are small. */
@@ -1465,10 +1557,11 @@ static void v9x_d3d_ga102_plain_draw(const V9X_R3D_DRAW *draw)
 }
 
 /* The stages the shader samples into their table entries, an empty one for
- * the rest; *bound the stages with a texture. A refusal's reason. */
+ * the rest; *bound the stages with a texture, *cubes those with a cube. A
+ * refusal's reason. */
 static v9x_u32 v9x_d3d_ga102_map_stages(const V9X_R3D_SHADER *shader,
                                         v9x_u32 *headers, v9x_u32 *samplers,
-                                        v9x_u32 *bound)
+                                        v9x_u32 *bound, v9x_u32 *cubes)
 {
     V9X_D3D_GA102_TEXTURE texture;
     const V9X_PS11_INST *inst;
@@ -1476,6 +1569,7 @@ static v9x_u32 v9x_d3d_ga102_map_stages(const V9X_R3D_SHADER *shader,
     DWORD index;
 
     *bound = 0ul;
+    *cubes = 0ul;
     for (index = 0ul; index < V9X_D3D_GA102_STAGES * V9X_GA102_TABLE_WORDS;
          ++index) {
         headers[index] = 0ul;
@@ -1495,13 +1589,16 @@ static v9x_u32 v9x_d3d_ga102_map_stages(const V9X_R3D_SHADER *shader,
             return reason;
         }
         *bound |= 1ul << index;
+        if (texture.cube != 0ul) {
+            *cubes |= 1ul << index;
+        }
     }
     for (index = 0ul; index < shader->program->count; ++index) {
         inst = &shader->program->inst[index];
         if ((inst->op == V9X_PS11_TEXM3X3TEX ||
              inst->op == V9X_PS11_TEXM3X3SPEC ||
              inst->op == V9X_PS11_TEXM3X3VSPEC) &&
-            (*bound & (1ul << inst->dst_reg)) != 0ul) {
+            (*bound & ~*cubes & (1ul << inst->dst_reg)) != 0ul) {
             return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
         }
     }
@@ -1600,6 +1697,7 @@ static int v9x_d3d_ga102_shader_body(const V9X_R3D_DRAW *draw,
     V9X_D3D_GA102_VIEW view;
     V9X_D3D_GA102_SLOT *slot;
     v9x_u32 bound;
+    v9x_u32 cubes;
     v9x_u32 reason;
     DWORD pixel;
     DWORD chunk;
@@ -1620,13 +1718,14 @@ static int v9x_d3d_ga102_shader_body(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_ga102_map_draw(&v9x_d3d_ga102_plain, 0, &view, &state,
                                     headers, samplers);
     if (reason == V9X_D3D_GA102_REFUSE_NONE) {
-        reason = v9x_d3d_ga102_map_stages(shader, headers, samplers, &bound);
+        reason = v9x_d3d_ga102_map_stages(shader, headers, samplers, &bound,
+                                          &cubes);
     }
     if (reason != V9X_D3D_GA102_REFUSE_NONE) {
         v9x_d3d_ga102_count_refusal(draw, reason);
         return 0;
     }
-    desc.cube = 0ul;
+    desc.cube = cubes;
     desc.projected = shader->env.projected & 0xful;
     desc.unbound = shader->program->samples & ~bound & 0xful;
     desc.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
@@ -1681,10 +1780,10 @@ static int v9x_d3d_ga102_draw_shader(const V9X_R3D_DRAW *draw,
 
 /* ---- Z buffers. ---- */
 
-/* ddhal_internal.h: value on the cell's own scale. Declined for a Z buffer
- * this engine did not place. */
+/* ddhal_internal.h: value a cell, its depth on the cell's own scale.
+ * Declined for a Z buffer this engine did not place. */
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                             DWORD value)
+                             DWORD value, DWORD mask)
 {
     v9x_u32 words[192];
     struct v9x_ga102_push push;
@@ -1708,9 +1807,10 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     area.x1 = (v9x_u32)rect[2];
     area.y1 = (v9x_u32)rect[3];
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
-    if (v9x_ga102_d3d_push_clear_z(&push, &depth->tiled, depth->bytes, &area,
-                                   v9x_d3d_ga102_depth_bits(value,
-                                                            depth->cell)) !=
+    if (v9x_ga102_d3d_push_clear_zeta(
+            &push, &depth->tiled, depth->bytes, &area,
+            v9x_d3d_ga102_fill_parts(mask, depth->cell),
+            v9x_d3d_ga102_depth_bits(value, depth->cell), value >> 24) !=
             V9X_STATUS_OK ||
         !v9x_d3d_ga102_send(&push, 0)) {
         return V9X_BLT_DECLINED;
@@ -1722,8 +1822,8 @@ int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
  * The record and a slot; its DirectDraw memory is placed by the caller.
  *
  * A 16-bit Z buffer is one here too, not a float: depths a program expects
- * to tie in 16 bits do (V9XD32's T5). One too large for the 16-bit slots is
- * a float still.
+ * to tie in 16 bits do (V9XD32's T5). One too large for the 16-bit slots
+ * has 24.
  */
 static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
                                                     DWORD height, DWORD cell)
@@ -1763,6 +1863,11 @@ static V9X_D3D_GA102_DEPTH *v9x_d3d_ga102_new_depth(DWORD width,
 
 /* ---- Surfaces. ---- */
 
+/* DDSCAPS2_CUBEMAP_POSITIVEX, the first of the six faces' bits. */
+#define V9X_D3D_GA102_CUBE_POSITIVEX 0x00000400ul
+#define V9X_D3D_GA102_CUBE_SURFACES  (V9X_GA102_D3D_CUBE_FACES * \
+                                      V9X_GA102_D3D_LEVELS_MAX)
+
 /* A surface's DDSCAPS2, as d3d_nv50.c reads it. */
 static DWORD v9x_d3d_ga102_caps2(const V9X_DD_SURFACE_LCL *surface)
 {
@@ -1784,10 +1889,131 @@ static v9x_u32 v9x_d3d_ga102_pitch(DWORD bytes)
            ~(V9X_D3D_GA102_PITCH_ALIGN - 1ul);
 }
 
+/* The face a surface is, by its DDSCAPS2, +X -X +Y -Y +Z -Z; the count of
+ * them for none, or for more than one. */
+static DWORD v9x_d3d_ga102_cube_face(DWORD caps2)
+{
+    DWORD bits = caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES;
+    DWORD face;
+
+    for (face = 0ul; face < V9X_GA102_D3D_CUBE_FACES; ++face) {
+        if (bits == (V9X_D3D_GA102_CUBE_POSITIVEX << face)) {
+            break;
+        }
+    }
+    return face;
+}
+
+/*
+ * A cube: the runtime's list is six faces, each its top and then its levels,
+ * +X first (d3d_nv50.c). Its place in the pool is found before anything is
+ * placed, since a cube is sampled from there or not at all. NOTHANDLED,
+ * having touched nothing, for a list that is not those surfaces once each.
+ */
+static DWORD v9x_d3d_ga102_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
+                                       DWORD bytes, DWORD edge)
+{
+    static v9x_u32 pitches[V9X_D3D_GA102_CUBE_SURFACES];
+    static v9x_u32 rows[V9X_D3D_GA102_CUBE_SURFACES];
+    static V9X_DD_SURFACE_LCL *sorted[V9X_D3D_GA102_CUBE_SURFACES];
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    V9X_D3D_GA102_MIP *slot = 0;
+    DWORD levels = data->dwSCnt / V9X_GA102_D3D_CUBE_FACES;
+    DWORD side = (DWORD)list[0]->lpGbl->wWidth;
+    v9x_u32 step;
+    DWORD whole;
+    DWORD offset;
+    DWORD reason;
+    DWORD index;
+    DWORD level;
+    DWORD face;
+    DWORD size;
+    DWORD run = 0ul;
+
+    if (levels == 0ul || levels > V9X_GA102_D3D_LEVELS_MAX ||
+        data->dwSCnt != levels * V9X_GA102_D3D_CUBE_FACES) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        sorted[index] = 0;
+    }
+    for (index = 0ul; index < data->dwSCnt; ++index) {
+        const V9X_DD_SURFACE_LCL *member = list[index];
+
+        if (member == 0 || member->lpGbl == 0 ||
+            (member->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        face = v9x_d3d_ga102_cube_face(v9x_d3d_ga102_caps2(member));
+        size = (DWORD)member->lpGbl->wWidth;
+        for (level = 0ul; level < levels; ++level) {
+            if (size == ((side >> level) != 0ul ? side >> level : 1ul)) {
+                break;
+            }
+        }
+        if (face == V9X_GA102_D3D_CUBE_FACES || level == levels ||
+            (DWORD)member->lpGbl->wHeight != size ||
+            sorted[face * levels + level] != 0) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        sorted[face * levels + level] = list[index];
+        pitches[index] = v9x_d3d_ga102_pitch((size + edge - 1ul) / edge *
+                                             bytes);
+        rows[index] = (size + edge - 1ul) / edge;
+    }
+
+    for (index = 0ul; index < V9X_D3D_GA102_MIPS; ++index) {
+        run = v9x_d3d_ga102_mips[index].used == 0ul ? run + 1ul : 0ul;
+        if (run == V9X_GA102_D3D_CUBE_FACES) {
+            slot = &v9x_d3d_ga102_mips[index + 1ul - run];
+            break;
+        }
+    }
+    v9x_hal->d3d_diagnostics.nv50_pool_size = V9X_GA102_VM_POOL_BYTES;
+    whole = 0ul;
+    offset = V9X_D3D_GA102_NONE;
+    if (slot != 0 && v9x_ga102_d3d_cube(side, levels, bytes, edge,
+                                        slot->offsets, slot->blocks, &step)) {
+        whole = (step * V9X_GA102_D3D_CUBE_FACES + V9X_D3D_GA102_POOL_ALIGN -
+                 1ul) & ~(V9X_D3D_GA102_POOL_ALIGN - 1ul);
+        offset = v9x_d3d_ga102_pool_take(whole);
+    }
+    if (offset == V9X_D3D_GA102_NONE) {
+        ++v9x_hal->d3d_diagnostics.nv50_pool_refused;
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    reason = v9x_d3d_place_each(data, V9X_D3D_GA102_SURFACE_ALIGN, pitches,
+                                rows);
+    if (reason == V9X_D3D_PLACE_ALLOC) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    if (reason != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (face = 0ul; face < V9X_GA102_D3D_CUBE_FACES; ++face) {
+        for (level = 0ul; level < levels; ++level) {
+            slot[face].offsets[level] = slot->offsets[level];
+            slot[face].blocks[level] = slot->blocks[level];
+        }
+        slot[face].cube = face + 1ul;
+        slot[face].pool_offset = offset + face * step;
+        /* The last one's to the end of the piece. */
+        slot[face].pool_bytes = face + 1ul == V9X_GA102_D3D_CUBE_FACES ?
+                                whole - face * step : step;
+        v9x_d3d_ga102_mip_fill(&slot[face], &sorted[face * levels], levels,
+                               bytes, edge);
+    }
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
 /*
  * Offscreen targets, Z buffers and textures, each surface in a block of its
  * own on the copies' and the table's alignment. A flip chain's buffers come
- * with the primary, which this does not place; no cube is offered.
+ * with the primary, which this does not place.
  */
 static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
 {
@@ -1806,7 +2032,7 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     int texture;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
-        data->dwSCnt > V9X_GA102_D3D_LEVELS_MAX || data->lplpSList == 0) {
+        data->dwSCnt > V9X_D3D_GA102_CUBE_SURFACES || data->lplpSList == 0) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
@@ -1836,12 +2062,18 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         }
     } else if (texture) {
         format = v9x_d3d_ga102_format_of(surface, &bytes);
-        if (format == V9X_GA102_D3D_TEX_NONE ||
-            (v9x_d3d_ga102_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+        if (format == V9X_GA102_D3D_TEX_NONE) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
         if (V9X_GA102_D3D_TEX_IS_DXT(format)) {
             edge = V9X_D3D_GA102_DXT_EDGE;
+        }
+        if ((v9x_d3d_ga102_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
+            return v9x_d3d_ga102_create_cube(data, bytes, edge);
+        }
+        /* A cube's list is longer than a chain may be. */
+        if (data->dwSCnt > V9X_GA102_D3D_LEVELS_MAX) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
     } else if ((surface->ddsCaps & V9X_DDSCAPS_3DDEVICE) != 0ul &&
                (surface->ddsCaps & (V9X_DDSCAPS_PRIMARYSURFACE |
