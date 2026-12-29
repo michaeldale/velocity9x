@@ -1,7 +1,8 @@
 # HD 4600: the desktop "appears to have only 16 or 256 colours" (GitHub issue 99)
 
 Date: 2026-12-29
-Status: open, cause not known. The reporter's settings and files are owed.
+Status: closed by the reporter the same day (01:09 UTC): "It takes the second
+start to work properly." Cause not established; no settings or files came.
 
 The whole report: B85 board, i5-4590 with HD 4600, "win98se 32k", "It appears
 to have only 16 or 256 colors to the naked eye". No version, no size, no depth
@@ -47,7 +48,11 @@ show this.
 Whether the switch should go to 16 bpp from an 8 bpp first install is a change
 of behaviour and is not decided.
 
-## Owed by the reporter
+The reporter's answer fits a first start that is short of something the second
+has, but does not say what they saw at the first: 256 colours, or 16 under
+Windows' own VGA driver. Our questions went up after the issue was closed.
+
+## Asked of the reporter, not answered
 
 1. The Colors setting in Display Properties > Settings.
 2. The Velocity9x version, and whether it was a new install.
