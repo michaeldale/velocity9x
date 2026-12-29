@@ -4,6 +4,9 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-30 Half-Life in Direct3D uses Microsoft's software renderer on the vbe package, though ours is offered; suspects are the perspective and square-only claims, untested](2026-12-30-half-life-passes-over-software-d3d.md)
+- [2026-12-30 Software Direct3D: a dotted line one pixel wide along a corner of Ballance's sky, clean on the HD 4600; cause unknown](2026-12-30-software-d3d-line-along-sky-corner.md)
+- [2026-12-30 CPU rasterizer: a flat surface cut into other triangles gets another depth, so a second pass misses 3 to 32 % of its pixels; in a host program, seen in no game](2026-12-30-cpu-rasterizer-depth-depends-on-the-cut.md)
 - [2026-12-30 HD 5450: one bush of solid blue in the Far Cry demo after a swim; not known to be ours](2026-12-30-far-cry-blue-bush-after-water.md)
 - [2026-12-29 Execute buffers: the core folds fog into the vertex colour and a hardware engine may draw it again; found by reading, measured on no card](2026-12-29-execute-buffers-fold-fog-an-engine-draws-again.md)
 - [2026-12-29 RTX 3080 (M-Y594FB): Half-Life 2, the first DirectX 9 game there, draws right but slowly at 1920x1080, waiting for the card and not for vertices; clearing on the card itself took one part from 14.7 to 19.7 frames a second, the rest of the wait is open; its heaviest part ran at 2 for want of texture memory, fixed, 19 to 23](2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
