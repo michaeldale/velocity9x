@@ -4,7 +4,10 @@ param(
     [string]$DdkRoot = 'C:\98DDK',
     # Also build the VxD's op executor for this machine and run it against
     # plain memory (tools\diag\gf108_channel_vxdtest.c).
-    [switch]$VxdTest
+    [switch]$VxdTest,
+    # Also run the driver's engine module for this chip against the model of
+    # the card (tools\diag\gf108_engine_test.c).
+    [switch]$EngineTest
 )
 
 # GFCH.VXD + V9XGFCH.EXE: the GeForce GT 630 (GF108) host channel and copy
@@ -117,12 +120,46 @@ if ($VxdTest) {
     }
 }
 
+if ($EngineTest) {
+    $testProgram = Join-Path $outputDir 'gfengine.exe'
+    $testObjects = @()
+    foreach ($source in @('tools\diag\gf108_engine_test.c',
+                          'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
+                          'src\chipsets\nvidia\gf108\gf108_chan.c',
+                          'src\chipsets\nvidia\gf108\gf108_fb.c',
+                          'src\chipsets\nvidia\ga102\ga102_chan.c')) {
+        $object = Join-Path $outputDir ('test_' +
+            [IO.Path]::GetFileNameWithoutExtension($source) + '.obj')
+        # Not -we: the model compares addresses with its window's start, 0
+        # here.
+        & $compiler '-bt=nt' '-bm' '-5r' '-ox' '-zq' `
+            "-i=$(Join-Path $repoRoot 'include')" `
+            "-i=$(Join-Path $repoRoot 'src\display32')" `
+            "-i=$(Join-Path $repoRoot 'src\display32\engines')" `
+            "-i=$(Join-Path $repoRoot 'src')" `
+            "-fo=$object" (Join-Path $repoRoot $source)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Open Watcom failed to compile $source for the engine test."
+        }
+        $testObjects += @('file', $object)
+    }
+    & $linker 'system' 'nt' 'option' 'quiet' 'name' $testProgram @testObjects
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Open Watcom failed to link the engine test.'
+    }
+    & $testProgram
+    if ($LASTEXITCODE -ne 0) {
+        throw 'The engine test failed.'
+    }
+}
+
 # The publisher.
 $sources = @(
     (Join-Path $repoRoot 'tools\diag\gf108_channel_probe_win32.c'),
     (Join-Path $repoRoot 'tools\diag\gf108_channel_model.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_ce_fw.c'),
-    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_chan.c')
+    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_chan.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_chan.c')
 )
 $objects = @()
 foreach ($source in $sources) {

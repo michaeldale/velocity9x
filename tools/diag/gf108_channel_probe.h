@@ -43,15 +43,20 @@
 #define V9X_ST_COMPLETE      0x00000010ul
 #define V9X_ST_TIMEOUT       0x00000040ul
 
-/* The VxD's window: BAR1 + 96 MiB, which is video memory 96 MiB. */
+/* The VxD's window: BAR1 + 96 MiB, which is video memory 96 MiB, with the
+ * channel's region at its start. gf108_engine_test.c gives the model the
+ * driver's layout instead. */
+#ifndef V9X_WINDOW_VRAM
 #define V9X_WINDOW_VRAM      0x06000000ul
 #define V9X_WINDOW_BYTES     0x00400000ul
+#define V9X_REGION_AT        0x00000000ul
+#endif
 
 /* BAR1's page table, between the USERD pages and the test surfaces. */
 #define V9X_BAR_TABLES       0x00100000ul
 
 #define V9X_CHANNEL          1ul
-#define V9X_USERD_AT         (V9X_GF108_USERD + \
+#define V9X_USERD_AT         (V9X_REGION_AT + V9X_GF108_USERD + \
                               V9X_CHANNEL * V9X_GF108_USERD_PAGE)
 
 /* Host units, 2000h apart (fifo/gf100.c gf100_runq_init). */

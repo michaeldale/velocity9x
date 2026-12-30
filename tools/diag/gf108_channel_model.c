@@ -259,24 +259,6 @@ static void v9x_segment(v9x_u32 address, v9x_u32 words)
     }
 }
 
-/* BAR1's table as M-WR8B90 needs it before the host sees GP_PUT: on, and
- * sending the USERD page to itself. */
-static int v9x_bar_ok(void)
-{
-    v9x_u32 instance = (v9x_bar_table & 0x0ffffffful) << 12;
-    v9x_u32 at = V9X_WINDOW_VRAM + V9X_USERD_AT;
-    v9x_u32 kept = v9x_directory;
-    v9x_u32 seen;
-
-    if ((v9x_bar_table & V9X_GF108_BAR1_TABLE_ON) == 0ul) {
-        return 0;
-    }
-    v9x_directory = v9x_phys_read(instance + 0x200ul);
-    seen = v9x_translate(at);
-    v9x_directory = kept;
-    return seen == at && v9x_phys_read(instance + 0x208ul) >= at;
-}
-
 /* GP_PUT written: everything from the runlist down, read afresh. */
 static void v9x_schedule(void)
 {
@@ -288,14 +270,14 @@ static void v9x_schedule(void)
     v9x_u32 low;
     v9x_u32 high;
 
-    if (v9x_wrong == V9X_MODEL_DOORBELL || !v9x_bar_ok() ||
-        v9x_rl_count != 1ul ||
+    if (v9x_wrong == V9X_MODEL_DOORBELL || v9x_rl_count != 1ul ||
         (v9x_channel_control & 0xfffful) != 1ul ||
         (v9x_channel_inst & 0xc0000000ul) != 0xc0000000ul ||
         v9x_fifo_control != 1ul || v9x_units == 0ul ||
         v9x_fifo_units != v9x_units ||
         v9x_userd_base != (0x10000000ul |
-                           ((V9X_WINDOW_VRAM + V9X_GF108_USERD) >> 12))) {
+                           ((V9X_WINDOW_VRAM + V9X_REGION_AT +
+                             V9X_GF108_USERD) >> 12))) {
         return;
     }
     instance = (v9x_channel_inst & 0x0ffffffful) << 12;
@@ -425,6 +407,8 @@ static void v9x_enable_write(v9x_u32 bits, v9x_u32 value)
         v9x_fifo_control = 0ul;
         v9x_userd_base = 0ul;
         v9x_rl_count = 0ul;
+        v9x_rl_address = 0ul;
+        v9x_channel_inst = 0x40000000ul;
         v9x_gp_get = 0ul;
     }
 }

@@ -118,6 +118,7 @@ $required = @(
     "include\velocity9x\gf108_chan.h",
     "src\chipsets\nvidia\gf108\gf108_chan.c",
     "src\chipsets\nvidia\gf108\gf108_ce_fw.c",
+    "src\display32\engines\eng_gf108.c",
     "tests\host\test_gf108_chan.c",
     "src\chipsets\nvidia\nv34\nv34_hw16.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",

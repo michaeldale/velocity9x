@@ -1377,7 +1377,7 @@ static DWORD v9x_case_words(v9x_u32 *push, const struct v9x_blit_case *test,
     if (test->copy == 0ul) {
         return v9x_gf108_push_fill(push, &blt, semaphore, payload);
     }
-    if (v9x_gf108_blt_overlaps(&blt) == V9X_FALSE) {
+    if (v9x_ga102_blt_overlaps(&blt) == V9X_FALSE) {
         return v9x_gf108_push_copy(push, &blt, semaphore, payload);
     }
     blt.dest = V9X_WINDOW_VRAM + V9X_SCRATCH;

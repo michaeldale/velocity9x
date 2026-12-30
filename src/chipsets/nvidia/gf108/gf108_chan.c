@@ -307,25 +307,9 @@ v9x_u32 v9x_gf108_push_copy(v9x_u32 *push, const struct v9x_gf108_blt *blt,
                             v9x_u32 semaphore, v9x_u32 payload)
 {
     if (v9x_gf108_blt_valid(blt) == V9X_FALSE ||
-        v9x_gf108_blt_overlaps(blt) != V9X_FALSE) {
+        v9x_ga102_blt_overlaps(blt) != V9X_FALSE) {
         return 0ul;
     }
     return v9x_gf108_push_exec(push, blt, blt->width * blt->bytes_per_pixel,
                                V9X_GF108_EXEC_LINEAR, semaphore, payload);
-}
-
-v9x_u16 v9x_gf108_blt_overlaps(const struct v9x_gf108_blt *blt)
-{
-    v9x_u32 line = blt->width * blt->bytes_per_pixel;
-    v9x_u32 source_end = blt->source + (blt->height - 1ul) *
-                         blt->source_pitch + line;
-    v9x_u32 dest_end = blt->dest + (blt->height - 1ul) * blt->dest_pitch +
-                       line;
-
-    /* Whole spans, not rectangles: two rectangles side by side on the same
-     * lines count as overlapping, and go through scratch memory for it. */
-    if (blt->source < dest_end && blt->dest < source_end) {
-        return V9X_TRUE;
-    }
-    return V9X_FALSE;
 }

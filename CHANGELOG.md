@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`nvidia` package, GeForce GT 630 (GF108): copies inside video memory run on the
+  card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
+  512x512 picture at 8 bpp took 579 ms and takes 0.25. Fills and Direct3D stay with the
+  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The copy
+  engine runs the nouveau project's microcode, which is in the package under its MIT
+  licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
+  ([record](docs/decisions/2026-12-31-gf108-driver-copies.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
   sliders work** in games that use DirectDraw's or Windows' brightness control. The
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the

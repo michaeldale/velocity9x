@@ -19,6 +19,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/status.h"
+#include "velocity9x/ga102_chan.h"
 
 /* ---- The region: offsets from its base, in bytes. ---- */
 
@@ -141,18 +142,10 @@ extern const v9x_u32 v9x_gf108_ce_data[V9X_GF108_CE_DATA_WORDS];
 #define V9X_GF108_COPY_LINES_MAX     0x00001ffful
 #define V9X_GF108_COPY_PITCH_MAX     0x0007fffful
 
-/* A rectangle for the copy engine: byte addresses the page directory maps,
- * pitches in bytes. */
-struct v9x_gf108_blt {
-    v9x_u32 source;
-    v9x_u32 source_pitch;
-    v9x_u32 dest;
-    v9x_u32 dest_pitch;
-    v9x_u32 width;           /* pixels */
-    v9x_u32 height;          /* lines */
-    v9x_u32 bytes_per_pixel; /* 1, 2 or 4 */
-    v9x_u32 colour;          /* fills only */
-};
+/* A rectangle for the copy engine: the RTX 3080's, so that its overlap test
+ * and its bands (v9x_ga102_blt_overlaps, v9x_ga102_band) serve here too.
+ * bytes_per_pixel is 1, 2 or 4. */
+#define v9x_gf108_blt v9x_ga102_blt
 
 /*
  * Fills region, V9X_GF108_STRUCT_WORDS dwords, for a region at video memory
@@ -202,10 +195,8 @@ v9x_u32 v9x_gf108_push_bind(v9x_u32 *push);
 v9x_u32 v9x_gf108_push_fill(v9x_u32 *push, const struct v9x_gf108_blt *blt,
                             v9x_u32 semaphore, v9x_u32 payload);
 /* A copy, likewise. The engine's order within a copy is not documented, so
- * source and destination must not overlap: v9x_gf108_blt_overlaps says. */
+ * source and destination must not overlap: v9x_ga102_blt_overlaps says. */
 v9x_u32 v9x_gf108_push_copy(v9x_u32 *push, const struct v9x_gf108_blt *blt,
                             v9x_u32 semaphore, v9x_u32 payload);
-/* Whether the byte spans of source and destination meet. */
-v9x_u16 v9x_gf108_blt_overlaps(const struct v9x_gf108_blt *blt);
 
 #endif

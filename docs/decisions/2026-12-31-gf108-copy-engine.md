@@ -3,7 +3,8 @@
 Date: 2026-12-31
 
 Status: **[The plan](../plans/nvidia-gf108-gt630.md)'s Phase 3 ran from a
-probe. The driver does not use the engine yet.** Its gate is met: exact
+probe.** The driver uses the engine since the same day
+([record](2026-12-31-gf108-driver-copies.md)). Its gate is met: exact
 copies, 10,000 submissions, and a clean restart (boot 41 to 42).
 
 Machine: M-WR8B90 (remote help), GeForce GT 630 `10DE:0F00` rev A1, i7-3770,
@@ -11,7 +12,7 @@ Windows 98 SE, boot 41, the `nvidia` driver of 2026-12-28 at 640x480x8.
 
 Tool: `V9XGFCH.EXE` with `GFCH.VXD` (`scripts/build-gf108-channel-probe.ps1`),
 builds `gfch1` to `gfch10`, from a dirty tree; the sources of `gfch10` are
-those committed with this record. Evidence:
+those of `3af084ec8`. Evidence:
 [gf108-copy-engine-2026-12-31](../probe/gf108-copy-engine-2026-12-31/).
 
 ## Result (`gfch10`)
@@ -108,7 +109,4 @@ owner has not said what the monitor showed; it may have been off.
 ## Not covered
 
 - The driver. Copies to and from system memory. Any other GF108.
-- Whether the microcode may ship in the package: nouveau's, MIT, Red Hat's
-  notice. It is in the source tree and the probe. That is the plan's
-  decision 2 and is Michael's.
 - Higher clocks.

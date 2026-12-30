@@ -292,14 +292,15 @@
             Adapter = 'NVIDIA GeForce GT 630'
             ClockDetector = 'nvidia-gf108-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
-            # Fermi: no drawing engine until it has page tables, a channel
-            # and microcode (docs\plans\nvidia-gf108-gt630.md). Flips go
-            # through the GT218's VGA start address (eng_nv50.c), and GDI
-            # draws in the screen shadow.
-            Acceleration = 'none'
+            # Fermi: DirectDraw's copies on a copy engine, with nouveau's
+            # microcode (eng_gf108.c; NOTICES.TXT). No graphics engine yet
+            # (docs\plans\nvidia-gf108-gt630.md). Flips go through the
+            # GT218's VGA start address (eng_nv50.c), and GDI draws in the
+            # screen shadow.
+            Acceleration = 'directdraw-copy'
             Direct3D = 'not-advertised'
             EngineType = 'GF100'
-            EngineCaps = @('FLIP')
+            EngineCaps = @('SCREEN_COPY', 'FLIP')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 14680064
 
@@ -615,7 +616,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92). Run on one card: the GeForce RTX 3080 (GA102), DirectDraw fills and copies, flips, and Direct3D with firmware files its owner fetched, V9XD32, 3DMark 99 and FIFA 2000 (2026-12-28); the GeForce GT 630 (GF108), page flips and the CPU''s Direct3D (2026-12-28)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92). Run on one card: the GeForce RTX 3080 (GA102), DirectDraw fills and copies, flips, and Direct3D with firmware files its owner fetched, V9XD32, 3DMark 99 and FIFA 2000 (2026-12-28); the GeForce GT 630 (GF108), page flips, DirectDraw copies and the CPU''s Direct3D (2026-12-31)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'
