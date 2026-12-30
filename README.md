@@ -68,8 +68,9 @@ New in 1.14.0:
   ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **3D drawn on the CPU looks closer to a graphics card's and uses every core**
   [VelocityCore](https://github.com/michaeldale/velocitycore) offers. On an
-  i5-4570 Half-Life in a small window went from 30 to 65 frames a second
-  ([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
+  i5-4570 Half-Life in a small window went from 30 to 65 frames a second.
+  VelocityCore is a separate download: see
+  [what it speeds up and how to check it](#velocitycore-more-cpu-cores-for-3d).
 - **2D games with transparent sprites, and scrolling, are much faster**, in every
   package.
 - **The Windows pointer over full-screen games** no longer sits in a square of old
@@ -1128,10 +1129,9 @@ the table above, and a **CPU rasterizer** for cards without one. The
 rasterizer is on by default in the `vbe` package at 16 bpp and opt-in
 elsewhere; it has only been timed on newer PCs, so expect it to be slow on
 a period one. From 1.14.0 it draws perspective, fog, specular highlights,
-every blend, see-through textures and mip levels. With [VelocityCore](https://github.com/michaeldale/velocitycore)
-installed it draws on every core that offers, by itself, for OpenGL and
-Glide too
-([record](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
+every blend, see-through textures and mip levels. With VelocityCore
+installed it draws on more CPU cores: see
+[VelocityCore](#velocitycore-more-cpu-cores-for-3d).
 
 Each engine draws only what testing showed it draws correctly. A draw an engine
 cannot express is refused rather than drawn wrong. On the GMA 950 a
@@ -1386,6 +1386,81 @@ transparency at once are not drawn. Titles written for ATI cards assume
 a 5:5:5 desktop and show wrong colours on 5:6:5 (see below): ATI's Cubes
 demo clears blue instead of grey. The log is `C:\V9XDIAG\V9XCIF.LOG`,
 and **Send report** includes it from 0.18.5.
+
+## VelocityCore: more CPU cores for 3D
+
+Windows 98 uses one CPU core, however many the PC has.
+[VelocityCore](https://github.com/michaeldale/velocitycore) is a separate, free
+driver that starts the others. From 1.14.0 Velocity9x shares the 3D it draws on
+the CPU between them. It is not in the Velocity9x packages, and Velocity9x works
+as before without it.
+
+**VelocityCore is experimental and can lock up Windows.** Back up first, and read
+its `README.TXT`. It has been tested on Windows 98 SE, on three real PCs and in
+virtual machines. Don't use it together with w9xSMP, smp.vxd or Glidulator's
+`GLSMP.VXD`.
+
+**What gets faster:** 3D that Velocity9x draws on the CPU, in Direct3D, OpenGL,
+Glide and ATI 3DCIF. That is:
+- everything on the `vbe` package;
+- the GeForce GT 630;
+- OpenGL and Glide on the GeForce FX 5200;
+- the `vm` package on QEMU, and on VMware without "Accelerate 3D graphics";
+- Direct3D on another card, if you choose the CPU rasterizer for it on the
+  Velocity9x Advanced tab.
+
+It has been measured on the `vbe` package only:
+
+| PC and program | Without | With VelocityCore |
+|---|---|---|
+| i5-4570, three extra cores: Half-Life, Direct3D, 400x300 window | 30 fps | 65 fps |
+| The same: Quake 2, OpenGL, 640x480 window | 18 fps | 52 fps |
+| The same: Quake 2, Glide, 640x480 | 14 fps | 43 fps |
+| Atom N280, one hyperthread: Half-Life, Direct3D, 640x480 | 2.35 fps | 2.96 fps |
+
+3DCIF uses the extra cores too, but was not timed. Up to three extra cores have
+been tested; there is room for 16.
+
+**What doesn't get faster:** games your graphics chip draws, windows and the
+desktop, DOS programs, a game's own work such as its physics and sound, and
+programs that use Microsoft's software renderers.
+
+**To set it up:**
+1. Download VelocityCore from its
+   [releases page](https://github.com/michaeldale/velocitycore/releases), 0.1.2 or
+   later, and run `VCSETUP.EXE`. Velocity9x needs no setting.
+2. If your CPU has hyperthreading, such as an Atom, open the VelocityCore panel,
+   choose **Use all** under Hyperthreads and press **Apply**.
+3. If a game's folder has its own `GLIDE2X.DLL`, `GLIDE3X.DLL` or `ATI3DCIF.DLL`
+   from an older Velocity9x, replace it with this release's.
+
+**To check that it works:**
+1. Open **VelocityCore** from the Start menu, under Programs. The panel shows how
+   many extra cores it found. They sleep until a program needs them.
+2. Start a game in a window with the panel beside it. While the game draws, the
+   panel says the extra cores are running, and each shows a load.
+3. Close the game and open `C:\V9XDIAG\V9XVC.INI` in Notepad. It describes the last
+   program that used the extra cores, so check that the file's date is new:
+   - `Workers` is how many extra cores VelocityCore offered;
+   - `Running` is how many Velocity9x kept busy. It can be one lower than
+     `Workers`, because one core is kept for short jobs;
+   - `Shared` is how many batches of triangles were shared. **More than 0 means it
+     works**;
+   - `Lost` should be 0. Any other number means a core stopped answering.
+
+If there is no such file, or its date is old, one of these is likely:
+- VelocityCore is not installed or found no extra core: look in its panel;
+- your graphics chip draws the game, so there is nothing to share;
+- the [debug files are turned off](#turning-off-the-debug-files), and only the panel
+  can show it.
+
+`Shared=0` with a new date can also mean that the game crashed or was ended by
+force, or that it drew only small triangles, which stay on one core.
+
+**To turn it off** for Velocity9x alone, put `VelocityCore=0` under `[Velocity9x]` in
+`C:\WINDOWS\SYSTEM.INI` and start the game again
+([Direct3D](docs/decisions/2026-12-30-velocitycore-in-every-build.md),
+[OpenGL, Glide and 3DCIF](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
 
 ## 16-bit colour: 5:6:5 or 5:5:5
 

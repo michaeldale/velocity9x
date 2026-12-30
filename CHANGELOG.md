@@ -124,6 +124,15 @@ build identifier so exact guest-tested binaries remain traceable.
   The same cards as below; run with up to three extra cores, no game played
   ([Direct3D](docs/decisions/2026-12-30-velocitycore-in-every-build.md),
   [the others](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
+  - **What it speeds up:** 3D that Velocity9x draws on the CPU, so the `vbe`
+    package first of all. Games your graphics chip draws, the desktop and DOS
+    programs are as fast as before.
+  - **How to check it:** after a game, `C:\V9XDIAG\V9XVC.INI` has a new date and
+    `Shared` is more than 0. During a game in a window, VelocityCore's panel shows
+    the extra cores at work. The
+    [README](README.md#velocitycore-more-cpu-cores-for-3d) has the details.
+  - VelocityCore is experimental and can lock up Windows: back up first.
+
   Replace any copy of `GLIDE2X.DLL`, `GLIDE3X.DLL` or `ATI3DCIF.DLL` in a
   game's folder with this release's, whatever your card: older ones no longer
   start.
