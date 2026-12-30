@@ -204,7 +204,8 @@ Not looked at: a fight, indoors, the jungle further in.
 
 ## Less work for the processor
 
-Four changes, one build (boot 226), the pointer's work in it as before:
+Four changes, one build (boot 226), with main's pointer fix but not the later one
+of `6d1a3464c`, which was in the figures before:
 
 - **Textures by handle.** The table looked for a handle from the slot of its own
   number. The game has two DirectDraw objects, each numbering from 1, so the
@@ -235,8 +236,14 @@ processor is ahead of the card more often and waits. The copies gained little,
 so the lines sent in parts were not most of their cost.
 
 The start and the shore look right. V9XD9 191, `/hwvs` 86 and `/lost` 4 pass, none
-failing; V9XD32 as before. 3DMark03 was not run again, and no other card has run
-the new handle slots.
+failing; V9XD32 as before. 3DMark03 was not run again on this card.
+
+The handle slots are every card's. On the HP t630 (GCN, `1002:9874`) main
+`45abd801a` (boot 128) gives the verdicts the driver before it gave (boot 127): V9XD9
+191, `/hwvs` 86, `/lost` 4 and V9XD32 38 pass, none failing, `/bpp16` failing T26 on
+both. 3DMark03 runs to its score and its four games look right in the frames taken
+through it; with those the score, 2,333, is not one to compare. No card of
+another make has run them.
 
 ## On an HD 7570
 
