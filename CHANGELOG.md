@@ -32,6 +32,12 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU: distant surfaces are smooth.** A texture's
+  smaller copies are used at a distance, where the full size was used
+  everywhere and far ground looked grainy. Half-Life runs as fast as before.
+  OpenGL and Glide drawn on the CPU already did this, and now choose the copy
+  for eight pixels at a time, which is quicker. The same cards as below; seen
+  on the same PC ([record](docs/decisions/2026-12-30-software-d3d-mip-levels.md)).
 - **Direct3D drawn on the CPU: textures are in perspective, and Half-Life uses
   it.** Half-Life turned the driver's Direct3D down for want of it and ran on
   Windows' own software Direct3D. Its picture is now closer to an HD 4600's.
