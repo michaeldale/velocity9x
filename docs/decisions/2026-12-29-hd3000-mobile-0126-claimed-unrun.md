@@ -2,8 +2,10 @@
 
 Date: 2026-12-29
 
-Status: **claimed, not surveyed, not run.** Built for the reporter of GitHub
-issue 96 to test.
+Status: **claimed, not surveyed.** Built for the reporter of GitHub issue 96, who
+ran it on 2026-12-29: the chip is recognised and 3DMark 2001 SE completes at 3535,
+but the panel's own size is missing
+([record](../issues/2026-12-30-github-96-hd3000-laptop-panel-size.md)).
 
 ## The report
 

@@ -460,10 +460,11 @@ static v9x_u16 v9x_vbios_plan_timing(const v9x_u8 *rom, v9x_u16 rom_bytes,
     return V9X_VBIOS_PANEL_BLANK;
 }
 
-v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
-                                          v9x_u16 rom_bytes,
-                                          const v9x_u8 *edid,
-                                          struct v9x_vbios_patch *patch)
+/* The plan for the screen's preferred timing, from its EDID. pam1 is where
+ * the chipset has PAM1. */
+static v9x_u16 v9x_vbios_plan_edid(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                   const v9x_u8 *edid, v9x_u8 pam1,
+                                   struct v9x_vbios_patch *patch)
 {
     struct v9x_edid_summary summary;
 
@@ -477,8 +478,15 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     }
     return v9x_vbios_plan_timing(rom, rom_bytes, &edid[V9X_VBIOS_EDID_DTD],
                                  summary.preferred_width,
-                                 summary.preferred_height, V9X_VBIOS_PAM1,
-                                 patch);
+                                 summary.preferred_height, pam1, patch);
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
+                                          v9x_u16 rom_bytes,
+                                          const v9x_u8 *edid,
+                                          struct v9x_vbios_patch *patch)
+{
+    return v9x_vbios_plan_edid(rom, rom_bytes, edid, V9X_VBIOS_PAM1, patch);
 }
 
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
@@ -732,6 +740,28 @@ static char v9x_vbios_hex_digit(v9x_u16 value)
 {
     value &= 0x0Fu;
     return (char)(value < 10u ? '0' + value : 'A' + (value - 10u));
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_native_plan(const v9x_u8 *rom,
+                                           v9x_u16 rom_bytes,
+                                           const v9x_u8 *edid,
+                                           v9x_u16 listed,
+                                           struct v9x_vbios_patch *patch)
+{
+    v9x_u16 code = v9x_vbios_plan_edid(rom, rom_bytes, edid,
+                                       V9X_VBIOS_PAM1_GEN7, patch);
+
+    if ((code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) &&
+        (listed & V9X_VBIOS_LISTED_NATIVE) != 0u) {
+        v9x_vbios_zero(patch);
+        return V9X_VBIOS_PANEL_IN_LIMIT;
+    }
+    if ((code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) &&
+        v9x_vbios_word(&edid[V9X_VBIOS_EDID_DTD]) > V9X_VBIOS_CLOCK_LIMIT) {
+        v9x_vbios_zero(patch);
+        return V9X_VBIOS_PANEL_NO_OTHER;
+    }
+    return code;
 }
 
 static v9x_u16 v9x_vbios_hex(char *text, v9x_u16 at, v9x_u16 value,

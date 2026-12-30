@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)
 - [2026-12-30 HD 4600: V9XD9 finds a float render target's copy keeping older pixels, and table fog full at every depth with vertices on the card; older than the day's changes; not looked into](2026-12-30-hd4600-float-copy-and-fog-rows.md)
 - [2026-12-30 GMA 950, and by reading every card: one DirectX 9 `UpdateSurface` of part of a texture fails, and the device draws nothing more until it is made again; found by dispbench, not fixed](2026-12-30-updatesurface-breaks-the-device.md)
 - [2026-12-30 GMA 950: DirectX 9's Lock of part of a DXT texture succeeds and answers an address outside it, which ends a program that writes there; cause unknown; found by dispbench, not fixed](2026-12-30-part-lock-of-a-dxt-texture.md)

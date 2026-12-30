@@ -42,6 +42,8 @@ extern WORD v9x_runtime_count;
 #define V9X_PANEL_DEVICE_945GSE 0x27AEu
 #define V9X_PANEL_DEVICE_945GM 0x27A2u
 #define V9X_PANEL_DEVICE_PNV 0xA011u
+/* Sandy Bridge's lowest id. */
+#define V9X_PANEL_DEVICE_SNB_FIRST 0x0100u
 /* Ivy Bridge's lowest id; Haswell's are above it. Both read: builds 2137
  * (03/2012, two machines) and the i5-4570's (2026-12-23). */
 #define V9X_PANEL_DEVICE_IVB_FIRST 0x0150u
@@ -153,6 +155,67 @@ static v9x_u16 v9x_panel_listed(void)
 }
 
 /*
+ * Sandy Bridge: a slot for the screen's own size, where the BIOS offers none
+ * (velocity9x\vbios_panel.h, v9x_vbios_native_plan; GitHub issue 96). The
+ * note says what was found in any case, since no Sandy Bridge BIOS has been
+ * read here. The slots are not in the BIOS's list on Haswell, so the record
+ * of the mode number has the mini-VDD ask about them.
+ *
+ * A BIOS that offers the size by itself takes the records away, as does one
+ * whose slots do not fit. With no EDID they stay: a slot is written only over
+ * the bytes it was planned against.
+ */
+static void v9x_panel_plan_native(v9x_u16 listed)
+{
+    WORD selector;
+    WORD at;
+    v9x_u16 code;
+
+    if (v9x_panel_read_edid(v9x_panel_edid, 0u) == 0u) {
+        v9x_panel_note("no-edid");
+        return;
+    }
+    selector = V9xRomSelector();
+    if (selector == 0u) {
+        v9x_panel_note("no-selector");
+        return;
+    }
+    code = v9x_vbios_native_plan((const v9x_u8 *)MAKELP(selector, 0),
+                                 V9X_PANEL_ROM_BYTES, v9x_panel_edid,
+                                 listed != V9X_FALSE ?
+                                     V9X_VBIOS_LISTED_NATIVE : 0u,
+                                 &v9x_panel_patch);
+    at = v9x_panel_text(v9x_panel_note_buf, 0u, v9x_panel_code_name(code));
+    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK ||
+        code == V9X_VBIOS_PANEL_ALREADY) {
+        v9x_vbios_panel_format(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_note_buf[at++] = ' ';
+        (void)v9x_panel_text(v9x_panel_note_buf, at, v9x_panel_record_buf);
+    }
+    v9x_panel_note(v9x_panel_note_buf);
+    if (code == V9X_VBIOS_PANEL_ALREADY) {
+        return;
+    }
+    if (code != V9X_VBIOS_PANEL_PLANNED && code != V9X_VBIOS_PANEL_BLANK) {
+        v9x_panel_record(V9X_VBIOS_PATCH_KEY, 0);
+        v9x_panel_record(V9X_VBIOS_HEADER_KEY, 0);
+        v9x_panel_record(V9X_VBIOS_MODES_KEY, 0);
+        return;
+    }
+
+    v9x_panel_record(V9X_VBIOS_PATCH_KEY, v9x_panel_record_buf);
+    /* A slot headed with the size already needs no header; the mini-VDD
+     * asks about the mode number only after one, and such a slot's modes
+     * are ones the BIOS describes. */
+    if (code == V9X_VBIOS_PANEL_BLANK) {
+        v9x_vbios_panel_format_header(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_HEADER_KEY, v9x_panel_record_buf);
+        v9x_vbios_format_mode(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_MODES_KEY, v9x_panel_record_buf);
+    }
+}
+
+/*
  * Ivy Bridge and Haswell: a monitor whose own timing is past what the BIOS
  * will drive (velocity9x\vbios_panel.h, v9x_vbios_edid_plan; GitHub issue
  * 81). The BIOS's copy of that timing gets one the monitor also declares, and
@@ -173,9 +236,11 @@ void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
     WORD at;
     v9x_u16 code;
 
-    /* Sandy Bridge (01xxh below 0150h) shares the caller's path; its BIOS
-     * has not been read. */
+    /* Sandy Bridge (01xxh below 0150h) shares the caller's path. */
     if (device_id < V9X_PANEL_DEVICE_IVB_FIRST) {
+        if (device_id >= V9X_PANEL_DEVICE_SNB_FIRST) {
+            v9x_panel_plan_native(listed);
+        }
         return;
     }
     if (v9x_panel_read_edid(v9x_panel_edid, 0u) == 0u) {

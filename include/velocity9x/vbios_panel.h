@@ -67,7 +67,8 @@
 #define V9X_VBIOS_PAM_LOW_RW ((v9x_u8)0x03u)
 #define V9X_VBIOS_PAM_HIGH_RW ((v9x_u8)0x30u)
 #define V9X_VBIOS_PAM_HALF_BYTES ((v9x_u16)0x4000u)
-/* The same registers with the same bits, moved, on Ivy Bridge and Haswell
+/* The same registers with the same bits, moved, on Sandy Bridge (coreboot,
+ * northbridge\intel\sandybridge\registers), Ivy Bridge and Haswell
  * (3rd generation Core datasheet vol 2 2.5.22; 4th generation Core datasheet
  * vol 2, 328898, 3.1.22: PAM1 at 81h). */
 #define V9X_VBIOS_PAM1_GEN7 ((v9x_u8)0x81u)
@@ -197,6 +198,30 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
 v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
                                           struct v9x_vbios_patch *patch);
+
+/*
+ * Sandy Bridge: a slot for the screen's own size where the BIOS offers none.
+ *
+ * Its BIOS makes modes 17Dh-17Fh from the screen's timing at POST, as Ivy
+ * Bridge's and Haswell's do: an Acer laptop's lists 1366x768 there (GitHub
+ * issue 13). An HP EliteBook 8460p's lists 27 mode numbers it does not
+ * describe and nothing past 1024x768, with an EDID that prefers 1366x768
+ * (issue 96); why is not known, its BIOS has not been read. The slots are
+ * the way round it measured on Haswell, for the size above: one takes the
+ * EDID's own timing, by v9x_vbios_panel_plan's rules and through the PAM
+ * registers at 81h, where coreboot's Sandy Bridge code has them.
+ *
+ * listed is V9X_VBIOS_LISTED_NATIVE when the BIOS offers the size already:
+ * nothing is planned then (IN_LIMIT), but for a slot that holds it, which is
+ * what offers it (ALREADY). A timing past V9X_VBIOS_CLOCK_LIMIT is not
+ * planned either (NO_OTHER): this is for a laptop's own panel, and a desktop
+ * chip's output may not carry a larger monitor's.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbios_native_plan(const v9x_u8 *rom,
+                                           v9x_u16 rom_bytes,
+                                           const v9x_u8 *edid,
+                                           v9x_u16 listed,
+                                           struct v9x_vbios_patch *patch);
 
 /*
  * The SYSTEM.INI record the mini-VDD parses, fixed width so the assembly
