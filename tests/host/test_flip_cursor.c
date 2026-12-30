@@ -380,6 +380,116 @@ static void test_draw_saving(void)
     CHECK(same);
 }
 
+/*
+ * A program flipping between two or three pages, the scanout taking each
+ * flip some time after it was asked for. Until it has, the page before is
+ * what the monitor shows, and its pointer has to stay; once it has, that
+ * page has to be as the program drew it. Settlers IV on M-VEYK4N lost its
+ * pointer for the rest of every such refresh (2026-12-30).
+ */
+static v9x_u16 flip_fb[3][PAGE_H][PAGE_W];
+static v9x_u16 flip_clean[3][PAGE_H][PAGE_W];
+static struct v9x_flip_cursor_under flip_kept[V9X_FLIP_CURSOR_PAGES];
+
+static void flip_paint(v9x_u32 page, v9x_u32 frame)
+{
+    v9x_u32 x;
+    v9x_u32 y;
+
+    for (y = 0u; y < PAGE_H; ++y) {
+        for (x = 0u; x < PAGE_W; ++x) {
+            flip_fb[page][y][x] = (v9x_u16)(0x2000u + frame * 0x100u +
+                                            y * PAGE_W + x);
+        }
+    }
+    memcpy(flip_clean[page], flip_fb[page], sizeof(flip_fb[page]));
+}
+
+static int flip_page_is_clean(v9x_u32 page)
+{
+    return memcmp(flip_fb[page], flip_clean[page],
+                  sizeof(flip_fb[page])) == 0;
+}
+
+static void flip_settle(v9x_u32 newest)
+{
+    (void)v9x_flip_cursor_settle(flip_kept, newest, (v9x_u8 *)flip_fb,
+                                 PAGE_W * 2u, 2u, PAGE_W, PAGE_H);
+}
+
+static void flip_to(v9x_u32 page, v9x_u32 *newest)
+{
+    v9x_u32 offset = page * (v9x_u32)sizeof(flip_fb[0]);
+
+    v9x_flip_cursor_retire(flip_kept, newest, (v9x_u8 *)flip_fb, offset,
+                           PAGE_W * 2u, 2u, PAGE_W, PAGE_H);
+    flip_kept[*newest].offset = offset;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &flip_kept[*newest],
+                                      (v9x_u8 *)flip_fb + offset,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) != 0u);
+}
+
+static void test_pointer_stays_until_the_flip_is_done(v9x_u32 pages,
+                                                      int repaints)
+{
+    v9x_u32 newest = 0ul;
+    v9x_u32 frame;
+    v9x_u32 page;
+
+    make_masks();
+    CHECK(v9x_flip_cursor_take(&cursor, 1, 2, 4, 3, 4, 1u, 1u, mono) ==
+          V9X_STATUS_OK);
+    cursor.y = 2;
+    memset(flip_kept, 0, sizeof(flip_kept));
+    for (page = 0ul; page < pages; ++page) {
+        flip_paint(page, page);
+    }
+
+    for (frame = 0ul; frame < 9ul; ++frame) {
+        page = frame % pages;
+        cursor.x = (v9x_s16)(2 + (int)(frame % 3ul));
+        if (repaints) {
+            flip_paint(page, frame + 4ul);
+        }
+        flip_to(page, &newest);
+        CHECK(!flip_page_is_clean(page));
+        if (frame != 0ul) {
+            v9x_u32 left = (frame - 1ul) % pages;
+
+            CHECK(!flip_page_is_clean(left));
+            flip_settle(newest);
+            CHECK(flip_page_is_clean(left));
+            CHECK(!flip_page_is_clean(page));
+        }
+        flip_settle(newest);
+        CHECK(!flip_page_is_clean(page));
+    }
+}
+
+/* Two flips with no word that the first was done, and a flip to the page
+ * already shown: nothing of a pointer may stay behind in any page. */
+static void test_pointer_leaves_nothing_behind(void)
+{
+    v9x_u32 newest = 0ul;
+
+    memset(flip_kept, 0, sizeof(flip_kept));
+    flip_paint(0ul, 1ul);
+    flip_paint(1ul, 2ul);
+    flip_paint(2ul, 3ul);
+    cursor.x = 3;
+    flip_to(0ul, &newest);
+    flip_to(1ul, &newest);
+    flip_to(2ul, &newest);
+    CHECK(flip_page_is_clean(0ul));
+    cursor.x = 4;
+    flip_to(2ul, &newest);
+    flip_settle(newest);
+    CHECK(flip_page_is_clean(1ul));
+    flip_settle(newest ^ 1ul);
+    CHECK(flip_page_is_clean(2ul));
+}
+
 unsigned int v9x_run_flip_cursor_tests(void)
 {
     failures = 0u;
@@ -387,5 +497,10 @@ unsigned int v9x_run_flip_cursor_tests(void)
     test_draw();
     test_draw_color();
     test_draw_saving();
+    test_pointer_stays_until_the_flip_is_done(2ul, 1);
+    test_pointer_stays_until_the_flip_is_done(2ul, 0);
+    test_pointer_stays_until_the_flip_is_done(3ul, 1);
+    test_pointer_stays_until_the_flip_is_done(3ul, 0);
+    test_pointer_leaves_nothing_behind();
     return failures;
 }

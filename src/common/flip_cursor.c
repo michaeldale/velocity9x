@@ -294,4 +294,46 @@ v9x_u32 v9x_flip_cursor_restore(struct v9x_flip_cursor_under *under,
     v9x_flip_cursor_cell(under, page, 1);
     return under->columns * under->rows;
 }
+
+/* Put back what one of the kept pages covers; its page is in it. */
+static v9x_u32 v9x_flip_cursor_restore_at(struct v9x_flip_cursor_under *under,
+                                          v9x_u8 *frame_buffer,
+                                          v9x_u32 pitch,
+                                          v9x_u32 bytes_per_pixel,
+                                          v9x_u32 width, v9x_u32 height)
+{
+    if (under->saved == 0ul) {
+        return 0ul;
+    }
+    return v9x_flip_cursor_restore(under, frame_buffer + under->offset, pitch,
+                                   bytes_per_pixel, width, height);
+}
+
+void v9x_flip_cursor_retire(struct v9x_flip_cursor_under *kept,
+                            v9x_u32 *newest, v9x_u8 *frame_buffer,
+                            v9x_u32 offset, v9x_u32 pitch,
+                            v9x_u32 bytes_per_pixel, v9x_u32 width,
+                            v9x_u32 height)
+{
+    struct v9x_flip_cursor_under *leaving = &kept[*newest];
+
+    *newest ^= 1ul;
+    (void)v9x_flip_cursor_restore_at(&kept[*newest], frame_buffer, pitch,
+                                     bytes_per_pixel, width, height);
+    /* The same page again: it is drawn into next, not left. */
+    if (leaving->offset == offset) {
+        (void)v9x_flip_cursor_restore_at(leaving, frame_buffer, pitch,
+                                         bytes_per_pixel, width, height);
+    }
+}
+
+v9x_u32 v9x_flip_cursor_settle(struct v9x_flip_cursor_under *kept,
+                               v9x_u32 newest, v9x_u8 *frame_buffer,
+                               v9x_u32 pitch, v9x_u32 bytes_per_pixel,
+                               v9x_u32 width, v9x_u32 height)
+{
+    return v9x_flip_cursor_restore_at(&kept[newest ^ 1ul], frame_buffer,
+                                      pitch, bytes_per_pixel, width, height);
+}
+
 #endif

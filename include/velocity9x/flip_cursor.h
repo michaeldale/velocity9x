@@ -100,6 +100,10 @@ struct v9x_flip_cursor_under {
     v9x_u8 pixels[V9X_FLIP_CURSOR_SIDE * V9X_FLIP_CURSOR_SIDE * 4u];
 };
 
+/* The pages that can hold a drawn cursor at once: the one a flip shows and
+ * the one it takes off the screen (v9x_flip_cursor_retire). */
+#define V9X_FLIP_CURSOR_PAGES 2u
+
 /*
  * GDI's CURSORSHAPE (Win16 windows.h, tagCURSORSHAPE; the CURSORICONINFO
  * USER hands a C1_COLORCURSOR driver): hot spot, size in pixels, bytes an
@@ -160,6 +164,29 @@ v9x_u32 v9x_flip_cursor_restore(struct v9x_flip_cursor_under *under,
                                 v9x_u8 *page, v9x_u32 pitch,
                                 v9x_u32 bytes_per_pixel, v9x_u32 width,
                                 v9x_u32 height);
+
+/*
+ * Two pages can hold a drawn cursor at once: the one a flip shows, and the
+ * one it takes off the screen, which the monitor is still being sent until
+ * the flip is done. So kept is V9X_FLIP_CURSOR_PAGES of the above, *newest
+ * the one last drawn, the other the page leaving.
+ *
+ * v9x_flip_cursor_retire, at a flip to the page at offset: what *newest
+ * holds becomes the leaving page's, its cursor left where it is, and *newest
+ * is free for the page at offset. Anything still kept there, or kept for
+ * that same page, is put back first. v9x_flip_cursor_settle, once the flip
+ * is done and before anything draws into the page that left: its cursor is
+ * taken out. frame_buffer is the address offsets count from.
+ */
+void v9x_flip_cursor_retire(struct v9x_flip_cursor_under *kept,
+                            v9x_u32 *newest, v9x_u8 *frame_buffer,
+                            v9x_u32 offset, v9x_u32 pitch,
+                            v9x_u32 bytes_per_pixel, v9x_u32 width,
+                            v9x_u32 height);
+v9x_u32 v9x_flip_cursor_settle(struct v9x_flip_cursor_under *kept,
+                               v9x_u32 newest, v9x_u8 *frame_buffer,
+                               v9x_u32 pitch, v9x_u32 bytes_per_pixel,
+                               v9x_u32 width, v9x_u32 height);
 #endif
 
 #endif

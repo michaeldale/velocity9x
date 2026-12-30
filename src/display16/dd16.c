@@ -782,7 +782,7 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
      * its 16-bit shape, flip_cursor.c); not measured on its own.
      */
     v9x_shadow16_attach_flip_cursor(&v9x_dd_shared->flip_cursor,
-                                    &v9x_dd_shared->flip_cursor_under);
+                                    v9x_dd_shared->flip_cursor_under);
 #endif
     /*
      * This side's half of the trace identity: the build and the clock. The

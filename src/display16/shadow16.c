@@ -161,8 +161,9 @@ static DWORD FAR *v9x_shadow_hold;
  * null until dd16.c attaches it. */
 static struct v9x_flip_cursor FAR *v9x_flip_cursor;
 
-/* What the HAL's own cursor in a flipped page covers (V9X_DD_SHARED.
- * flip_cursor_under); null until dd16.c attaches it. */
+/* What the HAL's own cursors in flipped pages cover, V9X_FLIP_CURSOR_PAGES
+ * of them (V9X_DD_SHARED.flip_cursor_under); null until dd16.c attaches
+ * it. */
 static struct v9x_flip_cursor_under FAR *v9x_flip_under;
 
 /* The HAL's page on screen and flip count (V9X_DD_SHARED.present_front_
@@ -558,17 +559,16 @@ static BYTE v9x_lift_changed[V9X_SHADOW_CURSOR_BLOCK_HEIGHT]
 static BYTE v9x_lift_page_row[V9X_SHADOW_LIFT_ROW_BYTES];
 static BYTE v9x_lift_shadow_row[V9X_SHADOW_LIFT_ROW_BYTES];
 
-/* Take the HAL's own cursor out of the page the copies go to: what is read
- * back there next has to be the program's picture. */
-static void v9x_shadow_lift_hal(void)
+/* Put back what one of the HAL's cursors covers, if it is in the page the
+ * copies go to. */
+static void v9x_shadow_lift_hal_one(struct v9x_flip_cursor_under FAR *under)
 {
-    struct v9x_flip_cursor_under FAR *under = v9x_flip_under;
     WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
     WORD row_bytes;
     WORD row;
     DWORD offset;
 
-    if (under == 0 || under->saved == 0ul ||
+    if (under->saved == 0ul ||
         under->offset != (DWORD)v9x_shadow_page <<
                              V9X_SHADOW_REDIRECT_PAGE_SHIFT) {
         return;
@@ -589,6 +589,21 @@ static void v9x_shadow_lift_hal(void)
                          (WORD)V9X_LEAF_MUL16(row, row_bytes)],
                      V9X_SHADOW_ROW_PAGE_WRITE);
         offset += v9x_shadow_pitch;
+    }
+}
+
+/* Take the HAL's own cursor out of the page the copies go to: what is read
+ * back there next has to be the program's picture. That page can be the one
+ * a flip shows or the one it is taking off the screen. */
+static void v9x_shadow_lift_hal(void)
+{
+    WORD page;
+
+    if (v9x_flip_under == 0) {
+        return;
+    }
+    for (page = 0u; page < V9X_FLIP_CURSOR_PAGES; ++page) {
+        v9x_shadow_lift_hal_one(&v9x_flip_under[page]);
     }
 }
 

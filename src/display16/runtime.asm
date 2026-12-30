@@ -238,8 +238,9 @@ ENDIF
 ; colour image and position, 4,372 bytes (velocity9x\flip_cursor.h), did
 ; not fit in three.
 ;
-; Six since what that cursor covers is shared too (2026-12-30): 4,136 bytes.
-V9X_DD_SHARED_BYTES EQU 24576
+; Seven since what that cursor covers is shared too (2026-12-30): 4,136 bytes
+; each for the page shown and the page leaving the screen.
+V9X_DD_SHARED_BYTES EQU 28672
 
 .code
 
