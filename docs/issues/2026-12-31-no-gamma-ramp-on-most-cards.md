@@ -32,7 +32,7 @@ After it the 256-colour palette still loads on the HD 5450. The release probes r
 V9XD32 `/bpp16` failing as it did.
 
 17 rows claim it: nine Evergreen and Northern Islands, five GCN 1, the two Mullins and
-Carrizo. Only Cedar and Carrizo were run. No game was run.
+Carrizo. Only Cedar and Carrizo were run.
 
 ## Sandy Bridge, Ivy Bridge and Haswell
 
@@ -65,6 +65,27 @@ V9XD9 with its known eight rows.
   the write.
 - `ddi.c` does not ask this family's engine hook for the window: on Haswell that opens the
   engine again, and a game sets the ramp while it draws.
+
+## Quake III on both
+
+The demo, `q3dm1`, 1024x768x32 full screen, on the HD 5450 (`b1abd614c`) and the HD 4600
+(`48c89867b-dirty`). It logs `GAMMA: hardware`. It calls Windows'
+`SetDeviceGammaRamp`, not DirectDraw. The card's table, read while it ran (`lutpeek.c`):
+
+| `r_gamma`, set in the console | Entry 32 | Entry 64 | By its formula, doubled |
+|---|---|---|---|
+| 1, both | 64 | 128 | 64, 128 |
+| 2, both | 180 | 255 | 181, 255 |
+| 0.7, HD 4600 | 26 | 70 | 26, 71 |
+| After quitting, HD 5450 | 32 | 64 | straight |
+
+On the HD 4600 the screen no longer went through the table after quitting. The HD 5450's
+video output by OBS, `r_gamma` 1 and 2: the middle of the picture goes from 95 38 38
+to 202 136 128
+([both](../probe/directdraw-gamma-2026-12-31/quake3-hd5450-output-gamma-1-and-2.jpg)).
+
+The ramp doubles every value though the log says "0 overbright bits"; that is
+Quake III's own choice and was not looked into. No game that uses DirectDraw's control was run.
 
 ## What it says about the 9500 GT
 

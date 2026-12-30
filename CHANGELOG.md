@@ -9,10 +9,10 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
   sliders work** in games that use DirectDraw's or Windows' brightness control. The
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
-  HD 5450 down to the video output; no game run yet
+  HD 5450 down to the video output, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
-  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600; no game run yet
+  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`ati`, `nvidia` and `vbe` packages: full-screen games that use the Windows pointer
   show it cleanly.**
