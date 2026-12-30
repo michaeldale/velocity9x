@@ -161,3 +161,19 @@ Stays open for 1.0 and is named in the README's known issues. The
 dropped textures are fixed and confirmed by the reporter. Quake 2's
 "Angle" crosshair drawing as one dot on the HD 5570 has no cause and is
 named in the README's HD 5000 entry.
+
+## 2026-12-30: what the shorter chain costs, measured
+
+The fix makes the hardware copy of a non-square texture stop where its shorter side is
+1, on every card. dispbench 50077b7 on the GMA 950 netbook (W9QI2BE2), driver 1.14.0
+unreleased (`V9XHAL.DLL` CRC32 `ECDF87D4`), 16 and 32 bits: a level past that shows the
+last one kept. 30 of 30 cases that ask for such a level are wrong, in 64x16, 16x64,
+128x8, 8x128 and 256x32; every level before it is right. These are also DBGL's
+`Tex.NonSquareMips` failures, there since 2026-12-22.
+
+As the source says, only extreme minification reaches those levels. The runtime here
+takes the full chain, so a copy could be asked for with every level first and with the
+shorter chain when that is refused.
+
+Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, runs `20261230-181350` and
+`-181447`.
