@@ -95,8 +95,8 @@ it read as written, and after five seconds the first table went back in whole
 [the dimmed run](../probe/github-39-9500gt-gamma-2026-12-30/dac-dim.txt)).
 
 That the ramp is there says the BIOS loads it for these modes. On the HP t630,
-where high-colour pixels do not go through this table, the same program found an
-old 256-colour palette in it. **Whether the monitor went dark is for the owner to
+whose desktop looked right, the same program found an old 256-colour palette in
+it, so there the pixels do not go through this table. **Whether the monitor went dark is for the owner to
 say; they were asked and have not answered yet.** A screenshot cannot show it.
 
 Written on branch g96-gamma: `nvidia_gamma16.c` loads a ramp through the DAC's
