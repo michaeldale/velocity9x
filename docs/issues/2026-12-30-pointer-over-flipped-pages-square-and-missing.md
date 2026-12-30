@@ -3,8 +3,8 @@
 Date: 2026-12-30. Status: open. The square (1) is fixed, measured on the HP t630
 (R7E, `1002:9874`) and an HD 5450 (`1002:68F9`); what is left of it is a pointer
 moved while the card is still painting the page. The missing pointer (2) is
-measured on the t630 and not fixed. The pointer gone for part of a refresh (3) is not
-shown yet.
+measured on the t630 and not fixed. The pointer gone for part of a refresh (3)
+has a fix, written from reading and never shown on a card that has the fault.
 
 ## Reported
 
@@ -115,7 +115,7 @@ as a queued frame may still be drawing. The GCN cards queue
 has none there, but for what GDI puts in its own page. The HD 4600 queues too, by
 reading; not run.
 
-## 3. Gone for part of a refresh: not shown yet
+## 3. Gone for part of a refresh: a fix, the fault itself not shown yet
 
 By reading, `v9x_flip_cursor_put_back` takes the pointer out of the old page at
 the Flip call, before the new page's address is written. Where the card takes the
@@ -127,11 +127,29 @@ pending afterwards and the pointer was in all 237 pages of the case whose page
 addresses that version had right. The t630 has no pointer to lose. So this needs
 M-VEYK4N, or another card that latches and does not queue.
 
+`6d1a3464c` leaves the pointer in the old page until the flip is found done, and
+takes it out there. What both pages' pointers cover is kept in the shared block
+(`v9x_flip_cursor_retire`, `v9x_flip_cursor_settle`). It is safe only because
+every draw into that page waits for the flip: fills and copies
+(`v9x_blt_flip_guard`), locks (`v9x_lock_flip_guard`), Direct3D
+(`v9x_d3d_flip_guard`, or the engine's own wait). A wait that runs out takes it
+out before the draw goes ahead, and a copy that only reads the page takes it out
+early. The host test failed 32 times on the old order, each time for a pointer
+gone from a page still shown.
+
+On hardware it is only known to do no harm. The HD 5450 (boot 225), which draws
+these pointers but has no flip pending afterwards, has the pointer in all 237 pages
+of all six cases and leaves none behind; `V9XCURSQ` passes there and on the t630
+(boot 127). Pages with an older picture round the pointer: 22 of 1,422 on the
+HD 5450, all with three pages moving, at most 95 pixels; 3 of 1,422 on the t630.
+That is the read during the fill described under 1, and varies from run to run.
+
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- `flipptr.c` on M-VEYK4N. It is refused unless built for the driver it runs on:
-  the shared block grew with this fix.
-- The fix on M-VEYK4N, and FS98.
+- `flipptr.c` on M-VEYK4N, on the driver there now and then on these fixes. It is
+  refused unless built for the driver it runs on: the shared block grew with
+  both.
+- FS98 and Settlers IV on the fixes.
 - The pointer on queued flips.
