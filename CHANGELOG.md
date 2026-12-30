@@ -180,7 +180,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1600x1200 and
   1920x1080**, where 1280x1024 was the largest size. For Intel boards with an
   Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
-  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet
+  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet. If the
+  screen stays dark after the second start, `RECOVER.TXT` has the way back
   ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
 - **`nvidia` package: GeForce GTS 250 (`10DE:0615`) recognised**, on the
   GeForce 9500 GT's path, at its start-up clocks (GitHub issue 100). The
