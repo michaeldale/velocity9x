@@ -497,6 +497,14 @@ unsigned long v9x_gt218_measure_video_memory(unsigned long mapped_bytes,
     (void)reported_bytes;
     return mapped_bytes;
 }
+/* gf108_hw16.c's heap cut; its arithmetic is gf108_fb.c's, tested in
+ * test_gf108_chan.c. */
+unsigned long v9x_gf108_reserve_video_memory(unsigned long usable_bytes,
+                                             unsigned long visible_bytes)
+{
+    (void)visible_bytes;
+    return usable_bytes - 0x00200000ul;
+}
 /* gf108_hw16.c's BAR0 window, which needs the mini-VDD. */
 unsigned long v9x_gf108_control_window(void)
 {
@@ -1182,11 +1190,11 @@ static void test_every_tesla_row_has_the_gt218_heap(void)
         v9x_test_active_device = device;
         HCHECK("nvidia", v9x_hw16_nvidia.measure_video_memory(
                              0x08000000ul, 0x00e00000ul) == expected);
-        /* The GT 630 has no channel, so nothing is cut off its heap. */
+        /* The GT 630's heap is cut for its copy engine's channel. */
         if (device == &v9x_gf108_device) {
             HCHECK("nvidia", v9x_hw16_nvidia.reserve_video_memory(
                                  0x04000000ul, 0x00300000ul) ==
-                             0x04000000ul);
+                             0x03e00000ul);
             ++gf108_rows;
         }
         if (device == &v9x_ga102_device) {

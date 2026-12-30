@@ -4,8 +4,11 @@ Date: 2026-12-27
 
 Status: **Phases 1 and 2 run. Flips are paced on the card and the CPU draws
 Direct3D ([record](../decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md));
-still owed from Phase 2: a person who sees the flipped picture.**
-Phases 3 to 6 are proposed. The generic `vbe` package is the fallback
+still owed from Phase 2: a person who sees the flipped picture.** **Phase 3
+ran 2026-12-31 from a probe, gate met
+([record](../decisions/2026-12-31-gf108-copy-engine.md)); the driver copies with
+it since the same day ([record](../decisions/2026-12-31-gf108-driver-copies.md)).** Phases 4 to 6 are
+proposed. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless
 Phase 1's record measured them.
@@ -144,6 +147,21 @@ the fault is in one of those three and not in 3D state.
 Gate: copies byte-exact at 8, 16 and 32 bpp against the CPU, overlapping
 ones included; 10,000 submissions with no timeout; clean restart.
 
+**Met 2026-12-31**
+([record](../decisions/2026-12-31-gf108-copy-engine.md)), from
+`V9XGFCH.EXE`. What it changes for the driver:
+
+- BAR1 needs no table of ours. Our own directory serves the channel alone.
+- Pages must be 4 KiB: large ones show the same memory in another order.
+- The channel and the class word both name engine 4.
+- Copies go to the engine; fills stay with the CPU, which is faster at the
+  BIOS's clocks.
+
+**Phase 3b, the driver, ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-driver-copies.md)): DirectDraw's
+copies, byte-exact at three depths, one engine start through every mode
+change of the run. Owed: a person's look, a game, a full-screen DOS box.
+
 ### Phase 4: the graphics engine and 2D
 
 - nouveau's GF108 register pack, FECS and GPCCS microcode, context image.
@@ -190,7 +208,7 @@ native-modes plan.
 1. Start with this card, or wait for one on the bench? A local GF108 or
    other Fermi card would make Phases 3 to 5 much quicker to iterate.
 2. May nouveau's MIT microcode be embedded in the package, with its
-   notice? The plan depends on yes.
+   notice? The plan depends on yes. **Yes, 2026-12-31.**
 
 ## Not planned
 

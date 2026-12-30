@@ -12,6 +12,17 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. 640x400 is still missing, and
   320x200 and 320x240 are not known to show a picture
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): copies inside video memory run on the
+  card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
+  512x512 picture at 8 bpp took 579 ms and takes 0.25. Fills and Direct3D stay with the
+  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The copy
+  engine runs the nouveau project's microcode, which is in the package under its MIT
+  licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
+  ([record](docs/decisions/2026-12-31-gf108-driver-copies.md)).
+- **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
+  (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
+  the HD 2500's limits. From one owner's DOS survey; not run on one yet
+  ([record](docs/decisions/2026-12-31-ivybridge-gt1-mobile-0156.md)).
 - **`nvidia` package, GeForce 9500 GT: the brightness control of 1.14.0 is taken out.** It
   changed nothing on the monitor, as the card's owner found, and it can make Quake III
   too dark in full screen, which counts on it. Brightness on this card is still to be solved

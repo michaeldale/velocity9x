@@ -582,6 +582,11 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
 extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
+extern const V9X_ENGINE32_OPS v9x_engine32_gf108;
+/* engines\eng_gf108.c: 0 where the GT 630 has no copy engine to use, or it
+ * failed. v9x_engine32 then answers none and its page flips, which need
+ * none, go on. */
+int v9x_gf108_offered(void);
 /* engines\eng_ga102_3d.c: starts the RTX 3080's graphics engine, once in a
  * Windows start, or checks that it still draws. For eng_ga102.c, whose
  * ready() must have said yes. */

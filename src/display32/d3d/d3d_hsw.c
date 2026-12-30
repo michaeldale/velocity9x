@@ -1485,8 +1485,7 @@ static void v9x_d3d_hsw_workarounds(void)
     }
     if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) != 0ul) {
         chip = V9X_INTEL_HSW_WA_IVYBRIDGE;
-        gt1 = v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_HD2500_IVB ?
-              1u : 0u;
+        gt1 = V9X_INTEL_IS_IVB_GT1(v9x_hal->engine.pci_device) ? 1u : 0u;
     }
     count = v9x_intel_hsw_workarounds(chip, gt1, list, V9X_INTEL_HSW_WA_MAX);
     for (index = 0ul; index < count; ++index) {
@@ -1714,8 +1713,8 @@ static int v9x_d3d_hsw_ready(void)
             return 0;
         }
         /* GT1's thread limits, by the part (ABI 2026112001). */
-        v9x_intel_hsw_3d_set_gt1(v9x_hal->engine.pci_device ==
-                                 (DWORD)V9X_PCI_DEVICE_HD2500_IVB);
+        v9x_intel_hsw_3d_set_gt1(
+            V9X_INTEL_IS_IVB_GT1(v9x_hal->engine.pci_device));
         v9x_intel_hsw_vs11_set_pull_relative(1);
         v9x_intel_hsw_ps20_set_ivb(1);
     } else {

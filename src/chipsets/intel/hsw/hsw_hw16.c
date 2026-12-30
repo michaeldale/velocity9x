@@ -817,6 +817,34 @@ const V9X_HW16_DEVICE v9x_ivb_hd2500_device = {
 };
 
 /*
+ * The 0152's GT1 in a laptop, a Pentium 2020M's "HD Graphics" (report
+ * V9X-9AZES8, docs\probe\references\toshiba-c870-ivb-gt1-0156-vgasurv-
+ * 2026-12-29-b448cd08f.ini). The 0162's layout again: BAR0 64-bit at
+ * C0000000, BAR2 64-bit prefetchable at B0000000 where VBE puts the LFB,
+ * GGC 0211 (64 MiB stolen, 2 MiB GTT). Its panel is behind the panel
+ * fitter, which the 0166 needed no code for. Not run
+ * (docs\decisions\2026-12-31-ivybridge-gt1-mobile-0156.md).
+ */
+const V9X_HW16_DEVICE v9x_ivb_gt1_mobile_device = {
+    0x8086u, 0x0156u,
+    "Intel HD Graphics (Ivy Bridge GT1 mobile)",
+    "8086", "0156",
+    "ivybridge-rps-ddr3",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen7",
+    0,
+    v9x_ivb_fill_engine,
+    2u,
+    /* Packed pitch, as the 0162's: its BIOS lists 640x480x8 at 640. */
+    1u,
+    V9X_HSW_MAP_BYTES,
+    v9x_hsw_reserve_offset,
+    1u,
+    v9x_hsw_write_combine
+};
+
+/*
  * Sandy Bridge GT2 desktop, HD Graphics 3000, on the same path for 2D: the
  * same BAR layout, GGC encoding, stolen-reserved register and BCS ring, with
  * Gen6's forcewake (chip 2). Measured read-only on M-NZHWBR, an i3-2105 on

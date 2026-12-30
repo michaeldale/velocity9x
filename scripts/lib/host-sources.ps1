@@ -213,6 +213,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gt218\nv50_crtc.c',
         # GF108 heap and memory size, no I/O.
         'src\chipsets\nvidia\gf108\gf108_fb.c',
+        # GF108 channel, page tables, copy engine words and microcode, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_chan.c',
+        'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
         # Rage 128 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rage128\r128_2d.c',
         # Rage 128 3D: CCE state and primitive packet streams, no I/O.
@@ -702,6 +705,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',
+        'tests\host\test_gf108_chan.c',
         'tests\host\test_ga102_chan.c',
         'tests\host\ga102_sh_sim.c',
         'tests\host\test_ga102_shader.c',

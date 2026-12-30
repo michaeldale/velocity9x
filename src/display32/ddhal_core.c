@@ -3337,6 +3337,8 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
         return &v9x_engine32_nv50;
     case V9X_DD_ENGINE_TYPE_GA102:
         return &v9x_engine32_ga102;
+    case V9X_DD_ENGINE_TYPE_GF100:
+        return v9x_gf108_offered() ? &v9x_engine32_gf108 : 0;
     case V9X_DD_ENGINE_TYPE_ATI_RV280:
         return &v9x_engine32_rv280;
     case V9X_DD_ENGINE_TYPE_NV34:
