@@ -1,0 +1,10 @@
+mode hr=00000000
+mouse present 1, ShowCursor count 0, foreground is ours 1
+driver block 8ED4D000
+2 pages, still         flips 240 hr=00000000 | old page still shown 237, pointer gone 237 (in GDI's page 118) | new page shown 237, pointer missing 237 (in GDI's page 119), not the pointer's picture 0, pixels 0 to 0 (first -1: 0 black 0 white)
+2 pages, SetCursor     flips 240 hr=00000000 | old page still shown 237, pointer gone 237 (in GDI's page 119) | new page shown 237, pointer missing 237 (in GDI's page 118), not the pointer's picture 0, pixels 0 to 0 (first -1: 0 black 0 white)
+2 pages, two shapes    flips 240 hr=00000000 | old page still shown 237, pointer gone 118 (in GDI's page 0) | new page shown 237, pointer missing 119 (in GDI's page 0), not the pointer's picture 0, pixels 0 to 568 (first 568: 510 black 58 white)
+3 pages, still         flips 240 hr=00000000 | old page still shown 237, pointer gone 237 (in GDI's page 79) | new page shown 237, pointer missing 237 (in GDI's page 79), not the pointer's picture 0, pixels 0 to 0 (first -1: 0 black 0 white)
+2 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 119 (in GDI's page 0), not the pointer's picture 117, pixels 0 to 720 (first 720: 662 black 58 white)
+3 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 158 (in GDI's page 0), not the pointer's picture 0, pixels 0 to 105 (first 105: 47 black 58 white)
+RESULT DONE

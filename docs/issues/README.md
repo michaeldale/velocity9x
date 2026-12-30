@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-30 The Windows pointer over a program that flips its pages: a square of black around it in GDI's page, and none at all on cards that queue their flips (GCN), both measured on the t630; gone for part of a refresh on the Cezanne by reading, not shown yet; behind Settlers IV's flickering pointer on M-VEYK4N](2026-12-30-pointer-over-flipped-pages-square-and-missing.md)
 - [2026-12-29 Cezanne (M-VEYK4N): Settlers IV's mouse pointer flickers, for a frame gone or a black or white square; cause unknown. Its slow map dragging (a CPU copy in single bytes for odd moves, 681 to about 6 ms) and its glitches are fixed in `02b9fd2e5`, confirmed by the owner](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)
 - [2026-12-30 GMA 950: a texture multiplied by the vertex colour is faded by its own alpha and not the vertex's, a plain way to fade things; Gen3 never reads `alpha_diffuse`, and has the program; found by dispbench, cause by reading, not fixed](2026-12-30-gen3-vertex-alpha-lost-beside-modulate.md)
 - [2026-12-30 GMA 950, and by reading every card with pixel shaders: alpha ADDSIGNED of two complemented arguments is drawn as the texture's alpha, its program not being written; rare; found by dispbench, not fixed](2026-12-30-addsigned-of-two-complements.md)
