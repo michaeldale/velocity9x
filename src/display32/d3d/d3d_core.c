@@ -4916,7 +4916,8 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
              * memory. Without it the context draws pre-transformed
              * vertices only, as at DDI 6. */
             context->tnl = 0;
-            if (ddi7 && targeted && ops->draw_tnl != 0 &&
+            if (ddi7 && targeted &&
+                (ops->draw_tnl != 0 || ops->draw_tnl_fvf != 0) &&
                 ops->tnl_available != 0 && ops->tnl_available()) {
                 context->tnl = v9x_d3d_tnl_block_new();
             }
@@ -8859,7 +8860,9 @@ static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context)
     tnl.normals = (block->key.inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
                       ? block->normals : 0;
     v9x_d3d_flip_guard(ops, draw.target.offset);
-    result = ops->draw_tnl(&draw, block->vertices, 1ul, &tnl);
+    /* An engine with draw_tnl_fvf alone gathers no such batch. */
+    result = ops->draw_tnl != 0
+                 ? ops->draw_tnl(&draw, block->vertices, 1ul, &tnl) : -1;
     if (result < 0) {
         ++block->declined;
         if (block->declined <= 8ul) {
@@ -21225,8 +21228,8 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
             }
             /* Driver-allocated vertex buffers (DDI 8's HWVERTEXBUFFER,
              * through the execute-buffer callbacks dd16.c gives Haswell
-             * alone; the engine with a shader T&L op is Haswell). */
-            if (point_ops != 0 && point_ops->draw_shader_tnl != 0) {
+             * alone, the engine that keeps them). */
+            if (point_ops != 0 && point_ops->vertex_buffer != 0) {
                 caps->DevCaps |= V9X_D3DDEVCAPS_HWVERTEXBUFFER;
                 /* And index buffers (2026-12-20): the engine keeps the
                  * static ones on the GPU and draws from them in place

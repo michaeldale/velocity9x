@@ -161,6 +161,8 @@ struct v9x_ga102_d3d_combine {
     v9x_u32 key;
     v9x_u32 specular;
     v9x_u32 fog;
+    /* Both colours a triangle's first corner's; not the fog factor. */
+    v9x_u32 flat;
 };
 
 /* One number for each different program: equal combines, equal numbers. */

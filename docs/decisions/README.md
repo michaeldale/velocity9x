@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-30 RTX 3080: DirectX 7's and 8's vertices on the chip too, every scene of V9XTNLP as the runtime's own; a matrix written over one of its own rows was wrong in DirectX 9's shaders as well](2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)
 - [2026-12-30 RTX 3080: DirectX 9's vertices on the chip, pixel for pixel the runtime's own; Half-Life 2's opening goes from 19.5 to 29 fps in its slowest part; a 16-byte constant load that both of Mesa's encoders write stops the chip, two of 8 do not](2026-12-30-ga102-vertices-on-the-chip.md)
 - [2026-12-30 OpenGL, Glide and 3DCIF drawn on the CPU use the cores VelocityCore offers too, their textures kept in memory the workers can read: Quake 2 on the i5-4570 18.4 to 51.6 fps on OpenGL and 13.9 to 43.7 on Glide, with the same pixels](2026-12-30-opengl-and-glide-on-velocitycore.md)
 - [2026-12-30 Every build shares the software renderer with the cores VelocityCore offers, by itself and with no number fixed here: Half-Life 30 to 65 fps on the i5-4570, 2.3 to 2.9 on the netbook](2026-12-30-velocitycore-in-every-build.md)

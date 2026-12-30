@@ -44,7 +44,19 @@ struct v9x_ga102_vs_desc {
     /* Table fog, replacing oFog: with d z / w, or w, and t = a + b d, t, 2^t
      * or 2^(-t t), held to 0 to 1. */
     v9x_u32 fog;
+    /* Coordinate set s given is the program's oT of bits 4 s up. */
+    v9x_u32 from;
+    /* V9X_GA102_VS_GIVE_*: 0 for the eleven varyings above. */
+    v9x_u32 give;
 };
+
+#define V9X_GA102_VS_FROM_SAME       0x76543210ul
+/* The fog factor as colour 1's alpha: ga102_ps11.h's programs and the
+ * combines read it there. */
+#define V9X_GA102_VS_GIVE_FOG_ALPHA  1ul
+/* Sets 0 and 1's x and y in one varying, and no later one: a combine's
+ * (ga102_d3d.h). */
+#define V9X_GA102_VS_GIVE_PAIRS      2ul
 
 /* The core's numbers (d3d_internal.h, V9X_D3D_VS9). */
 #define V9X_GA102_VS_POINTS          1ul

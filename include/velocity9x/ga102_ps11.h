@@ -38,6 +38,8 @@ struct v9x_ga102_ps11_desc {
     v9x_u32 projected;
     v9x_u32 unbound;         /* reads (0, 0, 0, 1) */
     v9x_u32 fog;             /* blend to the fog colour after the shader */
+    v9x_u32 flat;            /* v0 and v1 a triangle's first corner's, but
+                              * for v1's alpha, the fog */
 };
 
 /*
