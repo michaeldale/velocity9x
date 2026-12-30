@@ -122,6 +122,11 @@ build identifier so exact guest-tested binaries remain traceable.
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: float textures and render targets**
+  in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
+  range. The project's own tests pass on the card; no game that uses them has
+  been run
+  ([record](docs/decisions/2026-12-30-ga102-float-formats.md)).
 - **DirectX 8, and DirectX 9 on cards with pixel shaders 3.0: the farthest surface
   that can be drawn keeps its edges.** Rounding put a corner a hair past it, and the
   driver cut a sliver off. 3DMark03's fill-rate tests showed it as faint
