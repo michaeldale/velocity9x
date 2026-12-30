@@ -655,10 +655,11 @@ void v9x_d3d_ga102_target_written(DWORD offset);
 int v9x_d3d_ga102_can_show(DWORD offset);
 int v9x_d3d_ga102_show(DWORD offset, DWORD front);
 /* mask is fill_masked's, 0 for the whole cell. */
-/* A Direct3D clear's rectangle of the target, which the application has as
- * two or four bytes a pixel, drawn behind the draws before it; 0 when it was
- * not, and the caller fills the surface. For d3d_core.c. */
-int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
+/* A Direct3D clear's rectangle of the target, of a V9X_D3D_TARGET_FORMAT_*
+ * layout, to a pixel of it (a float one's as A8R8G8B8), drawn behind the
+ * draws before it; 0 when it was not, and the caller fills the surface. For
+ * d3d_core.c. */
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD layout,
                               LONG x1, LONG y1, LONG x2, LONG y2,
                               DWORD pixel);
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
@@ -1057,6 +1058,11 @@ int v9x_eg_cp_drain(int wait);
 int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
+/* For the shadow of a stream about to be built for submit_open (eg_3d.h):
+ * what the card holds, or null on Trinity, whose state is its own. One
+ * attached and not submitted makes the next start from nothing, and so do
+ * a submission without it and every drain. */
+struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);
 int v9x_eg_cp_vertex_space(DWORD bytes, volatile DWORD **linear, DWORD *gpu);
 /* Slot which of the translated pixel shaders (eg_3d.h,
  * V9X_EG_WINDOW_PROGRAMS), to be written: everything queued is drained

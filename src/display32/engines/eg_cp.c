@@ -119,6 +119,13 @@ static DWORD v9x_eg_cp_open;
 static DWORD v9x_eg_cp_open_surface[V9X_EG_CP_OPEN_SURFACES];
 static DWORD v9x_eg_cp_open_surfaces;
 
+/* What the card's state is after the streams put (eg_3d.h), and whether the
+ * one being built counts on it. Forgotten at each drain, some 25 times a
+ * frame of Far Cry's 1,300 draws: whatever else might touch the registers
+ * comes after one. */
+static struct v9x_eg_pm4_shadow v9x_eg_cp_shadow;
+static int v9x_eg_cp_shadow_attached;
+
 static DWORD v9x_eg_cp_read32(DWORD offset)
 {
     return *(volatile DWORD *)(v9x_hal->engine.control_linear_base + offset);
@@ -176,6 +183,7 @@ static int v9x_eg_cp_mapped(void)
  */
 #define V9X_EG_CP_LOG_ENTRIES 16ul
 #define V9X_EG_CP_LOG_PATH V9X_DIAG_PATH("V9XEGCP.TXT")
+#define V9X_EG_CP_LOG_RING_DWORDS 4096ul
 #define V9X_EG_CP_LOG_VERTEX_DWORDS 96ul
 
 typedef struct v9x_eg_cp_log_entry {
@@ -255,12 +263,15 @@ static void v9x_eg_cp_write_record(DWORD tag)
         v9x_eg_cp_log_hex(file, "PutWptrAfter=",
                           v9x_eg_cp_log[slot].wptr_after);
     }
-    /* The ring as the CP has it, and the arena's first vertices: enough
-     * to replay the batch that stalled. */
+    /* The ring's last dwords, up to the write pointer, and the arena's
+     * first vertices: enough to replay the batch that stalled. */
     v9x_eg_cp_log_text(file, "[Ring]\r\n");
-    for (index = 0ul; index < V9X_EG_CP_RING_DWORDS; ++index) {
+    for (index = 0ul; index < V9X_EG_CP_LOG_RING_DWORDS; ++index) {
         v9x_eg_cp_log_hex(file, "",
-                          v9x_eg_cp_window(V9X_EG_WINDOW_CP_RING)[index]);
+                          v9x_eg_cp_window(V9X_EG_WINDOW_CP_RING)[
+                              (v9x_eg_cp_wptr + index -
+                               V9X_EG_CP_LOG_RING_DWORDS) &
+                              (V9X_EG_CP_RING_DWORDS - 1ul)]);
     }
     v9x_eg_cp_log_text(file, "[Vertices]\r\n");
     for (index = 0ul; index < V9X_EG_CP_LOG_VERTEX_DWORDS; ++index) {
@@ -519,6 +530,10 @@ static void v9x_eg_cp_load_cayman(DWORD ring_gpu)
     static const DWORD wptr[3] = {
         V9X_EG_CP_RB_WPTR, V9X_CM_CP_RB1_WPTR, V9X_CM_CP_RB2_WPTR
     };
+    static const DWORD size[3] = {
+        V9X_EG_CP_RB_CNTL_VALUE, V9X_CM_CP_RB_IDLE_VALUE,
+        V9X_CM_CP_RB_IDLE_VALUE
+    };
     DWORD ring_base[3];
     DWORD index;
     DWORD ring;
@@ -560,8 +575,7 @@ static void v9x_eg_cp_load_cayman(DWORD ring_gpu)
     v9x_eg_cp_write32(V9X_EG_SCRATCH_UMSK, 0ul);
 
     for (ring = 0ul; ring < 3ul; ++ring) {
-        v9x_eg_cp_write32(cntl[ring],
-                          V9X_EG_CP_RB_CNTL_VALUE | V9X_EG_RB_NO_UPDATE);
+        v9x_eg_cp_write32(cntl[ring], size[ring] | V9X_EG_RB_NO_UPDATE);
         v9x_eg_cp_write32(rptr_addr[ring],
                           (v9x_eg_cp_window_gpu + V9X_EG_WINDOW_CP_WRITEBACK) &
                           ~3ul);
@@ -572,14 +586,12 @@ static void v9x_eg_cp_load_cayman(DWORD ring_gpu)
         v9x_eg_cp_write32(base[ring], v9x_eg_cp_base256(ring_base[ring]));
     }
     for (ring = 0ul; ring < 3ul; ++ring) {
-        v9x_eg_cp_write32(cntl[ring], V9X_EG_CP_RB_CNTL_VALUE |
-                                      V9X_EG_RB_NO_UPDATE |
+        v9x_eg_cp_write32(cntl[ring], size[ring] | V9X_EG_RB_NO_UPDATE |
                                       V9X_EG_RB_RPTR_WR_ENA);
         v9x_eg_cp_write32(rptr[ring], 0ul);
         v9x_eg_cp_write32(wptr[ring], 0ul);
         v9x_eg_cp_delay(V9X_EG_CP_SHORT_READS);
-        v9x_eg_cp_write32(cntl[ring],
-                          V9X_EG_CP_RB_CNTL_VALUE | V9X_EG_RB_NO_UPDATE);
+        v9x_eg_cp_write32(cntl[ring], size[ring] | V9X_EG_RB_NO_UPDATE);
     }
     v9x_eg_cp_wptr = 0ul;
     v9x_eg_cp_rptr = 0ul;
@@ -869,6 +881,10 @@ static int v9x_eg_cp_submit_tail(const v9x_u32 *dwords, DWORD count,
         v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_PUT);
         return 0;
     }
+    if (!v9x_eg_cp_shadow_attached) {
+        v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
+    }
+    v9x_eg_cp_shadow_attached = 0;
     v9x_eg_cp_dirty = 1;
     return 1;
 }
@@ -958,6 +974,18 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
     return 1;
 }
 
+struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void)
+{
+    if (v9x_eg_cp_trinity()) {
+        return 0;
+    }
+    if (v9x_eg_cp_shadow_attached) {
+        v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
+    }
+    v9x_eg_cp_shadow_attached = 1;
+    return &v9x_eg_cp_shadow;
+}
+
 int v9x_eg_cp_before_read(DWORD low)
 {
     DWORD index;
@@ -992,6 +1020,7 @@ int v9x_eg_cp_drain(int wait)
         return 0;
     }
     v9x_eg_cp_write32(V9X_EG_HDP_MEM_COHERENCY_FLUSH, 1ul);
+    v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
     v9x_eg_cp_dirty = 0;
     return 1;
 }

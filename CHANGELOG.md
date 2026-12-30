@@ -32,6 +32,21 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
+- **Direct3D drawn on the CPU uses every core
+  [VelocityCore](https://github.com/michaeldale/velocitycore) offers.** Install
+  VelocityCore and it works by itself, with no setting and no other build of
+  Velocity9x; without it nothing changes. On an i5-4570 Half-Life went from 30
+  to 65 frames a second in a small window, on an Atom N280 netbook from 2.3 to
+  2.9. `VelocityCore=0` under `[Velocity9x]` in `SYSTEM.INI` turns it off.
+  OpenGL and Glide drawn on the CPU still use one core. The same cards as
+  below; run with up to three extra cores, no game played
+  ([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
+- **Direct3D drawn on the CPU: distant surfaces are smooth.** A texture's
+  smaller copies are used at a distance, where the full size was used
+  everywhere and far ground looked grainy. Half-Life runs as fast as before.
+  OpenGL and Glide drawn on the CPU already did this, and now choose the copy
+  for eight pixels at a time, which is quicker. The same cards as below; seen
+  on the same PC ([record](docs/decisions/2026-12-30-software-d3d-mip-levels.md)).
 - **Direct3D drawn on the CPU: textures are in perspective, and Half-Life uses
   it.** Half-Life turned the driver's Direct3D down for want of it and ran on
   Windows' own software Direct3D. Its picture is now closer to an HD 4600's.
@@ -107,6 +122,11 @@ build identifier so exact guest-tested binaries remain traceable.
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: float textures and render targets**
+  in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
+  range. The project's own tests pass on the card; no game that uses them has
+  been run
+  ([record](docs/decisions/2026-12-30-ga102-float-formats.md)).
 - **DirectX 8, and DirectX 9 on cards with pixel shaders 3.0: the farthest surface
   that can be drawn keeps its edges.** Rounding put a corner a hair past it, and the
   driver cut a sliver off. 3DMark03's fill-rate tests showed it as faint
@@ -179,10 +199,10 @@ build identifier so exact guest-tested binaries remain traceable.
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
   filtering. DirectX 9 programs also get hardware transform and lighting and
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
-  DirectX 9 tests pass, 3DMark03 gives 1,723 and AquaMark 3 11,274; with the
+  DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
   processor score fell from 191 to 125. The Far Cry demo's level opens at
-  about 25 frames a second; nothing has run on another card of the group
+  about 29 frames a second; nothing has run on another card of the group
   ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
   [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts

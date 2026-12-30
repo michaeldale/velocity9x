@@ -5970,6 +5970,76 @@ static int d9_kill9(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * A float render target of no texture, cleared to FF408020h, then
+ * StretchRect into a render-target texture that was cleared to 0, and that
+ * sampled as above: want is the clear's colour halved. The pixel read is
+ * the middle one, which a copy of four bytes a pixel does not reach in the
+ * formats of 16.
+ */
+#define DEV9_CREATE_RENDER_TARGET 28
+#define DEV9_STRETCH_RECT 34
+typedef HRESULT (WINAPI *d9_create_rt_fn)(D9_OBJECT *, UINT, UINT, DWORD,
+                                          DWORD, DWORD, BOOL, D9_OBJECT **,
+                                          HANDLE *);
+typedef HRESULT (WINAPI *d9_stretch_fn)(D9_OBJECT *, D9_OBJECT *,
+                                        const RECT *, D9_OBJECT *,
+                                        const RECT *, DWORD);
+
+static int d9_floatrt_copy(D9_OBJECT *device, D9_OBJECT *back,
+                           D9_OBJECT *sample, const char *name, DWORD index,
+                           DWORD want)
+{
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    d9_set_target_fn target =
+        (d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET];
+    d9_clear_fn clear = (d9_clear_fn)device->vtbl[DEV9_CLEAR];
+    D9_OBJECT *from = 0;
+    D9_OBJECT *texture = 0;
+    D9_OBJECT *level = 0;
+    char key[48];
+    HRESULT hr;
+    int pass = 1;
+
+    wsprintfA(key, "%sCopied", name);
+    hr = ((d9_create_rt_fn)device->vtbl[DEV9_CREATE_RENDER_TARGET])(
+        device, 64u, 64u, D9_FMT_R16F + index, 0ul, 0ul, FALSE, &from, 0);
+    if (hr == 0 && from != 0) {
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, 64u, 64u, 1u, D9_USAGE_RENDERTARGET, D9_FMT_R16F + index,
+            D9_POOL_DEFAULT, &texture, 0);
+    }
+    if (hr == 0 && texture != 0) {
+        hr = ((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+            texture, 0u, &level);
+    }
+    if (hr != 0 || level == 0) {
+        d9_line(key, "SKIP-NOT-CREATED");
+    } else {
+        target(device, 0ul, from);
+        clear(device, 0ul, 0, D9_CLEAR_TARGET, 0xff408020ul, 1.0f, 0ul);
+        target(device, 0ul, level);
+        clear(device, 0ul, 0, D9_CLEAR_TARGET, 0ul, 1.0f, 0ul);
+        target(device, 0ul, back);
+        hr = ((d9_stretch_fn)device->vtbl[DEV9_STRETCH_RECT])(
+            device, from, 0, level, 0, D9_TEXF_NONE);
+        wsprintfA(key, "%sCopyHr", name);
+        d9_hx(key, (DWORD)hr);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, sample);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, half, 1u);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        wsprintfA(key, "%sCopied", name);
+        pass = d9_ps_quad(device, key, want);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    }
+    d9_release(level);
+    d9_release(texture);
+    d9_release(from);
+    return pass;
+}
+
 static int d9_floatrt9(D9_OBJECT *device)
 {
     static const char *const names[6] = {
@@ -6069,6 +6139,8 @@ static int d9_floatrt9(D9_OBJECT *device)
         }
         d9_release(level);
         d9_release(texture);
+        pass = d9_floatrt_copy(device, back, sample, names[i], i,
+                               cleared[i]) && pass;
     }
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
     d9_release(constant);
@@ -6076,6 +6148,97 @@ static int d9_floatrt9(D9_OBJECT *device)
     d9_release(back);
     d9_line("FloatRt9", created == 0 ? "SKIP-NOT-CREATED"
                                      : (pass ? "PASS" : "FAIL"));
+    return pass;
+}
+
+/*
+ * FloatWide9: an A16B16G16R16F target of 1920 x 1080, what a game with
+ * high dynamic range draws its frame in, 16 MB. Cleared to FF408020h, the
+ * constant (2, 0.25, 0.5, 1) drawn over its top left 64 x 64, then a
+ * second, small target cleared, whose memory must not be the first one's.
+ * Sampled whole: the drawn corner, the middle and both lower corners.
+ */
+#define D9_FMT_A16B16G16R16F 113ul
+
+static int d9_floatwide9(D9_OBJECT *device)
+{
+    static const UINT x[4] = { 0u, 32u, 4u, 60u };
+    static const UINT y[4] = { 0u, 32u, 62u, 62u };
+    static const DWORD want[4] = {
+        0xffff2040ul, 0xff204010ul, 0xff204010ul, 0xff204010ul
+    };
+    static const UINT sides[2][2] = { { 1920u, 1080u }, { 64u, 64u } };
+    static const float value[4] = { 2.0f, 0.25f, 0.5f, 1.0f };
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    d9_set_target_fn target =
+        (d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET];
+    d9_clear_fn clear = (d9_clear_fn)device->vtbl[DEV9_CLEAR];
+    d9_set_ps_fn shader = (d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER];
+    d9_ps_const_fn set =
+        (d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F];
+    d9_set_texture_fn bind =
+        (d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE];
+    D9_OBJECT *texture[2] = { 0, 0 };
+    D9_OBJECT *level[2] = { 0, 0 };
+    D9_OBJECT *constant = 0;
+    D9_OBJECT *sample = 0;
+    D9_OBJECT *back = 0;
+    HRESULT hr = 0;
+    int pass = 1;
+    int i;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("FloatWide9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "floatwide9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &constant);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &sample);
+    ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &back);
+    for (i = 0; i < 2 && hr == 0; ++i) {
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, sides[i][0], sides[i][1], 1u, D9_USAGE_RENDERTARGET,
+            D9_FMT_A16B16G16R16F, D9_POOL_DEFAULT, &texture[i], 0);
+        if (hr == 0 && texture[i] != 0) {
+            hr = ((d9_surface_level_fn)
+                      texture[i]->vtbl[TEX9_GET_SURFACE_LEVEL])(
+                texture[i], 0u, &level[i]);
+        }
+    }
+    d9_hx("FloatWide9CreateHr", (DWORD)hr);
+    if (constant == 0 || sample == 0 || back == 0 || level[0] == 0 ||
+        level[1] == 0) {
+        d9_line("FloatWide9", "SKIP-NOT-CREATED");
+    } else {
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZRHW | D9_FVF_TEX1);
+        target(device, 0ul, level[0]);
+        clear(device, 0ul, 0, D9_CLEAR_TARGET, 0xff408020ul, 1.0f, 0ul);
+        shader(device, constant);
+        set(device, 31u, value, 1u);
+        d9_floatrt_quad(device);
+        target(device, 0ul, level[1]);
+        clear(device, 0ul, 0, D9_CLEAR_TARGET, 0xfffffffful, 1.0f, 0ul);
+        target(device, 0ul, back);
+        clear(device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+        shader(device, sample);
+        set(device, 31u, half, 1u);
+        bind(device, 15ul, texture[0]);
+        d9_floatrt_quad(device);
+        pass = d9_points_are(device, "FloatWide9", 4ul, x, y, want);
+        bind(device, 15ul, 0);
+        shader(device, 0);
+    }
+    for (i = 0; i < 2; ++i) {
+        d9_release(level[i]);
+        d9_release(texture[i]);
+    }
+    d9_release(constant);
+    d9_release(sample);
+    d9_release(back);
     return pass;
 }
 
@@ -9136,6 +9299,10 @@ done:
  * PsMany: 320 pixel shaders alive at once, more than the 256 the driver
  * once held, each a constant colour over its own cell. PsManyWrong is how
  * many cells do not have theirs; PsManyFirstWrong the first.
+ * ConstRun: the same cells with nothing read between them, one vs_1_1 and one
+ * ps_2_0 whose constants alone change, c0 the cell's place and c0 its colour.
+ * Each draw covers all that is right of and below its cell too, so that it
+ * is still being drawn when the next one's constants are set.
  */
 #define D9_FVF_XYZ_NORMAL_TEX2 0x212ul
 #define D9_TS_TEXTURE0         16ul
@@ -9238,6 +9405,104 @@ static void d9_hwvs_many_ps(D9_OBJECT *device, const char *prefix)
     for (n = 0u; n < D9_MANY_SHADERS; ++n) {
         d9_release(shader[n]);
     }
+}
+
+static void d9_hwvs_const_run(D9_OBJECT *device, const char *prefix)
+{
+    /* dcl_position v0; add oPos, v0, c0. */
+    static const DWORD vs11[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x00000002ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e40000ul,
+        0x0000fffful
+    };
+    /* mov oC0, c0. */
+    static const DWORD ps20[] = {
+        0xffff0200ul,
+        0x02000001ul, 0x800f0800ul, 0xa0e40000ul,
+        0x0000fffful
+    };
+    /* From a cell's top left corner past the target's far one, clip space,
+     * clockwise: the draws after it go over what is not its own cell. */
+    static const float cell[6][3] = {
+        { 0.0f, 0.0f, 0.5f }, { 2.0f, 0.0f, 0.5f },
+        { 0.0f, -2.0f, 0.5f }, { 2.0f, 0.0f, 0.5f },
+        { 2.0f, -2.0f, 0.5f }, { 0.0f, -2.0f, 0.5f }
+    };
+    static UINT xs[D9_MANY_SHADERS];
+    static UINT ys[D9_MANY_SHADERS];
+    static DWORD argb[D9_MANY_SHADERS];
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    float place[4];
+    float colour[4];
+    char key[40];
+    UINT wrong = 0u;
+    UINT first = D9_MANY_SHADERS;
+    UINT n;
+
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs11, &vs);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps20, &ps);
+    wsprintfA(key, "%sConstRun", prefix);
+    if (vs == 0 || ps == 0) {
+        d9_line(key, "NO-SHADER");
+        d9_release(vs);
+        d9_release(ps);
+        return;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device, D9_FVF_XYZ);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0xff808080ul, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+        UINT left = (n % D9_MANY_COLUMNS) * D9_MANY_CELL;
+        UINT top = (n / D9_MANY_COLUMNS) * D9_MANY_CELL;
+
+        xs[n] = left + D9_MANY_CELL / 2u;
+        ys[n] = top + D9_MANY_CELL / 2u;
+        place[0] = (float)left / 512.0f - 1.0f;
+        place[1] = 1.0f - (float)top / 384.0f;
+        place[2] = 0.0f;
+        place[3] = 0.0f;
+        colour[0] = (n & 1u) != 0u ? 1.0f : 0.0f;
+        colour[1] = (n & 2u) != 0u ? 1.0f : 0.0f;
+        colour[2] = (n & 4u) != 0u ? 1.0f : 0.0f;
+        colour[3] = 1.0f;
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+            device, 0u, place, 1u);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 0u, colour, 1u);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, cell, sizeof(cell[0]));
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    if (d9_read(device, key, D9_MANY_SHADERS, xs, ys, argb)) {
+        for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+            DWORD want = 0xff000000ul |
+                         ((n & 1u) != 0u ? 0x00ff0000ul : 0ul) |
+                         ((n & 2u) != 0u ? 0x0000ff00ul : 0ul) |
+                         ((n & 4u) != 0u ? 0x000000fful : 0ul);
+
+            if (!d9_matches(argb[n], want)) {
+                first = wrong == 0u ? n : first;
+                ++wrong;
+            }
+        }
+        wsprintfA(key, "%sConstRunWrong", prefix);
+        d9_hx(key, wrong);
+        wsprintfA(key, "%sConstRunFirstWrong", prefix);
+        d9_hx(key, first);
+        wsprintfA(key, "%sConstRun", prefix);
+        d9_line(key, wrong == 0u ? "PASS" : "FAIL");
+    }
+    d9_release(vs);
+    d9_release(ps);
 }
 
 static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
@@ -9382,6 +9647,7 @@ static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
     }
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, 0);
     d9_hwvs_many_ps(device, prefix);
+    d9_hwvs_const_run(device, prefix);
     d9_release(texture);
     d9_release(device);
 }
@@ -10716,6 +10982,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_long(device) && pass;
     pass = d9_sm3_limits(device) && pass;
     pass = d9_floatrt9(device) && pass;
+    pass = d9_floatwide9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

@@ -1,0 +1,13 @@
+off: 
+   report: Workers=1 Running=1 Shared=505 SharedTriangles=7046 Small=337886 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+default: 393 frames 134.686 seconds 2.918 fps
+   report: Workers=1 Running=1 Shared=10499 SharedTriangles=278927 Small=72622 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+low: 393 frames 133.046 seconds 2.954 fps
+   report: Workers=1 Running=1 Shared=48524 SharedTriangles=759474 Small=39462 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+off: 393 frames 167.584 seconds 2.345 fps
+   report: Workers=1 Running=1 Shared=48524 SharedTriangles=759474 Small=39462 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+default: 393 frames 134.980 seconds 2.912 fps
+   report: Workers=1 Running=1 Shared=10487 SharedTriangles=278892 Small=71026 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+low: 393 frames 132.857 seconds 2.958 fps
+   report: Workers=1 Running=1 Shared=35522 SharedTriangles=733826 Small=31742 Unreachable=0 Lost=0 Workers=1 Running=1 Lost=0
+

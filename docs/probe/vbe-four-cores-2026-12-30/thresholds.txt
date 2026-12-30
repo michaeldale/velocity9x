@@ -1,0 +1,5 @@
+Smaller batches shared by VelocityCoreMinPixels / VelocityCoreMinTrianglePixels, boot 708
+mid (300, 64): 59.115, 59.373 fps; Shared=57877 SharedTriangles=1241764 Small=755830 Unreachable=0 Lost=0
+low (100, 16): 64.738, 65.005 fps; Shared=490379 SharedTriangles=3193895 Small=384811 Unreachable=0 Lost=0
+all (0, 0): 63.868, 65.177 fps; Shared=860591 SharedTriangles=6831489 Small=0 Unreachable=0 Lost=0
+low, 3DMark 2000: 12.6 then 7.89; 12.75 then 7.77 flips a second

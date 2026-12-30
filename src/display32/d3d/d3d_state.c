@@ -230,6 +230,19 @@ v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
            fog_per_pixel == 0ul ? 1ul : 0ul;
 }
 
+v9x_u32 v9x_d3d_state_mip_select(v9x_u32 min_filter)
+{
+    if (min_filter == V9X_R3D_FILTER_MIPNEAREST ||
+        min_filter == V9X_R3D_FILTER_MIPLINEAR) {
+        return V9X_R3D_ABI_MIP_POINT;
+    }
+    if (min_filter == V9X_R3D_FILTER_LINEARMIPNEAREST ||
+        min_filter == V9X_R3D_FILTER_LINEARMIPLINEAR) {
+        return V9X_R3D_ABI_MIP_LINEAR;
+    }
+    return V9X_R3D_ABI_MIP_NONE;
+}
+
 /* An IEEE single's exponent field, and the exponents from which every value is
  * whole (2^23) and below which none but zero is (2^0). */
 #define V9X_D3D_STATE_FLOAT_EXPONENT 0x7f800000ul

@@ -1,0 +1,9 @@
+== four 11:11:25
+Half-Life 393 frames 7.935 seconds 49.528 fps
+Half-Life 393 frames 6.992 seconds 56.210 fps
+Half-Life 393 frames 6.985 seconds 56.262 fps
+sharing after Half-Life: Reason=ready Workers=3 Running=2 Shared=19298 SharedTriangles=451382 SpareBatches=9078 SpareLate=0 Small=1532390 Unreachable=0 Lost=0 LostResult=0
+3DMark run 1 started=True  first 12.04 then 7.24 flips a second (241 in 24979 ms)
+3DMark run 2 started=True  first 12.23 then 7.36 flips a second (243 in 24847 ms)
+sharing after 3DMark: Reason=ready Workers=3 Running=2 Shared=0 SharedTriangles=0 SpareBatches=0 SpareLate=0 Small=0 Unreachable=0 Lost=0 LostResult=0
+== done 11:14:47

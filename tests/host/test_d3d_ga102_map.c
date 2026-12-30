@@ -94,7 +94,7 @@ static void test_target(void)
     base();
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
     CHECK(state.target.address == 0x10000000ul && state.target.tiled == 1ul);
-    CHECK(state.target_bytes == 2ul);
+    CHECK(state.target_format == V9X_GA102_D3D_TEX_R5G6B5);
     CHECK(state.scissor.x0 == 0ul && state.scissor.y0 == 0ul &&
           state.scissor.x1 == 640ul && state.scissor.y1 == 480ul);
     CHECK(state.color_mask == V9X_GA102_D3D_MASK_RGB);
@@ -103,7 +103,8 @@ static void test_target(void)
           state.combine.key == 0ul);
 
     draw.target.format = V9X_R3D_FORMAT_XRGB8888;
-    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.target_bytes == 4ul);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.target_format == V9X_GA102_D3D_TEX_A8R8G8B8);
     CHECK(state.color_mask == V9X_GA102_D3D_MASK_RGB);
     /* An A8R8G8B8 one keeps its alpha, unless that is masked off. */
     draw.target_alpha = 1ul;
@@ -142,6 +143,29 @@ static void test_target(void)
     CHECK(v9x_d3d_ga102_map_draw(&draw, texture, 0, &state, headers,
                                  samplers) == V9X_D3D_GA102_REFUSE_NONE);
     CHECK(state.target.address == 0ul && state.zeta.address == 0ul);
+}
+
+/* Direct3D 9's float targets: all six, the alpha of those that have one
+ * the core's to say. */
+static void test_float_target(void)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        base();
+        draw.target.format = V9X_R3D_FORMAT_R16F + index;
+        CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+        CHECK(state.target_format == V9X_GA102_D3D_TEX_R16F + index);
+        CHECK(state.color_mask == V9X_GA102_D3D_MASK_RGB);
+        draw.target_alpha = 1ul;
+        CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+              state.color_mask ==
+                  (V9X_GA102_D3D_MASK_RGB | V9X_GA102_D3D_MASK_ALPHA));
+    }
+    draw.target.format = V9X_R3D_FORMAT_A32B32G32R32F + 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_TARGET);
+    CHECK(v9x_d3d_ga102_target_format(V9X_R3D_FORMAT_XRGB1555) ==
+          V9X_GA102_D3D_TEX_NONE);
 }
 
 static void test_explicit(void)
@@ -647,6 +671,29 @@ static void test_stage(void)
                                     words) == V9X_D3D_GA102_REFUSE_NONE);
 }
 
+/* The float textures: rows long enough for 2 to 16 bytes a texel, and the
+ * alpha of the two that have one under MODULATE. */
+static void test_float_texture(void)
+{
+    static const v9x_u32 bytes[6] = { 2ul, 4ul, 8ul, 4ul, 8ul, 16ul };
+    v9x_u32 index;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        base();
+        bind(&draw.texture);
+        draw.alpha_test_enable = 1ul;
+        texture[0].format = V9X_GA102_D3D_TEX_R16F + index;
+        texture[0].pitch = 64ul * bytes[index];
+        CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+        CHECK(state.combine.alpha[0] ==
+              (bytes[index] == 16ul || index == 2ul ?
+                   V9X_GA102_D3D_ALPHA_REPLACE :
+                   V9X_GA102_D3D_ALPHA_MODULATE));
+        texture[0].width = 65ul;
+        CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
+    }
+}
+
 /* A cube: from its tiled copy whatever the filter, edges held, and only
  * under a shader. */
 static void test_cube(void)
@@ -899,6 +946,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
 {
     failures = 0u;
     test_target();
+    test_float_target();
     test_explicit();
     test_depth();
     test_stencil();
@@ -913,6 +961,7 @@ unsigned int v9x_run_d3d_ga102_map_tests(void)
     test_decal_alpha();
     test_decal_input();
     test_stage();
+    test_float_texture();
     test_cube();
     test_volume();
     test_combine();

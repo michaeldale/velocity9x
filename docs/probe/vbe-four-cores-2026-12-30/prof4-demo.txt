@@ -1,0 +1,43 @@
+Samples 5910 of 38543 in [19500, 25500) ms
+
+By module:
+  86.1%      5091  V9XHAL.DLL
+   7.7%       453  KERNEL32.DLL
+   3.6%       210  HL.EXE
+   1.3%        78  D3DIM.DLL
+   0.9%        55  CLIENT.DLL
+   0.1%         6  DDRAW.DLL
+   0.1%         4  16-bit cs=0347 base=806B9000
+   0.1%         3  16-bit cs=0167 base=80909AE0
+   0.0%         2  16-bit cs=17D7 base=80702000
+   0.0%         2  16-bit cs=17BF base=000539A0
+   0.0%         1  16-bit cs=0337 base=806A8000
+   0.0%         1  16-bit cs=0447 base=806E2000
+
+V9XHAL.DLL by object (share of all samples):
+  70.8%      4183  d3d_raster
+   9.0%       533  d3d_zfixed
+   1.8%       107  r3d_clip
+   1.5%        87  d3d_core
+   0.8%        48  d3d_state
+   0.6%        35  r3d_records
+   0.3%        19  i9xx_blt
+   0.3%        16  d3d_soft_rows
+   0.2%        14  convert16
+   0.2%        14  blt_cpu
+   0.2%        13  d3d_dp2
+   0.2%        11  ddhal_overlay
+
+V9XHAL.DLL by nearest public symbol:
+  62.4%      3685  d3d_raster!v9x_d3d_raster_alpha_valid_
+   9.0%       533  d3d_zfixed!v9x_d3d_z_to_1_31_signed_
+   6.3%       373  d3d_raster!v9x_d3d_raster_triangle_rows_
+   0.8%        50  d3d_raster!v9x_d3d_raster_rgb565_
+   0.8%        46  d3d_state!v9x_d3d_state_repeat_base_
+   0.7%        44  d3d_core!v9x_d3d_buffers_in_place_
+   0.7%        39  r3d_clip!v9x_r3d_clip_triangle_rect_
+   0.6%        37  r3d_clip!v9x_r3d_draw_list_
+   0.6%        35  d3d_raster!v9x_d3d_raster_texture_valid_
+   0.5%        30  d3d_raster!v9x_d3d_raster_xrgb8888_
+   0.5%        30  r3d_clip!v9x_r3d_triangle_on_rect_
+   0.4%        23  r3d_records!v9x_r3d_records_flush_

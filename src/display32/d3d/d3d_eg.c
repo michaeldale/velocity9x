@@ -1149,6 +1149,7 @@ static int v9x_d3d_eg_send_program(const V9X_R3D_DRAW *draw,
     state->ps_stack = entry->stack;
 
     v9x_eg_pm4_begin(&stream, v9x_d3d_eg_stream, V9X_D3D_EG_STREAM_DWORDS);
+    stream.shadow = v9x_eg_cp_shadow_attach();
     v9x_eg_3d_default_state(&stream, v9x_d3d_eg_chip());
     if (v9x_eg_3d_build_state(state, &stream) != V9X_STATUS_OK ||
         v9x_eg_3d_build_ps11(state, ps11, &stream) != V9X_STATUS_OK ||
@@ -2201,6 +2202,7 @@ static int v9x_d3d_eg_draw(const V9X_R3D_DRAW *draw,
 
         v9x_eg_pm4_begin(&stream, v9x_d3d_eg_stream,
                          V9X_D3D_EG_STREAM_DWORDS);
+        stream.shadow = v9x_eg_cp_shadow_attach();
         if (v9x_d3d_eg_trinity()) {
             v9x_cm_3d_default_state(&stream);
             v9x_cm_3d_coher_cntl2(&stream);

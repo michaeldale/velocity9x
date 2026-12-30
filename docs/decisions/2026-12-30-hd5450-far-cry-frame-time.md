@@ -6,8 +6,9 @@ AMD FX-6300, Windows 98 SE; boots 210 to 212. The Far Cry demo's level
 the game's own setting. Driver: main `be02f7d77`. Evidence:
 `docs/probe/hd5450-far-cry-frame-time-2026-12-30/`.
 
-The first three changes it asks for were made the same day and give 25.6
-frames a second for 15.8 ([below](#the-first-three-made)).
+The first four changes it asks for and a larger ring were made the same day:
+28.7 frames a second for 15.8 ([three](#the-first-three-made),
+[two](#a-larger-ring-and-only-what-changed)).
 
 ## Measured
 
@@ -123,9 +124,49 @@ with no texture, so it is not this change. Whether the game means it, started
 as it is by a console command, is not known. The frame rate ashore was not
 measured.
 
-The reads left are mostly the wait for room in the ring, which holds about six
-draws. Not looked into. The driver still has 84% of the samples, so the card's
-own limit is not reached.
+## A larger ring, and only what changed
+
+**The ring** was 16 KiB, about six of these draws, and is 256 KiB, in the
+megabyte of the window that only the probes had used. 25.6 frames a second
+became 27.7 (boot 217), the picture the same.
+
+**The state.** A draw's stream cleared the card's state, sent the default
+context, and set its own over it, some 500 dwords. `eg_3d.c` now keeps what the
+card holds and gathers what a draw wants, and puts what differs just ahead of the
+draw. A register the default context has, and this draw does not set, goes back
+to its default. Two model cards in the host tests, one sent whole streams and one
+the differences, are alike after each of some 4,000 random draws, with 69% fewer
+dwords; five broken filters were each caught. Each time the driver drains the CP
+it forgets what it knew, some 25 times a frame, so that a whole stream still puts
+right whatever else might touch the registers. Trinity sends whole streams.
+
+**The first try lost Far Cry's hills** (boot 218, 28.9 frames a second, a figure
+that does not count). Every test program passed, the model cards agreed, and the
+picture had sky where the hillsides are and a white gun. In one session with
+parts of the filter switched off as the game ran, the picture was right with
+every register put, known or not. Of seven groups of registers, put so one group
+at a time, the constant buffers' sizes and addresses alone cured it. They are now
+written as they always were: both, for each draw, ahead of the sync that drops
+the constant cache.
+
+Why is not known. The first try left the size out when it had not changed, and
+wrote both after that sync; a second sync after them brought back most of the
+hills and not all. V9XD9 `/hwvs` has a new row, `ConstRun`: 320 overlapping draws,
+nothing read between them, whose constants alone change. It passes on the broken
+build too, so nothing but a look at a game's frames shows this fault yet.
+
+With that, 28.7 frames a second (boot 221), and the start and the shore are right.
+V9XD9 191, `/hwvs` 86 and `/lost` 4 pass, none failing; V9XD32 as before.
+
+3DMark03 gives 1,694 (1,723 with the first three): 58.6, 15.0, 9.3 and 7.2 frames
+a second in its games, processor score 221 for 213. Its multi-texture fill rate
+is 1,916 for 2,480 million texels a second, not explained; single texture is
+unchanged. A run with a frame taken every few seconds gave 969, as one did
+before these changes (1,009 for 1,675), and frames from its four games look right.
+
+The driver still has over 80% of the samples: copying vertices and constants
+18%, register reads 13%, finding textures by handle 9%. The card's own limit is
+not reached.
 
 Every Evergreen card and Trinity share this code; only the HD 5450 has run it.
 A Caicos, which a change to these flushes hung once, should run V9XD32 before a

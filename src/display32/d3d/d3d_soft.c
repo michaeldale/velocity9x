@@ -391,8 +391,72 @@ static int v9x_d3d_soft_sysmem_allowed(void)
             V9X_DD_ENGINE_CAP_D3D_SOFT_SYSMEM) != 0ul;
 }
 
+/*
+ * The levels below a texture's top, `size` texels a side and `bytes` a texel,
+ * from the surfaces attached under it. Returns how many were found: the first
+ * that is missing, is not half the one above, or lies where the CPU may not
+ * read it ends the chain, and the levels before it are used.
+ */
+static DWORD v9x_d3d_soft_mip_chain(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD size, DWORD bytes,
+                                    V9X_D3D_RASTER_LEVEL *mips)
+{
+    const V9X_DD_SURFACE_LCL *level = surface;
+    DWORD count = 0ul;
+
+    while (count < V9X_D3D_RASTER_MIPS_MAX && size > 1ul) {
+        const V9X_DD_ATTACH_NODE *node =
+            (const V9X_DD_ATTACH_NODE *)level->lpAttachList;
+        const V9X_DD_SURFACE_LCL *next = 0;
+        DWORD pitch;
+        DWORD offset;
+
+        while (node != 0) {
+            if (node->object != 0 && node->object != level &&
+                (node->object->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+                next = node->object;
+                break;
+            }
+            node = node->next;
+        }
+        if (next == 0 || next->lpGbl == 0 || next->lpGbl->lPitch <= 0l) {
+            break;
+        }
+        size >>= 1;
+        pitch = (DWORD)next->lpGbl->lPitch;
+        if ((DWORD)next->lpGbl->wWidth != size ||
+            (DWORD)next->lpGbl->wHeight != size || pitch < size * bytes) {
+            break;
+        }
+        if ((next->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            if (!v9x_d3d_soft_sysmem_allowed() ||
+                next->lpGbl->fpVidMem == 0ul) {
+                break;
+            }
+            mips[count].pixels = (void *)next->lpGbl->fpVidMem;
+        } else {
+            offset = v9x_surface_offset(next);
+            if (offset == 0xfffffffful || v9x_hal == 0 ||
+                pitch * size > v9x_hal->fb.vram_bytes ||
+                offset > v9x_hal->fb.vram_bytes - pitch * size) {
+                break;
+            }
+            mips[count].pixels = (void *)(v9x_hal->fb.linear_base + offset);
+        }
+        mips[count].pitch = pitch;
+        mips[count].width = size;
+        mips[count].height = size;
+        ++count;
+        level = next;
+    }
+    return count;
+}
+
+/* `mips` is the caller's, V9X_D3D_RASTER_MIPS_MAX of them, and has to outlive
+ * the texture. */
 static int v9x_d3d_soft_texture_setup(const V9X_R3D_DRAW *draw,
-                                      V9X_D3D_RASTER_TEXTURE *texture)
+                                      V9X_D3D_RASTER_TEXTURE *texture,
+                                      V9X_D3D_RASTER_LEVEL *mips)
 {
     V9X_DD_SURFACE_LCL *surface = (V9X_DD_SURFACE_LCL *)draw->texture.object;
     DWORD format;
@@ -494,25 +558,26 @@ static int v9x_d3d_soft_texture_setup(const V9X_R3D_DRAW *draw,
         format == V9X_D3D_RASTER_TEXFMT_ARGB1555 ||
         format == V9X_D3D_RASTER_TEXFMT_ARGB4444 ||
         format == V9X_D3D_RASTER_TEXFMT_ARGB8888 ? 1ul : 0ul);
-    /* Level 0 only, as this engine has always sampled: the mip filters it
-     * maps to point and linear stay that way until a gate says otherwise. */
-    texture->mip = V9X_D3D_RASTER_MIP_NONE;
+    /* The smaller levels when the filter asks for them, since 2026-12-30;
+     * only the top was read before. The numbers are the rasterizer's
+     * (v9x_assert_soft_explicit_numbers). */
+    texture->mip = v9x_d3d_state_mip_select(draw->texture.min_filter);
     texture->mip_count = 0ul;
-    texture->mips = 0;
+    if (texture->mip != V9X_D3D_RASTER_MIP_NONE &&
+        (surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+        texture->mip_count = v9x_d3d_soft_mip_chain(
+            surface, size,
+            format == V9X_D3D_RASTER_TEXFMT_ARGB8888 ||
+            format == V9X_D3D_RASTER_TEXFMT_XRGB8888 ? 4ul : 2ul, mips);
+    }
+    if (texture->mip_count == 0ul) {
+        texture->mip = V9X_D3D_RASTER_MIP_NONE;
+    }
+    texture->mips = texture->mip_count != 0ul ? mips : 0;
     texture->height = size;
     texture->format = format;
-    /*
-     * One filter for both minification and magnification, taken from the
-     * magnification state.
-     *
-     * Not a shortcut: choosing per pixel needs a texel-density derivative this
-     * rasterizer does not compute, and the minification states an application
-     * sets are mostly the MIP variants, which mean nothing without mip
-     * selection. Mapping those to point would make a LINEARMIPLINEAR request
-     * come out sharper than a LINEAR one, which is backwards. So the
-     * magnification state decides, and the caps publish NEAREST and LINEAR
-     * only.
-     */
+    /* One filter inside a level for minification and magnification, taken from
+     * the magnification state: the rasterizer has one. */
     texture->filter = draw->texture.mag_filter == V9X_R3D_FILTER_LINEAR
         ? V9X_D3D_RASTER_FILTER_LINEAR : V9X_D3D_RASTER_FILTER_POINT;
     /*
@@ -576,8 +641,6 @@ static int v9x_d3d_soft_ready(void)
  *     holds exactly one repeat, which is an overflow bound in the edge
  *     interpolator rather than a choice - see V9X_D3D_RASTER_TEXCOORD_MAX.
  *     CLAMP is published because clamping is what it actually does.
- *   - The four mip filter caps. Nothing selects a mip level; a mipmapped
- *     surface is accepted and its top level sampled.
  *   - D3DPTBLENDCAPS_COPY. Distinguished from DECAL only by alpha.
  *
  * Published and each held to a measured pixel: RGB colour model, float TL
@@ -693,7 +756,10 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY |
         V9X_D3DPTEXTURECAPS_ALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureFilterCaps =
-        V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR;
+        V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR |
+        V9X_D3DPTFILTERCAPS_MIPNEAREST | V9X_D3DPTFILTERCAPS_MIPLINEAR |
+        V9X_D3DPTFILTERCAPS_LINEARMIPNEAREST |
+        V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureBlendCaps =
         V9X_D3DPTBLENDCAPS_DECAL | V9X_D3DPTBLENDCAPS_MODULATE |
         V9X_D3DPTBLENDCAPS_MODULATEALPHA;
@@ -1205,7 +1271,7 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
      * untextured rather than absent.
      */
     if (draw->texture.object != 0 &&
-        v9x_d3d_soft_texture_setup(draw, &texture)) {
+        v9x_d3d_soft_texture_setup(draw, &texture, mips)) {
         texture_arg = &texture;
     } else if (explicit_draw && draw->texture.levels != 0) {
         /* An explicit draw's CPU texture refuses the batch when it does not

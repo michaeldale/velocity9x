@@ -784,6 +784,25 @@ static void test_repeat_base(void)
            0.0f);
 }
 
+static void test_mip_select(void)
+{
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_NEAREST) ==
+           V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEAR) ==
+           V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_MIPNEAREST) ==
+           V9X_R3D_ABI_MIP_POINT);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_MIPLINEAR) ==
+           V9X_R3D_ABI_MIP_POINT);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEARMIPNEAREST) ==
+           V9X_R3D_ABI_MIP_LINEAR);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEARMIPLINEAR) ==
+           V9X_R3D_ABI_MIP_LINEAR);
+    /* Never set, and past the last. */
+    SCHECK(v9x_d3d_state_mip_select(0ul) == V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(7ul) == V9X_R3D_ABI_MIP_NONE);
+}
+
 /*
  * The census key: each state in its own bits, so two draws share a key
  * only when they share every state packed. 3DMark 2000's salmon terrain on
@@ -962,6 +981,7 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_alpha_tests();
     test_fog_folds();
     test_repeat_base();
+    test_mip_select();
     test_values_match_d3dtypes();
     test_every_field_routes();
     test_stencil_needs_a_buffer();

@@ -44,7 +44,8 @@
 #define V9X_D3D_GA102_DDPF_LUMINANCE 0x00020000ul
 
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
- * clips nor moves the vertices. A target is at most what a slot holds. */
+ * clips nor moves the vertices. A target is at most what a slot holds, or,
+ * of floats, four slots. */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     16ul,           /* target_bits_per_pixel */
     32704ul,        /* target_pitch_max */
@@ -86,7 +87,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* pool_targets */
     /* flip_waits_itself: draws go to a tiled copy, never on the screen. The
      * copy back into the page waits (v9x_d3d_ga102_flush). */
-    1ul
+    1ul,
+    1ul,            /* float_textures */
+    1ul             /* float_targets */
 };
 
 /* As d3d_nv50.c's, whose measurement was on another chip: a triangle with
@@ -105,6 +108,7 @@ typedef struct v9x_d3d_ga102_slot {
     DWORD dirty;            /* drawn into since it was copied back */
     DWORD stamp;            /* when a draw last used it */
     DWORD bytes;
+    DWORD span;             /* the slots it covers, from this one */
     struct v9x_ga102_d3d_surface linear;
     struct v9x_ga102_d3d_surface tiled;
 } V9X_D3D_GA102_SLOT;
@@ -228,6 +232,13 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
         if (format->dwFourCC == V9X_D3DFMT_L16) {
             *bytes_out = 2ul;
             return V9X_GA102_D3D_TEX_L16;
+        }
+        if (format->dwFourCC >= V9X_D3DFMT_R16F &&
+            format->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
+            index = V9X_GA102_D3D_TEX_R16F +
+                    (format->dwFourCC - V9X_D3DFMT_R16F);
+            *bytes_out = v9x_ga102_d3d_texel_bytes(index);
+            return index;
         }
         *bytes_out = 16ul;
         if (format->dwFourCC == V9X_D3DFMT_DXT1) {
@@ -957,14 +968,19 @@ static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_room(
 
 /* ---- The colour slots. ---- */
 
+/* A slot nothing has set yet is all zero: no pitch, no owner. */
+static int v9x_d3d_ga102_slot_owned(const V9X_D3D_GA102_SLOT *slot)
+{
+    return slot->owner != V9X_D3D_GA102_NONE && slot->linear.pitch != 0ul;
+}
+
 static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_slot_of(DWORD offset)
 {
     DWORD index;
 
     for (index = 0ul; index < V9X_GA102_VM_SLOTS; ++index) {
-        /* A slot nothing has set yet is all zero: no pitch, no owner. */
         if (v9x_d3d_ga102_slots[index].owner == offset &&
-            v9x_d3d_ga102_slots[index].linear.pitch != 0ul) {
+            v9x_d3d_ga102_slot_owned(&v9x_d3d_ga102_slots[index])) {
             return &v9x_d3d_ga102_slots[index];
         }
     }
@@ -1085,17 +1101,52 @@ void v9x_d3d_ga102_target_written(DWORD offset)
     }
 }
 
+/* The first of the slots a target of total bytes should have, with nothing
+ * in any of them. Null when what was in one could not be given back. */
+static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_empty_slots(DWORD total)
+{
+    v9x_u32 stamps[V9X_GA102_VM_SLOTS];
+    v9x_u32 spans[V9X_GA102_VM_SLOTS];
+    V9X_D3D_GA102_SLOT *slot;
+    DWORD need = (total + V9X_GA102_VM_SLOT_BYTES - 1ul) /
+                 V9X_GA102_VM_SLOT_BYTES;
+    DWORD first;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_GA102_VM_SLOTS; ++index) {
+        slot = &v9x_d3d_ga102_slots[index];
+        stamps[index] = slot->stamp;
+        spans[index] = v9x_d3d_ga102_slot_owned(slot) ? slot->span : 0ul;
+    }
+    first = v9x_ga102_d3d_slots_pick(stamps, spans, V9X_GA102_VM_SLOTS, need);
+    if (first == V9X_GA102_VM_SLOTS) {
+        return 0;
+    }
+    for (index = 0ul; index < first + need; ++index) {
+        slot = &v9x_d3d_ga102_slots[index];
+        if (spans[index] != 0ul && index + spans[index] > first) {
+            if (!v9x_d3d_ga102_flush(slot)) {
+                return 0;
+            }
+            slot->owner = V9X_D3D_GA102_NONE;
+        }
+    }
+    v9x_d3d_ga102_slots[first].span = need;
+    return &v9x_d3d_ga102_slots[first];
+}
+
 /*
  * The slot for a target of bytes a pixel: the one that holds it, else the one
  * longest unused, given back and, unless all of it is about to be cleared,
- * loaded.
+ * loaded. A target of floats may take several in a row.
  */
 static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(
     const V9X_R3D_SURFACE *target, DWORD bytes, int load)
 {
     V9X_D3D_GA102_SLOT *slot = v9x_d3d_ga102_slot_of(target->offset);
+    v9x_u32 pitch;
+    v9x_u32 block;
     v9x_u32 total;
-    DWORD index;
 
     if (slot != 0) {
         if (slot->linear.width == target->width &&
@@ -1107,21 +1158,12 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(
         }
         v9x_d3d_ga102_target_written(target->offset);
     }
-    slot = &v9x_d3d_ga102_slots[0];
-    for (index = 0ul; index < V9X_GA102_VM_SLOTS; ++index) {
-        if (v9x_d3d_ga102_slots[index].owner == V9X_D3D_GA102_NONE ||
-            v9x_d3d_ga102_slots[index].linear.pitch == 0ul) {
-            slot = &v9x_d3d_ga102_slots[index];
-            break;
-        }
-        if (v9x_d3d_ga102_slots[index].stamp < slot->stamp) {
-            slot = &v9x_d3d_ga102_slots[index];
-        }
-    }
-    if (!v9x_d3d_ga102_flush(slot)) {
+    v9x_ga102_d3d_tiled(target->width, target->height, bytes, &pitch, &block,
+                        &total);
+    slot = v9x_d3d_ga102_empty_slots(total);
+    if (slot == 0) {
         return 0;
     }
-    slot->owner = V9X_D3D_GA102_NONE;
     slot->bytes = bytes;
     slot->linear.address = V9X_GA102_VM_WINDOW + target->offset;
     slot->linear.pitch = target->pitch;
@@ -1133,12 +1175,11 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(
     slot->tiled.address = V9X_GA102_VM_COLOUR +
         (DWORD)(slot - v9x_d3d_ga102_slots) * V9X_GA102_VM_SLOT_BYTES;
     slot->tiled.tiled = 1ul;
-    v9x_ga102_d3d_tiled(slot->tiled.width, slot->tiled.height, bytes,
-                        &slot->tiled.pitch, &slot->tiled.block, &total);
-    if (total > V9X_GA102_VM_SLOT_BYTES ||
-        (load &&
-         !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes, bytes,
-                             slot->linear.width, slot->linear.height))) {
+    slot->tiled.pitch = pitch;
+    slot->tiled.block = block;
+    if (load &&
+        !v9x_d3d_ga102_copy(&slot->linear, &slot->tiled, bytes, bytes,
+                            slot->linear.width, slot->linear.height)) {
         return 0;
     }
     slot->owner = target->offset;
@@ -1149,7 +1190,7 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_slot(
 /* ddhal_internal.h. The copy engine's fill, which this comes before, had
  * what was drawn written back, waited for, and loaded again by the next
  * draw, up to three passes over the target a clear. */
-int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD layout,
                               LONG x1, LONG y1, LONG x2, LONG y2,
                               DWORD pixel)
 {
@@ -1159,9 +1200,12 @@ int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
     struct v9x_ga102_rect rect;
     V9X_R3D_SURFACE target;
     V9X_D3D_GA102_SLOT *slot;
+    DWORD format = v9x_d3d_ga102_target_format(layout);
+    DWORD bytes = v9x_ga102_d3d_texel_bytes(format);
 
-    if (surface == 0 || surface->lpGbl == 0 || x1 < 0l || y1 < 0l ||
-        x2 <= x1 || y2 <= y1 || surface->lpGbl->lPitch <= 0l) {
+    if (format == V9X_GA102_D3D_TEX_NONE || surface == 0 ||
+        surface->lpGbl == 0 || x1 < 0l || y1 < 0l || x2 <= x1 ||
+        y2 <= y1 || surface->lpGbl->lPitch <= 0l) {
         return 0;
     }
     target.offset = v9x_surface_offset(surface);
@@ -1190,9 +1234,11 @@ int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD bytes,
     if (slot == 0) {
         return 0;
     }
-    v9x_d3d_ga102_clear_colour(pixel, bytes, rgba);
+    /* A float target's pixel comes as an A8R8G8B8 one. */
+    v9x_d3d_ga102_clear_colour(
+        pixel, format == V9X_GA102_D3D_TEX_R5G6B5 ? 2ul : 4ul, rgba);
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
-    if (v9x_ga102_d3d_push_clear_colour(&push, &slot->tiled, bytes, &rect,
+    if (v9x_ga102_d3d_push_clear_colour(&push, &slot->tiled, format, &rect,
                                         rgba) != V9X_STATUS_OK ||
         !v9x_d3d_ga102_send(&push, 0)) {
         /* It may hold nothing: what was in it is given back first. */
@@ -1675,7 +1721,8 @@ static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_take_view(const V9X_R3D_DRAW *draw,
     }
     slot = v9x_d3d_ga102_take_slot(
         &draw->target,
-        draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 4ul : 2ul, 1);
+        v9x_ga102_d3d_texel_bytes(
+            v9x_d3d_ga102_target_format(draw->target.format)), 1);
     if (slot == 0) {
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_TARGET);
         return 0;
@@ -2697,6 +2744,7 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD height;
     DWORD level;
     DWORD reason;
+    DWORD size;
     int texture;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
@@ -2759,7 +2807,15 @@ static DWORD v9x_d3d_ga102_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         bytes = (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul ?
                 surface->lpGbl->ddpfSurface.dwRGBBitCount / 8ul :
                 v9x_hal->info.vmiData.ddpfDisplay.dwRGBBitCount / 8ul;
-        if (data->dwSCnt != 1ul || (bytes != 2ul && bytes != 4ul)) {
+        /* A float one is known by its code and has no bit count. */
+        if ((surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul &&
+            V9X_GA102_D3D_TEX_IS_FLOAT(
+                v9x_d3d_ga102_format_of(surface, &size))) {
+            bytes = size;
+        } else if (bytes != 2ul && bytes != 4ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        if (data->dwSCnt != 1ul) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
     } else {
