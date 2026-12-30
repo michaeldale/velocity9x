@@ -1,0 +1,55 @@
+modes compared 53, allowed 38, refused 15, model disagrees on 0
+As the BIOS is:
+   320x200  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   320x240  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   512x384  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   640x350  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   640x400  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   720x400  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   640x480  sent as 1280x1024 at 60 Hz, 108.00 MHz
+   800x600  sent as 1280x1024 at 60 Hz, 108.00 MHz
+  1024x768  sent as 1280x1024 at 60 Hz, 108.00 MHz
+  1152x864  sent as 1280x1024 at 60 Hz, 108.00 MHz
+  1280x960  sent as 1280x1024 at 60 Hz, 108.00 MHz
+  1280x1024 sent as 1280x1024 at 60 Hz, 108.00 MHz
+  1400x1050 refused
+  1600x1200 refused
+  1792x1344 refused
+  1856x1392 refused
+  1920x1440 refused
+Limit at 22C4h raised from 1600 to 1921:
+   320x200  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   320x240  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   512x384  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   640x350  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   640x400  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   720x400  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   640x480  sent as 1600x1200 at 60 Hz, 162.00 MHz
+   800x600  sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1024x768  sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1152x864  sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1280x960  sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1280x1024 sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1400x1050 sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1600x1200 sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1792x1344 refused
+  1856x1392 refused
+  1920x1440 refused
+And 1920x1080 at 148.5 MHz in place of 1920x1440:
+   320x200  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   320x240  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   512x384  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   640x350  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   640x400  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   720x400  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   640x480  sent as 1920x1080 at 60 Hz, 148.50 MHz
+   800x600  sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1024x768  sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1152x864  sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1280x960  sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1280x1024 sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1400x1050 sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1600x1200 sent as 1600x1200 at 60 Hz, 162.00 MHz
+  1920x1080 sent as 1920x1080 at 60 Hz, 148.50 MHz
+  1792x1344 refused
+  1856x1392 refused

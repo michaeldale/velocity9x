@@ -180,6 +180,69 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
 4. Then the 16-colour repair, `Display=` and the first-logon switch apply
    as they do for any listed size.
 
+## Evergreen on a 4K monitor, from the HD 7570 (Phase 3)
+
+Planned 2026-12-30, nothing built. Phase 0 is done on M-P2BQPT
+([record](../decisions/2026-12-30-route-m-hd7570-phase0.md)): the BIOS has
+1400x1050 and 1600x1200 but refuses them, because it skips every timing of
+1600 or wider that the monitor declares, and it has no 1920x1080.
+
+**Two writes into shadow RAM**, both through `V9xMini_Vbios_Apply` with its
+old-bytes check, read-back and PAM restore:
+
+| | Where, in this image | From | To | Gives |
+|---|---|---|---|---|
+| 1. The limit | `22C4`, 2 bytes, PAM1 low half | `40 06` (1600) | `81 07` (1921) | 1400x1050, 1600x1200 |
+| 2. The timing | `AA2E`, 26 bytes, PAM2 low half | 1920x1440, 234 MHz | 1920x1080, 148.5 MHz | 1920x1080 |
+
+Write 2 does nothing without write 1. By `vbe_rule.py`, with both the PC gets
+1920x1080, 1600x1200 and 1400x1050 at 8, 16 and 32 bpp, and 1920x1440 goes,
+which this monitor could not be sent.
+
+**Every other size changes too.** All sizes are sent as 1280x1024 now; after
+the writes they are sent as 1920x1080 (1600x1200 with write 1 alone). That is
+better on this monitor, but it also applies to the desktop at the first start
+with the records, so the "never at boot first" rule under Safety cannot be kept
+by leaving the new size unset. The planner must therefore use only timings that
+the monitor's EDID declares. Safe Mode does not load the mini-VDD, so the BIOS is
+unpatched there, and that is the way back.
+
+**Pieces.**
+
+1. `atom_vesa.c`: read table 3 at revision 1.2 (28-byte entries). The
+   replacement is the largest standard timing the monitor declares that is
+   within 165 MHz, not the preferred one, which here is 594 MHz. 1920x1080 at 60
+   Hz takes the CTA-861 timing. Host tests on the HD 7570's and RS880's images.
+2. A second plan for the limit. Find `cmp ax,640h` followed by a jump on
+   "above or equal" and require exactly one, inside the loop's surrounding
+   bytes; otherwise refuse. The rule at `0EDA` never checks the clock, so the new
+   limit must not let through a declared size whose table entry is above 165
+   MHz: refuse when it would (a monitor declaring 1920x1440, say).
+3. PAM registers by host bridge: 81h and 82h on Ivy Bridge and Haswell, 91h and
+   92h as now. The planner has only the second pair; `vbios_panel.c` has both.
+4. The mini-VDD: one more record, `VbiosTimingLimit`, and the timing record's
+   length for revision 1.2. Limit last, and only if the timing record went in or
+   was not planned.
+5. `ati_timing16.c`: run it for the HD 7570, then for the other Evergreen and
+   Northern Islands rows, by the one-fix-per-design rule. Each BIOS is matched
+   by its own bytes, so one that differs is refused, not guessed at.
+
+**Checks, in order, on M-P2BQPT with the owner watching.**
+
+1. Host tests and the full gate.
+2. One restart with write 1 only. `V9XBOOT.INI` says 1600x1200 is allowed, the
+   desktop comes back, and the monitor's own menu says what it receives (1600x1200
+   expected; 1280x1024 today, which is also worth asking first).
+3. 1600x1200 set live, reverting after 15 seconds unless confirmed.
+4. The same two steps with write 2, for 1920x1080.
+5. The four Radeon scaling choices (GitHub 82), whose borders were measured with
+   other timings.
+
+**Limits.** Intel host bridges only: on an AMD board, such as W9QI0DAD with the
+HD 5450, the mini-VDD has no way to write the shadow. 1920x1200, which the owner has on
+Windows XP, also fits (154 MHz with reduced blanking, and the monitor declares
+it) and could take the 1856x1392 entry; it is left until 1920x1080 works.
+
 ## Decisions owed
 
 1. ~~Route A or B, after Phase 0.~~ Route A, 2026-12-10.
@@ -187,3 +250,5 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
    3840x2160): offer the largest EDID timing the VBE's clock limit allows
    (1920x1080 from the CEA block), or nothing. Needs the CEA extension
    parsed, which `edid.c` does not do (`ext=1` is counted, never read).
+   Proposed 2026-12-30: the largest *standard* timing within 165 MHz, which
+   needs no extension: this monitor declares 1920x1080 in its base block.

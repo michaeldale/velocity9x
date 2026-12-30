@@ -1,0 +1,238 @@
+---- 4B9C
+4B9C  1e             push ds
+4B9D  06             push es
+4B9E  6650           push eax
+4BA0  6651           push ecx
+4BA2  6652           push edx
+4BA4  6653           push ebx
+4BA6  6655           push ebp
+4BA8  6656           push esi
+4BAA  6657           push edi
+4BAC  0e             push cs
+4BAD  1f             pop ds
+4BAE  0ac0           or al, al
+---- 4F2D
+4F2D  8edb           mov ds, bx
+4F2F  57             push di
+4F30  e884be         call 0xdb7
+4F33  5f             pop di
+4F34  0bc9           or cx, cx
+4F36  7505           jne 0x4f3d
+4F38  06             push es
+4F39  1f             pop ds
+4F3A  8325fe         and word ptr [di], 0xfffe
+4F3D  bbd005         mov bx, 0x5d0
+4F40  6658           pop eax
+4F42  e856bb         call 0xa9b
+---- 4F89
+4F89  8bcb           mov cx, bx
+4F8B  24fd           and al, 0xfd
+4F8D  0c01           or al, 1
+4F8F  33d2           xor dx, dx
+4F91  8ad0           mov dl, al
+4F93  e8e4bd         call 0xd7a
+4F96  740f           je 0x4fa7
+4F98  e87c00         call 0x5017
+---- 0DB7
+0DB7  e8100a         call 0x17ca
+0DBA  740b           je 0xdc7
+0DBC  32f6           xor dh, dh
+0DBE  e84915         call 0x230a
+0DC1  7504           jne 0xdc7
+0DC3  33c9           xor cx, cx
+0DC5  eb21           jmp 0xde8
+0DC7  e89d09         call 0x1767
+0DCA  e8710c         call 0x1a3e
+0DCD  23c8           and cx, ax
+0DCF  e8f6fd         call 0xbc8
+0DD2  0bc8           or cx, ax
+0DD4  33c0           xor ax, ax
+0DD6  e8570e         call 0x1c30
+0DD9  740d           je 0xde8
+0DDB  85c1           test cx, ax
+0DDD  74f7           je 0xdd6
+0DDF  e80700         call 0xde9
+0DE2  75f2           jne 0xdd6
+0DE4  33c8           xor cx, ax
+0DE6  ebee           jmp 0xdd6
+0DE8  c3             ret 
+0DE9  50             push ax
+0DEA  e81a0d         call 0x1b07
+0DED  6650           push eax
+---- 0E75
+0E75  e89501         call 0x100d
+0E78  e8da01         call 0x1055
+0E7B  7405           je 0xe82
+0E7D  e85a00         call 0xeda
+0E80  751a           jne 0xe9c
+0E82  e88801         call 0x100d
+0E85  e8d413         call 0x225c
+0E88  7405           je 0xe8f
+0E8A  e81600         call 0xea3
+0E8D  750d           jne 0xe9c
+0E8F  e88601         call 0x1018
+0E92  e8c713         call 0x225c
+0E95  740a           je 0xea1
+0E97  e80900         call 0xea3
+0E9A  7405           je 0xea1
+0E9C  83cb01         or bx, 1
+0E9F  58             pop ax
+0EA0  c3             ret 
+0EA1  58             pop ax
+0EA2  c3             ret 
+0EA3  53             push bx
+0EA4  51             push cx
+0EA5  57             push di
+0EA6  e8d10e         call 0x1d7a
+0EA9  7512           jne 0xebd
+0EAB  e8d51c         call 0x2b83
+0EAE  6633d2         xor edx, edx
+0EB1  e8480c         call 0x1afc
+0EB4  663bca         cmp ecx, edx
+0EB7  731b           jae 0xed4
+---- 0EA3
+0EA3  53             push bx
+0EA4  51             push cx
+0EA5  57             push di
+0EA6  e8d10e         call 0x1d7a
+0EA9  7512           jne 0xebd
+0EAB  e8d51c         call 0x2b83
+0EAE  6633d2         xor edx, edx
+0EB1  e8480c         call 0x1afc
+0EB4  663bca         cmp ecx, edx
+0EB7  731b           jae 0xed4
+0EB9  33db           xor bx, bx
+0EBB  eb19           jmp 0xed6
+0EBD  a91100         test ax, 0x11
+0EC0  7512           jne 0xed4
+0EC2  e8370c         call 0x1afc
+0EC5  81fa7440       cmp dx, 0x4074
+0EC9  7609           jbe 0xed4
+0ECB  e8f80c         call 0x1bc6
+0ECE  7404           je 0xed4
+0ED0  33db           xor bx, bx
+0ED2  eb02           jmp 0xed6
+0ED4  0bdb           or bx, bx
+---- 0EDA
+0EDA  50             push ax
+0EDB  51             push cx
+0EDC  53             push bx
+0EDD  81c3a800       add bx, 0xa8
+0EE1  b101           mov cl, 1
+0EE3  e8c913         call 0x22af
+0EE6  5b             pop bx
+0EE7  7410           je 0xef9
+0EE9  e8d100         call 0xfbd
+0EEC  53             push bx
+0EED  83c316         add bx, 0x16
+0EF0  33c0           xor ax, ax
+0EF2  e85bfc         call 0xb50
+0EF5  80cb01         or bl, 1
+0EF8  5b             pop bx
+0EF9  59             pop cx
+0EFA  58             pop ax
+0EFB  c3             ret 
+---- 225C
+225C  50             push ax
+225D  51             push cx
+225E  33c9           xor cx, cx
+2260  e875f5         call 0x17d8
+2263  e81800         call 0x227e
+2266  7411           je 0x2279
+2268  3bc1           cmp ax, cx
+226A  720d           jb 0x2279
+226C  e81a00         call 0x2289
+226F  7408           je 0x2279
+2271  3bc2           cmp ax, dx
+2273  7204           jb 0x2279
+2275  0bc9           or cx, cx
+2277  eb02           jmp 0x227b
+2279  33c9           xor cx, cx
+227B  59             pop cx
+---- 22AF
+22AF  51             push cx
+22B0  33c9           xor cx, cx
+22B2  e823f5         call 0x17d8
+22B5  66c1c210       rol edx, 0x10
+22B9  8bd1           mov dx, cx
+22BB  59             pop cx
+22BC  e85ce9         call 0xc1b
+22BF  0bc0           or ax, ax
+22C1  743f           je 0x2302
+22C3  3d4006         cmp ax, 0x640
+22C6  7335           jae 0x22fd
+22C8  53             push bx
+22C9  52             push dx
+22CA  51             push cx
+22CB  8bc8           mov cx, ax
+22CD  66c1c810       ror eax, 0x10
+22D1  8bd0           mov dx, ax
+22D3  83c304         add bx, 4
+22D6  e842e9         call 0xc1b
+22D9  8ae0           mov ah, al
+22DB  e86a00         call 0x2348
+22DE  0aff           or bh, bh
+22E0  59             pop cx
+22E1  5a             pop dx
+22E2  5b             pop bx
+22E3  7418           je 0x22fd
+22E5  e833e9         call 0xc1b
+22E8  3bc2           cmp ax, dx
+22EA  7211           jb 0x22fd
+22EC  80f901         cmp cl, 1
+22EF  7407           je 0x22f8
+22F1  663bc2         cmp eax, edx
+22F4  7410           je 0x2306
+22F6  eb05           jmp 0x22fd
+22F8  663bc2         cmp eax, edx
+22FB  7309           jae 0x2306
+22FD  83c308         add bx, 8
+2300  ebba           jmp 0x22bc
+2302  32ed           xor ch, ch
+2304  eb03           jmp 0x2309
+2306  80cd01         or ch, 1
+2309  c3             ret 
+---- 2348
+2348  87d9           xchg cx, bx
+234A  e82100         call 0x236e
+234D  3b5c02         cmp bx, word ptr [si + 2]
+2350  750e           jne 0x2360
+2352  3b5406         cmp dx, word ptr [si + 6]
+2355  7509           jne 0x2360
+2357  0ae4           or ah, ah
+2359  740e           je 0x2369
+235B  3a641b         cmp ah, byte ptr [si + 0x1b]
+235E  7409           je 0x2369
+2360  83c61c         add si, 0x1c
+2363  e2e8           loop 0x234d
+2365  32ed           xor ch, ch
+2367  eb02           jmp 0x236b
+2369  b501           mov ch, 1
+236B  87d9           xchg cx, bx
+236D  c3             ret 
+236E  bed201         mov si, 0x1d2
+---- 258A
+258A  3c01           cmp al, 1
+258C  743b           je 0x25c9
+258E  8bd0           mov dx, ax
+2590  0fb6c6         movzx ax, dh
+2593  243f           and al, 0x3f
+2595  043c           add al, 0x3c
+2597  8d9aac01       lea bx, [bp + si + 0x1ac]
+259B  e8b2e5         call 0xb50
+259E  0fb6c2         movzx ax, dl
+25A1  83c01f         add ax, 0x1f
+25A4  c1e003         shl ax, 3
+25A7  8d9aa801       lea bx, [bp + si + 0x1a8]
+25AB  e8a2e5         call 0xb50
+25AE  0fb6de         movzx bx, dh
+25B1  c1eb06         shr bx, 6
+25B4  c1e302         shl bx, 2
+25B7  f7a7b426       mul word ptr [bx + 0x26b4]
+25BB  f7b7b226       div word ptr [bx + 0x26b2]
+25BF  8d9aaa01       lea bx, [bp + si + 0x1aa]
+25C3  e88ae5         call 0xb50
+25C6  83c508         add bp, 8
+25C9  c3             ret 
+25CA  50             push ax
+25CB  53             push bx

@@ -1,7 +1,11 @@
 # Radeon HD 6450, HD 7570 and FirePro W4100: no size above 1280x1024
 
-Date: 2026-12-25. Status: **open, reported by the owner; the monitor's own size
-is read from the driver's log for the HD 7570 only.**
+Date: 2026-12-25. Status: **open; cause found for the HD 7570 on 2026-12-30, fix
+planned, not built.** The BIOS has 1400x1050 and 1600x1200 but skips every
+timing of 1600 or wider that the monitor declares
+([record](../decisions/2026-12-30-route-m-hd7570-phase0.md),
+[plan](../plans/display-native-modes-route-m-ati.md)). The other two cards'
+BIOSes have not been read.
 
 Machine: M-P2BQPT, the same PC and owner for all three cards
 (`v9x_Cards_Tested.txt` on its desktop, read 2026-12-25).
@@ -24,6 +28,9 @@ size that the video BIOS does not list.
 Intel's and does not touch this. Nothing new was measured.
 
 ## Reading
+
+Written 2026-12-25, before the BIOS was read. "Does not list" is right for
+1920x1080 and wrong for 1600x1200.
 
 This is the gap that [route M](../plans/display-native-modes-route-m-ati.md)
 describes, an external monitor whose size the BIOS does not list. Route M has

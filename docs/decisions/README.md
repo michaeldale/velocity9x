@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-30 HD 7570 on a 4K monitor: its BIOS has 1600x1200 but skips every monitor timing of 1600 or wider, so 1280x1024 is the largest and every size is sent as that; the rule read from its code gives the PC's answer for all 53 modes; nothing written yet](2026-12-30-route-m-hd7570-phase0.md)
 - [2026-12-30 RTX 3080: DirectX 7's and 8's vertices on the chip too, every scene of V9XTNLP as the runtime's own; a matrix written over one of its own rows was wrong in DirectX 9's shaders as well](2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)
 - [2026-12-30 RTX 3080: DirectX 9's vertices on the chip, pixel for pixel the runtime's own; Half-Life 2's opening goes from 19.5 to 29 fps in its slowest part; a 16-byte constant load that both of Mesa's encoders write stops the chip, two of 8 do not](2026-12-30-ga102-vertices-on-the-chip.md)
 - [2026-12-30 OpenGL, Glide and 3DCIF drawn on the CPU use the cores VelocityCore offers too, their textures kept in memory the workers can read: Quake 2 on the i5-4570 18.4 to 51.6 fps on OpenGL and 13.9 to 43.7 on Glide, with the same pixels](2026-12-30-opengl-and-glide-on-velocitycore.md)
