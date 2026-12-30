@@ -139,7 +139,8 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)).
 - **Fixed: a part of a float, L16 or compressed texture locked by a game was
   handed out at a wrong address**, on every card that offers those formats. In
-  Portal whole walls showed blocks of colour. Tested on an RTX 3080 only
+  Portal whole walls showed blocks of colour. Tested on an RTX 3080, an HD 4600
+  and a GCN Radeon
   ([record](docs/issues/2026-12-30-float-texture-lock-address.md)).
 - **`nvidia` package, GeForce RTX 3080: games have their vertices worked out by
   the card.** Hardware transform and lighting for DirectX 7 to 9, and vertex
