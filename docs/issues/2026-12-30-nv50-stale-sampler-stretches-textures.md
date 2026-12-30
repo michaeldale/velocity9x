@@ -1,7 +1,7 @@
 # GTS 250, 9500 GT: textures stretched into stripes, the sampler cache is never flushed
 
-Date: 2026-12-30. Status: fixed, measured on a 9500 GT (`b6deb8d94`); not yet run on the
-GTS 250 that has the report, and no game run.
+Date: 2026-12-30. Status: fixed; measured on a 9500 GT (`b6deb8d94`), and the GTS 250's
+owner reports the stripes and the Lobby's wrong shadows gone.
 GitHub 100, the first G92 to run the driver, on test build `1b12060d6`.
 
 ## What is seen
@@ -68,5 +68,5 @@ GeForce 210, 9500 GT, 9800 GT and GTS 250, which share the code.
 - **Slow desktop:** at 1024x768x32, where that build copied windows with the CPU. 1.14.0 has
   `55c3385f5`, which copies them on the card. Not run on a G92, and the card stays at its
   start-up clocks.
-- **Nature, lines along the bottom:** open, no picture of it. `V9XHW.INI` has
-  `VSync=always-off`, so it may be tearing. To ask: the same with vsync at its default.
+- **Nature, lines along the bottom:** another fault, not vsync's
+  ([its record](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)).

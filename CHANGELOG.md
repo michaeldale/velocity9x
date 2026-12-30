@@ -8,7 +8,8 @@ build identifier so exact guest-tested binaries remain traceable.
 
 - **`nvidia` package, GeForce 9500 GT, 9800 GT and GTS 250: textures no longer
   stretch into stripes** in games such as Quake III. The card kept the first texture's
-  wrap setting for the rest of the frame. Measured on a 9500 GT; no game run yet
+  wrap setting for the rest of the frame. Measured on a 9500 GT; a GTS 250
+  owner reports Quake III and 3DMark 2001 SE's shadows right
   ([record](docs/issues/2026-12-30-nv50-stale-sampler-stretches-textures.md)).
 
 ## 1.14.0 - 2026-12-30

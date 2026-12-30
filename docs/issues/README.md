@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-30 GTS 250 and 9500 GT: textures stretched into stripes in Quake III, the sampler cache was never flushed; fixed and measured on a 9500 GT, not run on the GTS 250. Also the GTS 250's Lobby shadows and lines in Nature (GitHub 100)](2026-12-30-nv50-stale-sampler-stretches-textures.md)
+- [2026-12-30 GTS 250: a strip at the bottom goes black in games with two pages; the driver likely gives the page back before the monitor has finished it; triple buffering avoids it, to be measured (GitHub 100)](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)
 - [2026-12-30 Volume textures without a pixel shader are not drawn on the HD 5450, HD 7570, t630, HD 4600, HD 2500 and VMware; found by new test rows, not looked into](2026-12-30-volume-textures-without-a-shader-not-drawn.md)
 - [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)
 - [2026-12-30 HD 4600: V9XD9 finds a float render target's copy keeping older pixels, and table fog full at every depth with vertices on the card; older than the day's changes; not looked into](2026-12-30-hd4600-float-copy-and-fog-rows.md)
