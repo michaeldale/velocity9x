@@ -296,6 +296,13 @@ static void v9x_ts20_group(V9X_TS20_GEN *gen, v9x_u32 op, v9x_u32 dst,
                  * them, and the last alone. The register is counted from
                  * the first line locked. */
                 line = slot->src[s].reg / (2u * V9X_TS20_LINE) * 2u;
+                /* Here, as its place in the table is lost below. */
+                if (slot->src[s].reg < (gen->vs != 0ul ? V9X_TS_VS_CONSTS :
+                                        gen->sm3 != 0ul ? V9X_TS_PS30_FOG
+                                                        : V9X_TS_PS20_FOG) &&
+                    slot->src[s].reg >= out->constant_rows) {
+                    out->constant_rows = (v9x_u32)slot->src[s].reg + 1ul;
+                }
                 lines = (line + 2u) * V9X_TS20_LINE <=
                                 (gen->vs != 0ul ? V9X_TS_VS_CONSTANTS :
                                  gen->sm3 != 0ul ? V9X_TS_PS30_CONSTANTS
@@ -2592,6 +2599,7 @@ v9x_status v9x_ts_ps20_build(const V9X_SM_PROGRAM *program,
     out->slot_count = 0ul;
     out->fetch_count = 0ul;
     out->clause_count = 0ul;
+    out->constant_rows = 0ul;
     out->kills = 0ul;
     out->stack = 0ul;
     v9x_ts20_inputs(&gen, program);
@@ -3135,6 +3143,7 @@ v9x_status v9x_ts_vs_build(const V9X_SM_PROGRAM *program,
     out->slot_count = 0ul;
     out->fetch_count = 0ul;
     out->clause_count = 0ul;
+    out->constant_rows = 0ul;
     info->inputs = 0ul;
     info->streams = 0ul;
     info->relative = 0ul;
@@ -3233,6 +3242,9 @@ v9x_status v9x_ts_vs_build(const V9X_SM_PROGRAM *program,
         }
     }
 
+    if (info->relative != 0ul) {
+        out->constant_rows = V9X_TS_VS_CONSTS;
+    }
     out->pos = gen.vs_out[V9X_TS_VS_OUT_POS];
     for (i = 0ul; i < V9X_TS_PS20_PARAMS; ++i) {
         /* The parameters come first in V9X_TS_VS_OUT_*. */

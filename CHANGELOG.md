@@ -105,12 +105,15 @@ build identifier so exact guest-tested binaries remain traceable.
   way has been run
   ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
-  2.0.** New with it are volume textures, all five blend operations, blending
+  3.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
-  but runs slowly, 19 to 28 frames a second through its opening at 1920x1080; no
-  other DirectX 9 game has run
-  ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there but
+  slowly, 19 to 28 frames a second through its opening at 1920x1080, with some
+  wrong frames in the opening film; F.E.A.R. draws without glitches by its
+  owner's account, slowly too. No game known to use 3.0 shaders has been run
+  ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
+  [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md),
+  [film](docs/issues/2026-12-30-rtx3080-half-life-2-film-frames.md)).
 - **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
   in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
   A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
@@ -130,7 +133,7 @@ build identifier so exact guest-tested binaries remain traceable.
   ask for that to be left out, and the driver ignored it for everything drawn
   through a pixel shader, so a wall could cover the picture when the camera
   stood inside it. 3DMark 2001 SE's archers are visible again. Tested on a
-  GeForce RTX 3080 and a GMA 950; not yet on an HD 4600 or a Radeon
+  GeForce RTX 3080, a GMA 950 and two Radeons; not yet on an HD 4600
   ([issue](docs/issues/2026-12-29-rtx3080-dragothic-archers-covered.md)).
 - **All packages: 2D games that copy sprites with a transparent colour are much
   faster.** The driver read each sprite from video memory one byte at a time. It
@@ -160,11 +163,12 @@ build identifier so exact guest-tested binaries remain traceable.
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
   filtering. DirectX 9 programs also get hardware transform and lighting and
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
-  DirectX 9 tests pass, 3DMark03 gives 1,675 and AquaMark 3 11,274; with the
+  DirectX 9 tests pass, 3DMark03 gives 1,723 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
-  processor score fell from 191 to 125. The Far Cry demo's level draws, at 7
-  to 13 frames a second; nothing has run on another card of the group
-  ([record](docs/decisions/2026-12-29-terascale-vertex-shaders.md)).
+  processor score fell from 191 to 125. The Far Cry demo's level opens at
+  about 25 frames a second; nothing has run on another card of the group
+  ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
+  [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
   of the picture,** on every card that draws them: the Far Cry demo's trees and
   sea were missing. There is room for 1,024. On the same Radeons and on the GCN

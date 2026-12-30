@@ -1,5 +1,5 @@
 /*
- * Pixel shaders 2.0, and 1.1 to 1.4, as GA102 pixel programs. See
+ * Pixel shaders 2.0 and 3.0, and 1.1 to 1.4, as GA102 pixel programs. See
  * velocity9x\ga102_ps20.h for what a program expects.
  *
  * The rules are the reference interpreter's (d3d_shader9_ref.c). Where the
@@ -27,6 +27,18 @@
  * fetch leaves the fetches' derivatives with whole quads. What texkill tests
  * is folded into a running minimum, as a temporary may change later.
  *
+ * 3.0's branches. All pixels of a group of 32 run every instruction together,
+ * and one that is not in a branch only has its writes held back. So a lookup
+ * or a derivative always has its whole quad, as in the interpreter, and the
+ * chip's barriers for pixels that part are not needed. What is jumped over is
+ * a branch, or another turn of a loop, that no pixel of the group is in.
+ *
+ * Which pixels are in is one number each, R30: 0 for one that is, else how
+ * many branches and loops must end before it is again. An if adds 1 to one
+ * that is out and gives 1 to one its test puts out; else swaps 0 and 1; endif
+ * and the end of a loop take 1 off. break gives a pixel one more than the ifs
+ * open inside its loop, so that it is back when the loop has ended.
+ *
  * Registers. A fetch wants its coordinates and its result on a multiple of
  * four, which each shader register is:
  *
@@ -34,13 +46,18 @@
  *   R4       an intermediate;  R7 a second one
  *   R5       the depth, where the chip looks for it beside a colour
  *   R6       w
- *   R8-R11   an instruction's result channels;  R12-R15 a co-issued one's
+ *   R8-R11   an instruction's result channels;  R12-R15 a co-issued one's,
+ *            or texldd's gradients
  *   R16-R19  a fetch's coordinates;  R20-R23 its result
  *   R24-R26  sources that needed an instruction of their own
  *   R27      the kill minimum;  R28 a fetch's bias;  R29 the fog factor
- *   R30, R31 the texm3x pad rows
+ *   R30, R31 the texm3x pad rows; R30 in 3.0 as above
  *   R32 on   the temporaries, 1.1 to 1.3's texture registers, coordinates
- *            and colours that the program names, four registers each
+ *            and colours that the program names, four registers each, then
+ *            vPos, vFace, and each loop's turns left and aL
+ *
+ * Predicates: P0 a test on its way; P1 whether the pixel is in; P2 to P5 p0's
+ * four channels; P6 a relative index found.
  */
 #include "velocity9x/ga102_ps20.h"
 #include "velocity9x/ga102_shader.h"
@@ -59,17 +76,25 @@
 #define V9X_GA102_PS20_R_BIAS        28ul
 #define V9X_GA102_PS20_R_FOG         29ul
 #define V9X_GA102_PS20_R_PAD         30ul
+#define V9X_GA102_PS20_R_OUT         30ul
 #define V9X_GA102_PS20_R_FIRST       32ul
 
 /* The varying whose reciprocal is w. */
 #define V9X_GA102_PS20_ATTR_W        0x07cul
+#define V9X_GA102_PS20_ATTR_POSITION 0x070ul
+/* Not a float: all ones for a front face, else 0. */
+#define V9X_GA102_PS20_ATTR_FACE     0x3fcul
 #define V9X_GA102_PS20_PRED          0ul
+#define V9X_GA102_PS20_PRED_IN       1ul
+#define V9X_GA102_PS20_PRED_P0       2ul
+#define V9X_GA102_PS20_PRED_INDEX    6ul
 /* As ga102_ps11.c: two registers over those named. */
 #define V9X_GA102_PS20_REGS_KEPT     2ul
 
 /* The version's registers (um\d3dhal.h). 1.4 has six temporaries, 1.1 to
- * 1.3 two and four texture registers. */
-#define V9X_GA102_PS20_TEMPS         12ul
+ * 1.3 two and four texture registers, 2.0 twelve and 3.0 thirty-two. */
+#define V9X_GA102_PS20_TEMPS         32ul
+#define V9X_GA102_PS20_INPUTS30      10ul
 #define V9X_GA102_PS20_COLOURS       2ul
 #define V9X_GA102_PS20_TEXCOORDS     8ul
 #define V9X_GA102_PS20_TREGS         4ul
@@ -78,6 +103,21 @@
 #define V9X_GA102_PS20_DEPTH_TEMP    5ul
 #define V9X_GA102_PS20_NONE          0xfffffffful
 #define V9X_GA102_PS20_IDENTITY      0xe4u
+
+/* dcl's usages a vertex carries here (d3d9types.h). */
+#define V9X_GA102_PS20_USAGE_TEXCOORD 5ul
+#define V9X_GA102_PS20_USAGE_COLOUR   10ul
+/* The misc registers. */
+#define V9X_GA102_PS20_VPOS          0ul
+#define V9X_GA102_PS20_VFACE         1ul
+/* How deep 3.0's flow goes: 24 branches and four loops are what the driver
+ * claims, and each of four calls may hold as many again. */
+#define V9X_GA102_PS20_LOOPS         4ul
+#define V9X_GA102_PS20_CALLS         4ul
+#define V9X_GA102_PS20_FRAMES        64ul
+/* From how many instructions on a branch is worth a jump over it: the vote
+ * and the two waits for everything pending take about as long as this. */
+#define V9X_GA102_PS20_WORTH         6ul
 
 /* dcl's sampler types (shader9.h). */
 #define V9X_GA102_PS20_2D            2ul
@@ -101,9 +141,37 @@
 #define SAT(x)  V9X_GA102_SH_SAT(x)
 #define C(word) V9X_GA102_SH_C(0ul, (word) * 4ul)
 
+/* An if or a loop not yet ended. */
+struct v9x_ga102_ps20_frame {
+    v9x_u32 loop;
+    v9x_u32 skip;           /* the branch over it, or NONE */
+    v9x_u32 top;            /* a loop's label */
+    v9x_u32 turns;          /* its register; aL's is the next */
+    v9x_u32 count;          /* which i# it runs by */
+    v9x_u32 al;             /* the aL to go back to, or NONE */
+};
+
 typedef struct v9x_ga102_ps20_gen {
     struct v9x_ga102_sh sh;
     const struct v9x_ga102_ps20_desc *desc;
+    const V9X_SM_PROGRAM *program;
+    /* Where constant buffer 0 has the constants, the handles and the fog. */
+    v9x_u32 c_first;
+    v9x_u32 c_count;
+    v9x_u32 c_handle;
+    v9x_u32 c_fog;
+    /* 3.0's: the varying each v# is, or NONE; vPos and vFace; what its flow
+     * control has open, and whether it has any, or a predicate. */
+    v9x_u32 sm3;
+    v9x_u32 varying[V9X_GA102_PS20_INPUTS30];
+    v9x_u32 misc[2];
+    struct v9x_ga102_ps20_frame frame[V9X_GA102_PS20_FRAMES];
+    v9x_u32 frames;
+    v9x_u32 loops;
+    v9x_u32 loop_registers;
+    v9x_u32 al;             /* the register aL is in, or NONE */
+    v9x_u32 flow;
+    v9x_u32 predicates;
     v9x_u32 ps1x;
     v9x_u32 ps14;
     v9x_u32 max1x;          /* the 1.x range's end, a float's bits */
@@ -154,18 +222,79 @@ static v9x_u32 v9x_ga102_ps20_held(v9x_u32 bits)
     return u.f > 1.0f ? V9X_GA102_PS20_ONE : bits;
 }
 
+/* i#, a count of turns held to what Direct3D allows, and b#. */
+static void v9x_ga102_ps20_int(const v9x_s32 *value, v9x_u32 *out)
+{
+    v9x_s32 turns = value[0] < 0l ? 0l : value[0] > 255l ? 255l : value[0];
+    v9x_u32 k;
+
+    out[0] = v9x_ga102_ps20_bits((float)turns);
+    for (k = 1ul; k < 4ul; ++k) {
+        out[k] = v9x_ga102_ps20_bits((float)value[k]);
+    }
+}
+
+static v9x_u32 v9x_ga102_ps20_bool(v9x_u32 value)
+{
+    return value != 0ul ? V9X_GA102_PS20_ONE : 0ul;
+}
+
+static void v9x_ga102_ps20_flags(const V9X_SM_PROGRAM *program,
+                                 const v9x_s32 (*ints)[4],
+                                 const v9x_u32 *bools, v9x_u32 *out)
+{
+    const V9X_SM_INST *inst;
+    v9x_s32 value[4];
+    v9x_u32 index;
+    v9x_u32 k;
+
+    for (index = 0ul; index < V9X_GA102_PS30_FLAGS; ++index) {
+        if (ints != 0) {
+            v9x_ga102_ps20_int(ints[index],
+                               out + V9X_GA102_PS30_C_INT + index * 4ul);
+        }
+        if (bools != 0) {
+            out[V9X_GA102_PS30_C_BOOL + index] =
+                v9x_ga102_ps20_bool(bools[index]);
+        }
+    }
+    for (index = 0ul; index < program->count; ++index) {
+        inst = &program->inst[index];
+        if (inst->dst.index >= V9X_GA102_PS30_FLAGS) {
+            continue;
+        }
+        if (inst->op == V9X_SM_OP_DEFI) {
+            for (k = 0ul; k < 4ul; ++k) {
+                value[k] = (v9x_s32)inst->imm[k];
+            }
+            v9x_ga102_ps20_int(value, out + V9X_GA102_PS30_C_INT +
+                                          inst->dst.index * 4ul);
+        } else if (inst->op == V9X_SM_OP_DEFB) {
+            out[V9X_GA102_PS30_C_BOOL + inst->dst.index] =
+                v9x_ga102_ps20_bool(inst->imm[0]);
+        }
+    }
+}
+
 void v9x_ga102_ps20_constants(const V9X_SM_PROGRAM *program,
+                              const struct v9x_ga102_ps20_samplers *needs,
                               const float (*c)[4], v9x_u32 c_count,
                               const V9X_SM_STAGES *stages,
-                              v9x_u32 out[V9X_GA102_PS20_C_WORDS])
+                              const v9x_s32 (*ints)[4], const v9x_u32 *bools,
+                              v9x_u32 out[V9X_GA102_PS20_C_MOST])
 {
     v9x_u32 count = program->major == 1ul ? 8ul : V9X_GA102_PS20_CONSTANTS;
     const V9X_SM_INST *inst;
     v9x_u32 index;
     v9x_u32 k;
 
-    for (index = 0ul; index < V9X_GA102_PS20_C_WORDS; ++index) {
+    for (index = 0ul; index < needs->words; ++index) {
         out[index] = 0ul;
+    }
+    if (program->major == 3ul) {
+        v9x_ga102_ps20_flags(program, ints, bools, out);
+        out += V9X_GA102_PS30_C_CONST;
+        count = (needs->words - V9X_GA102_PS30_C_CONST) / 4ul;
     }
     for (index = 0ul; index < count && index < c_count && c != 0; ++index) {
         for (k = 0ul; k < 4ul; ++k) {
@@ -240,6 +369,55 @@ static int v9x_ga102_ps20_texture1x(v9x_u32 op)
     }
 }
 
+/* Rows of a matrix form, and the channels each multiplies. */
+static void v9x_ga102_ps20_matrix_size(v9x_u32 op, v9x_u32 *rows,
+                                       v9x_u32 *columns)
+{
+    *rows = op == V9X_SM_OP_M4X4 || op == V9X_SM_OP_M3X4 ? 4ul :
+            op == V9X_SM_OP_M3X2 ? 2ul : 3ul;
+    *columns = op == V9X_SM_OP_M4X4 || op == V9X_SM_OP_M4X3 ? 4ul : 3ul;
+}
+
+/* How many registers source s of the instruction names. */
+static v9x_u32 v9x_ga102_ps20_rows(const V9X_SM_INST *inst, v9x_u32 s)
+{
+    v9x_u32 rows = 1ul;
+    v9x_u32 columns;
+
+    if (inst->op >= V9X_SM_OP_M4X4 && inst->op <= V9X_SM_OP_M3X2 &&
+        s == 1ul) {
+        v9x_ga102_ps20_matrix_size(inst->op, &rows, &columns);
+    }
+    return rows;
+}
+
+/* The end of the constants a 3.0 program reads. */
+static v9x_u32 v9x_ga102_ps20_reach(const V9X_SM_PROGRAM *program)
+{
+    const V9X_SM_INST *inst;
+    v9x_u32 most = 0ul;
+    v9x_u32 index;
+    v9x_u32 end;
+    v9x_u32 s;
+
+    for (index = 0ul; index < program->count; ++index) {
+        inst = &program->inst[index];
+        for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
+            end = (v9x_u32)inst->src[s].index + v9x_ga102_ps20_rows(inst, s);
+            if (inst->src[s].file == V9X_SM_FILE_CONST && end > most) {
+                most = end;
+            }
+        }
+    }
+    return most < V9X_GA102_PS30_CONSTANTS ? most : V9X_GA102_PS30_CONSTANTS;
+}
+
+static int v9x_ga102_ps20_is_lookup(v9x_u32 op)
+{
+    return op == V9X_SM_OP_TEX || op == V9X_SM_OP_TEXLDL ||
+           op == V9X_SM_OP_TEXLDD;
+}
+
 void v9x_ga102_ps20_scan(const V9X_SM_PROGRAM *program,
                          struct v9x_ga102_ps20_samplers *samplers)
 {
@@ -250,6 +428,15 @@ void v9x_ga102_ps20_scan(const V9X_SM_PROGRAM *program,
     samplers->used = 0ul;
     samplers->cube = 0ul;
     samplers->volume = 0ul;
+    samplers->words = V9X_GA102_PS20_C_WORDS;
+    samplers->handle = V9X_GA102_PS20_C_HANDLE;
+    samplers->fog = V9X_GA102_PS20_C_FOG;
+    if (program->major == 3ul) {
+        samplers->words = V9X_GA102_PS30_C_CONST +
+                          v9x_ga102_ps20_reach(program) * 4ul;
+        samplers->handle = V9X_GA102_PS30_C_HANDLE;
+        samplers->fog = V9X_GA102_PS30_C_FOG;
+    }
     for (index = 0ul; index < program->count; ++index) {
         inst = &program->inst[index];
         if (program->major == 1ul) {
@@ -265,7 +452,7 @@ void v9x_ga102_ps20_scan(const V9X_SM_PROGRAM *program,
             }
             continue;
         }
-        if (inst->op == V9X_SM_OP_TEX &&
+        if (v9x_ga102_ps20_is_lookup(inst->op) &&
             inst->src[1].index < V9X_GA102_PS20_SAMPLERS) {
             samplers->used |= 1ul << inst->src[1].index;
         }
@@ -305,6 +492,23 @@ static v9x_u32 v9x_ga102_ps20_picks(v9x_u32 swizzle)
            (1ul << ((swizzle >> 4) & 3ul)) | (1ul << ((swizzle >> 6) & 3ul));
 }
 
+/* A 3.0 input, by the varying its dcl names. */
+static void v9x_ga102_ps20_name_varying(V9X_GA102_PS20_GEN *gen, v9x_u32 n)
+{
+    v9x_u32 varying = n < V9X_GA102_PS20_INPUTS30 ? gen->varying[n]
+                                                  : V9X_GA102_PS20_NONE;
+
+    if (varying == V9X_GA102_PS20_NONE) {
+        gen->unsupported = 1ul;
+    } else if (varying < V9X_GA102_PS20_IN_TEXTURE) {
+        v9x_ga102_ps20_name(gen, gen->colour, V9X_GA102_PS20_COLOURS,
+                            varying);
+    } else {
+        v9x_ga102_ps20_name(gen, gen->coords, V9X_GA102_PS20_TEXCOORDS,
+                            varying - V9X_GA102_PS20_IN_TEXTURE);
+    }
+}
+
 static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
                                        const V9X_SM_REG *src)
 {
@@ -312,7 +516,17 @@ static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
     v9x_u32 reads = v9x_ga102_ps20_picks(src->swizzle);
 
     if (src->rel != 0u) {
-        gen->unsupported = 1ul;
+        /* v#[aL]: any input there is. */
+        if (gen->sm3 == 0ul || src->file != V9X_SM_FILE_INPUT ||
+            src->rel_file != V9X_SM_FILE_LOOP) {
+            gen->unsupported = 1ul;
+            return;
+        }
+        for (n = 0ul; n < V9X_GA102_PS20_INPUTS30; ++n) {
+            if (gen->varying[n] != V9X_GA102_PS20_NONE) {
+                v9x_ga102_ps20_name_varying(gen, n);
+            }
+        }
         return;
     }
     switch (src->file) {
@@ -323,7 +537,14 @@ static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
         }
         break;
     case V9X_SM_FILE_INPUT:
+        if (gen->sm3 != 0ul) {
+            v9x_ga102_ps20_name_varying(gen, n);
+            break;
+        }
         v9x_ga102_ps20_name(gen, gen->colour, V9X_GA102_PS20_COLOURS, n);
+        break;
+    case V9X_SM_FILE_MISCTYPE:
+        v9x_ga102_ps20_name(gen, gen->misc, 2ul, n);
         break;
     case V9X_SM_FILE_TEXTURE:
         if (gen->ps1x != 0ul && gen->ps14 == 0ul) {
@@ -380,6 +601,9 @@ static void v9x_ga102_ps20_name_result(V9X_GA102_PS20_GEN *gen,
     case V9X_SM_FILE_DEPTHOUT:
         gen->depth = 1ul;
         break;
+    case V9X_SM_FILE_PREDICATE:
+        gen->predicates = 1ul;
+        break;
     default:
         gen->unsupported = 1ul;
         break;
@@ -410,13 +634,63 @@ static void v9x_ga102_ps20_name_stage(V9X_GA102_PS20_GEN *gen,
     }
 }
 
-/* Rows of a matrix form, and the channels each multiplies. */
-static void v9x_ga102_ps20_matrix_size(v9x_u32 op, v9x_u32 *rows,
-                                       v9x_u32 *columns)
+/* A dcl: a sampler's kind, or which varying a 3.0 input is. One that the
+ * vertex does not carry stays NONE, which only matters if it is read. */
+static void v9x_ga102_ps20_name_dcl(V9X_GA102_PS20_GEN *gen,
+                                    const V9X_SM_INST *inst)
 {
-    *rows = op == V9X_SM_OP_M4X4 || op == V9X_SM_OP_M3X4 ? 4ul :
-            op == V9X_SM_OP_M3X2 ? 2ul : 3ul;
-    *columns = op == V9X_SM_OP_M4X4 || op == V9X_SM_OP_M4X3 ? 4ul : 3ul;
+    v9x_u32 n = inst->dst.index;
+    v9x_u32 which = inst->imm[1];
+
+    if (inst->dst.file == V9X_SM_FILE_SAMPLER &&
+        n < V9X_GA102_PS20_SAMPLERS) {
+        gen->type[n] = inst->imm[2];
+    }
+    if (gen->sm3 == 0ul || inst->dst.file != V9X_SM_FILE_INPUT ||
+        n >= V9X_GA102_PS20_INPUTS30) {
+        return;
+    }
+    if (inst->imm[0] == V9X_GA102_PS20_USAGE_COLOUR &&
+        which < V9X_GA102_PS20_COLOURS) {
+        gen->varying[n] = V9X_GA102_PS20_IN_COLOUR + which;
+    } else if (inst->imm[0] == V9X_GA102_PS20_USAGE_TEXCOORD &&
+               which < V9X_GA102_PS20_TEXCOORDS) {
+        gen->varying[n] = V9X_GA102_PS20_IN_TEXTURE + which;
+    }
+}
+
+/* Whether the instruction is 3.0's flow control, and what it names: ifc and
+ * breakc compare two values. */
+static int v9x_ga102_ps20_name_flow(V9X_GA102_PS20_GEN *gen,
+                                    const V9X_SM_INST *inst)
+{
+    switch (inst->op) {
+    case V9X_SM_OP_IFC:
+    case V9X_SM_OP_BREAKC:
+        v9x_ga102_ps20_name_source(gen, &inst->src[0]);
+        v9x_ga102_ps20_name_source(gen, &inst->src[1]);
+        break;
+    case V9X_SM_OP_REP:
+    case V9X_SM_OP_LOOP:
+        gen->loop_registers = 1ul;
+        break;
+    case V9X_SM_OP_IF:
+    case V9X_SM_OP_BREAKP:
+    case V9X_SM_OP_ELSE:
+    case V9X_SM_OP_ENDIF:
+    case V9X_SM_OP_ENDREP:
+    case V9X_SM_OP_ENDLOOP:
+    case V9X_SM_OP_BREAK:
+    case V9X_SM_OP_CALL:
+    case V9X_SM_OP_CALLNZ:
+    case V9X_SM_OP_RET:
+    case V9X_SM_OP_LABEL:
+        break;
+    default:
+        return 0;
+    }
+    gen->flow = 1ul;
+    return 1;
 }
 
 static void v9x_ga102_ps20_name_inst(V9X_GA102_PS20_GEN *gen,
@@ -425,17 +699,26 @@ static void v9x_ga102_ps20_name_inst(V9X_GA102_PS20_GEN *gen,
     v9x_u32 s;
 
     if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
-        gen->unsupported = 1ul;
-        return;
+        /* texkill is refused with one: the pages do not say which of p0's
+         * channels it would go by. */
+        if (gen->sm3 == 0ul || inst->op == V9X_SM_OP_TEXKILL ||
+            (inst->pred.mod != V9X_SM_SRC_NONE &&
+             inst->pred.mod != V9X_SM_SRC_NOT)) {
+            gen->unsupported = 1ul;
+            return;
+        }
+        gen->predicates = 1ul;
     }
     if (inst->op == V9X_SM_OP_DCL) {
-        if (inst->dst.file == V9X_SM_FILE_SAMPLER &&
-            inst->dst.index < V9X_GA102_PS20_SAMPLERS) {
-            gen->type[inst->dst.index] = inst->imm[2];
-        }
+        v9x_ga102_ps20_name_dcl(gen, inst);
         return;
     }
     if (inst->op == V9X_SM_OP_NOP || inst->op == V9X_SM_OP_DEF) {
+        return;
+    }
+    if (gen->sm3 != 0ul &&
+        (inst->op == V9X_SM_OP_DEFI || inst->op == V9X_SM_OP_DEFB ||
+         v9x_ga102_ps20_name_flow(gen, inst))) {
         return;
     }
     if (inst->op == V9X_SM_OP_PHASE) {
@@ -451,17 +734,12 @@ static void v9x_ga102_ps20_name_inst(V9X_GA102_PS20_GEN *gen,
     }
     for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
         V9X_SM_REG src = inst->src[s];
-        v9x_u32 rows = 1ul;
-        v9x_u32 columns;
+        v9x_u32 rows = v9x_ga102_ps20_rows(inst, s);
 
         if (src.file == V9X_SM_FILE_SAMPLER &&
-            (inst->op != V9X_SM_OP_TEX || s != 1ul)) {
+            (!v9x_ga102_ps20_is_lookup(inst->op) || s != 1ul)) {
             gen->unsupported = 1ul;
             return;
-        }
-        if (inst->op >= V9X_SM_OP_M4X4 && inst->op <= V9X_SM_OP_M3X2 &&
-            s == 1ul) {
-            v9x_ga102_ps20_matrix_size(inst->op, &rows, &columns);
         }
         for (; rows != 0ul; --rows) {
             v9x_ga102_ps20_name_source(gen, &src);
@@ -603,14 +881,54 @@ static void v9x_ga102_ps20_add_bits(V9X_GA102_PS20_GEN *gen, v9x_u32 dst,
 static v9x_u32 v9x_ga102_ps20_base(const V9X_GA102_PS20_GEN *gen,
                                    const V9X_SM_REG *src)
 {
+    v9x_u32 varying;
+
     switch (src->file) {
     case V9X_SM_FILE_TEMP:
         return gen->temp[src->index];
     case V9X_SM_FILE_INPUT:
+        if (gen->sm3 != 0ul) {
+            varying = gen->varying[src->index];
+            return varying < V9X_GA102_PS20_IN_TEXTURE ?
+                       gen->colour[varying] :
+                       gen->coords[varying - V9X_GA102_PS20_IN_TEXTURE];
+        }
         return gen->colour[src->index];
+    case V9X_SM_FILE_MISCTYPE:
+        return gen->misc[src->index];
     default:
         return gen->ps1x != 0ul && gen->ps14 == 0ul ? gen->treg[src->index]
                                                     : gen->coords[src->index];
+    }
+}
+
+/* Lane lane of v#[aL] into scratch: the chip has no index into registers, so
+ * every input there is has its turn. One there is not reads zero. */
+static void v9x_ga102_ps20_relative(V9X_GA102_PS20_GEN *gen,
+                                    const V9X_SM_REG *src, v9x_u32 lane,
+                                    v9x_u32 scratch)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    V9X_SM_REG at = *src;
+    v9x_u32 n;
+
+    if (gen->al == V9X_GA102_PS20_NONE) {
+        gen->unsupported = 1ul;             /* outside a loop */
+        return;
+    }
+    v9x_ga102_sh_mov(sh, scratch, RZ);
+    for (n = 0ul; n < V9X_GA102_PS20_INPUTS30; ++n) {
+        if (gen->varying[n] == V9X_GA102_PS20_NONE) {
+            continue;
+        }
+        at.index = (v9x_u16)n;
+        v9x_ga102_sh_imm(sh, v9x_ga102_ps20_bits(
+                                 (float)((v9x_s32)n - (v9x_s32)src->index)));
+        v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED_INDEX, V9X_GA102_SH_CC_EQ,
+                           R(gen->al), IMM);
+        v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED_INDEX);
+        v9x_ga102_sh_mov(sh, scratch,
+                         R(v9x_ga102_ps20_base(gen, &at) + lane));
     }
 }
 
@@ -632,9 +950,15 @@ static v9x_u32 v9x_ga102_ps20_source(V9X_GA102_PS20_GEN *gen,
     v9x_u32 x;
 
     at.index = (v9x_u16)index;
-    if (src->file == V9X_SM_FILE_CONST) {
-        x = index < (gen->ps1x != 0ul ? 8ul : V9X_GA102_PS20_CONSTANTS)
-                ? C(V9X_GA102_PS20_C_CONST + index * 4ul + lane) : RZ;
+    if (src->rel != 0u) {
+        v9x_ga102_ps20_relative(gen, src, lane, scratch);
+        x = scratch;
+    } else if (src->file == V9X_SM_FILE_CONST) {
+        x = index < gen->c_count ? C(gen->c_first + index * 4ul + lane) : RZ;
+    } else if (src->file == V9X_SM_FILE_MISCTYPE) {
+        /* vPos has no z and w; vFace is the same in every channel. */
+        x = index == V9X_GA102_PS20_VFACE ? R(gen->misc[index]) :
+            lane < 2ul ? R(gen->misc[index] + lane) : RZ;
     } else {
         x = R(v9x_ga102_ps20_base(gen, &at) + lane);
     }
@@ -999,6 +1323,14 @@ static int v9x_ga102_ps20_each(V9X_GA102_PS20_GEN *gen,
     case V9X_SM_OP_ABS:
         v9x_ga102_ps20_add(gen, to, ABS(v9x_ga102_ps20_plain(a)), RZ);
         return 0;
+    case V9X_SM_OP_DSX:
+    case V9X_SM_OP_DSY:
+        a = v9x_ga102_ps20_reg(gen, v9x_ga102_ps20_signed(gen, a, 0ul), 0ul);
+        c = inst->op == V9X_SM_OP_DSX ? V9X_GA102_SH_ACROSS :
+                                        V9X_GA102_SH_DOWN;
+        v9x_ga102_sh_neighbour(sh, work, a, c);
+        v9x_ga102_sh_difference(sh, out, work, a, c);
+        return sat;
     case V9X_SM_OP_MOV:
         if (sat || (a & V9X_GA102_SH_MODS) != 0ul) {
             v9x_ga102_ps20_add(gen, to, a, RZ);
@@ -1129,6 +1461,75 @@ static void v9x_ga102_ps20_finish1x(V9X_GA102_PS20_GEN *gen,
     }
 }
 
+/* p0's channel the instruction's channel c goes by, as a predicate. */
+static v9x_u32 v9x_ga102_ps20_channel(const V9X_SM_REG *pred, v9x_u32 c)
+{
+    return (V9X_GA102_PS20_PRED_P0 +
+            (((v9x_u32)pred->swizzle >> (2ul * c)) & 3ul)) |
+           (pred->mod == V9X_SM_SRC_NOT ? V9X_GA102_SH_PNOT : 0ul);
+}
+
+/*
+ * The predicate under which channel c of the instruction's result counts: the
+ * pixel is in, and p0 says so. PT when it always does. Uses P0 and the
+ * intermediate.
+ */
+static v9x_u32 v9x_ga102_ps20_guard(V9X_GA102_PS20_GEN *gen,
+                                    const V9X_SM_INST *inst, v9x_u32 c)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    int predicated = (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
+
+    if (!predicated) {
+        return gen->frames != 0ul ? V9X_GA102_PS20_PRED_IN : V9X_GA102_SH_PT;
+    }
+    if (gen->frames == 0ul) {
+        return v9x_ga102_ps20_channel(&inst->pred, c);
+    }
+    /* What the pixel is out by, which is 0 when it is in, or 1 where p0
+     * says no. */
+    v9x_ga102_sh_imm(sh, V9X_GA102_PS20_ONE);
+    v9x_ga102_sh_sel(sh, work, R(V9X_GA102_PS20_R_OUT), IMM,
+                     v9x_ga102_ps20_channel(&inst->pred, c));
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_EQ, work, RZ);
+    return V9X_GA102_PS20_PRED;
+}
+
+/* The next instruction only where guard holds. */
+static void v9x_ga102_ps20_only(V9X_GA102_PS20_GEN *gen, v9x_u32 guard)
+{
+    if (guard != V9X_GA102_SH_PT) {
+        v9x_ga102_sh_predicate(&gen->sh, guard);
+    }
+}
+
+/* The four registers from from on into the destination's written channels,
+ * where they count. */
+static void v9x_ga102_ps20_put(V9X_GA102_PS20_GEN *gen,
+                               const V9X_SM_INST *inst, v9x_u32 to,
+                               v9x_u32 from)
+{
+    v9x_u32 guard;
+    v9x_u32 c;
+
+    for (c = 0ul; c < 4ul; ++c) {
+        if ((inst->dst.mask & (1u << c)) != 0u) {
+            guard = v9x_ga102_ps20_guard(gen, inst, c);
+            v9x_ga102_ps20_only(gen, guard);
+            v9x_ga102_sh_mov(&gen->sh, R(to + c), R(from + c));
+        }
+    }
+}
+
+/* Whether what the instruction writes may not count for every pixel. */
+static int v9x_ga102_ps20_guarded(const V9X_GA102_PS20_GEN *gen,
+                                  const V9X_SM_INST *inst)
+{
+    return gen->frames != 0ul ||
+           (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
+}
+
 static void v9x_ga102_ps20_write(V9X_GA102_PS20_GEN *gen,
                                  const V9X_SM_REG *dst, v9x_u32 from)
 {
@@ -1155,8 +1556,8 @@ static void v9x_ga102_ps20_arithmetic(V9X_GA102_PS20_GEN *gen,
         depth.dst.index = V9X_GA102_PS20_TEMPS;     /* no source's */
         depth.dst.mask = 1u;
         v9x_ga102_ps20_compute(gen, &depth, V9X_GA102_PS20_R_RESULT, 0);
-        v9x_ga102_sh_mov(&gen->sh, R(V9X_GA102_PS20_R_DEPTH),
-                         R(V9X_GA102_PS20_R_RESULT));
+        v9x_ga102_ps20_put(gen, &depth, V9X_GA102_PS20_R_DEPTH,
+                           V9X_GA102_PS20_R_RESULT);
         return;
     }
     if (gen->ps1x != 0ul) {
@@ -1165,9 +1566,10 @@ static void v9x_ga102_ps20_arithmetic(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_write(gen, &inst->dst, V9X_GA102_PS20_R_RESULT);
         return;
     }
-    if (v9x_ga102_ps20_aliased(inst)) {
+    if (v9x_ga102_ps20_guarded(gen, inst) || v9x_ga102_ps20_aliased(inst)) {
         v9x_ga102_ps20_compute(gen, inst, V9X_GA102_PS20_R_RESULT, sat);
-        v9x_ga102_ps20_write(gen, &inst->dst, V9X_GA102_PS20_R_RESULT);
+        v9x_ga102_ps20_put(gen, inst, v9x_ga102_ps20_target(gen, &inst->dst),
+                           V9X_GA102_PS20_R_RESULT);
         return;
     }
     v9x_ga102_ps20_compute(gen, inst, v9x_ga102_ps20_target(gen, &inst->dst),
@@ -1191,13 +1593,17 @@ static void v9x_ga102_ps20_pair(V9X_GA102_PS20_GEN *gen,
 
 /*
  * Sampler n's texel into the four registers from to on, its coordinates in
- * those from at on, biased by register bias (RZ for none). A cube's
+ * those from at on, biased by register bias (RZ for none), or at the level in
+ * it, as lod says (V9X_GA102_SH_LOD_*); or with the level that the gradients
+ * in the four registers from bias on give (V9X_GA102_PS20_GRADIENTS). A cube's
  * direction is divided by its largest magnitude first, in place, as Mesa's
  * older compiler does for every chip.
  */
+#define V9X_GA102_PS20_GRADIENTS     0x100ul
+
 static void v9x_ga102_ps20_lookup(V9X_GA102_PS20_GEN *gen, v9x_u32 n,
-                                  v9x_u32 type, v9x_u32 at, v9x_u32 bias,
-                                  v9x_u32 to)
+                                  v9x_u32 type, v9x_u32 at, v9x_u32 lod,
+                                  v9x_u32 bias, v9x_u32 to)
 {
     struct v9x_ga102_sh *sh = &gen->sh;
     v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
@@ -1220,16 +1626,34 @@ static void v9x_ga102_ps20_lookup(V9X_GA102_PS20_GEN *gen, v9x_u32 n,
     }
     /* live clear: a later fetch may take its coordinates, and so its level
      * of detail, from this one. */
+    if (lod == V9X_GA102_PS20_GRADIENTS) {
+        v9x_ga102_sh_tex_gradients(sh, R(to), R(to + 2ul), R(at), bias, 0ul,
+                                   gen->c_handle + n, 0xful, 0ul);
+        return;
+    }
     v9x_ga102_sh_tex(sh, R(to), R(to + 2ul), R(at), bias, 0ul,
-                     V9X_GA102_PS20_C_HANDLE + n,
+                     gen->c_handle + n,
                      type == V9X_GA102_PS20_2D ? V9X_GA102_SH_TEX_2D :
                      type == V9X_GA102_PS20_CUBE ? V9X_GA102_SH_TEX_CUBE :
                                                    V9X_GA102_SH_TEX_3D,
-                     bias == RZ ? V9X_GA102_SH_LOD_AUTO :
-                                  V9X_GA102_SH_LOD_BIAS, 0xful, 0ul);
+                     lod, 0xful, 0ul);
 }
 
-/* texld, texldp and texldb of 2.0. */
+/* texldd's src2 and src3, du/dx du/dy dv/dx dv/dy. */
+static void v9x_ga102_ps20_gradients(V9X_GA102_PS20_GEN *gen,
+                                     const V9X_SM_INST *inst)
+{
+    v9x_u32 k;
+
+    for (k = 0ul; k < 4ul; ++k) {
+        v9x_ga102_ps20_add(gen, R(V9X_GA102_PS20_R_RESULT2 + k),
+                           v9x_ga102_ps20_source(gen,
+                                                 &inst->src[2ul + (k & 1ul)],
+                                                 0ul, k >> 1, 0ul), RZ);
+    }
+}
+
+/* texld, texldp and texldb of 2.0, and 3.0's texldl and texldd. */
 static void v9x_ga102_ps20_texld(V9X_GA102_PS20_GEN *gen,
                                  const V9X_SM_INST *inst)
 {
@@ -1240,38 +1664,51 @@ static void v9x_ga102_ps20_texld(V9X_GA102_PS20_GEN *gen,
     v9x_u32 at = V9X_GA102_PS20_R_COORDS;
     v9x_u32 to = V9X_GA102_PS20_R_TEXEL;
     v9x_u32 bias = RZ;
+    v9x_u32 lod = V9X_GA102_SH_LOD_AUTO;
     v9x_u32 type;
     v9x_u32 count;
     v9x_u32 x;
     v9x_u32 c;
+    int plain = inst->op == V9X_SM_OP_TEX;
     int whole = inst->dst.file == V9X_SM_FILE_TEMP &&
                 inst->dst.mask == 0xfu &&
                 (inst->dst.mod & V9X_SM_DST_SAT) == 0u &&
-                inst->src[1].swizzle == V9X_GA102_PS20_IDENTITY;
+                inst->src[1].swizzle == V9X_GA102_PS20_IDENTITY &&
+                !v9x_ga102_ps20_guarded(gen, inst);
 
-    if (n >= V9X_GA102_PS20_SAMPLERS || src->file == V9X_SM_FILE_CONST) {
+    if (n >= V9X_GA102_PS20_SAMPLERS ||
+        (src->file == V9X_SM_FILE_CONST && gen->sm3 == 0ul)) {
         gen->unsupported = 1ul;
         return;
     }
     type = gen->type[n];
-    if (type < V9X_GA102_PS20_2D || type > V9X_GA102_PS20_VOLUME) {
+    if (type < V9X_GA102_PS20_2D || type > V9X_GA102_PS20_VOLUME ||
+        (inst->op == V9X_SM_OP_TEXLDD && type != V9X_GA102_PS20_2D)) {
         gen->unsupported = 1ul;
         return;
     }
     count = type == V9X_GA102_PS20_2D ? 2ul : 3ul;
-    if ((inst->control & V9X_SM_TEX_BIAS) != 0u) {
+    if (inst->op == V9X_SM_OP_TEXLDD) {
+        lod = V9X_GA102_PS20_GRADIENTS;
+        bias = R(V9X_GA102_PS20_R_RESULT2);
+        v9x_ga102_ps20_gradients(gen, inst);
+    } else if (!plain || (inst->control & V9X_SM_TEX_BIAS) != 0u) {
+        lod = plain ? V9X_GA102_SH_LOD_BIAS : V9X_GA102_SH_LOD_LEVEL;
         bias = R(V9X_GA102_PS20_R_BIAS);
         v9x_ga102_ps20_add(gen, bias, v9x_ga102_ps20_source(gen, src, 0ul,
                                                             3ul, 0ul), RZ);
     }
-    if ((inst->control & V9X_SM_TEX_PROJECT) != 0u) {
+    if (plain && (inst->control & V9X_SM_TEX_PROJECT) != 0u) {
         v9x_ga102_sh_mufu(sh, work, V9X_GA102_SH_MUFU_RCP,
                           v9x_ga102_ps20_source(gen, src, 0ul, 3ul, 0ul));
         for (c = 0ul; c < count; ++c) {
             v9x_ga102_ps20_mul(gen, R(at + c), work,
                                v9x_ga102_ps20_source(gen, src, 0ul, c, 0ul));
         }
-    } else if (type != V9X_GA102_PS20_CUBE &&
+    } else if (type != V9X_GA102_PS20_CUBE && src->rel == 0u &&
+               (src->file == V9X_SM_FILE_TEMP ||
+                src->file == V9X_SM_FILE_INPUT ||
+                src->file == V9X_SM_FILE_TEXTURE) &&
                src->mod == V9X_SM_SRC_NONE &&
                src->swizzle == V9X_GA102_PS20_IDENTITY) {
         at = v9x_ga102_ps20_base(gen, src);
@@ -1285,7 +1722,7 @@ static void v9x_ga102_ps20_texld(V9X_GA102_PS20_GEN *gen,
     if (whole) {
         to = gen->temp[inst->dst.index];
     }
-    v9x_ga102_ps20_lookup(gen, n, type, at, bias, to);
+    v9x_ga102_ps20_lookup(gen, n, type, at, lod, bias, to);
     if (whole) {
         return;
     }
@@ -1298,7 +1735,8 @@ static void v9x_ga102_ps20_texld(V9X_GA102_PS20_GEN *gen,
                                   SAT(R(V9X_GA102_PS20_R_RESULT + c)) :
                                   R(V9X_GA102_PS20_R_RESULT + c), x, RZ);
     }
-    v9x_ga102_ps20_write(gen, &inst->dst, V9X_GA102_PS20_R_RESULT);
+    v9x_ga102_ps20_put(gen, inst, v9x_ga102_ps20_target(gen, &inst->dst),
+                       V9X_GA102_PS20_R_RESULT);
 }
 
 /* The four coordinates a 1.4 texld or texcrd takes: the source swizzled, x
@@ -1368,7 +1806,7 @@ static void v9x_ga102_ps20_texture14(V9X_GA102_PS20_GEN *gen,
     v9x_ga102_ps20_lookup(gen, stage,
                           (gen->desc->cube & (1ul << stage)) != 0ul ?
                               V9X_GA102_PS20_CUBE : V9X_GA102_PS20_2D,
-                          V9X_GA102_PS20_R_COORDS, RZ,
+                          V9X_GA102_PS20_R_COORDS, V9X_GA102_SH_LOD_AUTO, RZ,
                           V9X_GA102_PS20_R_TEXEL);
     v9x_ga102_ps20_write(gen, &inst->dst, V9X_GA102_PS20_R_TEXEL);
 }
@@ -1377,10 +1815,15 @@ static void v9x_ga102_ps20_texture14(V9X_GA102_PS20_GEN *gen,
 static void v9x_ga102_ps20_kill(V9X_GA102_PS20_GEN *gen, v9x_u32 reg)
 {
     v9x_u32 least = R(V9X_GA102_PS20_R_KILL);
+    v9x_u32 to = gen->frames != 0ul ? R(V9X_GA102_PS20_R_WORK) : least;
     v9x_u32 c;
 
     for (c = 0ul; c < 3ul; ++c) {
-        v9x_ga102_sh_fmin(&gen->sh, least, least, R(reg + c));
+        v9x_ga102_sh_fmin(&gen->sh, to, c == 0ul ? least : to, R(reg + c));
+    }
+    if (to != least) {
+        v9x_ga102_sh_predicate(&gen->sh, V9X_GA102_PS20_PRED_IN);
+        v9x_ga102_sh_mov(&gen->sh, least, to);
     }
 }
 
@@ -1615,7 +2058,8 @@ static void v9x_ga102_ps20_stage1x(V9X_GA102_PS20_GEN *gen,
         break;
     }
     /* The texel first beside, as the luminance reads the source after. */
-    v9x_ga102_ps20_lookup(gen, stage, type, at, RZ, V9X_GA102_PS20_R_TEXEL);
+    v9x_ga102_ps20_lookup(gen, stage, type, at, V9X_GA102_SH_LOD_AUTO, RZ,
+                          V9X_GA102_PS20_R_TEXEL);
     if (inst->op == V9X_SM_OP_TEXBEML) {
         v9x_ga102_ps20_luminance(gen, inst, V9X_GA102_PS20_R_TEXEL);
     }
@@ -1669,6 +2113,42 @@ static void v9x_ga102_ps20_inputs(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
     }
 }
 
+/*
+ * vPos and vFace. The chip's position is the pixel's centre, half a pixel past
+ * the whole number Direct3D 9 gives, and is not over w. The face is made the
+ * sign of 1: its all ones are no number, so not equal to 0 in the comparison
+ * that also holds for those.
+ */
+static void v9x_ga102_ps20_misc(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 at = gen->misc[V9X_GA102_PS20_VPOS];
+    v9x_u32 face = gen->misc[V9X_GA102_PS20_VFACE];
+    v9x_u32 c;
+
+    if (at != V9X_GA102_PS20_NONE) {
+        v9x_ga102_sph_pixel_position(header);
+        for (c = 0ul; c < 2ul; ++c) {
+            v9x_ga102_sh_ipa(sh, R(at + c),
+                             V9X_GA102_PS20_ATTR_POSITION + 4ul * c,
+                             V9X_GA102_SH_IPA_PASS);
+        }
+        for (c = 0ul; c < 2ul; ++c) {
+            v9x_ga102_ps20_add_bits(gen, R(at + c), R(at + c),
+                                    V9X_GA102_PS20_MINUS_HALF);
+        }
+    }
+    if (face != V9X_GA102_PS20_NONE) {
+        v9x_ga102_sh_ipa(sh, R(face), V9X_GA102_PS20_ATTR_FACE,
+                         V9X_GA102_SH_IPA_FLAT);
+        v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_NEU,
+                           R(face), RZ);
+        v9x_ga102_ps20_load(gen, R(face), V9X_GA102_PS20_MINUS_ONE);
+        v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED);
+        v9x_ga102_ps20_load(gen, R(face), V9X_GA102_PS20_ONE);
+    }
+}
+
 /* Zero in the channels of the register at base that mask names. */
 static void v9x_ga102_ps20_zero(V9X_GA102_PS20_GEN *gen, v9x_u32 base,
                                 v9x_u32 mask)
@@ -1701,16 +2181,448 @@ static void v9x_ga102_ps20_outputs(V9X_GA102_PS20_GEN *gen)
             v9x_ga102_ps20_clamp(gen, R(V9X_GA102_PS20_R_OC + c));
         }
         for (c = 0ul; c < 3ul; ++c) {
-            v9x_ga102_sh_fadd(sh, R(c), R(c),
-                              NEG(C(V9X_GA102_PS20_C_FOG + c)));
-            v9x_ga102_sh_fmad(sh, R(c), R(c), factor,
-                              C(V9X_GA102_PS20_C_FOG + c));
+            v9x_ga102_sh_fadd(sh, R(c), R(c), NEG(C(gen->c_fog + c)));
+            v9x_ga102_sh_fmad(sh, R(c), R(c), factor, C(gen->c_fog + c));
         }
     }
     if (gen->depth != 0ul) {
         v9x_ga102_ps20_clamp(gen, R(V9X_GA102_PS20_R_DEPTH));
     }
 }
+
+/* ---- 3.0's flow control. ---- */
+
+/* The comparison's code. Only not-equal holds for what is no number, as in
+ * C. */
+static v9x_u32 v9x_ga102_ps20_compare(v9x_u32 control)
+{
+    switch (control) {
+    case V9X_SM_CMP_GT:
+        return V9X_GA102_SH_CC_GT;
+    case V9X_SM_CMP_EQ:
+        return V9X_GA102_SH_CC_EQ;
+    case V9X_SM_CMP_GE:
+        return V9X_GA102_SH_CC_GE;
+    case V9X_SM_CMP_LT:
+        return V9X_GA102_SH_CC_LT;
+    case V9X_SM_CMP_LE:
+        return V9X_GA102_SH_CC_LE;
+    default:
+        return V9X_GA102_SH_CC_NEU;
+    }
+}
+
+/* setp: p0's written channels, where they count. */
+static void v9x_ga102_ps20_setp(V9X_GA102_PS20_GEN *gen,
+                                const V9X_SM_INST *inst)
+{
+    v9x_u32 guard;
+    v9x_u32 a;
+    v9x_u32 b;
+    v9x_u32 c;
+
+    for (c = 0ul; c < 4ul; ++c) {
+        if ((inst->dst.mask & (1u << c)) == 0u) {
+            continue;
+        }
+        a = v9x_ga102_ps20_reg(
+            gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, c, 0ul),
+            0ul);
+        b = v9x_ga102_ps20_source(gen, &inst->src[1], 0ul, c, 1ul);
+        guard = v9x_ga102_ps20_guard(gen, inst, c);
+        v9x_ga102_ps20_only(gen, guard);
+        v9x_ga102_sh_fsetp(&gen->sh, V9X_GA102_PS20_PRED_P0 + c,
+                           v9x_ga102_ps20_compare(inst->control), a, b);
+    }
+}
+
+/* The predicate that says what a branch turns on: a boolean constant or p0 at
+ * flag, or with flag null the comparison of ifc and breakc. */
+static v9x_u32 v9x_ga102_ps20_test(V9X_GA102_PS20_GEN *gen,
+                                   const V9X_SM_INST *inst,
+                                   const V9X_SM_REG *flag)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 a;
+
+    if (flag == 0) {
+        a = v9x_ga102_ps20_reg(
+            gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 0ul, 0ul),
+            0ul);
+        v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED,
+                           v9x_ga102_ps20_compare(inst->control), a,
+                           v9x_ga102_ps20_source(gen, &inst->src[1], 0ul, 0ul,
+                                                 1ul));
+        return V9X_GA102_PS20_PRED;
+    }
+    if (flag->rel != 0u || (flag->mod != V9X_SM_SRC_NONE &&
+                            flag->mod != V9X_SM_SRC_NOT)) {
+        gen->unsupported = 1ul;
+        return V9X_GA102_SH_PT;
+    }
+    if (flag->file == V9X_SM_FILE_PREDICATE) {
+        return v9x_ga102_ps20_channel(flag, 0ul);
+    }
+    if (flag->file != V9X_SM_FILE_CONSTBOOL ||
+        flag->index >= V9X_GA102_PS30_FLAGS) {
+        gen->unsupported = 1ul;
+        return V9X_GA102_SH_PT;
+    }
+    a = v9x_ga102_ps20_reg(gen, C(V9X_GA102_PS30_C_BOOL + flag->index), 0ul);
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED,
+                       flag->mod == V9X_SM_SRC_NOT ? V9X_GA102_SH_CC_EQ :
+                                                     V9X_GA102_SH_CC_NE,
+                       a, RZ);
+    return V9X_GA102_PS20_PRED;
+}
+
+/* P1 again, after what the pixel is out by has changed. */
+static void v9x_ga102_ps20_settle(V9X_GA102_PS20_GEN *gen)
+{
+    v9x_ga102_sh_fsetp(&gen->sh, V9X_GA102_PS20_PRED_IN, V9X_GA102_SH_CC_EQ,
+                       R(V9X_GA102_PS20_R_OUT), RZ);
+}
+
+/* One more thing open, whose test is predicate test. */
+static struct v9x_ga102_ps20_frame *v9x_ga102_ps20_open(
+    V9X_GA102_PS20_GEN *gen, v9x_u32 test)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    struct v9x_ga102_ps20_frame *frame;
+    v9x_u32 out = R(V9X_GA102_PS20_R_OUT);
+    v9x_u32 further = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 by = R(V9X_GA102_PS20_R_WORK2);
+
+    if (gen->frames == V9X_GA102_PS20_FRAMES) {
+        gen->unsupported = 1ul;
+        return 0;
+    }
+    if (gen->frames == 0ul) {
+        v9x_ga102_sh_imm(sh, V9X_GA102_PS20_ONE);
+        v9x_ga102_sh_sel(sh, out, RZ, IMM, test);
+    } else {
+        v9x_ga102_ps20_add_bits(gen, further, out, V9X_GA102_PS20_ONE);
+        v9x_ga102_sh_imm(sh, V9X_GA102_PS20_ONE);
+        v9x_ga102_sh_sel(sh, by, RZ, IMM, test);
+        v9x_ga102_sh_sel(sh, out, by, further, V9X_GA102_PS20_PRED_IN);
+    }
+    v9x_ga102_ps20_settle(gen);
+    frame = &gen->frame[gen->frames++];
+    frame->loop = 0ul;
+    frame->skip = V9X_GA102_PS20_NONE;
+    return frame;
+}
+
+/* And one less. With nothing open every pixel is in, and nothing asks. */
+static void v9x_ga102_ps20_close(V9X_GA102_PS20_GEN *gen)
+{
+    v9x_u32 out = R(V9X_GA102_PS20_R_OUT);
+
+    --gen->frames;
+    if (gen->frames == 0ul) {
+        return;
+    }
+    v9x_ga102_ps20_add_bits(gen, out, out, V9X_GA102_PS20_MINUS_ONE);
+    v9x_ga102_sh_fmax(&gen->sh, out, out, RZ);
+    v9x_ga102_ps20_settle(gen);
+}
+
+/* A branch past what follows, for when no pixel of the group is in. */
+static v9x_u32 v9x_ga102_ps20_skip(V9X_GA102_PS20_GEN *gen)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+
+    v9x_ga102_sh_any(sh, V9X_GA102_PS20_PRED, V9X_GA102_PS20_PRED_IN);
+    v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED | V9X_GA102_SH_PNOT);
+    return v9x_ga102_sh_branch(sh);
+}
+
+static void v9x_ga102_ps20_land(V9X_GA102_PS20_GEN *gen, v9x_u32 skip)
+{
+    if (skip != V9X_GA102_PS20_NONE) {
+        v9x_ga102_sh_target(&gen->sh, skip, v9x_ga102_sh_label(&gen->sh));
+    }
+}
+
+/* Whether the half of an if after instruction at is worth a jump: it has a
+ * lookup, a loop or a call, or is long. */
+static int v9x_ga102_ps20_worth(const V9X_SM_PROGRAM *program, v9x_u32 at)
+{
+    v9x_u32 depth = 0ul;
+    v9x_u32 count;
+    v9x_u32 op;
+
+    for (count = 0ul; count < V9X_GA102_PS20_WORTH; ++count) {
+        ++at;
+        if (at >= program->count) {
+            return 0;
+        }
+        op = program->inst[at].op;
+        if (v9x_ga102_ps20_is_lookup(op) || op == V9X_SM_OP_REP ||
+            op == V9X_SM_OP_LOOP || op == V9X_SM_OP_CALL ||
+            op == V9X_SM_OP_CALLNZ) {
+            return 1;
+        }
+        if (op == V9X_SM_OP_IF || op == V9X_SM_OP_IFC) {
+            ++depth;
+        } else if (op == V9X_SM_OP_ENDIF || op == V9X_SM_OP_ELSE) {
+            if (depth == 0ul) {
+                return 0;
+            }
+            depth -= op == V9X_SM_OP_ENDIF ? 1ul : 0ul;
+        }
+    }
+    return 1;
+}
+
+static void v9x_ga102_ps20_if(V9X_GA102_PS20_GEN *gen, v9x_u32 at)
+{
+    const V9X_SM_INST *inst = &gen->program->inst[at];
+    struct v9x_ga102_ps20_frame *frame;
+
+    frame = v9x_ga102_ps20_open(
+        gen, v9x_ga102_ps20_test(gen, inst, inst->op == V9X_SM_OP_IF ?
+                                                &inst->src[0] : 0));
+    if (frame != 0 && v9x_ga102_ps20_worth(gen->program, at)) {
+        frame->skip = v9x_ga102_ps20_skip(gen);
+    }
+}
+
+/* What was out by 1 is in and the reverse; what is out by more stays. */
+static void v9x_ga102_ps20_else(V9X_GA102_PS20_GEN *gen, v9x_u32 at)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    struct v9x_ga102_ps20_frame *frame = &gen->frame[gen->frames - 1ul];
+    v9x_u32 out = R(V9X_GA102_PS20_R_OUT);
+
+    v9x_ga102_ps20_land(gen, frame->skip);
+    frame->skip = V9X_GA102_PS20_NONE;
+    v9x_ga102_sh_imm(sh, V9X_GA102_PS20_ONE);
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_LE, out, IMM);
+    v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED);
+    v9x_ga102_ps20_add_bits(gen, out, NEG(out), V9X_GA102_PS20_ONE);
+    v9x_ga102_ps20_settle(gen);
+    if (v9x_ga102_ps20_worth(gen->program, at)) {
+        frame->skip = v9x_ga102_ps20_skip(gen);
+    }
+}
+
+/*
+ * rep and loop: the turns left, and aL, are the same in every pixel. A turn is
+ * run whenever a pixel of the group is in, and the first is jumped over when
+ * none is.
+ */
+static void v9x_ga102_ps20_loop(V9X_GA102_PS20_GEN *gen,
+                                const V9X_SM_INST *inst)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    int counts = inst->op == V9X_SM_OP_LOOP;
+    const V9X_SM_REG *count = &inst->src[counts ? 1 : 0];
+    struct v9x_ga102_ps20_frame *frame;
+    v9x_u32 turns = gen->loop_registers + gen->loops * 2ul;
+    v9x_u32 i = V9X_GA102_PS30_C_INT + count->index * 4ul;
+
+    if (gen->loops == V9X_GA102_PS20_LOOPS ||
+        count->file != V9X_SM_FILE_CONSTINT ||
+        count->index >= V9X_GA102_PS30_FLAGS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    v9x_ga102_sh_mov(sh, R(turns), C(i));
+    if (counts) {
+        v9x_ga102_sh_mov(sh, R(turns + 1ul), C(i + 1ul));
+    }
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_GT, R(turns),
+                       RZ);
+    frame = v9x_ga102_ps20_open(gen, V9X_GA102_PS20_PRED);
+    if (frame == 0) {
+        return;
+    }
+    ++gen->loops;
+    frame->loop = 1ul;
+    frame->turns = turns;
+    frame->count = i;
+    frame->al = gen->al;
+    if (counts) {
+        gen->al = turns + 1ul;
+    }
+    frame->skip = v9x_ga102_ps20_skip(gen);
+    frame->top = v9x_ga102_sh_label(sh);
+}
+
+static void v9x_ga102_ps20_loop_end(V9X_GA102_PS20_GEN *gen,
+                                    const V9X_SM_INST *inst)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    struct v9x_ga102_ps20_frame *frame = &gen->frame[gen->frames - 1ul];
+    v9x_u32 turns = R(frame->turns);
+    v9x_u32 al = R(frame->turns + 1ul);
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+
+    v9x_ga102_ps20_add_bits(gen, turns, turns, V9X_GA102_PS20_MINUS_ONE);
+    if (inst->op == V9X_SM_OP_ENDLOOP) {
+        v9x_ga102_sh_fadd(sh, al, al, C(frame->count + 2ul));
+    }
+    /* Another turn: some are left, for a pixel that is in. */
+    v9x_ga102_sh_sel(sh, work, turns, RZ, V9X_GA102_PS20_PRED_IN);
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_GT, work, RZ);
+    v9x_ga102_sh_any(sh, V9X_GA102_PS20_PRED, V9X_GA102_PS20_PRED);
+    v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED);
+    v9x_ga102_sh_target(sh, v9x_ga102_sh_branch(sh), frame->top);
+    v9x_ga102_ps20_land(gen, frame->skip);
+    gen->al = frame->al;
+    --gen->loops;
+    v9x_ga102_ps20_close(gen);
+}
+
+/* break, breakc and breakp. */
+static void v9x_ga102_ps20_break(V9X_GA102_PS20_GEN *gen,
+                                 const V9X_SM_INST *inst)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 out = R(V9X_GA102_PS20_R_OUT);
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 ifs = 0ul;
+    v9x_u32 test;
+    v9x_u32 by;
+
+    while (ifs < gen->frames &&
+           gen->frame[gen->frames - 1ul - ifs].loop == 0ul) {
+        ++ifs;
+    }
+    if (ifs == gen->frames) {
+        gen->unsupported = 1ul;             /* no loop to leave */
+        return;
+    }
+    by = v9x_ga102_ps20_bits((float)(ifs + 1ul));
+    if (inst->op == V9X_SM_OP_BREAK) {
+        v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED_IN);
+        v9x_ga102_ps20_load(gen, out, by);
+    } else {
+        test = v9x_ga102_ps20_test(gen, inst, inst->op == V9X_SM_OP_BREAKP ?
+                                                  &inst->src[0] : 0);
+        v9x_ga102_sh_imm(sh, by);
+        v9x_ga102_sh_sel(sh, work, RZ, IMM, test ^ V9X_GA102_SH_PNOT);
+        v9x_ga102_sh_predicate(sh, V9X_GA102_PS20_PRED_IN);
+        v9x_ga102_sh_mov(sh, out, work);
+    }
+    v9x_ga102_ps20_settle(gen);
+}
+
+static void v9x_ga102_ps20_walk(V9X_GA102_PS20_GEN *gen, v9x_u32 from,
+                                v9x_u32 calls);
+
+/* A subroutine's body in place of the call; callnz as an if around it. */
+static void v9x_ga102_ps20_call(V9X_GA102_PS20_GEN *gen,
+                                const V9X_SM_INST *inst, v9x_u32 calls)
+{
+    const V9X_SM_PROGRAM *program = gen->program;
+    struct v9x_ga102_ps20_frame *frame = 0;
+    v9x_u32 at;
+
+    for (at = 0ul; at < program->count; ++at) {
+        if (program->inst[at].op == V9X_SM_OP_LABEL &&
+            program->inst[at].src[0].index == inst->src[0].index) {
+            break;
+        }
+    }
+    if (at == program->count || calls == V9X_GA102_PS20_CALLS) {
+        gen->unsupported = 1ul;
+        return;
+    }
+    if (inst->op == V9X_SM_OP_CALLNZ) {
+        frame = v9x_ga102_ps20_open(
+            gen, v9x_ga102_ps20_test(gen, inst, &inst->src[1]));
+        if (frame == 0) {
+            return;
+        }
+        frame->skip = v9x_ga102_ps20_skip(gen);
+    }
+    v9x_ga102_ps20_walk(gen, at + 1ul, calls + 1ul);
+    if (frame != 0) {
+        v9x_ga102_ps20_land(gen, frame->skip);
+        v9x_ga102_ps20_close(gen);
+    }
+}
+
+static void v9x_ga102_ps20_inst(V9X_GA102_PS20_GEN *gen,
+                                const V9X_SM_INST *inst);
+
+/* Whether the innermost thing open since base is a loop, or an if. */
+static int v9x_ga102_ps20_inside(V9X_GA102_PS20_GEN *gen, v9x_u32 base,
+                                 v9x_u32 loop)
+{
+    if (gen->frames == base ||
+        gen->frame[gen->frames - 1ul].loop != loop) {
+        gen->unsupported = 1ul;
+        return 0;
+    }
+    return 1;
+}
+
+/* A 3.0 program from instruction from to its ret, or for the main program to
+ * the first label. */
+static void v9x_ga102_ps20_walk(V9X_GA102_PS20_GEN *gen, v9x_u32 from,
+                                v9x_u32 calls)
+{
+    const V9X_SM_PROGRAM *program = gen->program;
+    const V9X_SM_INST *inst;
+    v9x_u32 base = gen->frames;
+    v9x_u32 at;
+
+    for (at = from; at < program->count && gen->unsupported == 0ul &&
+                    gen->sh.overflow == 0ul; ++at) {
+        inst = &program->inst[at];
+        switch (inst->op) {
+        case V9X_SM_OP_RET:
+        case V9X_SM_OP_LABEL:
+            if (gen->frames != base) {
+                gen->unsupported = 1ul;
+            }
+            return;
+        case V9X_SM_OP_IF:
+        case V9X_SM_OP_IFC:
+            v9x_ga102_ps20_if(gen, at);
+            break;
+        case V9X_SM_OP_ELSE:
+            if (v9x_ga102_ps20_inside(gen, base, 0ul)) {
+                v9x_ga102_ps20_else(gen, at);
+            }
+            break;
+        case V9X_SM_OP_ENDIF:
+            if (v9x_ga102_ps20_inside(gen, base, 0ul)) {
+                v9x_ga102_ps20_land(gen,
+                                    gen->frame[gen->frames - 1ul].skip);
+                v9x_ga102_ps20_close(gen);
+            }
+            break;
+        case V9X_SM_OP_REP:
+        case V9X_SM_OP_LOOP:
+            v9x_ga102_ps20_loop(gen, inst);
+            break;
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+            if (v9x_ga102_ps20_inside(gen, base, 1ul)) {
+                v9x_ga102_ps20_loop_end(gen, inst);
+            }
+            break;
+        case V9X_SM_OP_BREAK:
+        case V9X_SM_OP_BREAKC:
+        case V9X_SM_OP_BREAKP:
+            v9x_ga102_ps20_break(gen, inst);
+            break;
+        case V9X_SM_OP_CALL:
+        case V9X_SM_OP_CALLNZ:
+            v9x_ga102_ps20_call(gen, inst, calls);
+            break;
+        default:
+            v9x_ga102_ps20_inst(gen, inst);
+            break;
+        }
+    }
+}
+
+/* ---- Any instruction, and the program. ---- */
 
 static void v9x_ga102_ps20_inst(V9X_GA102_PS20_GEN *gen,
                                 const V9X_SM_INST *inst)
@@ -1721,6 +2633,11 @@ static void v9x_ga102_ps20_inst(V9X_GA102_PS20_GEN *gen,
     case V9X_SM_OP_NOP:
     case V9X_SM_OP_DCL:
     case V9X_SM_OP_DEF:
+    case V9X_SM_OP_DEFI:
+    case V9X_SM_OP_DEFB:
+        return;
+    case V9X_SM_OP_SETP:
+        v9x_ga102_ps20_setp(gen, inst);
         return;
     case V9X_SM_OP_PHASE:
         /* The temporaries' alphas do not outlive the marker. */
@@ -1740,7 +2657,7 @@ static void v9x_ga102_ps20_inst(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_stage1x(gen, inst);
     } else if (inst->op == V9X_SM_OP_TEXKILL) {
         v9x_ga102_ps20_kill(gen, v9x_ga102_ps20_base(gen, &inst->dst));
-    } else if (inst->op == V9X_SM_OP_TEX) {
+    } else if (v9x_ga102_ps20_is_lookup(inst->op)) {
         v9x_ga102_ps20_texld(gen, inst);
     } else {
         v9x_ga102_ps20_arithmetic(gen, inst);
@@ -1755,6 +2672,29 @@ static void v9x_ga102_ps20_begin(V9X_GA102_PS20_GEN *gen,
     v9x_u32 n;
 
     gen->desc = desc;
+    gen->program = program;
+    gen->sm3 = program->major == 3ul ? 1ul : 0ul;
+    gen->c_first = V9X_GA102_PS20_C_CONST;
+    gen->c_count = program->major == 1ul ? 8ul : V9X_GA102_PS20_CONSTANTS;
+    gen->c_handle = V9X_GA102_PS20_C_HANDLE;
+    gen->c_fog = V9X_GA102_PS20_C_FOG;
+    if (gen->sm3 != 0ul) {
+        gen->c_first = V9X_GA102_PS30_C_CONST;
+        gen->c_count = V9X_GA102_PS30_CONSTANTS;
+        gen->c_handle = V9X_GA102_PS30_C_HANDLE;
+        gen->c_fog = V9X_GA102_PS30_C_FOG;
+    }
+    for (n = 0ul; n < V9X_GA102_PS20_INPUTS30; ++n) {
+        gen->varying[n] = V9X_GA102_PS20_NONE;
+    }
+    gen->misc[0] = V9X_GA102_PS20_NONE;
+    gen->misc[1] = V9X_GA102_PS20_NONE;
+    gen->frames = 0ul;
+    gen->loops = 0ul;
+    gen->loop_registers = 0ul;
+    gen->al = V9X_GA102_PS20_NONE;
+    gen->flow = 0ul;
+    gen->predicates = 0ul;
     gen->ps1x = program->major == 1ul ? 1ul : 0ul;
     gen->ps14 = gen->ps1x != 0ul && program->minor == 4ul ? 1ul : 0ul;
     gen->max1x = desc->max1x != 0ul ? desc->max1x : V9X_GA102_PS20_ONE;
@@ -1793,6 +2733,48 @@ static void v9x_ga102_ps20_begin(V9X_GA102_PS20_GEN *gen,
     if (gen->ps1x != 0ul) {
         gen->temp_zero[0] |= 0xful & ~gen->temp_written[0];
     }
+    /* A write that may not count is none: all of it starts as zero. */
+    if (gen->flow != 0ul || gen->predicates != 0ul) {
+        for (n = 0ul; n < V9X_GA102_PS20_TEMPS; ++n) {
+            gen->temp_zero[n] = 0xful;
+        }
+        gen->oc_written = 0ul;
+    }
+    if (gen->loop_registers != 0ul) {
+        gen->loop_registers = gen->next;
+        gen->next += V9X_GA102_PS20_LOOPS * 2ul;
+    }
+}
+
+/* What a program finds before its first instruction. */
+static void v9x_ga102_ps20_start(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 n;
+
+    v9x_ga102_ps20_inputs(gen, header);
+    v9x_ga102_ps20_misc(gen, header);
+    for (n = 0ul; n < V9X_GA102_PS20_TEMPS; ++n) {
+        v9x_ga102_ps20_zero(gen, gen->temp[n], gen->temp_zero[n]);
+    }
+    for (n = 0ul; n < V9X_GA102_PS20_TREGS; ++n) {
+        v9x_ga102_ps20_zero(gen, gen->treg[n], gen->treg_zero[n]);
+    }
+    if (gen->ps1x == 0ul) {
+        v9x_ga102_ps20_zero(gen, V9X_GA102_PS20_R_OC,
+                            0xful & ~gen->oc_written);
+    }
+    if (gen->kills != 0ul) {
+        v9x_ga102_sh_mov(sh, R(V9X_GA102_PS20_R_KILL), RZ);
+    }
+    if (gen->depth != 0ul && gen->sm3 != 0ul) {
+        v9x_ga102_sh_mov(sh, R(V9X_GA102_PS20_R_DEPTH), RZ);
+    }
+    /* p0 is false: nothing is less than itself. */
+    for (n = 0ul; n < 4ul && gen->predicates != 0ul; ++n) {
+        v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED_P0 + n,
+                           V9X_GA102_SH_CC_LT, RZ, RZ);
+    }
 }
 
 v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
@@ -1806,7 +2788,7 @@ v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
     v9x_u32 n;
 
     if (program->pixel == 0ul || program->major == 0ul ||
-        program->major > 2ul || (program->major == 2ul &&
+        program->major > 3ul || (program->major != 1ul &&
                                  program->minor != 0ul) ||
         (program->major == 1ul && (program->minor == 0ul ||
                                    program->minor > 4ul))) {
@@ -1824,21 +2806,12 @@ v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
         return V9X_STATUS_UNSUPPORTED;
     }
 
-    v9x_ga102_ps20_inputs(&gen, words);
-    for (n = 0ul; n < V9X_GA102_PS20_TEMPS; ++n) {
-        v9x_ga102_ps20_zero(&gen, gen.temp[n], gen.temp_zero[n]);
+    v9x_ga102_ps20_start(&gen, words);
+    if (gen.sm3 != 0ul) {
+        v9x_ga102_ps20_walk(&gen, 0ul, 0ul);
     }
-    for (n = 0ul; n < V9X_GA102_PS20_TREGS; ++n) {
-        v9x_ga102_ps20_zero(&gen, gen.treg[n], gen.treg_zero[n]);
-    }
-    if (gen.ps1x == 0ul) {
-        v9x_ga102_ps20_zero(&gen, V9X_GA102_PS20_R_OC,
-                            0xful & ~gen.oc_written);
-    }
-    if (gen.kills != 0ul) {
-        v9x_ga102_sh_mov(&gen.sh, R(V9X_GA102_PS20_R_KILL), RZ);
-    }
-    for (n = 0ul; n < program->count && gen.unsupported == 0ul; ++n) {
+    for (n = 0ul; n < program->count && gen.unsupported == 0ul &&
+                  gen.sm3 == 0ul; ++n) {
         if (n + 1ul < program->count &&
             (program->inst[n + 1ul].flags & V9X_SM_INST_COISSUE) != 0u) {
             v9x_ga102_ps20_pair(&gen, &program->inst[n],

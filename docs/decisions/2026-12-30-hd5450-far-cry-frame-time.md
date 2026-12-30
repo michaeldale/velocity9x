@@ -6,7 +6,8 @@ AMD FX-6300, Windows 98 SE; boots 210 to 212. The Far Cry demo's level
 the game's own setting. Driver: main `be02f7d77`. Evidence:
 `docs/probe/hd5450-far-cry-frame-time-2026-12-30/`.
 
-Nothing is changed in the driver by this. It says what to change.
+The first three changes it asks for were made the same day and give 25.6
+frames a second for 15.8 ([below](#the-first-three-made)).
 
 ## Measured
 
@@ -58,8 +59,8 @@ back only after the writes ahead of it have reached the card.
 
 A trial build kept the last value read and read again only when it left too
 little room. Same place, same picture, 20.8 frames a second for 15.8: a third
-more. The trial is not in the tree. It does not reset the kept value if the
-engine is started a second time, which a real change must.
+more. It did not reset the kept value when the engine is started a second time;
+the change made does.
 
 ## A hypothesis that died
 
@@ -78,9 +79,54 @@ that reason. It is 0.3 ms a frame here, since the card has finished by then.
 4. Send only the state that changed since the last draw, as `vi_3d.c` does.
 5. Keep vertex buffers on the card. The largest change, and the last.
 
-Only the first is measured. The card's own limit is not known: it is idle too
-much now to show it. All five are in code that every Evergreen card shares, and
-Trinity in part, so each needs the test programs, and a run on more than Cedar
-before a release.
+## The first three, made
 
-One view was measured. Ashore, among the trees, has not been profiled.
+- The read pointer is kept, and read again only when the room it leaves is too
+  little. Both start-ups set it to zero with the ring.
+- A draw's flush goes into the ring behind it under one write of the write
+  pointer. The dwords and their order are what they were, so the card is told
+  the same. Trinity, whose flushes cover several draws, keeps its own way.
+- The translator notes the last row of the table a program reads
+  (`constant_rows`), and the driver copies those, with the fog colour's row or
+  the point and fog figures when they are used. The places in the table are
+  what they were; the rest is not written, and nothing reads it. A vertex
+  shader with table fog copied 4,352 bytes for its few constants, as the
+  figures are in rows 256 and 257. One that indexes its constants still takes
+  all 256.
+
+The host tests fill every row said to be unread with junk. The first count was
+taken from the finished list, where a constant is numbered from the lines its
+clause locks: every 3.0 program past c31 failed. No vertex program did, since
+all the random ones used a0; half of them do not now, and those failed too
+until the row was noted where its place is known.
+
+| Boot 214, 1024x768 | Before | After |
+|---|---|---|
+| Frames a second | 15.8 | 25.6 |
+| Milliseconds a frame in register reads | 23.7 | 6.8 |
+| Milliseconds a frame in copies to the card | 10.6 | 7.2 |
+
+V9XD9 191 rows, `/hwvs` 84, `/lost` 4 and V9XD32 at 32 bpp pass, none failing;
+V9XD32 `/bpp16` fails T26 as before.
+
+3DMark03 ran to its score, 1,723 (1,675 before): 56.7, 15.8, 9.6 and 7.2 frames a
+second in its games. Its processor score is 213. It had fallen from 191 to 125
+when the vertices went to the card, which the
+[record of that](2026-12-29-terascale-vertex-shaders.md) left mostly
+unexplained: this was the cost.
+
+Ashore, the bushes, the hut, the jetty and the soldiers on it look right. When
+the soldiers have shot the player the screen stays white but for the game's
+pointer. The driver before these changes gives the same (boot 215), and the
+frame's draw list has the game drawing one white rectangle over the screen
+with no texture, so it is not this change. Whether the game means it, started
+as it is by a console command, is not known. The frame rate ashore was not
+measured.
+
+The reads left are mostly the wait for room in the ring, which holds about six
+draws. Not looked into. The driver still has 84% of the samples, so the card's
+own limit is not reached.
+
+Every Evergreen card and Trinity share this code; only the HD 5450 has run it.
+A Caicos, which a change to these flushes hung once, should run V9XD32 before a
+release.
