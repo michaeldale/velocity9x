@@ -479,6 +479,8 @@
             @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
+            # The gamma hook's body: _TEXT has no room (nvidia_gamma16.c).
+            @{ Name = 'nvidia_gamma16'; Path = 'src\chipsets\nvidia\nvidia_gamma16.c'; CodeSegment = 'LEAFCODE' }
             # The memory splits are in LEAFCODE since the RTX 3080's row
             # took _TEXT past its budget (leaf16.h).
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c'; CodeSegment = 'LEAFCODE' }

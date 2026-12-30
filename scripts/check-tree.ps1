@@ -109,6 +109,7 @@ $required = @(
     "src\chipsets\ati\rageiic\rage_iic_hw16.c",
     "src\chipsets\nvidia\nvidia_backend.c",
     "src\chipsets\nvidia\nvidia_hw16.c",
+    "src\chipsets\nvidia\nvidia_gamma16.c",
     "src\chipsets\nvidia\riva128\riva128_hw16.c",
     "src\chipsets\nvidia\gt218\gt218_hw16.c",
     "src\chipsets\nvidia\gf108\gf108_hw16.c",
