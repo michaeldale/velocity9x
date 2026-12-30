@@ -1,7 +1,7 @@
 # GTS 250: the bottom of the picture goes black in games with two pages
 
-Date: 2026-12-30. Status: fixed in source, **the fix has not run on a card**; the cause is
-measured on a 9500 GT. GitHub 100, build `b6deb8d94`, 1024x768x32.
+Date: 2026-12-30. Status: fixed, measured on a 9500 GT (`845c6ab74`); not yet run on
+the GTS 250 that has the report, and no game run. GitHub 100, build `b6deb8d94`, 1024x768x32.
 
 ## What the owner saw
 
@@ -47,7 +47,7 @@ The port compares the VGA's line number with a counter that starts at the sync, 
 picture. So it ends with 37 lines still to draw, near the strip's 40. The page on screen is
 then given back.
 
-Not run: other modes on this card (its owner had a program open), and the GTS 250. That the
+The GTS 250 was not measured. That the
 new start address is taken at the head's blank is inferred: the strip shows the old page,
 cleared, and not the new one.
 
@@ -60,6 +60,27 @@ November). Where they describe no running head it asks the port, as before.
 - **GeForce 210, 9500 GT, 9800 GT and GTS 250.** The GT 630 and RTX 3080 flip through the same
   emulation and still ask the port; neither was measured.
 - With two monitors on, head 0 is asked, whichever the port follows.
+
+## Before and after, on the 9500 GT
+
+`nvflip.c` asks `GetFlipStatus` after each flip until it says done, and reads the head's line
+at once. M-AM8SGR, 145 flips a row
+([before](../probe/nv50-head-line-2026-12-30/nvf-before.txt),
+[after](../probe/nv50-head-line-2026-12-30/nvf-after.txt)):
+
+| | `b6deb8d94`: page freed with lines still to draw | `845c6ab74` |
+|---|---|---|
+| 1024x768x32, 2 pages | 145, up to 27 lines | 0 |
+| 1024x768x32, 3 pages | 145, up to 27 | 0 |
+| 640x480x16 | 145, up to 32 | 0 |
+| 800x600x32 | 145, up to 22 | 0, one read at line 153 |
+| 1280x1024x32 | 145, up to 36 | 0, one read at line 703 |
+
+All others now read the first line of the next picture, or up to ten on. The two single
+readings are far into that picture and nowhere near the old release at its end; the likely
+reason is the test being interrupted between the answer and the read, not established.
+A flip takes 16 ms before and after. No wait timed out in 45,390 flips of the release
+probes, which read as before.
 
 ## Settled by the same report
 

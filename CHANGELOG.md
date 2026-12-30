@@ -8,8 +8,8 @@ build identifier so exact guest-tested binaries remain traceable.
 
 - **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
   bottom** of full-screen games that show two pages in turn. A page was cleared while
-  the monitor still drew its last 40 lines. The timing is measured on a 9500 GT; the fix
-  has not run on a card
+  the monitor still drew its last 40 lines. Measured before and after on a 9500 GT; not
+  run on the GTS 250 that showed it
   ([record](docs/issues/2026-12-30-gts250-bottom-strip-cleared-while-shown.md)).
 - **`nvidia` package, GeForce 9500 GT, 9800 GT and GTS 250: textures no longer
   stretch into stripes** in games such as Quake III. The card kept the first texture's
