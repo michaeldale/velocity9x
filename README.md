@@ -81,8 +81,10 @@ New in 1.14.0:
   picture, or blinks out, in our tests. The owner of the Ryzen that showed it
   still sees some flicker and black squares
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
-- **GeForce 9500 GT:** window moves in 32-bit colour on the card, brightness, and
-  the board's own full speed on more boards.
+- **GeForce 9500 GT:** window moves in 32-bit colour on the card, and the board's own
+  full speed on more boards. Its brightness control does not reach the monitor and is
+  taken out again after 1.14.0
+  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
 - **New cards:** the Mobility Radeon HD 4570, and the laptop HD Graphics 3000,
   which runs on one owner's HP. **Not yet run on the card it is for:** the GeForce
   GTS 250, 1366x768 on that laptop, and 1600x1200 and 1920x1080 on a 4K

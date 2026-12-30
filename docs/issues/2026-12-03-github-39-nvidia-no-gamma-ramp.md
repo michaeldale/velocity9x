@@ -1,7 +1,7 @@
 # GitHub 39: UT99's brightness does nothing on a 9500 GT; the nvidia family has no gamma ramp
 
-Date: 2026-12-03. Status: **open; cause read from the code, no hook
-written, nothing measured.**
+Date: 2026-12-03. Status: **open. A ramp in the VGA DAC does not reach the
+monitor (2026-12-31); the hook that wrote one, in 1.14.0, is taken out again.**
 [GitHub issue 39](https://github.com/michaeldale/velocity9x/issues/39),
 JuandresPUCE: GeForce 9500 GT (G96), Windows 98 SE, Velocity9x 1.2.0,
 DirectX 9.0b. The same hardware under Windows 2000 with NVIDIA 258.96
@@ -115,3 +115,31 @@ brighter. A read of the DAC while it held shows that ramp, entry 60 at 90, 120 a
 
 Open: that the monitor follows, and Unreal Tournament's slider. Both are the
 reporter's to see; asked, no answer yet.
+
+## 2026-12-31: the game calls, the DAC takes it, the monitor does not follow
+
+M-AM8SGR on `845c6ab74`, its owner at the monitor.
+
+- **Unreal Tournament calls the driver.** `V9XESC.INI` counts sixteen ramps set and sixteen
+  written ([file](../probe/github-39-9500gt-gamma-2026-12-31/V9XESC.INI); the count stops there).
+  The last one logged has 8Ah at 64 and BCh at 128, a gamma of 2.25. None of our own test
+  programs sets such a curve.
+- **The DAC takes them.** `ddhalf.c` sets one through DirectDraw and reads it back there
+  ([report](../probe/github-39-9500gt-gamma-2026-12-31/ddhalf.txt)).
+- **The monitor does not follow.** That program shows 606060 on the left half and C0C0C0 on the
+  right, then a ramp that takes all above 60h down to 60h. On the HD 5450 both halves become one
+  grey, 100 102 101 on its video output. Here the owner saw "two halves" throughout.
+
+An earlier run was no use: the test began with a short dark grey of its own, and the
+owner's "one time, grey to dark fastest" may be that.
+
+So in high colour the pixels go round the DAC, and a straight ramp in it proves
+nothing. The hook is out, with its claim of `C1_GAMMA_RAMP`. The claim did harm, by reading:
+Quake III doubles its picture in the ramp when it is told there is one, as seen on
+the [HD 5450 and HD 4600](2026-12-31-no-gamma-ramp-on-most-cards.md), so on 1.14.0 it would be
+too dark full screen on this card. Not seen on the card.
+
+**Next:** the head's own colour table. Linux gives an NV50 head one in video memory through the
+core channel (`head507d_olut_set`), which this driver does not run, as
+[the pointer's plan](../plans/pointer-over-flipped-games.md) says. Whether the VGA emulation can put a
+high-colour picture through its table was not looked at.

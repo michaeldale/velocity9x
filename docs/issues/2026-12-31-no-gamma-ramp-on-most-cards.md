@@ -89,9 +89,9 @@ Quake III's own choice and was not looked into. No game that uses DirectDraw's c
 
 ## What it says about the 9500 GT
 
-DirectDraw's control works once the driver claims a ramp. So on that card either
-the monitor does not follow the VGA DAC the driver writes, or the game does not call. Not told
-apart yet: `ddgamma.c /hold` needs its owner's eye.
+DirectDraw's control works once the driver claims a ramp. On that card the game calls and
+the monitor does not follow the VGA DAC the driver wrote
+([measured the same day](2026-12-03-github-39-nvidia-no-gamma-ramp.md)); its claim is taken back.
 
 ## Still without a ramp
 
@@ -100,6 +100,6 @@ apart yet: `ddgamma.c /hold` needs its owner's eye.
 - **Cezanne:** DCN 2.1's own table.
 - **HD 2000 to HD 4000:** Linux loads them as the X1300, whose writer exists; no card of ours to
   measure.
-- **GeForce 210, 9800 GT, GTS 250, GT 630, RTX 3080, FX 5200, RIVA 128, Rage 128, R200.**
+- **GeForce 9500 GT, 210, 9800 GT, GTS 250, GT 630, RTX 3080, FX 5200, RIVA 128, Rage 128, R200.**
 
 Also seen: the t630 refuses 1024x768 in 256 colours. Not looked into.
