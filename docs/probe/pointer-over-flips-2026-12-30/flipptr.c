@@ -51,7 +51,7 @@ static int old_pixels(volatile WORD *page, DWORD pitch, int px, int py)
     int x, y, n = 0;
     for (y = py - 40; y < py + 48; ++y) for (x = px - 48; x < px + 64; ++x) {
         WORD v = page[(DWORD)y * pitch + (DWORD)x];
-        if (v != BG && v != 0 && v != 0xFFFF) ++n;
+        if (v != BG && v != 0 && v != 0xFFFF && v != (WORD)(BG ^ 0xFFFFu)) ++n;
     }
     return n;
 }
@@ -114,19 +114,19 @@ static int g_dumps;
 static void dump(const char *name, int f, volatile WORD *page, DWORD pitch, POINT pt, DWORD from)
 {
     char l[200]; int x, y; DWORD e, end = g_s->shadow_log_count;
-    if (g_dumps++ >= 7) return;
+    if (g_dumps++ >= 9) return;
     wsprintfA(l, "-- %s frame %d page %08lX pointer %ld,%ld hold %lu front %08lX serial %lu stale %u (%d,%d,%d,%d) events %lu..%lu", name, f,
         (DWORD)page - g_s->fb.linear_base, pt.x, pt.y, g_s->shadow_hold, g_s->present_front_offset, g_s->present_flip_serial,
         g_s->shadow_stale.pending, g_s->shadow_stale.rect.left, g_s->shadow_stale.rect.top, g_s->shadow_stale.rect.right, g_s->shadow_stale.rect.bottom, from, end);
     put(l);
-    for (y = -4; y < 40; y += 2) {
+    for (y = -4; y < 40; y += 3) {
         volatile WORD *sh = (volatile WORD *)g_s->shadow_linear;
         int k;
         for (k = 0; k < 2; ++k) {
             volatile WORD *p = k ? sh : page;
             for (x = -26; x < 44; ++x) { WORD v = p[(DWORD)(pt.y - 8 + y) * pitch + (DWORD)(pt.x - 8 + x)];
                 int age = (int)g_bg - (int)v;
-                l[k * 72 + x + 26] = v == 0 ? '#' : v == 0xFFFF ? 'o' : age == 0 ? '.' : age > 0 && age < 10 ? '0' + age : age >= 10 && age < 300 ? '+' : '?'; }
+                l[k * 72 + x + 26] = v == 0 ? '#' : v == 0xFFFF ? 'o' : v == (WORD)(BG ^ 0xFFFFu) ? 'x' : age == 0 ? '.' : age > 0 && age < 10 ? '0' + age : age >= 10 && age < 300 ? '+' : '?'; }
             l[k * 72 + 70] = ' '; l[k * 72 + 71] = '|';
         }
         l[142] = 0; put(l);
@@ -196,7 +196,7 @@ static void one(void *dd, const char *name, int pages, int move, int shapes)
         n = cell(shown_page(), pitch, pt.x - 8, pt.y - 8, &b, &w);
         k = old_pixels(shown_page(), pitch, pt.x, pt.y);
         if (k && f > 2) { ++oldf; if (k > oldmax) oldmax = k; }
-        if (k && f > 2) dump(name, f, shown_page(), pitch, pt, e0);
+        if (k && f > 2 && move) dump(name, f, shown_page(), pitch, pt, e0);
         if (f > 2) {
             ++shown;
             if (n == 0) { ++missing; if ((DWORD)shown_page() == base) ++miss0; }

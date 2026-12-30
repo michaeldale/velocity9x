@@ -144,9 +144,10 @@ build identifier so exact guest-tested binaries remain traceable.
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
 - **Every package with a screen copy (`ati`, `nvidia`, `vbe`): no more square
   of an old picture, or of black, round the Windows pointer in full-screen
-  games that flip their pages.** Measured on one PC, an HP t630, with a test
-  program: 117 of 118 frames before, 1 of 118 now. No game has been run on it
-  yet. On GCN Radeons the pointer is still missing from most pages of such
+  games that flip their pages.** Measured with a test program that moves the
+  pointer every frame: on an HP t630 1 frame in 118 has it, 117 before; on an
+  HD 5450 with two pages 2 in 237, 114 before. With three pages a line one pixel
+  high can still flash there. No game has been run on it yet. On GCN Radeons the pointer is still missing from most pages of such
   games
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **All packages: scrolling by an odd number of pixels is faster.** Where the

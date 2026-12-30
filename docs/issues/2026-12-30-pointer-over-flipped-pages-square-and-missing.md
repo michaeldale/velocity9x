@@ -1,8 +1,9 @@
 # The Windows pointer over a program that flips: a black square, or no pointer
 
-Date: 2026-12-30. Status: open. The square (1) is fixed and measured on the HP
-t630 (R7E, `1002:9874`); no other PC has run the fix. The missing pointer (2) is
-measured there and not fixed. The pointer gone for part of a refresh (3) is not
+Date: 2026-12-30. Status: open. The square (1) is fixed, measured on the HP t630
+(R7E, `1002:9874`) and an HD 5450 (`1002:68F9`); what is left of it is a pointer
+moved while the card is still painting the page. The missing pointer (2) is
+measured on the t630 and not fixed. The pointer gone for part of a refresh (3) is not
 shown yet.
 
 ## Reported
@@ -74,15 +75,36 @@ order stays.
 | Two pages, moving: frames in GDI's page that were not the arrow alone | 117 of 118 | 1 of 118 |
 | All six cases: frames with an older picture within 48 pixels | not counted | 1 of 1,422 |
 
-In that one frame the whole 32 x 32 around the arrow was two frames old, and its
-log has one read-back more than the others. Not explained; a second cursor call
-arriving during the first, or the page read before the card had filled it, would
-both look so.
+On the HD 5450 flips are not queued, so the HAL draws its own pointer into every
+page, GDI's included. Before is the driver that was installed, main's pointer
+code with another branch's 3D work (boot 223); after is `603933633` (boot 224):
 
-`V9XCURSQ`, which guards the FS98 fixes on the same path, has the same verdicts
-before and after, `Case640Copy` HIDDEN included, which it reports and does not
-fail. FS98 itself has not been run on the fix. The HAL's own part, its pointer
-in GDI's page, is not exercised on the t630, whose flips are queued.
+| HD 5450, 237 frames a case | Before | `603933633` |
+|---|---|---|
+| Two pages, shape changing: most pixels in the pointer's cell | 750 | 105 |
+| Two pages, moving: frames with an older picture round the pointer | 114, at most 1,111 pixels | 2, at most 621 |
+| Three pages, moving: the same | 75, at most 1,111 pixels | 31, at most 31 |
+| Two or three pages, still | 0 | 0 |
+
+The first version of that count took the crosshair, drawn inverted, for old
+pixels: the 119 frames of the shape case in `flipptr-hd5450-603933633.txt` are
+that. With it corrected a second run has 0 there, 1 frame of 773 pixels with two
+pages and 33 frames of at most 31 with three
+(`flipptr-hd5450-603933633-second.txt`).
+
+### What is left
+
+In the frames of the second run that were drawn out with three pages only the
+top row of the pointer's cell is old; with two pages the upper rows are new and
+the lower ones old. That fits the driver reading the page back while the card is
+still filling it, and copying the old rows out behind the fill. The test moves the
+pointer straight after it orders each fill, which is the worst case. The t630's one
+frame would fit too: the whole cell was two frames old. Not proven by a run that
+waits for the fill. The mouse interrupt cannot wait for the card.
+
+`V9XCURSQ`, which guards the FS98 fixes on the same path, passes on both PCs, on
+the t630 with the same verdicts before and after. `Case640Copy` HIDDEN is among
+them, which it reports and does not fail. FS98 itself has not been run on the fix.
 
 ## 2. No pointer at all where flips are queued
 
@@ -111,5 +133,5 @@ Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2
 
 - `flipptr.c` on M-VEYK4N. It is refused unless built for the driver it runs on:
   the shared block grew with this fix.
-- The fix on a card whose flips are not queued (HD 5450, M-VEYK4N), and FS98.
+- The fix on M-VEYK4N, and FS98.
 - The pointer on queued flips.
