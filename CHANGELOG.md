@@ -6,6 +6,11 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
+  sliders work** in games that use DirectDraw's or Windows' brightness control. The
+  driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
+  HD 5450 down to the video output; no game run yet
+  ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`ati`, `nvidia` and `vbe` packages: full-screen games that use the Windows pointer
   show it cleanly.**
   Moving the mouse while the card was drawing left old picture or a black square round
@@ -18,8 +23,8 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
   bottom** of full-screen games that show two pages in turn. A page was cleared while
-  the monitor still drew its last 40 lines. Measured before and after on a 9500 GT; not
-  run on the GTS 250 that showed it
+  the monitor still drew its last 40 lines. Measured before and after on a 9500 GT; the
+  GTS 250's owner reports it gone
   ([record](docs/issues/2026-12-30-gts250-bottom-strip-cleared-while-shown.md)).
 - **`nvidia` package, GeForce 9500 GT, 9800 GT and GTS 250: textures no longer
   stretch into stripes** in games such as Quake III. The card kept the first texture's

@@ -1,7 +1,7 @@
 # GTS 250: the bottom of the picture goes black in games with two pages
 
-Date: 2026-12-30. Status: fixed, measured on a 9500 GT (`845c6ab74`); not yet run on
-the GTS 250 that has the report, and no game run. GitHub 100, build `b6deb8d94`, 1024x768x32.
+Date: 2026-12-30. Status: fixed, measured on a 9500 GT (`845c6ab74`), and the GTS 250's owner
+reports it gone in every 3DMark 2001 SE game test and in Fill Rate. GitHub 100, build `b6deb8d94`, 1024x768x32.
 
 ## What the owner saw
 
