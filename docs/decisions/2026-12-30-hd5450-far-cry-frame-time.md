@@ -168,6 +168,19 @@ The driver still has over 80% of the samples: copying vertices and constants
 18%, register reads 13%, finding textures by handle 9%. The card's own limit is
 not reached.
 
-Every Evergreen card and Trinity share this code; only the HD 5450 has run it.
-A Caicos, which a change to these flushes hung once, should run V9XD32 before a
-release.
+## On an HD 7570
+
+The same day, main `9074be2f3` on M-P2BQPT (remote help), an HD 7570 (Turks,
+`1002:675D`), boot 143, over release 1.13.1. It is the first run of the vertex
+path and of these changes on another card of the group. V9XD9 191 rows, `/hwvs`
+86, `/lost` 4 and V9XD32 38 pass, none failing; V9XD32 `/bpp16` fails T26, as the
+HD 5450 and the t630 do. 3DMark 2001 SE, DirectX 8, runs to 4,900; two days
+before, on main `a76895ace`, it gave 3,691. Its lobby and Nature look right in
+the frames taken. How much of the gain is from these changes and how much from
+others since is not separated.
+
+No DirectX 9 game's picture has been seen on it: AquaMark 3 is no longer on that
+PC. The hills lost on the HD 5450 passed every test program, so that is owed.
+
+Every Evergreen card and Trinity share this code. A Caicos, which a change to
+these flushes hung once, should run V9XD32 before a release.

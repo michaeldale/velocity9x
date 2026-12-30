@@ -189,7 +189,8 @@ build identifier so exact guest-tested binaries remain traceable.
   DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
   processor score fell from 191 to 125. The Far Cry demo's level opens at
-  about 29 frames a second; nothing has run on another card of the group
+  about 29 frames a second. An HD 7570 passes the same tests and runs
+  3DMark 2001 SE; no DirectX 9 game was run on it, and no other card tried
   ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
   [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
