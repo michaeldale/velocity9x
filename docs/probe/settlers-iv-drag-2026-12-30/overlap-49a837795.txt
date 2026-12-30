@@ -1,0 +1,11 @@
+HAL dwCaps=14400441 dwCKeyCaps=00000200 (COLORKEY yes, SRCBLT yes)
+surface 800x400 -> 00000000
+full   0, 60 pitch 1600 hr=00000000 first bad row 120 wrong pixels 224000 FAIL, 5118 in 407 ms, 79 us each
+full   0,-60 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 4607 in 403 ms, 87 us each
+full   0,  1 pitch 1600 hr=00000000 first bad row 17 wrong pixels 1280 FAIL, 4607 in 426 ms, 92 us each
+full   0, -1 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 4607 in 426 ms, 92 us each
+part   0, 60 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 3303 in 403 ms, 122 us each
+part   0,-60 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 3155 in 400 ms, 126 us each
+part   2, 60 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 3279 in 401 ms, 122 us each
+part  -2, 60 pitch 1600 hr=00000000 first bad row -1 wrong pixels 0 PASS, 3308 in 404 ms, 122 us each
+RESULT FAIL

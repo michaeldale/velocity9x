@@ -153,6 +153,16 @@ build identifier so exact guest-tested binaries remain traceable.
   could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
   family has run it
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
+- **All packages: scrolling by an odd number of pixels is faster.** Where the
+  processor does the copy, it moved single bytes unless both ends lined up. It now
+  moves whole blocks. One such move of a 780x380 picture went from about 310 to
+  32 ms on an HP t630, and from 681 to about 6 on a Ryzen. Its owner calls dragging
+  Settlers IV's map "fast and smooth" now
+  ([issue](docs/issues/2026-12-29-cezanne-settlers-iv-with-the-mouse.md)).
+- **`ati` package, Radeon HD 5000 and later: a picture moved down over itself is
+  no longer torn into repeated strips.** It happened when the picture was as wide
+  as its surface, as Settlers IV's map is when it scrolls
+  ([issue](docs/issues/2026-12-30-radeon-full-width-copy-down-repeats.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600

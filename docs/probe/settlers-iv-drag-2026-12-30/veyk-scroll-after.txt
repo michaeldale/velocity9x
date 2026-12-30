@@ -1,0 +1,11 @@
+HAL dwCaps=14404C61 dwCKeyCaps=00000200 (COLORKEY yes, SRCBLT yes)
+surface 800x400 -> 00000000
+scroll   1,  0 hr=00000000 wrong pixels 0 PASS, 211 in 1201 ms, 5691 us each
+scroll  -1,  0 hr=00000000 wrong pixels 0 PASS, 123 in 1200 ms, 9756 us each
+scroll   2,  0 hr=00000000 wrong pixels 0 PASS, 22415 in 1200 ms, 53 us each
+scroll  -2,  0 hr=00000000 wrong pixels 0 PASS, 22520 in 1200 ms, 53 us each
+scroll   0,  1 hr=00000000 wrong pixels 0 PASS, 22454 in 1202 ms, 53 us each
+scroll   0, -1 hr=00000000 wrong pixels 0 PASS, 22767 in 1202 ms, 52 us each
+scroll   3,  5 hr=00000000 wrong pixels 0 PASS, 215 in 1201 ms, 5586 us each
+scroll  -7, -2 hr=00000000 wrong pixels 0 PASS, 193 in 1200 ms, 6217 us each
+RESULT PASS
