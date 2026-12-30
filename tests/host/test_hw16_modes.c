@@ -762,6 +762,9 @@ const char *v9x_rs690_memory_diagnostic(unsigned short index,
 void v9x_rv515_plan_timing(void)
 {
 }
+void v9x_ati_plan_wide(void)
+{
+}
 
 #define v9x_hw16 v9x_hw16_ati
 #include "../../src/chipsets/ati/ati_hw16.c"

@@ -1,7 +1,7 @@
 # Radeon HD 6450, HD 7570 and FirePro W4100: no size above 1280x1024
 
 Date: 2026-12-25. Status: **open; cause found for the HD 7570 on 2026-12-30, fix
-planned, not built.** The BIOS has 1400x1050 and 1600x1200 but skips every
+built the same day, not run on any PC.** The BIOS has 1400x1050 and 1600x1200 but skips every
 timing of 1600 or wider that the monitor declares
 ([record](../decisions/2026-12-30-route-m-hd7570-phase0.md),
 [plan](../plans/display-native-modes-route-m-ati.md)). The other two cards'

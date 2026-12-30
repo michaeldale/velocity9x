@@ -182,7 +182,7 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
 
 ## Evergreen on a 4K monitor, from the HD 7570 (Phase 3)
 
-Planned 2026-12-30, nothing built. Phase 0 is done on M-P2BQPT
+Built 2026-12-30, not run on any PC. Phase 0 is done on M-P2BQPT
 ([record](../decisions/2026-12-30-route-m-hd7570-phase0.md)): the BIOS has
 1400x1050 and 1600x1200 but refuses them, because it skips every timing of
 1600 or wider that the monitor declares, and it has no 1920x1080.
@@ -207,34 +207,44 @@ by leaving the new size unset. The planner must therefore use only timings that
 the monitor's EDID declares. Safe Mode does not load the mini-VDD, so the BIOS is
 unpatched there, and that is the way back.
 
-**Pieces.**
+**As built.**
 
-1. `atom_vesa.c`: read table 3 at revision 1.2 (28-byte entries). The
-   replacement is the largest standard timing the monitor declares that is
-   within 165 MHz, not the preferred one, which here is 594 MHz. 1920x1080 at 60
-   Hz takes the CTA-861 timing. Host tests on the HD 7570's and RS880's images.
-2. A second plan for the limit. Find `cmp ax,640h` followed by a jump on
-   "above or equal" and require exactly one, inside the loop's surrounding
-   bytes; otherwise refuse. The rule at `0EDA` never checks the clock, so the new
-   limit must not let through a declared size whose table entry is above 165
-   MHz: refuse when it would (a monitor declaring 1920x1440, say).
-3. PAM registers by host bridge: 81h and 82h on Ivy Bridge and Haswell, 91h and
-   92h as now. The planner has only the second pair; `vbios_panel.c` has both.
-4. The mini-VDD: one more record, `VbiosTimingLimit`, and the timing record's
-   length for revision 1.2. Limit last, and only if the timing record went in or
-   was not planned.
-5. `ati_timing16.c`: run it for the HD 7570, then for the other Evergreen and
-   Northern Islands rows, by the one-fix-per-design rule. Each BIOS is matched
-   by its own bytes, so one that differs is refused, not guessed at.
+1. `atom_vesa.c`, `v9x_atom_vesa_plan_wide`. It plans only when the monitor's
+   preferred timing is past 165 MHz and an unpatched BIOS offers nothing 1600 or
+   wider, so other monitors, and a dual link, keep what they have.
+2. The limit becomes one more than the widest standard timing that the monitor
+   declares, that table 3 has, and that is within 165 MHz. The rule at `0EDA`
+   never checks the clock, so the limit stops before the first declared size
+   that is past it. The rule must be in the image exactly once, by nine bytes.
+3. 1920x1080 at 60 Hz goes in only if the monitor declares it as a standard
+   timing, which is also what the BIOS looks for. It takes the largest entry
+   that is past 165 MHz and not declared, so no size that could be shown is lost.
+4. PAM1 by host bridge: 81h on Ivy Bridge and Haswell, 91h on the GM965 and the
+   G33 family. Any other board is `no-bridge` and gets no record.
+5. Two records, `VbiosTimingDtd` (26 bytes) and `VbiosTimingLimit` (2 bytes),
+   applied by the mini-VDD with the old-bytes check, read-back and PAM restore
+   the others have. Either alone does no harm. `V9XHW.INI` reports both, as
+   `VbiosTiming=` and `VbiosTimingLimit=`.
+6. The plan is remade at every start, so another monitor takes the records away.
+   A limit that no longer fits the monitor is `stale` and goes too.
+7. It runs on the Evergreen and Northern Islands cards and the GCN 1 rows (the
+   FirePro W4100 among them). Only the HD 7570's BIOS has been read; one without
+   these bytes is refused. Refused too, by test over their images: the X1300,
+   HD 2600 XT and RS880.
+
+Run on a PC over the HD 7570's image and the Dell's EDID, the planner changes 14
+bytes, and `vbe_rule.py` over its output gives the table above.
 
 **Checks, in order, on M-P2BQPT with the owner watching.**
 
 1. Host tests and the full gate.
-2. One restart with write 1 only. `V9XBOOT.INI` says 1600x1200 is allowed, the
-   desktop comes back, and the monitor's own menu says what it receives (1600x1200
-   expected; 1280x1024 today, which is also worth asking first).
-3. 1600x1200 set live, reverting after 15 seconds unless confirmed.
-4. The same two steps with write 2, for 1920x1080.
+2. Ask first what the monitor's own menu says it receives today: 1280x1024 is
+   expected.
+3. Install. The first start plans, the second applies. `V9XHW.INI` should say
+   `already` twice and `V9XBOOT.INI` list 1920x1080 and 1600x1200 as allowed.
+   The desktop comes back in the size it had, sent as 1920x1080.
+4. 1600x1200 and then 1920x1080 set live, reverting after 15 seconds unless
+   confirmed.
 5. The four Radeon scaling choices (GitHub 82), whose borders were measured with
    other timings.
 

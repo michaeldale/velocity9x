@@ -42,7 +42,21 @@
  * 60 Hz entry at 800x600 (Phase 0's one data point). */
 #define V9X_ATOM_VESA_REFRESH_60 ((v9x_u8)60u)
 
-/* What v9x_atom_vesa_plan found. */
+/*
+ * Table 3 at revision 1.2, the RS880's and the HD 7570's: 28-byte
+ * ATOM_DTD_FORMAT entries (Linux atombios.h). The clock in 10 kHz units,
+ * active and blanking, sync offset and width, the image size and borders,
+ * the mode-misc word at 24, then the internal mode number (26) and the
+ * refresh rate (27), which are not written.
+ */
+#define V9X_ATOM_VESA_DTD_ENTRY_BYTES ((v9x_u16)28u)
+#define V9X_ATOM_VESA_DTD_PATCH_BYTES ((v9x_u16)26u)
+#define V9X_ATOM_VESA_MAX_BYTES       V9X_ATOM_VESA_DTD_PATCH_BYTES
+
+/* The immediate of the BIOS's "cmp ax,640h", all the limit plan writes. */
+#define V9X_ATOM_VESA_LIMIT_BYTES ((v9x_u16)2u)
+
+/* What the plans found. */
 #define V9X_ATOM_VESA_PLANNED   ((v9x_u16)1u)  /* a patch to apply */
 #define V9X_ATOM_VESA_ALREADY   ((v9x_u16)2u)  /* an entry holds it already */
 #define V9X_ATOM_VESA_NO_EDID   ((v9x_u16)3u)  /* no digital-separate timing */
@@ -50,10 +64,16 @@
 #define V9X_ATOM_VESA_NO_TABLE  ((v9x_u16)5u)  /* table 3 or 13 absent, or not rev 1.1 */
 #define V9X_ATOM_VESA_NO_SLOT   ((v9x_u16)6u)  /* no listed mode the monitor cannot show */
 #define V9X_ATOM_VESA_SPLIT     ((v9x_u16)7u)  /* the entry crosses a PAM half */
+#define V9X_ATOM_VESA_NOT_NEEDED ((v9x_u16)8u) /* the BIOS offers what it can */
+#define V9X_ATOM_VESA_NO_RULE   ((v9x_u16)9u)  /* the width rule not found once */
+#define V9X_ATOM_VESA_NO_LARGER ((v9x_u16)10u) /* no declared size to let in */
+#define V9X_ATOM_VESA_STALE     ((v9x_u16)11u) /* patched, for another monitor */
+#define V9X_ATOM_VESA_NO_BRIDGE ((v9x_u16)12u) /* the driver's: PAM not known */
 
 struct v9x_atom_vesa_patch {
     v9x_u16 rom_offset;     /* of the entry, from C0000h */
-    v9x_u8 pam_register;    /* 0:0.0 configuration offset, 91h or 92h */
+    v9x_u16 byte_count;     /* of old_bytes and new_bytes in use */
+    v9x_u8 pam_register;    /* 0:0.0 configuration offset, PAM1 or PAM2 */
     v9x_u8 pam_rw;          /* 03h for the low half, 30h for the high */
     v9x_u8 internal_mode;   /* the entry's, kept */
     v9x_u8 entry_index;     /* in table 3, for the boot record */
@@ -61,8 +81,8 @@ struct v9x_atom_vesa_patch {
     v9x_u16 height;
     v9x_u16 old_width;      /* the entry's before the patch */
     v9x_u16 old_height;
-    v9x_u8 old_bytes[20];
-    v9x_u8 new_bytes[20];
+    v9x_u8 old_bytes[26];   /* V9X_ATOM_VESA_MAX_BYTES */
+    v9x_u8 new_bytes[26];
 };
 
 /*
@@ -85,12 +105,53 @@ v9x_u16 V9X_LEAF_FAR v9x_atom_vesa_plan(const v9x_u8 *rom, v9x_u16 rom_bytes,
                                         struct v9x_atom_vesa_patch *patch);
 
 /*
- * The SYSTEM.INI record the mini-VDD parses, in the layout of
- * vbios_panel.h's: "OOOO PP MM " then the old and the new 20 bytes as 40
- * hex digits each, separated by a space. Upper-case hex; 92 characters.
+ * A monitor whose preferred timing is past a single link's 165 MHz, a 4K one,
+ * on a BIOS with table 3 at revision 1.2 (docs\decisions\
+ * 2026-12-30-route-m-hd7570-phase0.md). Such a BIOS allows a VBE mode only if
+ * one of the EDID's standard timings covers it, and passes over every one
+ * that is 1600 or wider, so nothing past 1280x1024 is offered.
+ *
+ * Two patches, each with its own outcome:
+ *   - *limit: that 1600 becomes one more than the widest standard timing the
+ *     monitor declares, the BIOS has an entry for, and a single link carries.
+ *     The BIOS does not look at the clock there, so the new limit stops short
+ *     of the first declared size whose entry is past 165 MHz.
+ *   - *timing: when the monitor declares 1920x1080 at 60 Hz and the BIOS has
+ *     no entry for it, the CTA-861 timing goes over the largest entry that is
+ *     itself past 165 MHz and that the monitor does not declare.
+ *
+ * NOT_NEEDED: the preferred timing is within the limit, or a mode 1600 or
+ * wider is published by an unpatched BIOS. STALE: the BIOS was patched for
+ * another monitor; the records should go. pam1 is the host bridge's PAM1
+ * register, 91h or 81h; PAM2 is the next. Returns the limit's code, and the
+ * timing's in *timing_code; each patch is filled for PLANNED and ALREADY,
+ * zeroed otherwise.
  */
-#define V9X_ATOM_VESA_TEXT_BYTES ((v9x_u16)93u)
+v9x_u16 V9X_LEAF_FAR v9x_atom_vesa_plan_wide(
+    const v9x_u8 *rom, v9x_u16 rom_bytes, const v9x_u8 *edid,
+    const v9x_u16 *vbe_modes, v9x_u16 vbe_mode_count, v9x_u8 pam1,
+    struct v9x_atom_vesa_patch *limit, struct v9x_atom_vesa_patch *timing,
+    v9x_u16 *timing_code);
+
+/*
+ * PAM1's register on an Intel host bridge, from 0:0.0's vendor and device,
+ * or 0 for one whose layout is not known here. 81h: Ivy Bridge (datasheet vol
+ * 2, 2.5.22) and Haswell (328898-003, 3.1.21). 91h: the GM965 and the G33
+ * family, both written by this driver before.
+ */
+v9x_u8 V9X_LEAF_FAR v9x_atom_vesa_pam1(v9x_u16 vendor, v9x_u16 device);
+
+/*
+ * The SYSTEM.INI record the mini-VDD parses, in the layout of
+ * vbios_panel.h's: "OOOO PP MM " then the old and the new bytes as two hex
+ * digits each, separated by a space. Upper-case hex; 12 + 4 characters a
+ * byte, so 92 for the 20-byte record and 116 for the longest. The mini-VDD
+ * knows each key's byte count.
+ */
+#define V9X_ATOM_VESA_TEXT_BYTES ((v9x_u16)117u)
 #define V9X_ATOM_VESA_KEY "VbiosTimingPatch"
+#define V9X_ATOM_VESA_DTD_KEY "VbiosTimingDtd"
+#define V9X_ATOM_VESA_LIMIT_KEY "VbiosTimingLimit"
 
 void V9X_LEAF_FAR v9x_atom_vesa_format(
     const struct v9x_atom_vesa_patch *patch, char *text);

@@ -24,6 +24,11 @@ build identifier so exact guest-tested binaries remain traceable.
     no run on either is reported. No game's picture has been compared on an
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
+- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1600x1200 and
+  1920x1080**, where 1280x1024 was the largest size. For Intel boards with an
+  Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
+  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet
+  ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
 - **`vbe` package: 3D in the mode Windows started in is drawn in system
   memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
   have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size
