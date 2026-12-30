@@ -56,7 +56,8 @@ build identifier so exact guest-tested binaries remain traceable.
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
 - **`nvidia` package, GeForce RTX 3080: sRGB textures and targets**, for
   DirectX 9 games that light in linear space. Portal with `-dxlevel 90` has its
-  HDR lighting, where it was far too bright. It stopped the card once before the
+  HDR lighting, where it was far too bright, but some of its models are missing
+  in that mode, so leave it at its own choice. It stopped the card once before the
   fix to locked textures below, and has not since
   ([record](docs/issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)).
 - **`nvidia` package, GeForce RTX 3080: games have their vertices worked out by

@@ -61,7 +61,8 @@ New in 1.14.0:
   same path and have no reported run.
 - **GeForce RTX 3080: DirectX 8 and 9 with pixel shaders up to 3.0**, and
   vertices worked out by the card. 3DMark 2001 SE scores 13108, and Half-Life 2
-  and Portal run. It still needs NVIDIA's firmware files
+  and Portal run; Portal forced to DirectX 9 has models missing. It still needs
+  NVIDIA's firmware files
   ([record](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)).
 - **GMA 900 to 3150: more of DirectX 9**, volume textures among it. 3DMark03 now
   completes on a GMA 950 with its textures and bump maps right
@@ -596,6 +597,8 @@ New in 1.0.0:
   terrain red ([issue](docs/issues/2026-11-06-rs690-3dmark2000-pink-terrain.md)).
   3D is slow: 3DMark 2001 SE scores 543 on an HP t5730.
 - **Radeon X1300:** run on one card.
+- **GeForce RTX 3080, Portal with `-dxlevel 90`:** the light is right, but some
+  models are missing. Leave the game at its own choice.
 - **GeForce RTX 3080, Hitman: Codename 47:** the game refuses 1920x1080 full
   screen
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
@@ -1277,7 +1280,8 @@ saw before:
   [demo](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
 - **GeForce RTX 3080, from 1.14.0: pixel shader 3.0** and vertex shaders to 2.0 on
   the card, with float and sRGB textures and targets. The DirectX 9 probe passes;
-  Half-Life 2 and Portal run on its one owner's PC
+  Half-Life 2 and Portal run on its one owner's PC, Portal with models missing
+  when it is forced to DirectX 9
   ([pixel shaders](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md),
   [vertices](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md)).
 
