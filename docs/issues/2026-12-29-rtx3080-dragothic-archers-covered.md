@@ -70,6 +70,7 @@ New rows draw both windings under all three modes: `Cull` in V9XD32's T19, and
 | GMA 950, boots 542 and 545 | `Cull9` smooth | the two back faces drawn | right |
 | GMA 950, boot 543 | `Cull` | not run | right |
 | t630 (GCN), boots 121 and 122 | `Cull9` both, `Cull` | the back faces drawn | right |
+| HD 4600, boots 718 and 719 | `Cull9` both, `Cull` | the back faces drawn | right |
 
 Every other V9XD9 row on the GMA 950 reads as before, its known failures
 included. The first try on that chip still drew the back faces in place: its
@@ -82,9 +83,9 @@ and 3DMark 2001 SE goes from 7,003 to 7,186.
 
 ## Owed
 
-- `Cull9` on Haswell, whose in-place path is changed and has not run. The GCN
-  Radeon's was owed too and ran on 2026-12-30
-  ([record](../decisions/2026-12-30-hd5450-far-cry-demo.md)).
+- Nothing on Haswell and GCN any more: both ran on 2026-12-30
+  ([HD 4600](../probe/lock-rect-2026-12-30/hd4600/after-v9xd9.txt),
+  [GCN](../decisions/2026-12-30-hd5450-far-cry-demo.md)).
 - The other cards take the core's part, which is the same code everywhere:
   Evergreen, the GeForce 210 and VMware.
 - The owner's look at Dragothic, Max Payne and Hitman 2. A game that relied on

@@ -1,8 +1,8 @@
 # A locked rectangle of a float texture was somewhere else in memory
 
 Date: 2026-12-30. Machine: M-Y594FB, GeForce RTX 3080 (`10DE:2216`), boots 100
-to 104. **Status: fixed, in the code every card shares; run on the RTX 3080
-alone (boot 106, `ga102-srgb-3`). The card stopping once is not explained.**
+to 104. **Status: fixed, in the code every card shares; measured on the RTX
+3080, the HD 4600 and the t630. The card stopping once is not explained.**
 
 ## Seen
 
@@ -39,7 +39,18 @@ eleven rows pass on boot 106
 ([report](../probe/ga102-srgb-2026-12-30/boot106-V9XD9.txt)).
 
 It is in the shared core: every engine that offers one of these formats had the
-fault. Only the RTX 3080 has run the fix.
+fault. Two more cards ran the rows the same day, on the driver they had and then
+on main `26b595da1`:
+
+| Card | Wrong before | After |
+|---|---|---|
+| HD 4600 (i5-4570), boots 718 and 719 | L16, DXT1, DXT5, all six float formats | all eleven right |
+| GCN (t630), boots 128 and 129 | L16, DXT1, DXT5 | the five it offers right |
+
+The GCN card refuses to create the row's float textures. The rest of V9XD9,
+`/hwvs` and V9XD32 has no new failure on either
+([reports](../probe/lock-rect-2026-12-30/)). No game was run on them. Evergreen,
+the GeForce 210, VMware and the older Intel chips have not run it.
 
 ## The card stopped once
 
