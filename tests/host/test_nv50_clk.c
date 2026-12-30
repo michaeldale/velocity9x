@@ -42,11 +42,12 @@ static void post_state(struct v9x_nv50_clk_input *input)
     input->level3_shader_khz = 1400000ul;
     input->level3_uv = 1000000ul;
     input->now_uv = 1000000ul;
+    input->volt_fixed = 0ul;
 }
 
-/* GitHub 39's 9500 GT as its V9XN5CLK.INI has it (M-AM8SGR, 1.13.1,
- * 2026-12-30): the same PLL words, another level 3 and another E104h. What
- * its VBIOS says about the voltage has not been read. */
+/* GitHub 39's 9500 GT as its V9XN5CLK.INI has it (M-AM8SGR, 2026-12-30):
+ * the same PLL words, another level 3 and another E104h. The voltage here
+ * is left unread; the board's own case, a fixed one, is its test's. */
 static void other_board_state(struct v9x_nv50_clk_input *input)
 {
     post_state(input);
@@ -205,7 +206,19 @@ static void test_another_boards_level3(void)
     }
     CHECK(v9x_nv50_clk_pll_khz(0x80000000ul, 0x00001b02ul) == 1350000ul);
 
-    /* As that board stands: its voltage not known, or too low. */
+    /* As that board is: its level names no voltage and its VBIOS no VID
+     * line. The same with a voltage named is not a fixed one's case. */
+    other_board_state(&input);
+    input.level3_uv = 0ul;
+    input.volt_fixed = 1ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_OK);
+    count = 0ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_NV50_CLK_LIST_OPS);
+    input.level3_uv = 1000000ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
+
+    /* Its voltage not known, or too low. */
     other_board_state(&input);
     CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
     count = 99ul;
@@ -560,9 +573,15 @@ static void test_volt_read(void)
     rom_build();
     rom[ROM_VID0 + 1ul] = 0x07u;
     CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 1ul && volt.vid_wanted == 1ul && volt.found == 0ul);
     rom_build();
     rom[ROM_VOLT + 5ul] = 0u;
     CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 1ul && volt.vid_wanted == 0ul);
 
     /* Tables of another version, and a DCB without its signature. */
     rom_build();
@@ -571,6 +590,9 @@ static void test_volt_read(void)
     rom_build();
     rom[ROM_GPIO] = 0x41u;
     CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 0ul);
     rom_build();
     rom[ROM_DCB + 6ul] = 0u;
     CHECK(volt_now(0x74244440ul, 0ul) == 0ul);

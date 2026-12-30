@@ -336,6 +336,7 @@ static int v9x_nv50_reclock(DWORD chipset)
     input.level3_shader_khz = 0ul;
     input.level3_uv = 0ul;
     input.now_uv = 0ul;
+    input.volt_fixed = 0ul;
     if (chipset != V9X_NV50_CHIPSET_G96) {
         return 1;
     }
@@ -349,6 +350,8 @@ static int v9x_nv50_reclock(DWORD chipset)
     volt.found = 0ul;
     volt.version = 0ul;
     volt.gpio_version = 0ul;
+    volt.fixed = 0ul;
+    volt.vid_wanted = 0ul;
     volt.vid_mask = 0ul;
     volt.vid0_entry = 0ul;
     volt.vid = 0ul;
@@ -375,6 +378,7 @@ static int v9x_nv50_reclock(DWORD chipset)
     if (volt.found != 0ul) {
         input.now_uv = volt.microvolts;
     }
+    input.volt_fixed = volt.fixed;
 
     if (v9x_nv50_clk_build(&input, v9x_nv50_ops, V9X_NV50_INIT_OPS_MAX,
                            &count) != V9X_STATUS_OK || count == 0ul) {
@@ -610,6 +614,8 @@ static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
     v9x_nv50_clock_khz(file, "Microvolts=", volt->microvolts);
     v9x_nv50_fault_hex(file, "VoltVersion=", volt->version);
     v9x_nv50_fault_hex(file, "GpioVersion=", volt->gpio_version);
+    v9x_nv50_fault_hex(file, "VoltFixed=", volt->fixed);
+    v9x_nv50_fault_hex(file, "VidWanted=", volt->vid_wanted);
     v9x_nv50_fault_hex(file, "VidMask=", volt->vid_mask);
     v9x_nv50_fault_hex(file, "Vid=", volt->vid);
     v9x_nv50_fault_hex(file, "Vid0Entry=", volt->vid0_entry);

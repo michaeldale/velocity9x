@@ -325,6 +325,11 @@ v9x_u32 v9x_nv50_clk_voltage(const struct v9x_nv50_clk_input *input)
         return input->now_uv >= input->level3_uv ? V9X_NV50_CLK_VOLT_OK
                                                  : V9X_NV50_CLK_VOLT_LOW;
     }
+    /* One voltage, and a level that asks for none in particular. */
+    if (input->volt_fixed != 0ul && input->level3_uv == 0ul &&
+        input->level3_core_khz != 0ul) {
+        return V9X_NV50_CLK_VOLT_OK;
+    }
     /* Line 5 is the measured board's VID line. Another board's may be
      * another: GitHub 39's has line 5 as an input. */
     if (input->level3_core_khz == V9X_NV50_CLK_LEVEL3_CORE_KHZ &&
@@ -950,6 +955,8 @@ v9x_status v9x_nv50_volt_read(v9x_nv50_rom_read8 read8, void *context,
     volt->found = 0ul;
     volt->version = 0ul;
     volt->gpio_version = 0ul;
+    volt->fixed = 0ul;
+    volt->vid_wanted = 0ul;
     volt->vid_mask = 0ul;
     volt->vid0_entry = 0ul;
     volt->vid = 0ul;
@@ -991,6 +998,7 @@ v9x_status v9x_nv50_volt_read(v9x_nv50_rom_read8 read8, void *context,
     }
 
     wanted = v9x_nv50_rom_rd8(&rom, table + V9X_NV50_VOLT_VIDMASK);
+    volt->vid_wanted = wanted;
     for (index = 0ul; index < V9X_NV50_VID_BITS; ++index) {
         if ((wanted & (1ul << index)) == 0ul) {
             continue;
@@ -1006,7 +1014,11 @@ v9x_status v9x_nv50_volt_read(v9x_nv50_rom_read8 read8, void *context,
         volt->vid_mask |= 1ul << index;
         volt->vid |= v9x_nv50_gpio_value(gpio, entry) << index;
     }
-    if (volt->vid_mask == 0ul || rom.outside != 0ul) {
+    if (rom.outside != 0ul) {
+        return V9X_STATUS_OK;
+    }
+    if (volt->vid_mask == 0ul) {
+        volt->fixed = 1ul;
         return V9X_STATUS_OK;
     }
 

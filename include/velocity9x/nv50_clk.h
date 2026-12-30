@@ -69,11 +69,16 @@ struct v9x_nv50_clk_input {
      * (v9x_nv50_volt_read), in microvolts; 0 when not known. */
     v9x_u32 level3_uv;
     v9x_u32 now_uv;
+    /* Non-zero when the VBIOS's tables were read and give no VID line
+     * (v9x_nv50_volt_read, fixed). */
+    v9x_u32 volt_fixed;
 };
 
 /*
  * Whether the voltage allows level 3: V9X_NV50_CLK_VOLT_OK, _LOW (known to
- * be below what the level asks for) or _UNKNOWN. When the VBIOS's voltage
+ * be below what the level asks for) or _UNKNOWN. A board without a VID
+ * line has one voltage, for every level, and its level names none: that is
+ * OK. GitHub 39's is one, and runs that level under NVIDIA's driver. When the VBIOS's voltage
  * was not read, only the board measured passes, by its own level 3 (550 and
  * 1400) and its own VID line (GPIO 5 low, 1.00 V).
  */
@@ -176,8 +181,9 @@ v9x_status v9x_nv50_perf_level3(v9x_nv50_rom_read8 read8, void *context,
  * VID bits in use and a voltage for each VID, and the DCB's GPIO table the
  * line behind each bit. Voltage table version 20h and DCB GPIO table 40h
  * only, M-Z2T02D's; any other leaves *found clear, as does a VID that no
- * entry names. A VID bit without a GPIO is dropped, as nouveau does; none
- * left is not found. gpio is the four line registers.
+ * entry names. A VID bit without a GPIO is dropped, as nouveau does. With
+ * none left the voltage is not known but cannot be selected either, and
+ * fixed is set. gpio is the four line registers.
  */
 #define V9X_NV50_GPIO_REGS        4ul
 #define V9X_NV50_GPIO_REG_0_7     0x00e104ul
@@ -189,7 +195,9 @@ struct v9x_nv50_volt {
     v9x_u32 found;
     v9x_u32 version;        /* the voltage table's */
     v9x_u32 gpio_version;   /* the DCB GPIO table's */
-    v9x_u32 vid_mask;       /* the bits with a line */
+    v9x_u32 fixed;          /* both tables read, no bit has a line */
+    v9x_u32 vid_wanted;     /* the bits the voltage table names */
+    v9x_u32 vid_mask;       /* those of them with a line */
     v9x_u32 vid0_entry;     /* the DCB entry of VID bit 0, 0 without one */
     v9x_u32 vid;
     v9x_u32 microvolts;

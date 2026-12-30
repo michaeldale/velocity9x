@@ -122,3 +122,17 @@ nouveau's, their place and header length the test's own.
 **Not run on any card.** On this board it may well keep the clocks with
 `Voltage=low`. Then the card needs its voltage raised first, which is a step of
 its own, and the record will name the line.
+
+## 2026-12-30, later: run on that board, kept; it has one voltage
+
+`55c3385f5` on M-AM8SGR, agent start 11. `Result=kept`, still 400/800, and the
+new keys say why: `Voltage=unknown`, `PerfMicrovolts=0`, `VoltVersion=20h`,
+`GpioVersion=40h`, `VidMask=0`. Level 3 names no voltage, and no VID bit of the
+voltage table has a line. Both guesses above were wrong: the board is not at a
+lower voltage chosen by a line, it has no line to choose one with. NVIDIA's
+driver runs it at 550/1375 as it is (GPU-Z and HWiNFO under Windows 2000).
+
+The rule took "nothing to select" for "not known". Now a board whose tables were
+read and give no VID line counts as having one voltage, and may be raised to a
+level that names none. `VoltFixed` and `VidWanted` are recorded too. Four host
+checks failed before. On branch g96-gamma, not run on the card yet.
