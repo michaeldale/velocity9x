@@ -35,6 +35,11 @@ unclaimed. Also `10DE:2216` (GA102, GeForce RTX 3080) from probes
 ([record](../decisions/2026-12-27-ga102-copy-engine.md)); the other
 GA102 ids, the RTX 3080 12 GB and Ti among them, stay unclaimed.
 
+## Update, 2026-12-30
+
+Claimed from an owner's survey: `10DE:0615`, the GeForce GTS 250 (G92)
+([record](../decisions/2026-12-30-gts250-g92-from-a-survey.md)).
+
 ## Update, 2026-12-25
 
 Claimed from `pci.ids` alone: `10DE:0605`, `0601`, `0614` and `0414`, the

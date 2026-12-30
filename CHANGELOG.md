@@ -29,6 +29,11 @@ build identifier so exact guest-tested binaries remain traceable.
   Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
   restart. Worked out from an HD 7570's video BIOS; not run on any PC yet
   ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
+- **`nvidia` package: GeForce GTS 250 (`10DE:0615`) recognised**, on the
+  GeForce 9500 GT's path, at its start-up clocks (GitHub issue 100). The
+  GeForce 9800 GT, the same chip, gets page flips with it. Built from the
+  owner's survey; neither card has run
+  ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)).
 - **`vbe` package: 3D in the mode Windows started in is drawn in system
   memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
   have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size

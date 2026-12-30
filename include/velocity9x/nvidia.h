@@ -42,11 +42,15 @@
 #define V9X_PCI_DEVICE_G92_GEFORCE9800GT_0601 ((v9x_u16)0x0601u)
 #define V9X_PCI_DEVICE_G92_GEFORCE9800GT_0614 ((v9x_u16)0x0614u)
 #define V9X_PCI_DEVICE_G92_GEFORCE9800GT_0414 ((v9x_u16)0x0414u)
+/* GeForce GTS 250, the same chip, from an owner's survey, not run
+ * (docs\decisions\2026-12-30-gts250-g92-from-a-survey.md). */
+#define V9X_PCI_DEVICE_G92_GEFORCEGTS250 ((v9x_u16)0x0615u)
 #define V9X_NVIDIA_IS_G92(device) \
     ((device) == V9X_PCI_DEVICE_G92_GEFORCE9800GT || \
      (device) == V9X_PCI_DEVICE_G92_GEFORCE9800GT_0601 || \
      (device) == V9X_PCI_DEVICE_G92_GEFORCE9800GT_0614 || \
-     (device) == V9X_PCI_DEVICE_G92_GEFORCE9800GT_0414)
+     (device) == V9X_PCI_DEVICE_G92_GEFORCE9800GT_0414 || \
+     (device) == V9X_PCI_DEVICE_G92_GEFORCEGTS250)
 /* GeForce FX 5200, an NV34, on M-28DFMK (docs\decisions\
  * 2026-12-06-m-28dfmk-nv34-fx5200-first-look.md). */
 #define V9X_PCI_DEVICE_NV34_GEFORCEFX5200 ((v9x_u16)0x0322u)

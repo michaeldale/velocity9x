@@ -454,6 +454,9 @@ const V9X_HW16_DEVICE v9x_g92_0614_device = {
 const V9X_HW16_DEVICE v9x_g92_0414_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+const V9X_HW16_DEVICE v9x_g92_0615_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 const V9X_HW16_DEVICE v9x_gf108_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };

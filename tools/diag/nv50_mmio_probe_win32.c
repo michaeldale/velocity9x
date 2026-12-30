@@ -95,6 +95,8 @@
 #define V9X_G92_0601_ID      0x060110deul
 #define V9X_G92_0614_ID      0x061410deul
 #define V9X_G92_0414_ID      0x041410deul
+/* GeForce GTS 250, the same chip. */
+#define V9X_G92_0615_ID      0x061510deul
 #define V9X_NV50_CHIPSET_GT218 0xa8ul
 #define V9X_NV50_CHIPSET_G96   0x96ul
 
@@ -846,7 +848,8 @@ static DWORD v9x_find_gt218(void)
                 id == V9X_G92_0605_ID ||
                 id == V9X_G92_0601_ID ||
                 id == V9X_G92_0614_ID ||
-                id == V9X_G92_0414_ID) {
+                id == V9X_G92_0414_ID ||
+                id == V9X_G92_0615_ID) {
                 return config;
             }
         }

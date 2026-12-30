@@ -243,9 +243,9 @@
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'hardware-nv50'
             EngineType = 'NV50'
-            # No FLIP until this card's BIOS has been read (gt218_hw16.c).
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'D3D')
-            # The G96's; this card's 4F00h answer is not known.
+            # FLIP from a GTS 250's BIOS (gt218_hw16.c).
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
+            # What the GTS 250's VBE reports through 4F00h, and the G96's.
             VideoMemoryBytes = 14680064
 
             Modes = @(
@@ -265,7 +265,8 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_g92_device')
-            # pci.ids gives all four ids this name.
+            # pci.ids gives the first four ids this name; the GTS 250 is the
+            # same chip, surveyed by its owner (GitHub issue 100).
             Aliases = @(
                 @{ DeviceId = '0601'
                    Name = 'NVIDIA GeForce 9800 GT (0601)'
@@ -276,6 +277,9 @@
                 @{ DeviceId = '0414'
                    Name = 'NVIDIA GeForce 9800 GT (0414)'
                    DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT (0414)' }
+                @{ DeviceId = '0615'
+                   Name = 'NVIDIA GeForce GTS 250'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce GTS 250' }
             )
         }
         @{

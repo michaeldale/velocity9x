@@ -429,38 +429,27 @@ const V9X_HW16_DEVICE v9x_g96_device = {
 
 /*
  * NVIDIA GeForce 9800 GT, a G92 (nouveau's NV92, chipset 92h), under the
- * four ids pci.ids gives that name. Not surveyed and not run (docs\issues\
+ * four ids pci.ids gives that name. No 9800 GT surveyed or run (docs\issues\
  * 2026-12-25-9800-gt-installed-as-9500-gt.md): the 9500 GT's row on the
  * grounds that the engine code takes the chipset from PMC_BOOT_0 and the
  * shader clusters and memory partitions from PBUS 1540h. Assumed, as for
  * the GT218's aliases: 128 MiB of linear BAR1 and the G96's VBE layout.
  *
- * No FLIP: the flip writes the VGA start address and CR3F as the GT218's
- * and G96's own BIOSes do, and this card's BIOS has not been read. Until it
- * is, DirectDraw presents with the copy, as the GT218 did before its flips.
+ * The GeForce GTS 250 (0615) is the same chip, and its owner's survey bears
+ * the VBE part out: 14 MiB at BAR3 + 16 MiB, the G96's mode numbers
+ * (docs\decisions\
+ * 2026-12-30-gts250-g92-from-a-survey.md). FLIP comes from
+ * that survey's BIOS image (62.92.4C.00.00): 4F07h's writer at C000:6D55 is
+ * the GT218's at C000:5326 byte for byte but for one call's target, and the
+ * int 10h entry opens CR3F with 57h, so the G96's caps apply unchanged.
  */
-static void v9x_g92_fill_engine(unsigned long framebuffer_linear_base,
-                                unsigned long *control_linear_base,
-                                unsigned long *mapped_aperture_bytes,
-                                unsigned long *engine_type,
-                                unsigned long *engine_caps,
-                                unsigned long *gtt_linear_base,
-                                unsigned long *ring_linear_base,
-                                unsigned long *ring_bytes)
-{
-    v9x_g96_fill_engine(framebuffer_linear_base, control_linear_base,
-                        mapped_aperture_bytes, engine_type, engine_caps,
-                        gtt_linear_base, ring_linear_base, ring_bytes);
-    *engine_caps &= ~V9X_DD_ENGINE_CAP_FLIP;
-}
-
 #define V9X_G92_TAIL \
     "nvidia-g92-unavailable-v1", \
     "vbe-lfb", \
     "directdraw-fill-copy", \
     "hardware-nv50", \
     0, \
-    v9x_g92_fill_engine, \
+    v9x_g96_fill_engine, \
     V9X_GT218_FRAMEBUFFER_BAR, \
     0u, \
     V9X_GT218_MAP_BYTES, \
@@ -496,5 +485,12 @@ const V9X_HW16_DEVICE v9x_g92_0414_device = {
     0x10deu, 0x0414u,
     "NVIDIA GeForce 9800 GT (0414)",
     "10DE", "0414",
+    V9X_G92_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_g92_0615_device = {
+    0x10deu, 0x0615u,
+    "NVIDIA GeForce GTS 250",
+    "10DE", "0615",
     V9X_G92_TAIL
 };

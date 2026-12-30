@@ -97,6 +97,7 @@ N5_ID                   equ 0a6510deh ; device 0A65h, vendor 10DEh
 N5_ID_G96               equ 064010deh ; GeForce 9500 GT, device 0640h
 ; GeForce 9800 GT, the four ids pci.ids gives that name
 N5_ID_G92_0605          equ 0060510deh
+N5_ID_G92_0615          equ 0061510deh ; GeForce GTS 250
 N5_ID_G92_0601          equ 0060110deh
 N5_ID_G92_0614          equ 0061410deh
 N5_ID_G92_0414          equ 0041410deh
@@ -661,6 +662,8 @@ BeginProc N5_Capture
     cmp     eax, N5_ID_G96
     je      short N5_Capture_Check_Base
     cmp     eax, N5_ID_G92_0605
+    je      short N5_Capture_Check_Base
+    cmp     eax, N5_ID_G92_0615
     je      short N5_Capture_Check_Base
     cmp     eax, N5_ID_G92_0601
     je      short N5_Capture_Check_Base
