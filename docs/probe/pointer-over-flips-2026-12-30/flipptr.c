@@ -22,7 +22,8 @@ typedef HRESULT (__stdcall *F3)(void *, DWORD, DWORD, DWORD);
 typedef HRESULT (__stdcall *F4)(void *, DWORD, DWORD, DWORD, DWORD);
 typedef HRESULT (__stdcall *F5)(void *, DWORD, DWORD, DWORD, DWORD, DWORD);
 #define VT(o, i) ((*(void ***)(o))[i])
-#define BG 0x001Fu
+static unsigned g_bg = 0x4001u;
+#define BG g_bg
 #define FRAMES 240
 #define CELL 32
 static HANDLE g_out;
@@ -39,6 +40,18 @@ static int cell(volatile WORD *page, DWORD pitch, int px, int py, int *black, in
     for (y = 0; y < CELL; ++y) for (x = 0; x < CELL; ++x) {
         WORD v = page[(DWORD)(py + y) * pitch + (DWORD)(px + x)];
         if (v != BG) { ++n; if (v == 0) ++*black; if (v == 0xFFFF) ++*white; }
+    }
+    return n;
+}
+
+/* Pixels round the pointer that are neither this frame's colour nor the
+ * pointer's black and white: an older picture. */
+static int old_pixels(volatile WORD *page, DWORD pitch, int px, int py)
+{
+    int x, y, n = 0;
+    for (y = py - 40; y < py + 48; ++y) for (x = px - 48; x < px + 64; ++x) {
+        WORD v = page[(DWORD)y * pitch + (DWORD)x];
+        if (v != BG && v != 0 && v != 0xFFFF) ++n;
     }
     return n;
 }
@@ -95,11 +108,41 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b)
 }
 
 
+static int g_dumps;
+/* A cell with far more than a pointer in it: its picture, and the shadow's
+ * events since `from`. */
+static void dump(const char *name, int f, volatile WORD *page, DWORD pitch, POINT pt, DWORD from)
+{
+    char l[200]; int x, y; DWORD e, end = g_s->shadow_log_count;
+    if (g_dumps++ >= 7) return;
+    wsprintfA(l, "-- %s frame %d page %08lX pointer %ld,%ld hold %lu front %08lX serial %lu stale %u (%d,%d,%d,%d) events %lu..%lu", name, f,
+        (DWORD)page - g_s->fb.linear_base, pt.x, pt.y, g_s->shadow_hold, g_s->present_front_offset, g_s->present_flip_serial,
+        g_s->shadow_stale.pending, g_s->shadow_stale.rect.left, g_s->shadow_stale.rect.top, g_s->shadow_stale.rect.right, g_s->shadow_stale.rect.bottom, from, end);
+    put(l);
+    for (y = -4; y < 40; y += 2) {
+        volatile WORD *sh = (volatile WORD *)g_s->shadow_linear;
+        int k;
+        for (k = 0; k < 2; ++k) {
+            volatile WORD *p = k ? sh : page;
+            for (x = -26; x < 44; ++x) { WORD v = p[(DWORD)(pt.y - 8 + y) * pitch + (DWORD)(pt.x - 8 + x)];
+                int age = (int)g_bg - (int)v;
+                l[k * 72 + x + 26] = v == 0 ? '#' : v == 0xFFFF ? 'o' : age == 0 ? '.' : age > 0 && age < 10 ? '0' + age : age >= 10 && age < 300 ? '+' : '?'; }
+            l[k * 72 + 70] = ' '; l[k * 72 + 71] = '|';
+        }
+        l[142] = 0; put(l);
+    }
+    if (end - from > 60) from = end - 60;
+    for (e = from; e != end; ++e) {
+        const volatile struct v9x_shadow_event *v = &g_s->shadow_log[e % V9X_SHADOW_LOG_EVENTS];
+        wsprintfA(l, "  %lu kind %u detail %04X (%d,%d,%d,%d)", e, v->kind, v->detail, v->rect.left, v->rect.top, v->rect.right, v->rect.bottom); put(l);
+    }
+}
+
 static void one(void *dd, const char *name, int pages, int move, int shapes)
 {
     void *front = 0, *back = 0;
     DWORD d[31], caps[4], fx[25], pitch = 0, base = 0;
-    int f, i, pend = 0, gone = 0, gone0 = 0, shown = 0, missing = 0, miss0 = 0, odd = 0;
+    int f, i, pend = 0, gone = 0, gone0 = 0, shown = 0, missing = 0, miss0 = 0, odd = 0, oldf = 0, oldmax = 0;
     int ref = -1, refb = 0, refw = 0, minn = 9999, maxn = 0;
     LONG r[4];
     HRESULT hr;
@@ -129,8 +172,10 @@ static void one(void *dd, const char *name, int pages, int move, int shapes)
     base = g_s->fb.linear_base;
     SetCursorPos(300, 200); pump(); Sleep(50); SetCursorPos(320, 240); pump(); SetCursor(g_c1); Sleep(100); pump();
     for (f = 0; f < FRAMES; ++f) {
-        int n, b, w, still;
+        int n, b, w, still, k;
+        static DWORD e1, e0; 
         volatile WORD *was = shown_page();
+        e0 = e1; e1 = g_s->shadow_log_count; g_bg = 0x4000u + (unsigned)f + 1u;
         zero(fx, 25); fx[0] = 100; fx[20] = BG;
         r[0] = 0; r[1] = 0; r[2] = 640; r[3] = 480;
         ((F5)VT(back, 5))(back, (DWORD)r, 0, 0, 0x01000400ul, (DWORD)fx);
@@ -149,6 +194,9 @@ static void one(void *dd, const char *name, int pages, int move, int shapes)
         }
         while (((F1)VT(front, 18))(front, 2) != 0) { }
         n = cell(shown_page(), pitch, pt.x - 8, pt.y - 8, &b, &w);
+        k = old_pixels(shown_page(), pitch, pt.x, pt.y);
+        if (k && f > 2) { ++oldf; if (k > oldmax) oldmax = k; }
+        if (k && f > 2) dump(name, f, shown_page(), pitch, pt, e0);
         if (f > 2) {
             ++shown;
             if (n == 0) { ++missing; if ((DWORD)shown_page() == base) ++miss0; }
@@ -161,6 +209,7 @@ static void one(void *dd, const char *name, int pages, int move, int shapes)
     wsprintfA(line, "%-22s flips %d hr=%08lX | old page still shown %d, pointer gone %d (in GDI's page %d) | new page shown %d, pointer missing %d (in GDI's page %d), not the pointer's picture %d, pixels %d to %d (first %d: %d black %d white)",
               name, FRAMES, hr, pend, gone, gone0, shown, missing, miss0, odd, minn, maxn, ref, refb, refw);
     put(line);
+    wsprintfA(line, "    frames with an older picture round the pointer: %d of %d, at most %d pixels", oldf, shown, oldmax); put(line);
     ((F0)VT(back, 2))(back);
     while (((F0)VT(front, 2))(front) != 0) { }
     Sleep(100); pump();

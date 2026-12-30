@@ -142,6 +142,13 @@ build identifier so exact guest-tested binaries remain traceable.
   could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
   family has run it
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
+- **Every package with a screen copy (`ati`, `nvidia`, `vbe`): no more square
+  of an old picture, or of black, round the Windows pointer in full-screen
+  games that flip their pages.** Measured on one PC, an HP t630, with a test
+  program: 117 of 118 frames before, 1 of 118 now. No game has been run on it
+  yet. On GCN Radeons the pointer is still missing from most pages of such
+  games
+  ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **All packages: scrolling by an odd number of pixels is faster.** Where the
   processor does the copy, it moved single bytes unless both ends lined up. It now
   moves whole blocks. One such move of a 780x380 picture went from about 310 to
