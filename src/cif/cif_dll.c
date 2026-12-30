@@ -43,6 +43,7 @@
 #include "cif_state.h"
 #include "cif_texfmt.h"
 #include "cif_surface.h"
+#include "velocity9x/r3d_storage.h"
 
 /* ---- ATI3DCIF.H facts not in cif_api.h ------------------------------ */
 
@@ -461,7 +462,7 @@ static void v9x_cif_free(void *block)
 static void v9x_cif_variant_free(struct v9x_cif_variant *variant)
 {
     v9x_cif_hwtex_release(variant->surface);
-    v9x_cif_free(variant->texels);
+    v9x_r3d_storage_give(variant->texels);
     variant->surface = 0;
     variant->texels = 0;
     variant->failed = 0ul;
@@ -603,7 +604,7 @@ static int v9x_cif_texture_smaller(struct v9x_cif_texture *texture,
     for (index = 0u; index < V9X_CIF_VARIANTS; ++index) {
         struct v9x_cif_variant *variant = &texture->variant[index];
 
-        v9x_cif_free(variant->texels);
+        v9x_r3d_storage_give(variant->texels);
         variant->texels = 0;
         variant->failed = 0ul;
         if (variant->surface != 0 && variant->last_frame != v9x_cif_frames) {
@@ -684,8 +685,9 @@ static int v9x_cif_texture_ready(struct v9x_cif_texture *texture,
         }
     }
     if (variant->texels == 0) {
-        variant->texels = (v9x_u16 *)v9x_cif_alloc(texture->width *
-                                                    texture->height * 2ul);
+        variant->texels = (v9x_u16 *)v9x_r3d_storage_take(
+            v9x_cif_device_interface(),
+            texture->width * texture->height * 2ul);
         if (variant->texels == 0) {
             return 0;
         }

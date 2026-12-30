@@ -65,6 +65,7 @@
 #define V9X_GA102_SH_OP_FFMA         0x023ul
 #define V9X_GA102_SH_OP_VOTE         0x806ul
 #define V9X_GA102_SH_OP_FSWZADD      0x822ul
+#define V9X_GA102_SH_OP_F2I          0x105ul
 #define V9X_GA102_SH_OP_FRND         0x107ul
 #define V9X_GA102_SH_OP_MUFU         0x108ul
 #define V9X_GA102_SH_OP_ALD          0x321ul
@@ -76,6 +77,7 @@
 #define V9X_GA102_SH_OP_KILL         0x95bul
 #define V9X_GA102_SH_OP_TEX          0xb60ul
 #define V9X_GA102_SH_OP_TXD          0xb6cul
+#define V9X_GA102_SH_OP_LDC          0xb82ul
 #define V9X_GA102_SH_OP_SHFL         0xf89ul
 
 /* Rounding, bits 79:78. */
@@ -84,6 +86,8 @@
 #define V9X_GA102_SH_ROUND_ZERO      3ul
 /* An f32 where a size is a power of two of bytes. */
 #define V9X_GA102_SH_SIZE_F32        2ul
+/* ldc's size for eight bytes. */
+#define V9X_GA102_SH_LOAD_8          5ul
 
 #define V9X_GA102_SH_VOTE_ANY        1ul
 /* shfl by butterfly: the pixel whose number differs in the bits of the
@@ -896,6 +900,42 @@ void v9x_ga102_sh_ast(struct v9x_ga102_sh *sh, v9x_u32 address, v9x_u32 reg,
     }
     v9x_ga102_sh_field(insn.w, 64ul, 8ul, V9X_GA102_SH_RZ);
     v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC1, reg, count, 0);
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitF2I, f32 to s32. */
+void v9x_ga102_sh_whole(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_F2I);
+    v9x_ga102_sh_unary(sh, &insn, dst, src);
+    v9x_ga102_sh_field(insn.w, 72ul, 1ul, 1ul);
+    v9x_ga102_sh_field(insn.w, 75ul, 2ul, V9X_GA102_SH_SIZE_F32);
+    v9x_ga102_sh_field(insn.w, 78ul, 2ul, V9X_GA102_SH_ROUND_ZERO);
+    v9x_ga102_sh_field(insn.w, 84ul, 2ul, V9X_GA102_SH_SIZE_F32);
+    insn.variable = 1ul;
+    v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
+}
+
+/* emitLDC, the plain mode: the register and the offset added. */
+void v9x_ga102_sh_constants(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                            v9x_u32 index, v9x_u32 buffer, v9x_u32 offset)
+{
+    struct v9x_ga102_sh_insn insn;
+
+    v9x_ga102_sh_begin(&insn, V9X_GA102_SH_OP_LDC);
+    if (buffer > V9X_GA102_SH_BUFFER_MAX || offset > 0xfffful ||
+        (offset & 7ul) != 0ul || dst >= V9X_GA102_SH_RZ) {
+        sh->invalid = 1ul;
+        return;
+    }
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_DST, dst, 2ul, 1);
+    v9x_ga102_sh_reg(sh, &insn, V9X_GA102_SH_BIT_SRC0, index, 1ul, 0);
+    v9x_ga102_sh_field(insn.w, 38ul, 16ul, offset);
+    v9x_ga102_sh_field(insn.w, 54ul, 5ul, buffer);
+    v9x_ga102_sh_field(insn.w, 73ul, 3ul, V9X_GA102_SH_LOAD_8);
+    insn.variable = 1ul;
     v9x_ga102_sh_emit(sh, &insn, V9X_GA102_SH_PLAIN);
 }
 

@@ -1,4 +1,6 @@
 # Decision records
+- [2026-12-30 RTX 3080: DirectX 9's vertices on the chip, pixel for pixel the runtime's own; Half-Life 2's opening goes from 19.5 to 29 fps in its slowest part; a 16-byte constant load that both of Mesa's encoders write stops the chip, two of 8 do not](2026-12-30-ga102-vertices-on-the-chip.md)
+- [2026-12-30 OpenGL, Glide and 3DCIF drawn on the CPU use the cores VelocityCore offers too, their textures kept in memory the workers can read: Quake 2 on the i5-4570 18.4 to 51.6 fps on OpenGL and 13.9 to 43.7 on Glide, with the same pixels](2026-12-30-opengl-and-glide-on-velocitycore.md)
 - [2026-12-30 Every build shares the software renderer with the cores VelocityCore offers, by itself and with no number fixed here: Half-Life 30 to 65 fps on the i5-4570, 2.3 to 2.9 on the netbook](2026-12-30-velocitycore-in-every-build.md)
 - [2026-12-30 Four cores on the software renderer in system memory, i5-4570: Half-Life 30 to 56 fps, and 65 with smaller batches shared by a setting; 3DMark 2000 about three times as fast; in no package yet](2026-12-30-software-rows-in-system-memory.md)
 - [2026-12-30 Software Direct3D uses a texture's smaller levels: Half-Life's distant ground is smooth and its spawn view within 2 of 255 of the HD 4600's, at the same speed, the level being chosen once in eight columns](2026-12-30-software-d3d-mip-levels.md)

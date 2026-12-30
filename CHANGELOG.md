@@ -32,15 +32,20 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
-- **Direct3D drawn on the CPU uses every core
-  [VelocityCore](https://github.com/michaeldale/velocitycore) offers.** Install
-  VelocityCore and it works by itself, with no setting and no other build of
-  Velocity9x; without it nothing changes. On an i5-4570 Half-Life went from 30
-  to 65 frames a second in a small window, on an Atom N280 netbook from 2.3 to
-  2.9. `VelocityCore=0` under `[Velocity9x]` in `SYSTEM.INI` turns it off.
-  OpenGL and Glide drawn on the CPU still use one core. The same cards as
-  below; run with up to three extra cores, no game played
-  ([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
+- **3D drawn on the CPU uses every core
+  [VelocityCore](https://github.com/michaeldale/velocitycore) offers**, in
+  Direct3D, OpenGL, Glide and ATI 3DCIF. Install VelocityCore and it works by
+  itself, with no setting and no other build of Velocity9x; without it nothing
+  changes. On an i5-4570 Half-Life went from 30 to 65 frames a second on
+  Direct3D in a small window, and Quake 2 at 640x480 from 18 to 51 on OpenGL
+  and from 14 to 43 on Glide; on an Atom N280 netbook Half-Life went from 2.3
+  to 2.9. `VelocityCore=0` under `[Velocity9x]` in `SYSTEM.INI` turns it off.
+  The same cards as below; run with up to three extra cores, no game played
+  ([Direct3D](docs/decisions/2026-12-30-velocitycore-in-every-build.md),
+  [the others](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
+  Replace any copy of `GLIDE2X.DLL`, `GLIDE3X.DLL` or `ATI3DCIF.DLL` in a
+  game's folder with this release's, whatever your card: older ones no longer
+  start.
 - **Direct3D drawn on the CPU: distant surfaces are smooth.** A texture's
   smaller copies are used at a distance, where the full size was used
   everywhere and far ground looked grainy. Half-Life runs as fast as before.
@@ -116,12 +121,18 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
   3.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there but
-  slowly, 19 to 28 frames a second through its opening at 1920x1080; F.E.A.R.
-  draws without glitches by its owner's account, slowly too. No game known to
+  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there, and
+  F.E.A.R. draws without glitches by its owner's account, slowly when it was
+  tried, before the next entry's change. No game known to
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9 games have their vertices
+  worked out by the card.** Vertex shaders up to 2.0 and fixed-function
+  transform and lighting. Half-Life 2's opening goes from between 19 and 28
+  frames a second to a steady 29 at 1920x1080. Portal, which crashed before its
+  menu, starts. DirectX 7 and 8 games are as before
+  ([record](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md)).
 - **`nvidia` package, GeForce RTX 3080: float textures and render targets**
   in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
   range. The project's own tests pass on the card; no game that uses them has

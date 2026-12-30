@@ -30,9 +30,11 @@
 #include "d3d_caps8.h"
 #include "d3d_caps9.h"
 #include "d3d_ga102_map.h"
+#include "../r3d/r3d_cull.h"
 #include "velocity9x/ga102_d3d.h"
 #include "velocity9x/ga102_ps11.h"
 #include "velocity9x/ga102_ps20.h"
+#include "velocity9x/ga102_vs.h"
 
 /* What a target's rows and base must be a multiple of for the 2D class's
  * copy (V9X_GA102_D3D_LINEAR_ALIGN). Surfaces placed here go on more. */
@@ -149,9 +151,14 @@ typedef struct v9x_d3d_ga102_code {
     const void *shader;
     DWORD serial;
     v9x_u32 key;
+    /* 0 but for a vertex shader's: V9X_D3D_GA102_VERTEX_KEY and more. */
+    v9x_u32 more;
     v9x_u32 offset;
     struct v9x_ga102_program program;
+    struct v9x_ga102_vs_info vs;
 } V9X_D3D_GA102_CODE;
+
+#define V9X_D3D_GA102_VERTEX_KEY     0x80000000ul
 
 static V9X_D3D_GA102_CODE v9x_d3d_ga102_programs[V9X_D3D_GA102_PROGRAMS];
 static DWORD v9x_d3d_ga102_program_count;
@@ -557,7 +564,8 @@ static int v9x_d3d_ga102_begin(void)
 
 /* The pixel program made before for this, or V9X_D3D_GA102_PROGRAMS. */
 static DWORD v9x_d3d_ga102_find_program(const void *shader,
-                                        DWORD serial, v9x_u32 key)
+                                        DWORD serial, v9x_u32 key,
+                                        v9x_u32 more)
 {
     const V9X_D3D_GA102_CODE *code;
     DWORD index;
@@ -566,7 +574,7 @@ static DWORD v9x_d3d_ga102_find_program(const void *shader,
          index < v9x_d3d_ga102_program_count; ++index) {
         code = &v9x_d3d_ga102_programs[index];
         if (code->key == key && code->shader == shader &&
-            code->serial == serial) {
+            code->serial == serial && code->more == more) {
             return index;
         }
     }
@@ -580,7 +588,7 @@ static DWORD v9x_d3d_ga102_find_program(const void *shader,
  * fit at all.
  */
 static DWORD v9x_d3d_ga102_add_program(
-    const void *shader, DWORD serial, v9x_u32 key,
+    const void *shader, DWORD serial, v9x_u32 key, v9x_u32 more,
     const struct v9x_ga102_program *program)
 {
     DWORD index = v9x_d3d_ga102_program_count;
@@ -605,6 +613,7 @@ static DWORD v9x_d3d_ga102_add_program(
     v9x_d3d_ga102_programs[index].shader = shader;
     v9x_d3d_ga102_programs[index].serial = serial;
     v9x_d3d_ga102_programs[index].key = key;
+    v9x_d3d_ga102_programs[index].more = more;
     v9x_d3d_ga102_program_count = index + 1ul;
     return index;
 }
@@ -615,7 +624,7 @@ static DWORD v9x_d3d_ga102_pixel_program(
 {
     v9x_u32 key = v9x_ga102_d3d_combine_key(combine);
     struct v9x_ga102_program program;
-    DWORD index = v9x_d3d_ga102_find_program(0, 0ul, key);
+    DWORD index = v9x_d3d_ga102_find_program(0, 0ul, key, 0ul);
 
     if (index != V9X_D3D_GA102_PROGRAMS) {
         return index;
@@ -625,7 +634,7 @@ static DWORD v9x_d3d_ga102_pixel_program(
                                     &program) != V9X_STATUS_OK) {
         return V9X_D3D_GA102_PROGRAMS;
     }
-    return v9x_d3d_ga102_add_program(0, 0ul, key, &program);
+    return v9x_d3d_ga102_add_program(0, 0ul, key, 0ul, &program);
 }
 
 /* The same for a pixel shader as this draw binds it. Each mask of desc is
@@ -637,7 +646,7 @@ static DWORD v9x_d3d_ga102_shader_program(
                   (desc->cube << 8) | (desc->fog << 12);
     struct v9x_ga102_program program;
     DWORD index = v9x_d3d_ga102_find_program(shader->program, shader->serial,
-                                             key);
+                                             key, 0ul);
 
     if (index != V9X_D3D_GA102_PROGRAMS) {
         return index;
@@ -647,23 +656,25 @@ static DWORD v9x_d3d_ga102_shader_program(
         V9X_STATUS_OK) {
         return V9X_D3D_GA102_PROGRAMS;
     }
-    return v9x_d3d_ga102_add_program(shader->program, shader->serial, key,
+    return v9x_d3d_ga102_add_program(shader->program, shader->serial, key, 0ul,
                                      &program);
 }
 
 /*
  * And for a DirectX 9 one. The key is sixteen samplers without a texture;
  * a 1.x shader's stages, of which it has six and projects four, then the
- * cubes among them and those that divide by w; and the fog.
+ * cubes among them and those that divide by w; the fog, and flat
+ * colours.
  */
 static DWORD v9x_d3d_ga102_shader9_program(
     const V9X_R3D_SHADER9 *shader, const struct v9x_ga102_ps20_desc *desc)
 {
     v9x_u32 key = desc->unbound | (desc->cube << 16) |
-                  (desc->projected << 24) | (desc->fog << 28);
+                  (desc->projected << 24) | (desc->fog << 28) |
+                  (desc->flat << 29);
     struct v9x_ga102_program program;
     DWORD index = v9x_d3d_ga102_find_program(shader->program, shader->serial,
-                                             key);
+                                             key, 0ul);
 
     if (index != V9X_D3D_GA102_PROGRAMS) {
         return index;
@@ -673,7 +684,7 @@ static DWORD v9x_d3d_ga102_shader9_program(
         V9X_STATUS_OK) {
         return V9X_D3D_GA102_PROGRAMS;
     }
-    return v9x_d3d_ga102_add_program(shader->program, shader->serial, key,
+    return v9x_d3d_ga102_add_program(shader->program, shader->serial, key, 0ul,
                                      &program);
 }
 
@@ -2209,13 +2220,15 @@ static void v9x_d3d_ga102_table9(const V9X_R3D_SHADER9 *shader,
     }
 }
 
-static int v9x_d3d_ga102_shader9_body(const V9X_R3D_DRAW *draw,
-                                      const V9X_R3D_SHADER9 *shader,
-                                      const float *vertices,
-                                      DWORD triangle_count)
+/*
+ * What a draw under one of these needs but its programs and vertices: the
+ * state, the tables and constants, and what the pixel program depends on.
+ * Its target's slot; null, and counted, when it cannot be drawn.
+ */
+static V9X_D3D_GA102_SLOT *v9x_d3d_ga102_prepare9(
+    const V9X_R3D_DRAW *draw, const V9X_R3D_SHADER9 *shader, DWORD flat,
+    V9X_D3D_GA102_RUN *run, struct v9x_ga102_ps20_desc *desc)
 {
-    V9X_D3D_GA102_RUN run;
-    struct v9x_ga102_ps20_desc desc;
     struct v9x_ga102_ps20_samplers samplers;
     V9X_D3D_GA102_SLOT *slot;
     union {
@@ -2226,7 +2239,7 @@ static int v9x_d3d_ga102_shader9_body(const V9X_R3D_DRAW *draw,
     v9x_u32 cubes;
     v9x_u32 reason;
 
-    slot = v9x_d3d_ga102_begin_wide(draw, &run.state);
+    slot = v9x_d3d_ga102_begin_wide(draw, &run->state);
     if (slot == 0) {
         return 0;
     }
@@ -2237,29 +2250,47 @@ static int v9x_d3d_ga102_shader9_body(const V9X_R3D_DRAW *draw,
         return 0;
     }
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
-    desc.max1x = max1x.bits;
-    desc.unbound = samplers.used & ~bound;
-    desc.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
-    desc.cube = 0ul;
-    desc.projected = 0ul;
+    desc->max1x = max1x.bits;
+    desc->unbound = samplers.used & ~bound;
+    desc->fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    desc->flat = flat;
+    desc->cube = 0ul;
+    desc->projected = 0ul;
     if (shader->program->major == 1ul) {
-        desc.cube = cubes;
-        desc.projected = shader->projected & 0xful;
+        desc->cube = cubes;
+        desc->projected = shader->projected & 0xful;
+    }
+    v9x_d3d_ga102_table9(shader, &samplers, run->state.fog);
+    run->draw = draw;
+    run->headers = v9x_d3d_ga102_headers9;
+    run->samplers = v9x_d3d_ga102_samplers9;
+    run->tables = bound != 0ul ? V9X_R3D_SHADER9_SAMPLERS : 0ul;
+    run->constants = v9x_d3d_ga102_constants9;
+    run->constant_words = samplers.words;
+    return slot;
+}
+
+static int v9x_d3d_ga102_shader9_body(const V9X_R3D_DRAW *draw,
+                                      const V9X_R3D_SHADER9 *shader,
+                                      const float *vertices,
+                                      DWORD triangle_count)
+{
+    V9X_D3D_GA102_RUN run;
+    struct v9x_ga102_ps20_desc desc;
+    V9X_D3D_GA102_SLOT *slot;
+
+    /* The core has copied a flat triangle's colours to its corners. */
+    slot = v9x_d3d_ga102_prepare9(draw, shader, 0ul, &run, &desc);
+    if (slot == 0) {
+        return 0;
     }
     run.pixel = v9x_d3d_ga102_shader9_program(shader, &desc);
     if (run.pixel == V9X_D3D_GA102_PROGRAMS) {
         v9x_d3d_ga102_count_refusal(draw, V9X_D3D_GA102_REFUSE_PROGRAMS);
         return 0;
     }
-    v9x_d3d_ga102_table9(shader, &samplers, run.state.fog);
-    run.draw = draw;
     run.at = shader->program->major == 3ul ? &v9x_d3d_ga102_layout30 :
                                              &v9x_d3d_ga102_layout9;
-    run.headers = v9x_d3d_ga102_headers9;
-    run.samplers = v9x_d3d_ga102_samplers9;
-    run.tables = bound != 0ul ? V9X_R3D_SHADER9_SAMPLERS : 0ul;
-    run.constants = v9x_d3d_ga102_constants9;
-    run.constant_words = samplers.words;
     run.floats = V9X_R3D_SHADER9_FLOATS;
     run.chunk = shader->program->major == 3ul ? V9X_D3D_GA102_CHUNK_WIDE30 :
                                                 V9X_D3D_GA102_CHUNK_WIDE9;
@@ -2284,6 +2315,509 @@ static int v9x_d3d_ga102_draw_shader9(const V9X_R3D_DRAW *draw,
     started = V9X_TIME_BEGIN();
     drawn = v9x_d3d_ga102_shader9_body(draw, shader, vertices,
                                        triangle_count);
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    return drawn;
+}
+
+/*
+ * DirectX 9's and the fixed function's vertices on the chip, slice 8: the
+ * application's own, fetched as they lie, under vs's program (ga102_vs.h) and
+ * the draw's pixel shader. The core offers it everything it has no transformed
+ * vertices for, and draws nothing itself of what this declines.
+ *
+ * All a draw reads is one piece of the stream: the words, the two programs'
+ * constants, the tables, each stream, the indices. A larger one is handed
+ * back for the core to compact or halve.
+ */
+#define V9X_D3D_GA102_VS_CONSTANTS_AT 2560ul
+#define V9X_D3D_GA102_TABLES9_BYTES \
+    (V9X_R3D_SHADER9_SAMPLERS * V9X_GA102_TABLE_WORDS * 4ul)
+/* What the chip wants a constant buffer on; enough for all the rest. */
+#define V9X_D3D_GA102_PART_ALIGN(bytes) (((bytes) + 0xfful) & ~0xfful)
+/* A point is four vertices, whose corner is a stream of two floats. */
+#define V9X_D3D_GA102_CORNERS        4ul
+#define V9X_D3D_GA102_CORNER_BYTES   8ul
+#define V9X_D3D_GA102_TYPE_FLOAT2    1ul
+
+typedef char v9x_d3d_ga102_assert_vs[
+    (V9X_D3D_VS9_STREAMS == V9X_GA102_D3D_FETCHES &&
+     V9X_VP_VS_INPUT_REGS == V9X_GA102_VS_INPUTS &&
+     V9X_D3D_VS9_POINTS == V9X_GA102_VS_POINTS &&
+     V9X_D3D_VS9_SPRITE == V9X_GA102_VS_SPRITE &&
+     V9X_R3D_CULL_CW == V9X_GA102_D3D_CULL_CW &&
+     V9X_R3D_CULL_CCW == V9X_GA102_D3D_CULL_CCW &&
+     (V9X_GA102_D3D_VERTEX_DRAW_WORDS + V9X_GA102_3D_RELEASE_WORDS) * 4ul <=
+     V9X_D3D_GA102_VS_CONSTANTS_AT) ? 1 : -1];
+
+/* Where a draw's parts are, in bytes from its piece's start. */
+typedef struct v9x_d3d_ga102_places {
+    DWORD pixel;
+    DWORD headers;
+    DWORD samplers;
+    DWORD stream[V9X_D3D_VS9_STREAMS];
+    DWORD corners;
+    DWORD indices;
+    DWORD total;
+} V9X_D3D_GA102_PLACES;
+
+/* vs's program, or V9X_D3D_GA102_PROGRAMS. */
+static DWORD v9x_d3d_ga102_vertex_program(const struct v9x_d3d_vs9 *vs)
+{
+    struct v9x_ga102_vs_desc desc;
+    struct v9x_ga102_vs_info info;
+    struct v9x_ga102_program program;
+    v9x_u32 key;
+    v9x_u32 more;
+    DWORD index;
+
+    desc.defaulted = vs->inputs.defaulted & 0xfffful;
+    desc.ones = 0ul;
+    for (index = 0ul; index < V9X_GA102_VS_INPUTS; ++index) {
+        if ((vs->inputs.inputs & ~desc.defaulted & (1ul << index)) != 0ul &&
+            V9X_GA102_D3D_TYPE_HAS_ONE(vs->inputs.type[index])) {
+            desc.ones |= 1ul << index;
+        }
+    }
+    desc.points = vs->points;
+    desc.fog = vs->fog;
+    key = desc.defaulted | (desc.ones << 16);
+    more = V9X_D3D_GA102_VERTEX_KEY | desc.points | (desc.fog << 4);
+    index = v9x_d3d_ga102_find_program(vs->owner, vs->serial, key, more);
+    if (index != V9X_D3D_GA102_PROGRAMS) {
+        return index;
+    }
+    if (v9x_ga102_vs_build(v9x_d3d_ga102_words, V9X_D3D_GA102_WORDS_MAX,
+                           vs->program, &desc, &info, &program) !=
+        V9X_STATUS_OK) {
+        return V9X_D3D_GA102_PROGRAMS;
+    }
+    index = v9x_d3d_ga102_add_program(vs->owner, vs->serial, key, more,
+                                      &program);
+    if (index != V9X_D3D_GA102_PROGRAMS) {
+        v9x_d3d_ga102_programs[index].vs = info;
+    }
+    return index;
+}
+
+/* The attributes the program reads and the streams they are in. 0 for what
+ * the chip cannot fetch, or no stream left for a point's corners. */
+static int v9x_d3d_ga102_fetches(const struct v9x_d3d_vs9 *vs,
+                                 const struct v9x_ga102_vs_info *info,
+                                 struct v9x_ga102_d3d_fetch *fetch,
+                                 DWORD *corner_stream)
+{
+    DWORD index;
+
+    fetch->streams = 0ul;
+    for (index = 0ul; index < V9X_GA102_D3D_FETCHES; ++index) {
+        fetch->attribute[index] = V9X_GA102_D3D_ATTRIBUTE_NONE;
+        if ((info->inputs & ~vs->inputs.defaulted & (1ul << index)) == 0ul) {
+            continue;
+        }
+        if (!v9x_ga102_d3d_attribute(vs->inputs.type[index],
+                                     vs->inputs.stream[index],
+                                     vs->inputs.offset[index],
+                                     &fetch->attribute[index])) {
+            return 0;
+        }
+        fetch->streams |= 1ul << vs->inputs.stream[index];
+    }
+    if (info->corner == V9X_GA102_VS_NO_CORNER) {
+        return 1;
+    }
+    for (index = 0ul; index < V9X_GA102_D3D_FETCHES; ++index) {
+        if ((fetch->streams & (1ul << index)) == 0ul) {
+            *corner_stream = index;
+            return v9x_ga102_d3d_attribute(V9X_D3D_GA102_TYPE_FLOAT2, index,
+                                           0ul,
+                                           &fetch->attribute[info->corner]);
+        }
+    }
+    return 0;
+}
+
+/* Where everything goes. 0 when a stream is not there or its vertices are
+ * not whole dwords; a piece too large comes back larger than a segment. */
+static int v9x_d3d_ga102_place(const struct v9x_d3d_vs9 *vs,
+                               const struct v9x_ga102_vs_info *info,
+                               const V9X_D3D_GA102_RUN *run, DWORD streams,
+                               V9X_D3D_GA102_PLACES *at)
+{
+    DWORD copies = vs->points != 0ul ? V9X_D3D_GA102_CORNERS : 1ul;
+    DWORD bytes;
+    DWORD index;
+
+    at->pixel = V9X_D3D_GA102_PART_ALIGN(V9X_D3D_GA102_VS_CONSTANTS_AT +
+                                         info->rows * 16ul);
+    at->headers = V9X_D3D_GA102_PART_ALIGN(at->pixel +
+                                           run->constant_words * 4ul);
+    at->samplers = at->headers + V9X_D3D_GA102_TABLES9_BYTES;
+    at->total = at->samplers + V9X_D3D_GA102_TABLES9_BYTES;
+    for (index = 0ul; index < V9X_D3D_VS9_STREAMS; ++index) {
+        at->stream[index] = at->total;
+        if ((streams & (1ul << index)) == 0ul) {
+            continue;
+        }
+        if (vs->stream_data[index] == 0 || vs->stream_bytes[index] == 0ul ||
+            (vs->stream_stride[index] & 3ul) != 0ul) {
+            return 0;
+        }
+        /* So that the sums stay small. */
+        if (vs->stream_bytes[index] > V9X_GA102_STREAM_SEGMENT ||
+            vs->vertex_count > V9X_GA102_STREAM_SEGMENT) {
+            at->total = V9X_GA102_STREAM_SEGMENT + 1ul;
+            return 1;
+        }
+        bytes = copies > 1ul && vs->stream_stride[index] != 0ul ?
+                vs->vertex_count * copies * vs->stream_stride[index] :
+                vs->stream_bytes[index];
+        at->total += V9X_D3D_GA102_PART_ALIGN(bytes);
+    }
+    at->corners = at->total;
+    if (copies > 1ul) {
+        at->total += vs->vertex_count * copies * V9X_D3D_GA102_CORNER_BYTES;
+    }
+    at->indices = at->total;
+    if (vs->index_count > V9X_GA102_STREAM_SEGMENT / 2ul) {
+        at->total = V9X_GA102_STREAM_SEGMENT + 1ul;
+        return 1;
+    }
+    at->total += vs->index_count * 2ul;
+    return 1;
+}
+
+/* bytes from memory to a dword of video memory on; what is past the last
+ * whole dword with zeros after. */
+static void v9x_d3d_ga102_put(volatile DWORD *to, const void *memory,
+                              DWORD bytes)
+{
+    const v9x_u8 *from = (const v9x_u8 *)memory;
+    DWORD whole = bytes / 4ul;
+    DWORD tail = 0ul;
+    DWORD index;
+
+    for (index = 0ul; index < whole; ++index) {
+        to[index] = ((const DWORD *)from)[index];
+    }
+    for (index = 0ul; index < (bytes & 3ul); ++index) {
+        tail |= (DWORD)from[4ul * whole + index] << (8u * (unsigned)index);
+    }
+    if ((bytes & 3ul) != 0ul) {
+        to[whole] = tail;
+    }
+}
+
+/* A point list's vertices, each once for every corner, and the corners. The
+ * core's index is vertex * 8 + corner, bit 0 right and bit 1 bottom. */
+static void v9x_d3d_ga102_put_points(const struct v9x_d3d_vs9 *vs,
+                                     const V9X_D3D_GA102_PLACES *at,
+                                     DWORD streams, volatile DWORD *memory)
+{
+    volatile DWORD *to;
+    DWORD stride;
+    DWORD bytes;
+    DWORD stream;
+    DWORD vertex;
+    DWORD corner;
+    DWORD word;
+    DWORD index;
+
+    for (stream = 0ul; stream < V9X_D3D_VS9_STREAMS; ++stream) {
+        stride = vs->stream_stride[stream];
+        if ((streams & (1ul << stream)) == 0ul) {
+            continue;
+        }
+        to = memory + at->stream[stream] / 4ul;
+        if (stride == 0ul) {
+            v9x_d3d_ga102_put(to, vs->stream_data[stream],
+                              vs->stream_bytes[stream]);
+            continue;
+        }
+        for (vertex = 0ul; vertex < vs->vertex_count; ++vertex) {
+            /* The last one may end before its stride does. */
+            bytes = vs->stream_bytes[stream] - vertex * stride;
+            bytes = bytes < stride ? bytes : stride;
+            for (corner = 0ul; corner < V9X_D3D_GA102_CORNERS; ++corner) {
+                v9x_d3d_ga102_put(to, vs->stream_data[stream] +
+                                      vertex * stride, bytes);
+                to += stride / 4ul;
+            }
+        }
+    }
+    to = memory + at->corners / 4ul;
+    for (vertex = 0ul; vertex < vs->vertex_count; ++vertex) {
+        for (corner = 0ul; corner < V9X_D3D_GA102_CORNERS; ++corner) {
+            to[0] = (corner & 1ul) != 0ul ? V9X_D3D_GA102_ONE : 0ul;
+            to[1] = (corner & 2ul) != 0ul ? V9X_D3D_GA102_ONE : 0ul;
+            to += V9X_D3D_GA102_CORNER_BYTES / 4ul;
+        }
+    }
+    to = memory + at->indices / 4ul;
+    word = 0ul;
+    for (index = 0ul; index < vs->index_count; ++index) {
+        vertex = vs->indices[index];
+        vertex = (vertex >> 3) * V9X_D3D_GA102_CORNERS + (vertex & 3ul);
+        word |= vertex << (16u * (unsigned)(index & 1ul));
+        if ((index & 1ul) != 0ul || index + 1ul == vs->index_count) {
+            to[index / 2ul] = word;
+            word = 0ul;
+        }
+    }
+}
+
+/* The viewport's part of the draw, and its rectangle cut into the scissor's;
+ * 0 when nothing is left of that. */
+static int v9x_d3d_ga102_viewport(const V9X_R3D_DRAW *draw,
+                                  const struct v9x_d3d_vs9 *vs,
+                                  struct v9x_ga102_d3d_state *state,
+                                  struct v9x_ga102_d3d_fetch *fetch)
+{
+    union {
+        float f;
+        v9x_u32 bits;
+    } value[8];
+    struct v9x_ga102_rect *scissor = &state->scissor;
+    int ordered = vs->viewport[4] <= vs->viewport[5];
+    DWORD index;
+
+    /* Clip y is up. The centre is what the transformed vertices' program adds
+     * for them. */
+    value[0].f = vs->viewport[2] * 0.5f;
+    value[1].f = vs->viewport[3] * -0.5f;
+    value[2].f = vs->viewport[5] - vs->viewport[4];
+    value[3].f = vs->viewport[0] + vs->viewport[2] * 0.5f +
+                 draw->centre_offset;
+    value[4].f = vs->viewport[1] + vs->viewport[3] * 0.5f +
+                 draw->centre_offset;
+    value[5].f = vs->viewport[4];
+    value[6].f = ordered ? vs->viewport[4] : vs->viewport[5];
+    value[7].f = ordered ? vs->viewport[5] : vs->viewport[4];
+    for (index = 0ul; index < 6ul; ++index) {
+        fetch->viewport[index] = value[index].bits;
+    }
+    fetch->z_min = value[6].bits;
+    fetch->z_max = value[7].bits;
+
+    if (scissor->x0 < vs->vport_rect[0]) {
+        scissor->x0 = vs->vport_rect[0];
+    }
+    if (scissor->y0 < vs->vport_rect[1]) {
+        scissor->y0 = vs->vport_rect[1];
+    }
+    if (scissor->x1 > vs->vport_rect[2]) {
+        scissor->x1 = vs->vport_rect[2];
+    }
+    if (scissor->y1 > vs->vport_rect[3]) {
+        scissor->y1 = vs->vport_rect[3];
+    }
+    if (scissor->x0 >= scissor->x1 || scissor->y0 >= scissor->y1) {
+        return 0;
+    }
+    /* No part of it outside the target: the class takes none. */
+    fetch->rect = *scissor;
+    return 1;
+}
+
+/* The draw's words, constants, tables and vertices into the piece at memory,
+ * sent. 0 when it could not be. */
+static int v9x_d3d_ga102_send_fetched(const V9X_D3D_GA102_RUN *run,
+                                      const struct v9x_d3d_vs9 *vs,
+                                      const V9X_D3D_GA102_PLACES *at,
+                                      struct v9x_ga102_d3d_fetch *fetch,
+                                      volatile DWORD *memory, DWORD address)
+{
+    /* Static, as HAL stacks are small. */
+    static v9x_u32 words[V9X_GA102_D3D_VERTEX_DRAW_WORDS +
+                         V9X_GA102_3D_RELEASE_WORDS];
+    static v9x_u32 table[V9X_GA102_VS_TABLE_WORDS];
+    const V9X_D3D_GA102_CODE *vertex = &v9x_d3d_ga102_programs[run->vertex];
+    struct v9x_ga102_d3d_parts parts;
+    struct v9x_ga102_push push;
+    union {
+        float f;
+        v9x_u32 bits;
+    } value;
+    v9x_u32 figures[V9X_GA102_VS_FIGURE_WORDS];
+    DWORD index;
+
+    for (index = 0ul; index < V9X_GA102_VS_FIGURE_WORDS; ++index) {
+        value.f = index < 5ul ? vs->point_fig[index] :
+                                vs->fog_fig[index - 5ul];
+        figures[index] = value.bits;
+    }
+    v9x_ga102_vs_constants(vs->program, &vertex->vs, vs->constants,
+                           V9X_GA102_VS_CONSTANTS, figures, table);
+    v9x_d3d_ga102_put(memory + V9X_D3D_GA102_VS_CONSTANTS_AT / 4ul, table,
+                      vertex->vs.rows * 16ul);
+    v9x_d3d_ga102_put(memory + at->pixel / 4ul, run->constants,
+                      run->constant_words * 4ul);
+    if (run->tables != 0ul) {
+        v9x_d3d_ga102_put(memory + at->headers / 4ul, run->headers,
+                          V9X_D3D_GA102_TABLES9_BYTES);
+        v9x_d3d_ga102_put(memory + at->samplers / 4ul, run->samplers,
+                          V9X_D3D_GA102_TABLES9_BYTES);
+    }
+
+    parts.vertex_program = v9x_d3d_ga102_program_address(run->vertex);
+    parts.pixel_program = v9x_d3d_ga102_program_address(run->pixel);
+    parts.vertex_constants = address + V9X_D3D_GA102_VS_CONSTANTS_AT;
+    parts.pixel_constants = address + at->pixel;
+    parts.headers = address + at->headers;
+    parts.samplers = address + at->samplers;
+    parts.tables = run->tables;
+    parts.constant_bytes = run->constant_words * 4ul;
+    fetch->constant_bytes = vertex->vs.rows * 16ul;
+    fetch->index_address = vs->index_count != 0ul ? address + at->indices :
+                                                    0ul;
+    fetch->count = vs->index_count != 0ul ? vs->index_count :
+                                            vs->vertex_count;
+    v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
+    if (v9x_ga102_d3d_push_draw_fetched(
+            &push, &run->state, &parts, fetch, &vertex->program,
+            &v9x_d3d_ga102_programs[run->pixel].program) != V9X_STATUS_OK) {
+        v9x_d3d_ga102_count_refusal(run->draw, V9X_D3D_GA102_REFUSE_STATE);
+        return 0;
+    }
+    if (!v9x_ga102_3d_submit(memory, address, &push, 0)) {
+        v9x_d3d_ga102_count_refusal(run->draw,
+                                    V9X_D3D_GA102_REFUSE_OVERFLOW);
+        return 0;
+    }
+    v9x_present_note_submission();
+    return 1;
+}
+
+static DWORD v9x_d3d_ga102_topology(DWORD primitive)
+{
+    switch (primitive) {
+    case V9X_D3DPT_TRIANGLELIST:
+        return V9X_GA102_D3D_TOPOLOGY_LIST;
+    case V9X_D3DPT_TRIANGLESTRIP:
+        return V9X_GA102_D3D_TOPOLOGY_STRIP;
+    case V9X_D3DPT_TRIANGLEFAN:
+        return V9X_GA102_D3D_TOPOLOGY_FAN;
+    case V9X_D3DPT_LINELIST:
+        return V9X_GA102_D3D_TOPOLOGY_LINES;
+    case V9X_D3DPT_LINESTRIP:
+        return V9X_GA102_D3D_TOPOLOGY_LINE_STRIP;
+    default:
+        return 0ul;
+    }
+}
+
+/* d3d_internal.h, draw_shader9_vs. Declined with -1 for what it is not
+ * given, -3 for the shape, -4 a program, -5 the state or a texture, -6 no
+ * room. */
+static int v9x_d3d_ga102_vs_body(const V9X_R3D_DRAW *draw,
+                                 const V9X_R3D_SHADER9 *shader,
+                                 const struct v9x_d3d_vs9 *vs)
+{
+    V9X_D3D_GA102_RUN run;
+    struct v9x_ga102_ps20_desc desc;
+    struct v9x_ga102_d3d_fetch fetch;
+    V9X_D3D_GA102_PLACES at;
+    V9X_D3D_GA102_SLOT *slot;
+    volatile DWORD *memory;
+    DWORD corner_stream = 0ul;
+    DWORD address;
+    DWORD tries;
+    DWORD index;
+
+    fetch.topology = v9x_d3d_ga102_topology(vs->primitive);
+    if (fetch.topology == 0ul ||
+        (vs->index_count != 0ul && vs->indices == 0) ||
+        (vs->points != 0ul && vs->index_count == 0ul)) {
+        return -3;
+    }
+    slot = v9x_d3d_ga102_prepare9(draw, shader,
+                                  draw->shade_mode == V9X_R3D_SHADE_FLAT ?
+                                      1ul : 0ul, &run, &desc);
+    if (slot == 0) {
+        return -5;
+    }
+    /* Room for one may take the other's: with everything started over, both
+     * are made again. */
+    for (tries = 0ul; tries < 3ul; ++tries) {
+        run.vertex = v9x_d3d_ga102_vertex_program(vs);
+        run.pixel = v9x_d3d_ga102_shader9_program(shader, &desc);
+        if (run.vertex == V9X_D3D_GA102_PROGRAMS ||
+            run.pixel == V9X_D3D_GA102_PROGRAMS) {
+            return -4;
+        }
+        if (run.vertex < v9x_d3d_ga102_program_count &&
+            v9x_d3d_ga102_programs[run.vertex].shader == vs->owner &&
+            v9x_d3d_ga102_programs[run.vertex].serial == vs->serial &&
+            run.vertex != run.pixel) {
+            break;
+        }
+    }
+    if (tries == 3ul) {
+        return -4;
+    }
+    if (!v9x_d3d_ga102_fetches(vs, &v9x_d3d_ga102_programs[run.vertex].vs,
+                               &fetch, &corner_stream) ||
+        !v9x_d3d_ga102_place(vs, &v9x_d3d_ga102_programs[run.vertex].vs, &run,
+                             fetch.streams, &at)) {
+        return -3;
+    }
+    if (at.total > V9X_GA102_STREAM_SEGMENT) {
+        return V9X_D3D_FETCH_TOO_LARGE;
+    }
+    if (!v9x_d3d_ga102_viewport(draw, vs, &run.state, &fetch)) {
+        return 1;                       /* all of nothing is drawn */
+    }
+    if (!v9x_ga102_3d_take(at.total, &memory, &address)) {
+        return -6;
+    }
+    for (index = 0ul; index < V9X_D3D_VS9_STREAMS; ++index) {
+        if ((fetch.streams & (1ul << index)) == 0ul) {
+            continue;
+        }
+        fetch.stream[index].address = address + at.stream[index];
+        fetch.stream[index].stride = vs->stream_stride[index];
+        fetch.stream[index].bytes =
+            vs->points != 0ul && vs->stream_stride[index] != 0ul ?
+                vs->vertex_count * V9X_D3D_GA102_CORNERS *
+                    vs->stream_stride[index] :
+                (vs->stream_bytes[index] + 3ul) & ~3ul;
+        if (vs->points == 0ul) {
+            v9x_d3d_ga102_put(memory + at.stream[index] / 4ul,
+                              vs->stream_data[index],
+                              vs->stream_bytes[index]);
+        }
+    }
+    if (vs->points != 0ul) {
+        v9x_d3d_ga102_put_points(vs, &at, fetch.streams, memory);
+        fetch.streams |= 1ul << corner_stream;
+        fetch.stream[corner_stream].address = address + at.corners;
+        fetch.stream[corner_stream].stride = V9X_D3D_GA102_CORNER_BYTES;
+        fetch.stream[corner_stream].bytes = at.indices - at.corners;
+    } else if (vs->index_count != 0ul) {
+        v9x_d3d_ga102_put(memory + at.indices / 4ul, vs->indices,
+                          vs->index_count * 2ul);
+    }
+    fetch.z_clip = vs->z_clip;
+    fetch.cull = vs->cull;
+    slot->dirty = 1ul;
+    return v9x_d3d_ga102_send_fetched(&run, vs, &at, &fetch, memory,
+                                      address);
+}
+
+static int v9x_d3d_ga102_draw_shader9_vs(const V9X_R3D_DRAW *draw,
+                                         const V9X_R3D_SHADER9 *shader,
+                                         const struct v9x_d3d_vs9 *vs)
+{
+    DWORD started;
+    int drawn;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || vs == 0 || vs->program == 0 ||
+        vs->constants == 0 || vs->vertex_count == 0ul ||
+        vs->resident != 0ul || v9x_hal == 0 || !v9x_d3d_ga102_ready()) {
+        return -1;
+    }
+    started = V9X_TIME_BEGIN();
+    drawn = v9x_d3d_ga102_vs_body(draw, shader, vs);
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
@@ -3094,7 +3628,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* volume_slice */
     0,                                  /* cpu_access */
     0,                                  /* draw_shader9_fetch */
-    0,                                  /* draw_shader9_vs */
+    v9x_d3d_ga102_draw_shader9_vs,
     0,                                  /* buffers */
     0,                                  /* indexed_available */
     0,                                  /* surface_access */

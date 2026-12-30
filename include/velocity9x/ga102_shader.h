@@ -168,6 +168,15 @@ void v9x_ga102_sh_fmul_dnz(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                            v9x_u32 b);
 /* dst = the largest whole number not above src; src any file. */
 void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src);
+/* dst = src rounded towards zero, as a signed whole number; src any file. */
+void v9x_ga102_sh_whole(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src);
+/* The two registers from the even dst on = the 8 bytes of c<buffer> from
+ * offset plus register index, a signed count of bytes. Past either end of
+ * the buffer the chip reads zero. The encoding has a size of 16 bytes, on
+ * which this chip stops (M-Y594FB, boot 97). */
+void v9x_ga102_sh_constants(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                            v9x_u32 index, v9x_u32 buffer,
+                            v9x_u32 offset);
 /* dst = a * b + c, fused; one of b and c may be a constant or immediate. */
 void v9x_ga102_sh_fmad(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
                        v9x_u32 b, v9x_u32 c);

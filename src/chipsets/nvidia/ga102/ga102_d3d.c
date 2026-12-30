@@ -857,12 +857,19 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
     (V9X_GA102_D3D_HEAD(method, count) | (3ul << 13))
 
 #define V9X_GA102_D3D_WAIT_FOR_IDLE        0x0110ul
+/* The index buffer's size, its address, an index's size and the first one,
+ * whose next method draws a count of them. */
+#define V9X_GA102_D3D_INDEX_SIZE           0x0238ul
+#define V9X_GA102_D3D_INDEX_BUFFER         0x17c8ul
+#define V9X_GA102_D3D_INDEX_BYTES          0x17d8ul
+#define V9X_GA102_D3D_INDEX_FIRST          0x17dcul
 #define V9X_GA102_D3D_STREAM_SIZE          0x0600ul
 #define V9X_GA102_D3D_COLOR_TARGET         0x0800ul
 #define V9X_GA102_D3D_VIEWPORT_SCALE       0x0a00ul
 #define V9X_GA102_D3D_VIEWPORT_CLIP        0x0c00ul
 #define V9X_GA102_D3D_CLEAR_RECT           0x0d6cul
 #define V9X_GA102_D3D_VERTEX_ARRAY_START   0x0d74ul
+#define V9X_GA102_D3D_VIEWPORT_Z_CLIP      0x0d7cul
 #define V9X_GA102_D3D_COLOR_CLEAR_VALUE    0x0d80ul
 #define V9X_GA102_D3D_Z_CLEAR_VALUE        0x0d90ul
 #define V9X_GA102_D3D_STENCIL_CLEAR_VALUE  0x0da0ul
@@ -889,6 +896,8 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_BLEND_ALPHA_DEST     0x1358ul
 #define V9X_GA102_D3D_BLEND_ENABLE         0x1360ul
 #define V9X_GA102_D3D_STENCIL_TEST         0x1380ul
+/* Smooth lines', then plain ones'. */
+#define V9X_GA102_D3D_LINE_WIDTHS          0x13b0ul
 /* Fail, zfail, pass, compare; the reference, its mask, the write mask. */
 #define V9X_GA102_D3D_STENCIL_OPS          0x1384ul
 #define V9X_GA102_D3D_ZETA_SELECT          0x1538ul
@@ -898,9 +907,13 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_DEPTH_BIAS           0x15bcul
 #define V9X_GA102_D3D_END                  0x1614ul
 #define V9X_GA102_D3D_BEGIN                0x1618ul
+#define V9X_GA102_D3D_PROVOKING_VERTEX     0x1684ul
 #define V9X_GA102_D3D_ZETA_LAYER           0x179cul
 #define V9X_GA102_D3D_DEPTH_BIAS_CLAMP     0x187cul
+#define V9X_GA102_D3D_CULL                 0x1918ul
 #define V9X_GA102_D3D_FRONT_FACE           0x191cul
+#define V9X_GA102_D3D_CULL_FACE            0x1920ul
+#define V9X_GA102_D3D_CLIP_CONTROL         0x193cul
 #define V9X_GA102_D3D_Z_COMPRESSION        0x19ccul
 #define V9X_GA102_D3D_CLEAR_SURFACE        0x19d0ul
 #define V9X_GA102_D3D_CT_WRITE             0x1a00ul
@@ -920,6 +933,15 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
  * and y scaled downwards, as the setup has it, that is clockwise as seen
  * (nvk passes Vulkan's front face the same way). */
 #define V9X_GA102_D3D_FRONT_CLOCKWISE      0x00000900ul
+#define V9X_GA102_D3D_FACE_FRONT           0x00000404ul
+#define V9X_GA102_D3D_FACE_BACK            0x00000405ul
+/* Triangles cut at w = 0 only, z held to the viewport's depths, as
+ * v9x_ga102_push_3d_setup leaves it. */
+#define V9X_GA102_D3D_CLIP_PLAIN           0x00000018ul
+/* Direct3D's, as nvk sets it: the geometry cut to the viewport's sides,
+ * some way outside it, and in z just at 0 and w, or not at all. */
+#define V9X_GA102_D3D_CLIP_XYZ             0x0000181dul
+#define V9X_GA102_D3D_CLIP_XY              0x0000101bul
 #define V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT   4u
 #define V9X_GA102_D3D_FLOAT_ONE            0x3f800000ul
 #define V9X_GA102_D3D_STREAM_ENABLE        0x00001000ul
@@ -940,6 +962,8 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_ATTR_FLOAT2          0x38800000ul
 #define V9X_GA102_D3D_ATTR_COLOR           0x91400000ul
 #define V9X_GA102_D3D_ATTR_OFFSET(bytes)   ((v9x_u32)(bytes) << 7)
+#define V9X_GA102_D3D_ATTR_OFFSET_MAX      0x3ffful
+#define V9X_GA102_D3D_STRIDE_MAX           0xffful
 /* No stream: the default value. */
 #define V9X_GA102_D3D_ATTR_INACTIVE        0x00000040ul
 
@@ -1248,21 +1272,19 @@ static void v9x_ga102_d3d_push_vertices(
     }
 }
 
-v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
-                                   const struct v9x_ga102_d3d_state *state,
-                                   const struct v9x_ga102_d3d_parts *parts,
-                                   const struct v9x_ga102_program *vertex,
-                                   const struct v9x_ga102_program *pixel)
+/* What both kinds of draw have before their vertices: the target and tests,
+ * the programs with their constants, and the pixel program's tables. */
+static v9x_status v9x_ga102_d3d_push_state(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_state *state,
+    const struct v9x_ga102_d3d_parts *parts, v9x_u32 vertex_bytes,
+    v9x_u32 pixel_bytes, v9x_u32 tables,
+    const struct v9x_ga102_program *vertex,
+    const struct v9x_ga102_program *pixel)
 {
     v9x_u32 run[3];
-    v9x_u32 tables = parts->wide != 0ul ? parts->tables :
-                                          state->combine.units;
     v9x_status status;
 
-    if (parts->count == 0ul || parts->count % 3ul != 0ul ||
-        parts->wide > V9X_GA102_D3D_WIDE9_VECTORS ||
-        (parts->vertices & 3ul) != 0ul || (parts->coordinates & 3ul) != 0ul ||
-        (parts->vertex_constants & 0xfful) != 0ul ||
+    if ((parts->vertex_constants & 0xfful) != 0ul ||
         v9x_ga102_d3d_target_code(state->target_format) == 0ul ||
         !v9x_ga102_d3d_drawable(
             &state->target,
@@ -1288,20 +1310,41 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
     if (status != V9X_STATUS_OK) {
         return status;
     }
-    run[0] = V9X_GA102_D3D_VC_BYTES;
+    run[0] = vertex_bytes;
     run[1] = 0ul;
     run[2] = parts->vertex_constants;
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_CONSTANT_BUFFER,
                                                0ul), run, 3ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_BIND_VERTEX, 1ul);
     status = v9x_ga102_push_constants(push, parts->pixel_constants,
-                                      parts->wide != 0ul ?
-                                          parts->constant_bytes :
-                                          V9X_GA102_D3D_PC_BYTES);
+                                      pixel_bytes);
     if (status == V9X_STATUS_OK && tables != 0ul) {
         status = v9x_ga102_push_textures(push, parts->headers,
                                          parts->samplers, tables);
     }
+    return status;
+}
+
+v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
+                                   const struct v9x_ga102_d3d_state *state,
+                                   const struct v9x_ga102_d3d_parts *parts,
+                                   const struct v9x_ga102_program *vertex,
+                                   const struct v9x_ga102_program *pixel)
+{
+    v9x_u32 run[2];
+    v9x_status status;
+
+    if (parts->count == 0ul || parts->count % 3ul != 0ul ||
+        parts->wide > V9X_GA102_D3D_WIDE9_VECTORS ||
+        (parts->vertices & 3ul) != 0ul ||
+        (parts->coordinates & 3ul) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    status = v9x_ga102_d3d_push_state(
+        push, state, parts, V9X_GA102_D3D_VC_BYTES,
+        parts->wide != 0ul ? parts->constant_bytes : V9X_GA102_D3D_PC_BYTES,
+        parts->wide != 0ul ? parts->tables : state->combine.units, vertex,
+        pixel);
     if (status != V9X_STATUS_OK) {
         return status;
     }
@@ -1317,6 +1360,201 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
                                 V9X_GA102_D3D_VERTEX_ARRAY_START, 0ul), run,
                       2ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_END, 0ul);
+    return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
+                                   V9X_STATUS_OK;
+}
+
+/* ---- A draw whose vertices the chip fetches. ---- */
+
+int v9x_ga102_d3d_attribute(v9x_u32 type, v9x_u32 stream, v9x_u32 offset,
+                            v9x_u32 *word)
+{
+    /* Widths and numerical type, SET_VERTEX_ATTRIBUTE_A's, in D3DDECLTYPE's
+     * order. D3DCOLOR has blue first. */
+    static const v9x_u32 types[] = {
+        0x3a400000ul,                   /* FLOAT1 to 4 */
+        0x38800000ul, 0x38400000ul, 0x38200000ul,
+        V9X_GA102_D3D_ATTR_COLOR,       /* D3DCOLOR */
+        0x29400000ul,                   /* UBYTE4, whole numbers */
+        0x31e00000ul, 0x30600000ul,     /* SHORT2 and 4 */
+        0x11400000ul,                   /* UBYTE4N */
+        0x09e00000ul, 0x08600000ul,     /* SHORT2N and 4N */
+        0x11e00000ul, 0x10600000ul,     /* USHORT2N and 4N */
+        0x2e000000ul, 0x0e000000ul,     /* UDEC3, DEC3N */
+        0x39e00000ul, 0x38600000ul      /* FLOAT16_2 and _4 */
+    };
+
+    if (type >= sizeof(types) / sizeof(types[0]) ||
+        stream >= V9X_GA102_D3D_FETCHES ||
+        offset > V9X_GA102_D3D_ATTR_OFFSET_MAX) {
+        return 0;
+    }
+    *word = types[type] | stream | V9X_GA102_D3D_ATTR_OFFSET(offset);
+    return 1;
+}
+
+static int v9x_ga102_d3d_fetchable(const struct v9x_ga102_d3d_fetch *fetch)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_GA102_D3D_FETCHES; ++index) {
+        if ((fetch->streams & (1ul << index)) != 0ul &&
+            ((fetch->stream[index].address & 3ul) != 0ul ||
+             fetch->stream[index].stride > V9X_GA102_D3D_STRIDE_MAX ||
+             fetch->stream[index].bytes == 0ul)) {
+            return 0;
+        }
+    }
+    return fetch->count != 0ul && (fetch->index_address & 1ul) == 0ul &&
+           fetch->rect.x0 < fetch->rect.x1 &&
+           fetch->rect.y0 < fetch->rect.y1 &&
+           fetch->rect.x1 <= V9X_GA102_D3D_SIDE_MAX &&
+           fetch->rect.y1 <= V9X_GA102_D3D_SIDE_MAX;
+}
+
+/* The viewport, over the whole target's, and what becomes of the triangles
+ * at its edges. */
+static void v9x_ga102_d3d_push_viewport(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_fetch *fetch)
+{
+    v9x_u32 run[4];
+
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_VIEWPORT_SCALE,
+                                               0ul), fetch->viewport, 6ul);
+    run[0] = ((fetch->rect.x1 - fetch->rect.x0) << 16) | fetch->rect.x0;
+    run[1] = ((fetch->rect.y1 - fetch->rect.y0) << 16) | fetch->rect.y0;
+    run[2] = fetch->z_min;
+    run[3] = fetch->z_max;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_VIEWPORT_CLIP,
+                                               0ul), run, 4ul);
+    /* Direct3D's clip space: z from 0 to w. */
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_VIEWPORT_Z_CLIP, 1ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLIP_CONTROL,
+                      fetch->z_clip != 0ul ? V9X_GA102_D3D_CLIP_XYZ :
+                                             V9X_GA102_D3D_CLIP_XY);
+    if (fetch->cull == V9X_GA102_D3D_CULL_CW ||
+        fetch->cull == V9X_GA102_D3D_CULL_CCW) {
+        /* The front is the clockwise one (v9x_ga102_d3d_push_stencil). */
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL_FACE,
+                          fetch->cull == V9X_GA102_D3D_CULL_CW ?
+                              V9X_GA102_D3D_FACE_FRONT :
+                              V9X_GA102_D3D_FACE_BACK);
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 1ul);
+    } else {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);
+    }
+    /* The first corner's flat colours, a fan's being its middle one. */
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_PROVOKING_VERTEX, 0ul);
+    run[0] = V9X_GA102_D3D_FLOAT_ONE;
+    run[1] = V9X_GA102_D3D_FLOAT_ONE;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_LINE_WIDTHS,
+                                               0ul), run, 2ul);
+}
+
+/* The attributes and streams, stream 1 off when it is not one: another kind
+ * of draw may have left it on. */
+static void v9x_ga102_d3d_push_fetch(struct v9x_ga102_push *push,
+                                     const struct v9x_ga102_d3d_fetch *fetch)
+{
+    v9x_u32 run[3];
+    v9x_u32 index;
+
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_ATTRIBUTE, 0ul),
+                      fetch->attribute, V9X_GA102_D3D_FETCHES);
+    for (index = 0ul; index < V9X_GA102_D3D_FETCHES; ++index) {
+        if ((fetch->streams & (1ul << index)) == 0ul) {
+            if (index == 1ul) {
+                v9x_ga102_d3d_set(push, V9X_GA102_D3D_STREAM +
+                                        V9X_GA102_D3D_STREAM_STRIDE, 0ul);
+            }
+            continue;
+        }
+        run[0] = V9X_GA102_D3D_STREAM_ENABLE | fetch->stream[index].stride;
+        run[1] = 0ul;
+        run[2] = fetch->stream[index].address;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(
+                                    V9X_GA102_D3D_STREAM +
+                                    index * V9X_GA102_D3D_STREAM_STRIDE,
+                                    0ul), run, 3ul);
+        run[0] = 0ul;
+        run[1] = fetch->stream[index].bytes;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_SIZE +
+                                                   index * 8ul, 0ul), run,
+                          2ul);
+    }
+}
+
+/* What the other kinds of draw do not set themselves, as they rely on. */
+static void v9x_ga102_d3d_push_unfetch(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_fetch *fetch)
+{
+    v9x_u32 index;
+
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLIP_CONTROL,
+                      V9X_GA102_D3D_CLIP_PLAIN);
+    if (fetch->cull == V9X_GA102_D3D_CULL_CW ||
+        fetch->cull == V9X_GA102_D3D_CULL_CCW) {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);
+    }
+    for (index = V9X_GA102_D3D_WIDE9_VECTORS; index < V9X_GA102_D3D_FETCHES;
+         ++index) {
+        if (fetch->attribute[index] != V9X_GA102_D3D_ATTRIBUTE_NONE) {
+            v9x_ga102_d3d_set(push, V9X_GA102_D3D_ATTRIBUTE + index * 4ul,
+                              V9X_GA102_D3D_ATTRIBUTE_NONE);
+        }
+    }
+    for (index = 1ul; index < V9X_GA102_D3D_FETCHES; ++index) {
+        if ((fetch->streams & (1ul << index)) != 0ul) {
+            v9x_ga102_d3d_set(push, V9X_GA102_D3D_STREAM +
+                                    index * V9X_GA102_D3D_STREAM_STRIDE,
+                              0ul);
+        }
+    }
+}
+
+v9x_status v9x_ga102_d3d_push_draw_fetched(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_state *state,
+    const struct v9x_ga102_d3d_parts *parts,
+    const struct v9x_ga102_d3d_fetch *fetch,
+    const struct v9x_ga102_program *vertex,
+    const struct v9x_ga102_program *pixel)
+{
+    v9x_u32 run[2];
+    v9x_status status;
+
+    if (!v9x_ga102_d3d_fetchable(fetch)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    status = v9x_ga102_d3d_push_state(push, state, parts,
+                                      fetch->constant_bytes,
+                                      parts->constant_bytes, parts->tables,
+                                      vertex, pixel);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+    v9x_ga102_d3d_push_viewport(push, fetch);
+    v9x_ga102_d3d_push_fetch(push, fetch);
+
+    if (fetch->index_address != 0ul) {
+        run[0] = 0ul;
+        run[1] = fetch->count * 2ul;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_SIZE,
+                                                   0ul), run, 2ul);
+        run[1] = fetch->index_address;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_BUFFER,
+                                                   0ul), run, 2ul);
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_INDEX_BYTES, 1ul);
+    }
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_BEGIN, fetch->topology);
+    run[0] = 0ul;
+    run[1] = fetch->count;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(
+                                fetch->index_address != 0ul ?
+                                    V9X_GA102_D3D_INDEX_FIRST :
+                                    V9X_GA102_D3D_VERTEX_ARRAY_START, 0ul),
+                      run, 2ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_END, 0ul);
+    v9x_ga102_d3d_push_unfetch(push, fetch);
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
 }

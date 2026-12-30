@@ -1,6 +1,7 @@
 /*
  * Pixel shaders 2.0 and 3.0, and 1.1 to 1.4, as GA102 pixel programs. See
- * velocity9x\ga102_ps20.h for what a program expects.
+ * velocity9x\ga102_ps20.h for what a program expects. And vertex shaders 1.1
+ * and 2.0, velocity9x\ga102_vs.h, whose arithmetic is the same.
  *
  * The rules are the reference interpreter's (d3d_shader9_ref.c). Where the
  * chip's instruction differs from the rule, the program adds what is
@@ -56,11 +57,15 @@
  *            and colours that the program names, four registers each, then
  *            vPos, vFace, and each loop's turns left and aL
  *
+ * In a vertex program R12 to R23 keep the last row of constants each of three
+ * sources had by a0, and R32 on has the inputs, a0 and the outputs too.
+ *
  * Predicates: P0 a test on its way; P1 whether the pixel is in; P2 to P5 p0's
  * four channels; P6 a relative index found.
  */
 #include "velocity9x/ga102_ps20.h"
 #include "velocity9x/ga102_shader.h"
+#include "velocity9x/ga102_vs.h"
 
 #define V9X_GA102_PS20_R_OC          0ul
 #define V9X_GA102_PS20_R_WORK        4ul
@@ -78,6 +83,11 @@
 #define V9X_GA102_PS20_R_PAD         30ul
 #define V9X_GA102_PS20_R_OUT         30ul
 #define V9X_GA102_PS20_R_FIRST       32ul
+
+/* A vertex program's: a row of constants for each source. */
+#define V9X_GA102_VS_R_ROW           12ul
+#define V9X_GA102_VS_ROWS            3ul
+#define V9X_GA102_VS_OUTPUTS         13ul
 
 /* The varying whose reciprocal is w. */
 #define V9X_GA102_PS20_ATTR_W        0x07cul
@@ -193,12 +203,36 @@ typedef struct v9x_ga102_ps20_gen {
     v9x_u32 kills;
     v9x_u32 depth;
     v9x_u32 unsupported;
+    /* A vertex program's: its inputs and outputs, the channels it writes
+     * of those, a0, the end of the constants it names, and which row each
+     * source's registers hold: index * 4 + a0's component, or NONE. */
+    v9x_u32 vs;
+    v9x_u32 vs_in[V9X_GA102_VS_INPUTS];
+    v9x_u32 vs_out[V9X_GA102_VS_OUTPUTS];
+    v9x_u32 vs_written[V9X_GA102_VS_OUTPUTS];
+    v9x_u32 a0;
+    v9x_u32 reach;
+    v9x_u32 row[V9X_GA102_VS_ROWS];
 } V9X_GA102_PS20_GEN;
 
 typedef union v9x_ga102_ps20_float {
     float f;
     v9x_u32 bits;
 } V9X_GA102_PS20_FLOAT;
+
+/* Vertex programs' own, at the end of the file. */
+static v9x_u32 v9x_ga102_vs_output(const V9X_SM_REG *dst);
+static v9x_u32 v9x_ga102_vs_relative(V9X_GA102_PS20_GEN *gen,
+                                     const V9X_SM_REG *src, v9x_u32 index,
+                                     v9x_u32 slot);
+static void v9x_ga102_vs_forget_rows(V9X_GA102_PS20_GEN *gen);
+static void v9x_ga102_vs_compare(V9X_GA102_PS20_GEN *gen, v9x_u32 out,
+                                 v9x_u32 cc, v9x_u32 a, v9x_u32 b);
+static void v9x_ga102_vs_sign(V9X_GA102_PS20_GEN *gen, v9x_u32 out,
+                              v9x_u32 a);
+static void v9x_ga102_vs_whole(V9X_GA102_PS20_GEN *gen,
+                               const V9X_SM_INST *inst, v9x_u32 c,
+                               v9x_u32 out);
 
 /* ---- Constants. ---- */
 
@@ -515,6 +549,16 @@ static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
     v9x_u32 n = src->index;
     v9x_u32 reads = v9x_ga102_ps20_picks(src->swizzle);
 
+    if (gen->vs != 0ul && src->file == V9X_SM_FILE_CONST) {
+        if (src->rel == 0u) {
+            gen->reach = n >= gen->reach ? n + 1ul : gen->reach;
+        } else if (src->rel_file == V9X_SM_FILE_ADDR) {
+            v9x_ga102_ps20_name(gen, &gen->a0, 1ul, 0ul);
+        } else {
+            gen->unsupported = 1ul;
+        }
+        return;
+    }
     if (src->rel != 0u) {
         /* v#[aL]: any input there is. */
         if (gen->sm3 == 0ul || src->file != V9X_SM_FILE_INPUT ||
@@ -537,6 +581,10 @@ static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
         }
         break;
     case V9X_SM_FILE_INPUT:
+        if (gen->vs != 0ul) {
+            v9x_ga102_ps20_name(gen, gen->vs_in, V9X_GA102_VS_INPUTS, n);
+            break;
+        }
         if (gen->sm3 != 0ul) {
             v9x_ga102_ps20_name_varying(gen, n);
             break;
@@ -547,6 +595,10 @@ static void v9x_ga102_ps20_name_source(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_name(gen, gen->misc, 2ul, n);
         break;
     case V9X_SM_FILE_TEXTURE:
+        if (gen->vs != 0ul) {
+            gen->unsupported = 1ul;         /* a0 is no source */
+            break;
+        }
         if (gen->ps1x != 0ul && gen->ps14 == 0ul) {
             v9x_ga102_ps20_name(gen, gen->treg, V9X_GA102_PS20_TREGS, n);
             if (n < V9X_GA102_PS20_TREGS) {
@@ -573,6 +625,23 @@ static void v9x_ga102_ps20_name_result(V9X_GA102_PS20_GEN *gen,
 
     if (dst->rel != 0u) {
         gen->unsupported = 1ul;
+        return;
+    }
+    if (gen->vs != 0ul && dst->file == V9X_SM_FILE_ADDR) {
+        if (n != 0ul) {
+            gen->unsupported = 1ul;
+        }
+        v9x_ga102_ps20_name(gen, &gen->a0, 1ul, 0ul);
+        return;
+    }
+    if (gen->vs != 0ul && dst->file != V9X_SM_FILE_TEMP) {
+        n = v9x_ga102_vs_output(dst);
+        v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS, n);
+        if (n < V9X_GA102_VS_OUTPUTS) {
+            gen->vs_written[n] |= n == V9X_GA102_PS20_IN_FOG ||
+                                          n == V9X_GA102_PS20_INPUTS + 1ul ?
+                                      1ul : mask;
+        }
         return;
     }
     switch (dst->file) {
@@ -713,7 +782,9 @@ static void v9x_ga102_ps20_name_inst(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_name_dcl(gen, inst);
         return;
     }
-    if (inst->op == V9X_SM_OP_NOP || inst->op == V9X_SM_OP_DEF) {
+    if (inst->op == V9X_SM_OP_NOP || inst->op == V9X_SM_OP_DEF ||
+        (gen->vs != 0ul && (inst->op == V9X_SM_OP_DEFI ||
+                            inst->op == V9X_SM_OP_DEFB))) {
         return;
     }
     if (gen->sm3 != 0ul &&
@@ -768,7 +839,8 @@ static void v9x_ga102_ps20_name_inst(V9X_GA102_PS20_GEN *gen,
         return;
     }
     v9x_ga102_ps20_name_result(gen, &inst->dst,
-                               inst->op == V9X_SM_OP_SINCOS
+                               inst->op == V9X_SM_OP_SINCOS &&
+                                       gen->vs == 0ul
                                    ? inst->dst.mask & 3ul
                                    : inst->dst.mask);
 }
@@ -887,6 +959,9 @@ static v9x_u32 v9x_ga102_ps20_base(const V9X_GA102_PS20_GEN *gen,
     case V9X_SM_FILE_TEMP:
         return gen->temp[src->index];
     case V9X_SM_FILE_INPUT:
+        if (gen->vs != 0ul) {
+            return gen->vs_in[src->index];
+        }
         if (gen->sm3 != 0ul) {
             varying = gen->varying[src->index];
             return varying < V9X_GA102_PS20_IN_TEXTURE ?
@@ -950,7 +1025,9 @@ static v9x_u32 v9x_ga102_ps20_source(V9X_GA102_PS20_GEN *gen,
     v9x_u32 x;
 
     at.index = (v9x_u16)index;
-    if (src->rel != 0u) {
+    if (src->rel != 0u && gen->vs != 0ul) {
+        x = R(v9x_ga102_vs_relative(gen, src, index, slot) + lane);
+    } else if (src->rel != 0u) {
         v9x_ga102_ps20_relative(gen, src, lane, scratch);
         x = scratch;
     } else if (src->file == V9X_SM_FILE_CONST) {
@@ -1010,6 +1087,9 @@ static v9x_u32 v9x_ga102_ps20_source(V9X_GA102_PS20_GEN *gen,
 static v9x_u32 v9x_ga102_ps20_target(const V9X_GA102_PS20_GEN *gen,
                                      const V9X_SM_REG *dst)
 {
+    if (gen->vs != 0ul && dst->file != V9X_SM_FILE_TEMP) {
+        return gen->vs_out[v9x_ga102_vs_output(dst)];
+    }
     if (dst->file == V9X_SM_FILE_COLOROUT) {
         return V9X_GA102_PS20_R_OC;
     }
@@ -1022,8 +1102,12 @@ static v9x_u32 v9x_ga102_ps20_target(const V9X_GA102_PS20_GEN *gen,
 #define V9X_GA102_PS20_ONCE    1ul  /* one value, then copied */
 #define V9X_GA102_PS20_MIXED   2ul  /* from other channels too */
 
-static v9x_u32 v9x_ga102_ps20_kind(v9x_u32 op)
+static v9x_u32 v9x_ga102_ps20_kind(const V9X_GA102_PS20_GEN *gen,
+                                   v9x_u32 op)
 {
+    if (gen->vs != 0ul && op == V9X_SM_OP_EXPP) {
+        return V9X_GA102_PS20_MIXED;
+    }
     switch (op) {
     case V9X_SM_OP_DP3:
     case V9X_SM_OP_DP4:
@@ -1039,6 +1123,8 @@ static v9x_u32 v9x_ga102_ps20_kind(v9x_u32 op)
         return V9X_GA102_PS20_ONCE;
     case V9X_SM_OP_CRS:
     case V9X_SM_OP_BEM:
+    case V9X_SM_OP_LIT:
+    case V9X_SM_OP_DST:
     case V9X_SM_OP_M4X4:
     case V9X_SM_OP_M4X3:
     case V9X_SM_OP_M3X4:
@@ -1052,9 +1138,10 @@ static v9x_u32 v9x_ga102_ps20_kind(v9x_u32 op)
 
 /* Whether a channel written straight to the destination would be read by a
  * later one. */
-static int v9x_ga102_ps20_aliased(const V9X_SM_INST *inst)
+static int v9x_ga102_ps20_aliased(const V9X_GA102_PS20_GEN *gen,
+                                  const V9X_SM_INST *inst)
 {
-    v9x_u32 kind = v9x_ga102_ps20_kind(inst->op);
+    v9x_u32 kind = v9x_ga102_ps20_kind(gen, inst->op);
     v9x_u32 lane;
     v9x_u32 s;
     v9x_u32 c;
@@ -1161,13 +1248,12 @@ static void v9x_ga102_ps20_sincos(V9X_GA102_PS20_GEN *gen,
 {
     struct v9x_ga102_sh *sh = &gen->sh;
     v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 a = v9x_ga102_ps20_reg(
+        gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 0ul, 0ul), 0ul);
     v9x_u32 c;
 
     v9x_ga102_sh_imm(sh, V9X_GA102_PS20_INV_TWO_PI);
-    v9x_ga102_sh_fmul(sh, work, v9x_ga102_ps20_reg(
-                                    gen, v9x_ga102_ps20_source(
-                                             gen, &inst->src[0], 0ul, 0ul,
-                                             0ul), 0ul), IMM);
+    v9x_ga102_sh_fmul(sh, work, a, IMM);
     for (c = 0ul; c < 2ul; ++c) {
         if ((inst->dst.mask & (1u << c)) != 0u) {
             v9x_ga102_sh_mufu(sh, R(to + c), c == 0ul ?
@@ -1230,6 +1316,11 @@ static void v9x_ga102_ps20_mixed(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_mad(gen, out, y, C(m + 2ul), work);
         return;
     }
+    if (inst->op == V9X_SM_OP_LIT || inst->op == V9X_SM_OP_DST ||
+        inst->op == V9X_SM_OP_EXPP) {
+        v9x_ga102_vs_whole(gen, inst, c, out);
+        return;
+    }
     v9x_ga102_ps20_matrix_size(inst->op, &rows, &columns);
     if (c >= rows) {
         v9x_ga102_sh_mov(&gen->sh, out, RZ);
@@ -1286,6 +1377,10 @@ static int v9x_ga102_ps20_each(V9X_GA102_PS20_GEN *gen,
         return sat;
     }
     a = v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, c, 0ul);
+    if (inst->op == V9X_SM_OP_SGN) {        /* its others are scratch */
+        v9x_ga102_vs_sign(gen, out, a);
+        return sat;
+    }
     b = inst->sources > 1u
             ? v9x_ga102_ps20_source(gen, &inst->src[1], 0ul, c, 1ul) : RZ;
     d = inst->sources > 2u
@@ -1303,6 +1398,12 @@ static int v9x_ga102_ps20_each(V9X_GA102_PS20_GEN *gen,
     case V9X_SM_OP_MAD:
         v9x_ga102_ps20_mad(gen, to, a, b, d);
         return 0;
+    case V9X_SM_OP_SLT:
+    case V9X_SM_OP_SGE:
+        v9x_ga102_vs_compare(gen, out, inst->op == V9X_SM_OP_SLT ?
+                                           V9X_GA102_SH_CC_LT :
+                                           V9X_GA102_SH_CC_GE, a, b);
+        return sat;
     case V9X_SM_OP_MIN:
         v9x_ga102_ps20_least(gen, out, a, b, 0);
         return sat;
@@ -1387,7 +1488,7 @@ static void v9x_ga102_ps20_compute(V9X_GA102_PS20_GEN *gen,
                                    const V9X_SM_INST *inst, v9x_u32 to,
                                    int sat)
 {
-    v9x_u32 kind = v9x_ga102_ps20_kind(inst->op);
+    v9x_u32 kind = v9x_ga102_ps20_kind(gen, inst->op);
     v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
     v9x_u32 c;
 
@@ -1397,6 +1498,13 @@ static void v9x_ga102_ps20_compute(V9X_GA102_PS20_GEN *gen,
     }
     if (inst->op == V9X_SM_OP_SINCOS) {
         v9x_ga102_ps20_sincos(gen, inst, to);
+        /* A vertex shader's z and w are zero (the reference's rule); a pixel
+         * shader's are left. */
+        for (c = 2ul; c < 4ul && gen->vs != 0ul; ++c) {
+            if ((inst->dst.mask & (1u << c)) != 0u) {
+                v9x_ga102_sh_mov(&gen->sh, R(to + c), RZ);
+            }
+        }
         for (c = 0ul; c < 2ul && sat; ++c) {
             if ((inst->dst.mask & (1u << c)) != 0u) {
                 v9x_ga102_ps20_clamp(gen, R(to + c));
@@ -1566,7 +1674,8 @@ static void v9x_ga102_ps20_arithmetic(V9X_GA102_PS20_GEN *gen,
         v9x_ga102_ps20_write(gen, &inst->dst, V9X_GA102_PS20_R_RESULT);
         return;
     }
-    if (v9x_ga102_ps20_guarded(gen, inst) || v9x_ga102_ps20_aliased(inst)) {
+    if (v9x_ga102_ps20_guarded(gen, inst) ||
+        v9x_ga102_ps20_aliased(gen, inst)) {
         v9x_ga102_ps20_compute(gen, inst, V9X_GA102_PS20_R_RESULT, sat);
         v9x_ga102_ps20_put(gen, inst, v9x_ga102_ps20_target(gen, &inst->dst),
                            V9X_GA102_PS20_R_RESULT);
@@ -2078,6 +2187,7 @@ static void v9x_ga102_ps20_inputs(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
     v9x_u32 w = R(V9X_GA102_PS20_R_W);
     v9x_u32 at[V9X_GA102_PS20_INPUTS];
     v9x_u32 count;
+    v9x_u32 flat;
     v9x_u32 n;
     v9x_u32 c;
 
@@ -2097,15 +2207,21 @@ static void v9x_ga102_ps20_inputs(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
             continue;
         }
         count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
+        flat = gen->desc->flat != 0ul && n < V9X_GA102_PS20_IN_TEXTURE ?
+                   1ul : 0ul;
         v9x_ga102_sph_pixel_in(header, V9X_GA102_ATTR_GENERIC(n), count,
-                               V9X_GA102_INTERP_PERSPECTIVE);
+                               flat != 0ul ? V9X_GA102_INTERP_FLAT :
+                                             V9X_GA102_INTERP_PERSPECTIVE);
         for (c = 0ul; c < count; ++c) {
             v9x_ga102_sh_ipa(sh, R(at[n] + c),
                              V9X_GA102_ATTR_GENERIC(n) + 4ul * c,
-                             V9X_GA102_SH_IPA_PASS);
+                             flat != 0ul ? V9X_GA102_SH_IPA_FLAT :
+                                           V9X_GA102_SH_IPA_PASS);
         }
     }
-    for (n = 0ul; n < V9X_GA102_PS20_INPUTS; ++n) {
+    /* A flat one is a corner's own value, not over w. */
+    n = gen->desc->flat != 0ul ? V9X_GA102_PS20_IN_TEXTURE : 0ul;
+    for (; n < V9X_GA102_PS20_INPUTS; ++n) {
         count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
         for (c = 0ul; c < count && at[n] != V9X_GA102_PS20_NONE; ++c) {
             v9x_ga102_sh_fmul_rz(sh, R(at[n] + c), R(at[n] + c), w);
@@ -2669,13 +2785,27 @@ static void v9x_ga102_ps20_begin(V9X_GA102_PS20_GEN *gen,
                                  const V9X_SM_PROGRAM *program,
                                  const struct v9x_ga102_ps20_desc *desc)
 {
+    /* A vertex shader's instructions, 1.1's too, are read as 2.0's. */
+    v9x_u32 major = program->pixel != 0ul ? program->major : 2ul;
     v9x_u32 n;
 
     gen->desc = desc;
     gen->program = program;
-    gen->sm3 = program->major == 3ul ? 1ul : 0ul;
+    gen->vs = program->pixel != 0ul ? 0ul : 1ul;
+    gen->a0 = V9X_GA102_PS20_NONE;
+    gen->reach = 0ul;
+    for (n = 0ul; n < V9X_GA102_VS_INPUTS; ++n) {
+        gen->vs_in[n] = V9X_GA102_PS20_NONE;
+    }
+    for (n = 0ul; n < V9X_GA102_VS_OUTPUTS; ++n) {
+        gen->vs_out[n] = V9X_GA102_PS20_NONE;
+        gen->vs_written[n] = 0ul;
+    }
+    v9x_ga102_vs_forget_rows(gen);
+    gen->sm3 = major == 3ul ? 1ul : 0ul;
     gen->c_first = V9X_GA102_PS20_C_CONST;
-    gen->c_count = program->major == 1ul ? 8ul : V9X_GA102_PS20_CONSTANTS;
+    gen->c_count = gen->vs != 0ul ? V9X_GA102_VS_CONSTANTS :
+                   major == 1ul ? 8ul : V9X_GA102_PS20_CONSTANTS;
     gen->c_handle = V9X_GA102_PS20_C_HANDLE;
     gen->c_fog = V9X_GA102_PS20_C_FOG;
     if (gen->sm3 != 0ul) {
@@ -2695,7 +2825,7 @@ static void v9x_ga102_ps20_begin(V9X_GA102_PS20_GEN *gen,
     gen->al = V9X_GA102_PS20_NONE;
     gen->flow = 0ul;
     gen->predicates = 0ul;
-    gen->ps1x = program->major == 1ul ? 1ul : 0ul;
+    gen->ps1x = major == 1ul ? 1ul : 0ul;
     gen->ps14 = gen->ps1x != 0ul && program->minor == 4ul ? 1ul : 0ul;
     gen->max1x = desc->max1x != 0ul ? desc->max1x : V9X_GA102_PS20_ONE;
     for (n = 0ul; n < V9X_GA102_PS20_TEMPS; ++n) {
@@ -2842,4 +2972,627 @@ v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
     out->words = V9X_GA102_SPH_WORDS + gen.sh.count;
     out->registers = gen.sh.registers + V9X_GA102_PS20_REGS_KEPT;
     return V9X_STATUS_OK;
+}
+
+/* ---- Vertex shaders (ga102_vs.h). ---- */
+
+/* The outputs: the varyings, in V9X_GA102_PS20_IN_*'s order, then the
+ * position and oPts. */
+#define V9X_GA102_VS_OUT_POS         V9X_GA102_PS20_INPUTS
+#define V9X_GA102_VS_OUT_SIZE        (V9X_GA102_PS20_INPUTS + 1ul)
+/* The registers of RASTOUT (d3d9types.h, D3DSRO_*). */
+#define V9X_GA102_VS_RAST_POS        0ul
+#define V9X_GA102_VS_RAST_FOG        1ul
+#define V9X_GA102_VS_RAST_SIZE       2ul
+
+/* A constant register's bytes, a float: what a0 counts in here. */
+#define V9X_GA102_VS_SIXTEEN         0x41800000ul
+/* lit's most power, 127.9961, and the least w that table fog divides by. */
+#define V9X_GA102_VS_LIT_LIMIT       0x42fffefaul
+#define V9X_GA102_VS_LEAST_W         0x358637bdul
+#define V9X_GA102_VS_TWO             0x40000000ul
+
+/* Which output a destination names, or NONE. */
+static v9x_u32 v9x_ga102_vs_output(const V9X_SM_REG *dst)
+{
+    v9x_u32 n = dst->index;
+
+    switch (dst->file) {
+    case V9X_SM_FILE_RASTOUT:
+        return n == V9X_GA102_VS_RAST_POS ? V9X_GA102_VS_OUT_POS :
+               n == V9X_GA102_VS_RAST_FOG ? V9X_GA102_PS20_IN_FOG :
+               n == V9X_GA102_VS_RAST_SIZE ? V9X_GA102_VS_OUT_SIZE :
+                                             V9X_GA102_PS20_NONE;
+    case V9X_SM_FILE_ATTROUT:
+        return n < V9X_GA102_PS20_COLOURS ? V9X_GA102_PS20_IN_COLOUR + n :
+                                            V9X_GA102_PS20_NONE;
+    case V9X_SM_FILE_OUTPUT:
+        return n < V9X_GA102_PS20_TEXCOORDS ? V9X_GA102_PS20_IN_TEXTURE + n :
+                                              V9X_GA102_PS20_NONE;
+    default:
+        return V9X_GA102_PS20_NONE;
+    }
+}
+
+/* Whether a vertex program may have the instruction here: its flow control
+ * is unrolled before it comes. */
+static int v9x_ga102_vs_takes(const V9X_SM_INST *inst)
+{
+    if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
+        return 0;
+    }
+    switch (inst->op) {
+    case V9X_SM_OP_NOP:
+    case V9X_SM_OP_MOV:
+    case V9X_SM_OP_ADD:
+    case V9X_SM_OP_SUB:
+    case V9X_SM_OP_MAD:
+    case V9X_SM_OP_MUL:
+    case V9X_SM_OP_RCP:
+    case V9X_SM_OP_RSQ:
+    case V9X_SM_OP_DP3:
+    case V9X_SM_OP_DP4:
+    case V9X_SM_OP_MIN:
+    case V9X_SM_OP_MAX:
+    case V9X_SM_OP_SLT:
+    case V9X_SM_OP_SGE:
+    case V9X_SM_OP_EXP:
+    case V9X_SM_OP_LOG:
+    case V9X_SM_OP_LIT:
+    case V9X_SM_OP_DST:
+    case V9X_SM_OP_LRP:
+    case V9X_SM_OP_FRC:
+    case V9X_SM_OP_M4X4:
+    case V9X_SM_OP_M4X3:
+    case V9X_SM_OP_M3X4:
+    case V9X_SM_OP_M3X3:
+    case V9X_SM_OP_M3X2:
+    case V9X_SM_OP_DCL:
+    case V9X_SM_OP_POW:
+    case V9X_SM_OP_CRS:
+    case V9X_SM_OP_SGN:
+    case V9X_SM_OP_ABS:
+    case V9X_SM_OP_NRM:
+    case V9X_SM_OP_SINCOS:
+    case V9X_SM_OP_MOVA:
+    case V9X_SM_OP_DEFB:
+    case V9X_SM_OP_DEFI:
+    case V9X_SM_OP_EXPP:
+    case V9X_SM_OP_LOGP:
+    case V9X_SM_OP_DEF:
+        return inst->op == V9X_SM_OP_MOVA ?
+                   inst->dst.file == V9X_SM_FILE_ADDR :
+                   inst->dst.file != V9X_SM_FILE_ADDR ||
+                       inst->op == V9X_SM_OP_MOV;
+    default:
+        return 0;
+    }
+}
+
+/* A constant's register a0 moves: its row into the four registers kept for
+ * source slot, unless it is what they hold. */
+static v9x_u32 v9x_ga102_vs_relative(V9X_GA102_PS20_GEN *gen,
+                                     const V9X_SM_REG *src, v9x_u32 index,
+                                     v9x_u32 slot)
+{
+    v9x_u32 base = V9X_GA102_VS_R_ROW + slot * 4ul;
+    v9x_u32 component = (v9x_u32)src->rel_component & 3ul;
+    v9x_u32 row = (index << 2) | component;
+
+    if (gen->row[slot] != row) {
+        v9x_ga102_sh_constants(&gen->sh, R(base), R(gen->a0 + component),
+                               0ul, index * 16ul);
+        v9x_ga102_sh_constants(&gen->sh, R(base + 2ul),
+                               R(gen->a0 + component), 0ul,
+                               index * 16ul + 8ul);
+        gen->row[slot] = row;
+    }
+    return base;
+}
+
+static void v9x_ga102_vs_forget_rows(V9X_GA102_PS20_GEN *gen)
+{
+    v9x_u32 slot;
+
+    for (slot = 0ul; slot < V9X_GA102_VS_ROWS; ++slot) {
+        gen->row[slot] = V9X_GA102_PS20_NONE;
+    }
+}
+
+/* mov a0 and mova: floor(x), or for mova the nearest, floor(x + 1/2), in
+ * bytes of the table. */
+static void v9x_ga102_vs_address(V9X_GA102_PS20_GEN *gen,
+                                 const V9X_SM_INST *inst)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 to;
+    v9x_u32 x;
+    v9x_u32 c;
+
+    for (c = 0ul; c < 4ul; ++c) {
+        if ((inst->dst.mask & (1u << c)) == 0u) {
+            continue;
+        }
+        /* The sources first: a component may be one a row is found by. */
+        to = R(V9X_GA102_PS20_R_RESULT + c);
+        x = v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, c, 0ul);
+        if (inst->op == V9X_SM_OP_MOVA) {
+            x = v9x_ga102_ps20_reg(gen, x, 0ul);
+            v9x_ga102_ps20_add_bits(gen, work, x, V9X_GA102_PS20_HALF);
+            x = work;
+        }
+        v9x_ga102_sh_floor(sh, work, x);
+        v9x_ga102_sh_imm(sh, V9X_GA102_VS_SIXTEEN);
+        v9x_ga102_sh_fmul(sh, work, work, IMM);
+        v9x_ga102_sh_whole(sh, to, work);
+    }
+    for (c = 0ul; c < 4ul; ++c) {
+        if ((inst->dst.mask & (1u << c)) != 0u) {
+            v9x_ga102_sh_mov(sh, R(gen->a0 + c),
+                             R(V9X_GA102_PS20_R_RESULT + c));
+        }
+    }
+    v9x_ga102_vs_forget_rows(gen);
+}
+
+/* out = 1 or 0 as a compares with b. */
+static void v9x_ga102_vs_compare(V9X_GA102_PS20_GEN *gen, v9x_u32 out,
+                                 v9x_u32 cc, v9x_u32 a, v9x_u32 b)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+
+    a = v9x_ga102_ps20_reg(gen, a, 0ul);
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, cc, a, b);
+    v9x_ga102_sh_imm(sh, V9X_GA102_PS20_ONE);
+    v9x_ga102_sh_sel(sh, out, RZ, IMM,
+                     V9X_GA102_PS20_PRED | V9X_GA102_SH_PNOT);
+}
+
+/* sgn's channel. */
+static void v9x_ga102_vs_sign(V9X_GA102_PS20_GEN *gen, v9x_u32 out,
+                              v9x_u32 a)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+
+    a = v9x_ga102_ps20_reg(gen, a, 0ul);
+    v9x_ga102_vs_compare(gen, work, V9X_GA102_SH_CC_GT, a, RZ);
+    v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_LT, a, RZ);
+    v9x_ga102_sh_imm(sh, V9X_GA102_PS20_MINUS_ONE);
+    v9x_ga102_sh_sel(sh, out, work, IMM,
+                     V9X_GA102_PS20_PRED | V9X_GA102_SH_PNOT);
+}
+
+/* lit's z: y to the power w, where x and y are both above zero. */
+static void v9x_ga102_vs_lit(V9X_GA102_PS20_GEN *gen,
+                             const V9X_SM_INST *inst, v9x_u32 out)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 log = R(V9X_GA102_PS20_R_WORK2);
+    v9x_u32 a;
+    v9x_u32 c;
+
+    a = v9x_ga102_ps20_reg(
+        gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 3ul, 0ul), 0ul);
+    v9x_ga102_sh_imm(sh, V9X_GA102_VS_LIT_LIMIT);
+    v9x_ga102_sh_fmin(sh, work, a, IMM);
+    v9x_ga102_sh_imm(sh, V9X_GA102_VS_LIT_LIMIT | V9X_GA102_PS20_SIGN);
+    v9x_ga102_sh_fmax(sh, work, work, IMM);
+    /* Of |y|: a y below zero is dropped after. */
+    a = v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 1ul, 0ul);
+    v9x_ga102_sh_mufu(sh, log, V9X_GA102_SH_MUFU_LG2,
+                      ABS(v9x_ga102_ps20_plain(a)));
+    v9x_ga102_sh_fmul_dnz(sh, work, work, log);
+    v9x_ga102_sh_mufu(sh, work, V9X_GA102_SH_MUFU_EX2, work);
+    for (c = 0ul; c < 2ul; ++c) {
+        a = v9x_ga102_ps20_reg(
+            gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, c, 0ul),
+            0ul);
+        v9x_ga102_sh_fsetp(sh, V9X_GA102_PS20_PRED, V9X_GA102_SH_CC_GT, a,
+                           RZ);
+        v9x_ga102_sh_sel(sh, work, work, RZ, V9X_GA102_PS20_PRED);
+    }
+    v9x_ga102_sh_mov(sh, out, work);
+}
+
+/* Channel c of lit, dst and expp, each channel its own rule. */
+static void v9x_ga102_vs_whole(V9X_GA102_PS20_GEN *gen,
+                               const V9X_SM_INST *inst, v9x_u32 c,
+                               v9x_u32 out)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 a;
+
+    if (inst->op == V9X_SM_OP_LIT) {
+        if (c == 1ul) {
+            a = v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 0ul, 0ul);
+            v9x_ga102_ps20_least(gen, out, a, RZ, 1);
+            return;
+        }
+        if (c == 2ul) {
+            v9x_ga102_vs_lit(gen, inst, out);
+            return;
+        }
+    } else if (inst->op == V9X_SM_OP_DST) {
+        if (c != 0ul) {
+            a = v9x_ga102_ps20_source(gen, &inst->src[c == 3ul ? 1 : 0], 0ul,
+                                      c, 0ul);
+            if (c == 1ul) {
+                v9x_ga102_ps20_mul(gen, out, a, v9x_ga102_ps20_source(
+                                                    gen, &inst->src[1], 0ul,
+                                                    1ul, 1ul));
+            } else {
+                v9x_ga102_ps20_add(gen, out, a, RZ);
+            }
+            return;
+        }
+    } else if (c != 3ul) {              /* expp */
+        a = v9x_ga102_ps20_reg(
+            gen, v9x_ga102_ps20_source(gen, &inst->src[0], 0ul, 0ul, 0ul),
+            0ul);
+        if (c == 2ul) {
+            v9x_ga102_sh_mufu(sh, out, V9X_GA102_SH_MUFU_EX2, a);
+            return;
+        }
+        v9x_ga102_sh_floor(sh, work, a);
+        if (c == 0ul) {
+            v9x_ga102_sh_mufu(sh, out, V9X_GA102_SH_MUFU_EX2, work);
+        } else {
+            v9x_ga102_sh_fadd(sh, out, a, NEG(work));
+        }
+        return;
+    }
+    v9x_ga102_ps20_load(gen, out, V9X_GA102_PS20_ONE);
+}
+
+/* The inputs into their registers. */
+static void v9x_ga102_vs_inputs(V9X_GA102_PS20_GEN *gen, v9x_u32 *header,
+                                const struct v9x_ga102_vs_desc *desc,
+                                struct v9x_ga102_vs_info *info)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 at;
+    v9x_u32 c;
+    v9x_u32 n;
+
+    for (n = 0ul; n < V9X_GA102_VS_INPUTS; ++n) {
+        at = gen->vs_in[n];
+        if (at == V9X_GA102_PS20_NONE) {
+            continue;
+        }
+        info->inputs |= 1ul << n;
+        if ((desc->defaulted & (1ul << n)) != 0ul) {
+            for (c = 0ul; c < 3ul; ++c) {
+                v9x_ga102_sh_mov(sh, R(at + c), RZ);
+            }
+        } else {
+            v9x_ga102_sph_vertex_in(header, V9X_GA102_ATTR_GENERIC(n), 4ul);
+            v9x_ga102_sh_ald(sh, R(at), V9X_GA102_ATTR_GENERIC(n), 4ul);
+        }
+        if (((desc->defaulted | desc->ones) & (1ul << n)) != 0ul) {
+            v9x_ga102_ps20_load(gen, R(at + 3ul), V9X_GA102_PS20_ONE);
+        }
+    }
+}
+
+/* What channel c of an output is that nothing writes. */
+static v9x_u32 v9x_ga102_vs_unwritten(v9x_u32 output, v9x_u32 c)
+{
+    if (output == V9X_GA102_PS20_IN_COLOUR) {
+        return V9X_GA102_PS20_ONE;
+    }
+    if (output == V9X_GA102_PS20_IN_FOG) {
+        return c == 0ul ? V9X_GA102_PS20_ONE : 0ul;
+    }
+    return output >= V9X_GA102_PS20_IN_TEXTURE &&
+                   output < V9X_GA102_PS20_IN_FOG && c == 3ul ?
+               V9X_GA102_PS20_ONE : 0ul;
+}
+
+/* A word of the figures. */
+static v9x_u32 v9x_ga102_vs_figure(const struct v9x_ga102_vs_info *info,
+                                   v9x_u32 word)
+{
+    return C(info->figures * 4ul + word);
+}
+
+/*
+ * A point's corner (vi_vs.h's rule, which GCN draws by). The size, oPts or
+ * the state's, held to its least and most, is the square's side in pixels, so
+ * half of it is size over the viewport's width in clip x, times w. With
+ * sprites every coordinate set is the corner's.
+ */
+static void v9x_ga102_vs_corner(V9X_GA102_PS20_GEN *gen, v9x_u32 *header,
+                                const struct v9x_ga102_vs_info *info,
+                                v9x_u32 points)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 corner = V9X_GA102_PS20_R_RESULT;       /* x right, y bottom */
+    v9x_u32 size = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 way = R(V9X_GA102_PS20_R_WORK2);
+    v9x_u32 pos = gen->vs_out[V9X_GA102_VS_OUT_POS];
+    v9x_u32 n;
+    v9x_u32 c;
+
+    v9x_ga102_sph_vertex_in(header, V9X_GA102_ATTR_GENERIC(info->corner),
+                            2ul);
+    v9x_ga102_sh_ald(sh, R(corner), V9X_GA102_ATTR_GENERIC(info->corner),
+                     2ul);
+    v9x_ga102_sh_mov(sh, size,
+                     gen->vs_out[V9X_GA102_VS_OUT_SIZE] !=
+                             V9X_GA102_PS20_NONE ?
+                         R(gen->vs_out[V9X_GA102_VS_OUT_SIZE]) :
+                         v9x_ga102_vs_figure(info, 4ul));
+    v9x_ga102_sh_fmax(sh, size, size, v9x_ga102_vs_figure(info, 2ul));
+    v9x_ga102_sh_fmin(sh, size, size, v9x_ga102_vs_figure(info, 3ul));
+    for (c = 0ul; c < 2ul; ++c) {
+        /* 2 right - 1 and 1 - 2 bottom: clip y is up. */
+        v9x_ga102_sh_imm(sh, V9X_GA102_VS_TWO);
+        v9x_ga102_sh_fmul(sh, way, R(corner + c), IMM);
+        v9x_ga102_ps20_add_bits(gen, way, c == 0ul ? way : NEG(way),
+                                c == 0ul ? V9X_GA102_PS20_MINUS_ONE :
+                                           V9X_GA102_PS20_ONE);
+        v9x_ga102_sh_fmul(sh, way, way, size);
+        v9x_ga102_sh_fmul(sh, way, way, v9x_ga102_vs_figure(info, c));
+        v9x_ga102_sh_fmad(sh, R(pos + c), way, R(pos + 3ul), R(pos + c));
+    }
+    for (n = 0ul; (points & V9X_GA102_VS_SPRITE) != 0ul &&
+                  n < V9X_GA102_PS20_TEXCOORDS; ++n) {
+        for (c = 0ul; c < 2ul; ++c) {
+            v9x_ga102_sh_mov(sh, R(gen->vs_out[V9X_GA102_PS20_IN_TEXTURE +
+                                               n] + c), R(corner + c));
+        }
+    }
+}
+
+/* Table fog's factor from the position, in place of oFog. */
+static void v9x_ga102_vs_fog(V9X_GA102_PS20_GEN *gen,
+                             const struct v9x_ga102_vs_info *info,
+                             v9x_u32 fog)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 pos = gen->vs_out[V9X_GA102_VS_OUT_POS];
+    v9x_u32 work = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 d = R(pos + 3ul);
+
+    if ((fog & V9X_GA102_VS_FOG_W) == 0ul) {
+        v9x_ga102_sh_imm(sh, V9X_GA102_VS_LEAST_W);
+        v9x_ga102_sh_fmax(sh, work, d, IMM);
+        v9x_ga102_sh_mufu(sh, work, V9X_GA102_SH_MUFU_RCP, work);
+        v9x_ga102_sh_fmul(sh, work, work, R(pos + 2ul));
+        d = work;
+    }
+    v9x_ga102_sh_fmul(sh, work, d, v9x_ga102_vs_figure(info, 6ul));
+    v9x_ga102_sh_fadd(sh, work, work, v9x_ga102_vs_figure(info, 5ul));
+    if ((fog & V9X_GA102_VS_FOG_MODE) == V9X_GA102_VS_FOG_EXP2) {
+        v9x_ga102_sh_fmul(sh, work, NEG(work), work);
+    }
+    if ((fog & V9X_GA102_VS_FOG_MODE) != V9X_GA102_VS_FOG_LINEAR) {
+        v9x_ga102_sh_mufu(sh, work, V9X_GA102_SH_MUFU_EX2, work);
+    }
+    v9x_ga102_sh_mov(sh, R(gen->vs_out[V9X_GA102_PS20_IN_FOG]), work);
+}
+
+/* The outputs to the next stage. Those nothing writes are given all the same:
+ * what a pixel program would read of one is not known here. */
+static void v9x_ga102_vs_give(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 made[V9X_GA102_VS_ROWS];
+    v9x_u32 count;
+    v9x_u32 kind;
+    v9x_u32 at;
+    v9x_u32 n;
+    v9x_u32 c;
+
+    for (n = 0ul; n < V9X_GA102_VS_ROWS; ++n) {
+        made[n] = 0ul;
+    }
+    v9x_ga102_sph_vertex_out(header, V9X_GA102_ATTR_POSITION, 4ul);
+    v9x_ga102_sh_ast(sh, V9X_GA102_ATTR_POSITION,
+                     R(gen->vs_out[V9X_GA102_VS_OUT_POS]), 4ul);
+    for (n = 0ul; n < V9X_GA102_PS20_INPUTS; ++n) {
+        count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
+        at = gen->vs_out[n];
+        if (at == V9X_GA102_PS20_NONE) {
+            /* All ones, all zeros, or a one last, each made once in the
+             * registers the relative rows no longer need. */
+            kind = v9x_ga102_vs_unwritten(n, 0ul) != 0ul ? 0ul :
+                   v9x_ga102_vs_unwritten(n, 3ul) == 0ul ? 1ul : 2ul;
+            at = V9X_GA102_VS_R_ROW + kind * 4ul;
+            for (c = 0ul; c < 4ul && made[kind] == 0ul; ++c) {
+                v9x_ga102_ps20_load(gen, R(at + c),
+                                    kind == 0ul || (kind == 2ul &&
+                                                    c == 3ul) ?
+                                        V9X_GA102_PS20_ONE : 0ul);
+            }
+            made[kind] = 1ul;
+        } else if (n < V9X_GA102_PS20_IN_TEXTURE ||
+                   n == V9X_GA102_PS20_IN_FOG) {
+            /* Held to 0 to 1 before they are interpolated, as Direct3D's own
+             * vertex processing holds them. */
+            for (c = 0ul; c < count; ++c) {
+                v9x_ga102_ps20_clamp(gen, R(at + c));
+            }
+        }
+        v9x_ga102_sph_vertex_out(header, V9X_GA102_ATTR_GENERIC(n), count);
+        v9x_ga102_sh_ast(sh, V9X_GA102_ATTR_GENERIC(n), R(at), count);
+    }
+}
+
+/* The table's rows, the figures' place, and a point's attribute. */
+static void v9x_ga102_vs_survey(V9X_GA102_PS20_GEN *gen,
+                                const struct v9x_ga102_vs_desc *desc,
+                                struct v9x_ga102_vs_info *info)
+{
+    v9x_u32 n;
+
+    info->inputs = 0ul;
+    info->corner = V9X_GA102_VS_NO_CORNER;
+    info->rows = gen->a0 != V9X_GA102_PS20_NONE ? V9X_GA102_VS_CONSTANTS :
+                                                  gen->reach;
+    if (info->rows > V9X_GA102_VS_CONSTANTS) {
+        info->rows = V9X_GA102_VS_CONSTANTS;
+    }
+    info->figures = info->rows;
+    if (desc->points != 0ul || desc->fog != 0ul) {
+        info->rows += V9X_GA102_VS_FIGURES;
+    } else if (info->rows == 0ul) {
+        info->rows = 1ul;
+        info->figures = 1ul;
+    }
+    for (n = 0ul; n < V9X_GA102_VS_INPUTS && desc->points != 0ul; ++n) {
+        if (gen->vs_in[n] == V9X_GA102_PS20_NONE) {
+            info->corner = n;
+            return;
+        }
+    }
+    if (desc->points != 0ul) {
+        gen->unsupported = 1ul;
+    }
+}
+
+/* The outputs that something writes, or that the end adds to, given
+ * registers and what they hold where the program writes nothing. */
+static void v9x_ga102_vs_open(V9X_GA102_PS20_GEN *gen,
+                              const struct v9x_ga102_vs_desc *desc)
+{
+    v9x_u32 n;
+    v9x_u32 c;
+
+    v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
+                        V9X_GA102_VS_OUT_POS);
+    if (desc->fog != 0ul) {
+        v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
+                            V9X_GA102_PS20_IN_FOG);
+    }
+    for (n = 0ul; (desc->points & V9X_GA102_VS_SPRITE) != 0ul &&
+                  n < V9X_GA102_PS20_TEXCOORDS; ++n) {
+        v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
+                            V9X_GA102_PS20_IN_TEXTURE + n);
+    }
+    for (n = 0ul; n < V9X_GA102_VS_OUTPUTS; ++n) {
+        for (c = 0ul; c < 4ul && gen->vs_out[n] != V9X_GA102_PS20_NONE;
+             ++c) {
+            if ((gen->vs_written[n] & (1ul << c)) == 0ul) {
+                v9x_ga102_ps20_load(gen, R(gen->vs_out[n] + c),
+                                    v9x_ga102_vs_unwritten(n, c));
+            }
+        }
+    }
+}
+
+v9x_status v9x_ga102_vs_build(v9x_u32 *words, v9x_u32 max,
+                              const V9X_SM_PROGRAM *program,
+                              const struct v9x_ga102_vs_desc *desc,
+                              struct v9x_ga102_vs_info *info,
+                              struct v9x_ga102_program *out)
+{
+    static const struct v9x_ga102_ps20_desc plain = {
+        0ul, 0ul, 0ul, 0ul, 0ul, 0ul
+    };
+    /* Static for v9x_ga102_ps20_build's reason. */
+    static V9X_GA102_PS20_GEN gen;
+    V9X_SM_INST one;
+    v9x_u32 n;
+
+    if (program->pixel != 0ul ||
+        (program->major != 1ul && program->major != 2ul)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    for (n = 0ul; n < program->count; ++n) {
+        if (!v9x_ga102_vs_takes(&program->inst[n])) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
+    if (max < V9X_GA102_SPH_WORDS) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    v9x_ga102_sph_init(words, V9X_GA102_SPH_VERTEX);
+    v9x_ga102_sh_init(&gen.sh, words + V9X_GA102_SPH_WORDS,
+                      max - V9X_GA102_SPH_WORDS);
+    v9x_ga102_ps20_begin(&gen, program, &plain);
+    v9x_ga102_vs_survey(&gen, desc, info);
+    if (gen.unsupported != 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    v9x_ga102_vs_inputs(&gen, words, desc, info);
+    for (n = 0ul; n < V9X_GA102_PS20_TEMPS; ++n) {
+        v9x_ga102_ps20_zero(&gen, gen.temp[n], gen.temp_zero[n]);
+    }
+    v9x_ga102_ps20_zero(&gen, gen.a0, 0xful);
+    v9x_ga102_vs_open(&gen, desc);
+
+    for (n = 0ul; n < program->count && gen.unsupported == 0ul; ++n) {
+        const V9X_SM_INST *inst = &program->inst[n];
+
+        if (inst->dst.file == V9X_SM_FILE_ADDR &&
+            (inst->op == V9X_SM_OP_MOV || inst->op == V9X_SM_OP_MOVA)) {
+            v9x_ga102_vs_address(&gen, inst);
+            continue;
+        }
+        /* oFog and oPts are one value, whatever the mask says. */
+        if (inst->dst.file == V9X_SM_FILE_RASTOUT &&
+            inst->dst.index != V9X_GA102_VS_RAST_POS) {
+            one = *inst;
+            one.dst.mask = 1u;
+            inst = &one;
+        }
+        v9x_ga102_ps20_inst(&gen, inst);
+    }
+
+    if (desc->points != 0ul) {
+        v9x_ga102_vs_corner(&gen, words, info, desc->points);
+    }
+    if (desc->fog != 0ul) {
+        v9x_ga102_vs_fog(&gen, info, desc->fog);
+    }
+    v9x_ga102_vs_give(&gen, words);
+    v9x_ga102_sh_exit(&gen.sh);
+    if (gen.unsupported != 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    if (gen.sh.overflow != 0ul) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    if (gen.sh.invalid != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    out->words = V9X_GA102_SPH_WORDS + gen.sh.count;
+    out->registers = gen.sh.registers + V9X_GA102_PS20_REGS_KEPT;
+    return V9X_STATUS_OK;
+}
+
+void v9x_ga102_vs_constants(const V9X_SM_PROGRAM *program,
+                            const struct v9x_ga102_vs_info *info,
+                            const v9x_u32 (*c)[4], v9x_u32 c_count,
+                            const v9x_u32 figures[V9X_GA102_VS_FIGURE_WORDS],
+                            v9x_u32 *table)
+{
+    const V9X_SM_INST *inst;
+    v9x_u32 n;
+    v9x_u32 k;
+
+    for (n = 0ul; n < info->figures; ++n) {
+        for (k = 0ul; k < 4ul; ++k) {
+            table[n * 4ul + k] = n < c_count ? c[n][k] : 0ul;
+        }
+    }
+    for (n = 0ul; n < program->count; ++n) {
+        inst = &program->inst[n];
+        if (inst->op != V9X_SM_OP_DEF || inst->dst.index >= info->figures) {
+            continue;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            table[(v9x_u32)inst->dst.index * 4ul + k] = inst->imm[k];
+        }
+    }
+    for (k = info->figures * 4ul; k < info->rows * 4ul; ++k) {
+        n = k - info->figures * 4ul;
+        table[k] = n < V9X_GA102_VS_FIGURE_WORDS ? figures[n] : 0ul;
+    }
 }

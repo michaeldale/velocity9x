@@ -107,6 +107,12 @@ static void encode(const struct ga102_sh_vector *v)
     case GA102_VEC_ANY:
         v9x_ga102_sh_any(&sh, a[0], a[1]);
         break;
+    case GA102_VEC_F2I:
+        v9x_ga102_sh_whole(&sh, a[0], a[1]);
+        break;
+    case GA102_VEC_LDC:
+        v9x_ga102_sh_constants(&sh, a[0], a[1], a[4], a[5]);
+        break;
     case GA102_VEC_NOP:
         (void)v9x_ga102_sh_label(&sh);
         break;

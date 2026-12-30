@@ -4,7 +4,8 @@ Date: 2026-12-29. Machine: M-Y594FB (remote help), GeForce RTX 3080, Windows
 98 SE, `nvidia` package, build `ga102-s5-3`, boot 70. **Status: open. The game
 works. Clearing on the card itself took the same scene from 14.7 to 19.7 frames
 a second on 2026-12-30; most of that waiting is still there. The heavier part, at 2, ran
-out of texture memory: fixed the same day, 19 to 23.**
+out of texture memory: fixed the same day, 19 to 23. With vertices on the chip
+all of the opening holds 29, every second refresh (at the end).**
 
 ## The game
 
@@ -147,3 +148,14 @@ surfaces are in system memory, up to 64 MiB, and nothing changed there.
   part's time was waiting for the card.
 - A scene of play.
 - Loading, about 90 s.
+
+## 2026-12-30: vertices on the chip
+
+Build `ga102-vs-2`, boot 98
+([record](../decisions/2026-12-30-ga102-vertices-on-the-chip.md)). The opening
+runs at 23 to 27.5 frames a second for its first 20 seconds or so and at 29.1 to
+29.3 from there to the end, over 80 s of readings. That is every second refresh
+of the screen. Reading it as waiting for the card left out the runtime's own
+vertex work, which was in the 32 % called everything else.
+
+Still open: what keeps it from every refresh, a scene of play, and loading.

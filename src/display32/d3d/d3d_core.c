@@ -24569,6 +24569,26 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_finish(v9x_u32 generation)
     return result;
 }
 
+static void *V9X_R3D_CALL v9x_r3d_entry_storage_alloc(v9x_u32 bytes)
+{
+    void *storage;
+
+    /* The table of processes is the HAL's one instance's. */
+    if (!v9x_win16_enter()) {
+        return 0;
+    }
+    storage = v9x_soft_rows_storage_alloc(bytes);
+    v9x_win16_leave();
+    return storage;
+}
+
+/* Without the mutex, which may be refused, and then nobody could say whose the
+ * storage is: this reads and writes the calling process's own entry alone. */
+static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_storage_free(void *storage)
+{
+    return v9x_soft_rows_storage_free(storage) ? 1ul : 0ul;
+}
+
 static const V9X_R3D_INTERFACE v9x_r3d_interface = {
     V9X_R3D_ABI_VERSION,
     sizeof(V9X_R3D_INTERFACE),
@@ -24578,7 +24598,9 @@ static const V9X_R3D_INTERFACE v9x_r3d_interface = {
     v9x_r3d_entry_flush,
     v9x_r3d_entry_finish,
     v9x_r3d_entry_draw_tnl,
-    v9x_r3d_entry_draw_shader
+    v9x_r3d_entry_draw_shader,
+    v9x_r3d_entry_storage_alloc,
+    v9x_r3d_entry_storage_free
 };
 
 /* The export (build-ddraw-hal-dll.ps1 names it). Exact negotiation: the

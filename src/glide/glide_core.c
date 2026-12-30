@@ -28,6 +28,7 @@
 #include "glide_texfmt.h"
 #include "glide_surface.h"
 #include "glide_core.h"
+#include "velocity9x/r3d_storage.h"
 
 /*
  * grLfbLock. GrLfbInfo_t is size, lfbPtr, strideInBytes, writeMode,
@@ -563,7 +564,7 @@ static void v9x_glide_free(void *block)
 static void v9x_glide_texture_free(V9X_GLIDE_TEXTURE *texture)
 {
     v9x_glide_free(texture->raw);
-    v9x_glide_free(texture->texels);
+    v9x_r3d_storage_give(texture->texels);
     v9x_glide_zero(texture, sizeof(*texture));
 }
 
@@ -834,8 +835,9 @@ static int v9x_glide_texture_convert(V9X_GLIDE_TEXTURE *texture, v9x_u32 variant
     /* A held batch may sample these texels. */
     v9x_glide_flush();
     if (texture->texels == 0) {
-        texture->texels = (v9x_u16 *)v9x_glide_alloc(texture->width *
-                                                     texture->height * 2ul);
+        texture->texels = (v9x_u16 *)v9x_r3d_storage_take(
+            v9x_glide_device_interface(),
+            texture->width * texture->height * 2ul);
     }
     if (texture->texels == 0 ||
         !v9x_glide_texfmt_convert(texture->format, texture->raw,
