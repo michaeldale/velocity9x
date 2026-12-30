@@ -7,8 +7,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 - [2026-12-30 CPU rasterizer: a triangle spanning more than 32 texture repeats has its pattern shrunk; seen in V9XDDP on the i5-4570, in no game](2026-12-30-cpu-rasterizer-32-repeats-a-triangle.md)
 - [2026-12-30 Software Direct3D: a dotted line one pixel wide along a corner of Ballance's sky, clean on the HD 4600; cause unknown](2026-12-30-software-d3d-line-along-sky-corner.md)
 - [2026-12-30 CPU rasterizer: a flat surface cut into other triangles gets another depth, so a second pass misses 3 to 32 % of its pixels; in a host program, seen in no game](2026-12-30-cpu-rasterizer-depth-depends-on-the-cut.md)
-- [2026-12-30 RTX 3080 (M-Y594FB): frames of Half-Life 2's opening film drawn light where they should be dark, on two builds, and purple squares in one scene; whether either is ours is not known](2026-12-30-rtx3080-half-life-2-film-frames.md)
-- [2026-12-30 RTX 3080 (M-Y594FB): 3DMark03's two fill-rate tests show glitches by the owner's account, the rest of it right, 1800; not looked at](2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)
 - [2026-12-30 HD 5450: one bush of solid blue in the Far Cry demo after a swim; not known to be ours](2026-12-30-far-cry-blue-bush-after-water.md)
 - [2026-12-29 Execute buffers: the core folds fog into the vertex colour and a hardware engine may draw it again; found by reading, measured on no card](2026-12-29-execute-buffers-fold-fog-an-engine-draws-again.md)
 - [2026-12-29 RTX 3080 (M-Y594FB): Half-Life 2, the first DirectX 9 game there, draws right but slowly at 1920x1080, waiting for the card and not for vertices; clearing on the card itself took one part from 14.7 to 19.7 frames a second, the rest of the wait is open; its heaviest part ran at 2 for want of texture memory, fixed, 19 to 23](2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
@@ -241,6 +239,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 RTX 3080 (M-Y594FB): faint wedges in 3DMark03's fill-rate tests; surfaces lying on the far plane lost slivers to our own cut when a corner was a rounding step past it; fixed for every card with DirectX 8 or pixel shaders 3.0, seen right on the RTX 3080 only](2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)
+- [2026-12-30 RTX 3080 (M-Y594FB): frames of Half-Life 2's opening film drawn light where dark are the game's own flash effect, and its purple squares five materials this copy lacks; nothing to fix](2026-12-30-rtx3080-half-life-2-film-frames.md)
 - [2026-12-30 Half-Life in Direct3D used Microsoft's software renderer on the vbe package; it wants perspective textures, claimed and drawn since the same day](2026-12-30-half-life-passes-over-software-d3d.md)
 - [2026-12-29 Software Direct3D claimed specular highlights and drew none on DrawPrimitive; fixed 2026-12-30, V9XDDP's two checks read 1 on the i5-4570's vbe package, no game run](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Every family: colour-keyed blits were done by the CPU reading video memory one byte at a time, and did not wait for a pending flip; Moorfrosch XXL on the Cezanne (M-VEYK4N) from under 4 to 35 flips a second and no flicker, confirmed by the owner; fixed in `930bc2df4`, run on the t630 and the Cezanne only](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)
