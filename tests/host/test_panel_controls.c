@@ -418,6 +418,7 @@ static void v9x_test_hsw_gamma(void)
 
     CHECK(v9x_intel_hsw_load_gamma(0x0162u, table) == 1u);
     CHECK(v9x_intel_hsw_gamma_chip(0x0126u) != 0u);
+    CHECK(v9x_intel_hsw_gamma_chip(0x0156u) != 0u);
     CHECK(v9x_intel_hsw_gamma_chip(0x0416u) == 0u);
     CHECK(v9x_intel_hsw_gamma_chip(0x2a42u) == 0u);
 }

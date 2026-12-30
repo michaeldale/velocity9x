@@ -65,6 +65,7 @@ HD 2500 (Ivy Bridge GT1).
 BlendHalf fail, as on 21 November).
 
 **Recognised, never run:** GMA 3100, Ironlake mobile, HD 3000 `0122`,
+Ivy Bridge GT1 mobile `0156`,
 Radeon 9200 (`5961`, `5962`), HD 5570, Mystique AGP and Millennium II
 AGP, and the close relatives the README lists (other Trio models, the
 rest of the Rage II and Rage Pro lines, the Voodoo5, the HD 4400).

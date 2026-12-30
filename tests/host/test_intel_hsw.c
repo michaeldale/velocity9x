@@ -1,6 +1,7 @@
 #include <stdio.h>
 
 #include "velocity9x/intel_hsw.h"
+#include "velocity9x/intel_gma.h"
 #include "velocity9x/intel_hsw_wa.h"
 #include "velocity9x/i9xx_pool.h"
 
@@ -565,6 +566,11 @@ static void test_workarounds(void)
     struct v9x_intel_hsw_wa list[V9X_INTEL_HSW_WA_MAX];
     const struct v9x_intel_hsw_wa *wa;
     v9x_u32 count;
+    v9x_u32 index;
+    static const v9x_u32 ids[] = {
+        0x0152ul, 0x0156ul,                     /* Ivy Bridge GT1 */
+        0x0162ul, 0x0166ul, 0x0a0eul, 0x0126ul  /* not */
+    };
 
     /* Ivy Bridge GT2, the HD 4000: the render-hang entries. */
     count = v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_IVYBRIDGE, 0u, list,
@@ -598,6 +604,11 @@ static void test_workarounds(void)
     CHECK(count == 18ul);
     CHECK(find_wa(list, count, 0xe100ul) != 0);
     CHECK(find_wa(list, count, 0xf4f4ul) == 0);
+
+    /* Which ids are that GT1: the desktop's and the laptop's, not GT2's. */
+    for (index = 0ul; index < sizeof(ids) / sizeof(ids[0]); ++index) {
+        CHECK((V9X_INTEL_IS_IVB_GT1(ids[index]) != 0) == (index < 2ul));
+    }
 
     /* Haswell, the HD 4600: the common six and its own, the PSD's single
      * port dispatch among them in both half slices (2026-12-21). */

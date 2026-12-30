@@ -76,8 +76,8 @@ v9x_u16 V9X_LEAF_FAR v9x_intel_hsw_gamma_chip(v9x_u16 device_id)
 {
     return v9x_hsw_gamma_haswell(device_id) || device_id == 0x0162u ||
            device_id == 0x0166u || device_id == 0x0152u ||
-           device_id == 0x0112u || device_id == 0x0122u ||
-           device_id == 0x0126u;
+           device_id == 0x0156u || device_id == 0x0112u ||
+           device_id == 0x0122u || device_id == 0x0126u;
 }
 
 v9x_u16 V9X_LEAF_FAR v9x_intel_hsw_load_gamma(v9x_u16 device_id,

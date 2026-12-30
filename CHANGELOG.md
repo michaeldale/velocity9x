@@ -13,13 +13,21 @@ build identifier so exact guest-tested binaries remain traceable.
   engine runs the nouveau project's microcode, which is in the package under its MIT
   licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
   ([record](docs/decisions/2026-12-31-gf108-driver-copies.md)).
+- **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
+  (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
+  the HD 2500's limits. From one owner's DOS survey; not run on one yet
+  ([record](docs/decisions/2026-12-31-ivybridge-gt1-mobile-0156.md)).
+- **`nvidia` package, GeForce 9500 GT: the brightness control of 1.14.0 is taken out.** It
+  changed nothing on the monitor, as the card's owner found, and it can make Quake III
+  too dark in full screen, which counts on it. Brightness on this card is still to be solved
+  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
   sliders work** in games that use DirectDraw's or Windows' brightness control. The
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
-  HD 5450 down to the video output; no game run yet
+  HD 5450 down to the video output, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
-  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600; no game run yet
+  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`ati`, `nvidia` and `vbe` packages: full-screen games that use the Windows pointer
   show it cleanly.**
