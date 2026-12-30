@@ -1087,7 +1087,9 @@ see a hardware device. Behind it sit the chips' own 3D engines, listed in
 the table above, and a **CPU rasterizer** for cards without one. The
 rasterizer is on by default in the `vbe` package at 16 bpp and opt-in
 elsewhere; nothing has timed it on a period machine, so expect it to be
-slow.
+slow. With [VelocityCore](https://github.com/michaeldale/velocitycore)
+installed it draws on every core that offers, by itself
+([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
 
 Each engine draws only what testing showed it draws correctly. A draw an engine
 cannot express is refused rather than drawn wrong. On the GMA 950 a
@@ -1567,6 +1569,8 @@ Carried into the driver, under their own licences
 ([`packaging/win98se/NOTICES.TXT`](packaging/win98se/NOTICES.TXT) has the
 notices, and it ships in every package):
 
+- VelocityCore's library ([`src/velocitycore`](src/velocitycore/README.md),
+  Michael Dale, MIT), unchanged.
 - Linux nouveau's NV50 PGRAPH context generator (`ctxnv50.c`, Marcin
   Kościelnicki), ported with its body unchanged, and xf86-video-nouveau's
   Tesla 3D setup and EXA shader programs (Ben Skeggs).

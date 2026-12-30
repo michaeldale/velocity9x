@@ -1,13 +1,13 @@
 # Builds V9XVCP.EXE, the VelocityCore trial's probe (tools\diag\
-# velcore_probe_win32.c). Needs V9X_VELOCITYCORE_ROOT, as the HAL does.
+# velcore_probe_win32.c). Its HAL checks need a HAL built with
+# V9X_VELOCITYCORE_CHECK set.
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $outputDir = Join-Path $repoRoot "build\velcore-probe"
-$core = $env:V9X_VELOCITYCORE_ROOT
-if (-not $core) { throw "Set V9X_VELOCITYCORE_ROOT to the VelocityCore repository." }
+$core = Join-Path $repoRoot "src\velocitycore"
 $watcom = if ($env:WATCOM) { $env:WATCOM } else { "C:\WATCOM" }
 $env:WATCOM = $watcom
 $env:Path = "$watcom\binnt64;$watcom\binnt;$env:Path"
@@ -20,7 +20,7 @@ try {
     & (Join-Path $watcom "binnt64\wcl386.exe") "-bt=nt" "-l=nt_win" "-zq" "-wx" "-we" `
         "-s" "-5r" "-i=$(Join-Path $core 'include')" "-fe=$executable" `
         (Join-Path $repoRoot "tools\diag\velcore_probe_win32.c") `
-        (Join-Path $core "build\package\velcore.lib")
+        (Join-Path $core "velcore.c")
     if ($LASTEXITCODE -ne 0) { throw "The VelocityCore probe did not build." }
 }
 finally { Pop-Location }

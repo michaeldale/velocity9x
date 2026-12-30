@@ -516,10 +516,10 @@ $sources = @(
     # above and before the engine that calls it.
     "src\display32\d3d\d3d_raster.c",
     "src\display32\d3d\d3d_soft.c"
-    # Some of its rows on VelocityCore workers: a trial, empty without
-    # V9X_VELOCITYCORE_ROOT (below).
+    # Some of its rows on the cores VelocityCore runs, and VelocityCore's own
+    # library, carried unchanged (src\velocitycore\README.md).
     "src\display32\d3d\d3d_soft_rows.c"
-    "src\display32\velcore_check.c"
+    "src\velocitycore\velcore.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"
     # DirectX 9's states and volumes in Gen3's terms, likewise.
@@ -563,19 +563,12 @@ $sources = @(
     "src\chipsets\intel\i9xx_flip.c"
     "src\chipsets\intel\i9xx_blt.c"
 )
-# The VelocityCore trial: V9X_VELOCITYCORE_ROOT names that repository, whose
-# include\velocitycore\velcore.h and build\package\velcore.lib (KERNEL32 only)
-# this links. Unset, the HAL is built without any of it.
-$velocityCoreFlags = @()
-$velocityCoreLibrary = $null
-if ($env:V9X_VELOCITYCORE_ROOT) {
-    $velocityCoreLibrary = Join-Path $env:V9X_VELOCITYCORE_ROOT "build\package\velcore.lib"
-    if (-not (Test-Path -LiteralPath $velocityCoreLibrary)) {
-        throw "V9X_VELOCITYCORE_ROOT has no $velocityCoreLibrary."
-    }
-    $velocityCoreFlags = @("-dV9X_VELOCITYCORE",
-        "-i=$(Join-Path $env:V9X_VELOCITYCORE_ROOT 'include')")
-    Write-Output "VelocityCore trial: linking $velocityCoreLibrary"
+$velocityCoreFlags = @("-i=$(Join-Path $repoRoot 'src\velocitycore\include')")
+# The check V9XVCP.EXE runs (tools\diag\velcore_probe_win32.c), exported in a
+# test build only.
+if ($env:V9X_VELOCITYCORE_CHECK) {
+    $sources += "src\display32\velcore_check.c"
+    Write-Output "Test build: VelocityCore check exported"
 }
 # The software renderer's batch counts, for a measurement build only
 # (docs\plans\software-d3d-batch-queue.md, step 2). Unset, none of it is in.
@@ -626,6 +619,10 @@ foreach ($relative in $sources) {
     if ($name -match 'mach64|rage2|^d3d_core$|^d3d_(dp2|state)$|^r3d_(clip|cull|records)$|^d3d_r128(_map)?$|^r128_(3d|cce|ring)$' -or
         $name -match '^d3d_hsw(_map)?$|^hsw_(3d|pipe|vs|ps11|ps20)$|^eng_hsw$|^ddhal_core$|^d3d_(fog|place|handles|tnl|raster|select)$') {
         $optimise = @('-ox')
+    }
+    # VelocityCore's own flags (its scripts\build.ps1), with which it was tested.
+    if ($name -eq 'velcore') {
+        $optimise = @('-zls', '-5s', '-oxs')
     }
     & $compiler "-bt=nt" "-bd" "-zq" "-wx" "-we" "-zl" "-s" @optimise `
         "-i=$includeDir" "-i=$privateIncludeDir" @velocityCoreFlags `
@@ -700,9 +697,8 @@ $linkLines = @(
 ) + @($objects | ForEach-Object { "file '$_'" }) + @(
     "library '$kernel32'"
 )
-if ($velocityCoreLibrary) {
-    $linkLines += @("library '$velocityCoreLibrary'",
-        "export V9xVelocityCoreCheck='_V9xVelocityCoreCheck@16'")
+if ($env:V9X_VELOCITYCORE_CHECK) {
+    $linkLines += "export V9xVelocityCoreCheck='_V9xVelocityCoreCheck@16'"
 }
 Set-Content -LiteralPath $linkFile -Encoding Ascii -Value $linkLines
 & $linker "@$linkFile"

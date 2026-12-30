@@ -12,8 +12,6 @@
  */
 #include "d3d_soft_rows.h"
 
-#ifdef V9X_VELOCITYCORE
-
 #include "velocitycore/velcore.h"
 
 #define V9X_ROWS_SECTION "Velocity9x"
@@ -21,19 +19,25 @@
 #define V9X_ROWS_REPORT "C:\\V9XDIAG\\V9XVC.INI"
 
 #define V9X_ROWS_PROCESSES 8ul
-/* Workers used at most; VelocityCoreWorkers lowers it. */
-#define V9X_ROWS_HELPERS 7ul
+/* Room for every worker VelocityCore can have. How many there are is its
+ * answer; VelocityCoreWorkers lowers it. */
+#define V9X_ROWS_HELPERS ((DWORD)VC_INFO_WORKERS)
 #define V9X_ROWS_CACHE_LINE 64ul
 /* Triangles handed over and not yet drawn by every worker; a power of two. */
 #define V9X_ROWS_QUEUE 64ul
-/* Pixels below which a batch is not worth the handover (measured as about
- * 7 us on the Atom); VelocityCoreMinPixels overrides it. */
-#define V9X_ROWS_MIN_PIXELS 1000
-/* Pixels the average triangle must cover. Each triangle handed over costs
- * about 1,700 cycles on the Atom, and one batch can be a whole DP2 buffer of
- * small draws: 16- and 64-pixel triangles lost 8% and 4% there, 256-pixel
- * ones gained 10% (2026-12-18). VelocityCoreMinTrianglePixels overrides it. */
-#define V9X_ROWS_MIN_TRIANGLE_PIXELS 128
+/*
+ * Pixels below which a batch is not worth the handover, and pixels its average
+ * triangle must cover, since one batch can be a whole DP2 buffer of small
+ * draws. VelocityCoreMinPixels and VelocityCoreMinTrianglePixels override them.
+ *
+ * They were 1000 and 128, from triangles of 16 and 64 pixels that lost 8% and
+ * 4% on the Atom's hyperthread (2026-12-18). In Half-Life these are better on
+ * both: 65 frames a second for 56 on the i5-4570, and no more with every batch
+ * shared; 2.96 for 2.92 on the Atom (docs\decisions\2026-12-30-velocitycore-in-
+ * every-build.md).
+ */
+#define V9X_ROWS_MIN_PIXELS 100
+#define V9X_ROWS_MIN_TRIANGLE_PIXELS 16
 /* Pixels from which a batch also asks for the worker the library keeps for
  * jobs. Each time costs calls into the driver, several microseconds, so the
  * bar is higher; not measured. VelocityCoreJobPixels overrides it. */
@@ -180,8 +184,12 @@ static void v9x_soft_rows_note(const char *key, DWORD value)
                                      V9X_ROWS_REPORT);
 }
 
+/* Nothing for a PC without VelocityCore, or with debug output off. */
 static void v9x_soft_rows_report(const V9X_SOFT_ROWS *rows)
 {
+    if (rows->workers == 0ul || !v9x_debug_on()) {
+        return;
+    }
     (void)WritePrivateProfileStringA("SoftwareRows", "Reason",
                                      vcReason(rows->reason), V9X_ROWS_REPORT);
     v9x_soft_rows_note("Workers", rows->workers);
@@ -227,6 +235,12 @@ static DWORD v9x_soft_rows_stop(V9X_SOFT_ROWS *rows)
     return worst;
 }
 
+static float v9x_soft_rows_setting(const char *key, int otherwise)
+{
+    return (float)(int)GetPrivateProfileIntA(V9X_ROWS_SECTION, key, otherwise,
+                                             V9X_ROWS_SYSTEM_INI);
+}
+
 static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
 {
     VC_INFO info;
@@ -247,6 +261,12 @@ static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
     if (info.workers == 0ul) {
         return;
     }
+    rows->min_pixels = v9x_soft_rows_setting("VelocityCoreMinPixels",
+                                             V9X_ROWS_MIN_PIXELS);
+    rows->min_triangle_pixels = v9x_soft_rows_setting(
+        "VelocityCoreMinTrianglePixels", V9X_ROWS_MIN_TRIANGLE_PIXELS);
+    rows->spare_pixels = v9x_soft_rows_setting("VelocityCoreJobPixels",
+                                               V9X_ROWS_JOB_PIXELS);
     rows->fb_base = v9x_hal->fb.linear_base;
     rows->fb_bytes = v9x_hal->fb.vram_bytes;
     rows->job = (V9X_SOFT_ROWS_JOB *)vcAlloc(rows->client, sizeof(*rows->job));
@@ -297,7 +317,7 @@ void v9x_soft_rows_context_open(void)
         ++rows->contexts;
         return;
     }
-    if (GetPrivateProfileIntA(V9X_ROWS_SECTION, "VelocityCore", 0,
+    if (GetPrivateProfileIntA(V9X_ROWS_SECTION, "VelocityCore", 1,
                               V9X_ROWS_SYSTEM_INI) == 0u) {
         return;
     }
@@ -308,17 +328,13 @@ void v9x_soft_rows_context_open(void)
     *rows = empty;
     rows->pid = pid;
     rows->contexts = 1ul;
-    rows->min_pixels = (float)(int)GetPrivateProfileIntA(
-        V9X_ROWS_SECTION, "VelocityCoreMinPixels", V9X_ROWS_MIN_PIXELS,
-        V9X_ROWS_SYSTEM_INI);
-    rows->min_triangle_pixels = (float)(int)GetPrivateProfileIntA(
-        V9X_ROWS_SECTION, "VelocityCoreMinTrianglePixels",
-        V9X_ROWS_MIN_TRIANGLE_PIXELS, V9X_ROWS_SYSTEM_INI);
-    rows->spare_pixels = (float)(int)GetPrivateProfileIntA(
-        V9X_ROWS_SECTION, "VelocityCoreJobPixels", V9X_ROWS_JOB_PIXELS,
-        V9X_ROWS_SYSTEM_INI);
     v9x_soft_rows_start(rows);
     v9x_soft_rows_report(rows);
+    /* No use keeping it open, and on a PC without it, its memory. */
+    if (rows->helpers == 0ul && rows->client != 0) {
+        vcClose(rows->client);
+        rows->client = 0;
+    }
 }
 
 void v9x_soft_rows_context_close(void)
@@ -640,10 +656,3 @@ void v9x_soft_rows_end(V9X_SOFT_ROWS *rows)
         vcRelax();
     }
 }
-
-#else
-
-/* Open Watcom refuses an empty translation unit. */
-typedef int v9x_soft_rows_not_built;
-
-#endif
