@@ -110,6 +110,23 @@ static void v9x_stub_other_engine(unsigned long framebuffer_linear_base,
     *engine_type = 3ul;
 }
 
+/* The hooks of the rows with a DCE 4 to 11 display engine, one here for the
+ * several they have: ati_gamma16.c knows those rows by them. */
+static void v9x_stub_dce_engine(unsigned long framebuffer_linear_base,
+                                unsigned long *control_linear_base,
+                                unsigned long *mapped_aperture_bytes,
+                                unsigned long *engine_type,
+                                unsigned long *engine_caps,
+                                unsigned long *gtt_linear_base,
+                                unsigned long *ring_linear_base,
+                                unsigned long *ring_bytes)
+{
+    v9x_stub_engine(framebuffer_linear_base, control_linear_base,
+                    mapped_aperture_bytes, engine_type, engine_caps,
+                    gtt_linear_base, ring_linear_base, ring_bytes);
+    *engine_type = 4ul;
+}
+
 /* The GCN 1 rows' hook. ati_hw16.c tells those rows apart by their engine
  * hook (v9x_ati_si_row), so their stubs share one of their own, as the
  * real rows share oland_hw16.c's; with the common stub every chip looked
@@ -263,40 +280,40 @@ const V9X_HW16_DEVICE v9x_rage128_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_cedar_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_caicos_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_cedar_68fa_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_caicos_6779_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_juniper_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_redwood_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_turks_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_palm_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_evergreen_trinity_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_vi_carrizo_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_cik_mullins_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_cik_mullins_9850_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_dce_engine
 };
 const V9X_HW16_DEVICE v9x_si_oland_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
@@ -713,9 +730,14 @@ unsigned short v9x_active_width = 0u;
 static unsigned short v9x_test_engine_offsets[V9X_TEST_ENGINE_WRITES];
 static unsigned long v9x_test_engine_values[V9X_TEST_ENGINE_WRITES];
 static unsigned int v9x_test_engine_count = 0u;
+/* CRTC_CONTROL and GRPH_ENABLE of the DCE rows' first controller. */
+static unsigned long v9x_test_dce_live = 0x10410311ul;
 
 unsigned long V9xEngineRead(unsigned short offset)
 {
+    if (offset == 0x6800u || offset == 0x6e70u) {
+        return v9x_test_dce_live;
+    }
     return offset == 0x6108u ? V9X_TEST_LUT_SEL_READ : 0ul;
 }
 
@@ -1099,8 +1121,9 @@ static void test_ati_heap_follows_the_mapping(void)
  * are, and in the ati family only the Mach64-class rows (the Rage IIC and
  * the Mobility-M, and the aliases that share their descriptors) have the
  * DAC at 04C0h that its hook writes, and the AVIVO rows (the X1300 and the
- * RS690) the LUT its second writer loads; the Rage 128, R200, Evergreen and
- * GCN rows do not (docs\issues\2026-11-09-ati-gamma-hook-writes-mach64-dac-
+ * RS690) the LUT its second writer loads, and Evergreen, Northern Islands
+ * and GCN the one its third loads; the Rage 128, R200, R6xx and R7xx rows and
+ * Cezanne do not (docs\issues\2026-11-09-ati-gamma-hook-writes-mach64-dac-
  * on-evergreen.md).
  */
 static void test_gamma_only_where_the_hook_writes_the_dac(void)
@@ -1121,13 +1144,15 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_ati_4c52_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_ati_4755_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rage128_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_cedar_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_trinity_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_turks_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_oland_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_oland_6611_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_tahiti_w9000_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_vi_carrizo_device) == 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_cedar_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_trinity_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_evergreen_turks_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_oland_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_oland_6611_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_tahiti_w9000_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_vi_carrizo_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_r600_rv630_device) == 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_r700_rv730_device) == 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rs690_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv515_x1300_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv280_9250_device) == 0u);
@@ -1144,8 +1169,9 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
         }
     }
     /* The Rage IIC, the Mobility-M and their 27 aliases; the X1300 and
-     * the RS690. */
-    HCHECK("ati", claimed == 31u);
+     * the RS690; nine Evergreen and Northern Islands rows, five of GCN 1,
+     * the two Mullins and Carrizo. */
+    HCHECK("ati", claimed == 48u);
 }
 
 /*
@@ -1292,6 +1318,64 @@ static void test_avivo_gamma_writes_lut_a(void)
 }
 
 /*
+ * The DCE 4 to 11 writer, as Linux's dce4_crtc_load_lut: control, three
+ * black and three white offsets, mode, write mask and first index, then 256
+ * entries. Nothing is written while the first controller is not the one
+ * scanning, or through a window too small to hold its registers.
+ */
+static void test_dce_gamma_writes_the_first_controllers_table(void)
+{
+    static const unsigned short setup[10] = {
+        0x6a00u, 0x6a04u, 0x6a08u, 0x6a0cu, 0x6a10u, 0x6a14u, 0x6a18u,
+        0x69e0u, 0x69f8u, 0x69e4u
+    };
+    static const unsigned long values[10] = {
+        0ul, 0ul, 0ul, 0ul, 0xfffful, 0xfffful, 0xfffful, 0ul, 7ul, 0ul
+    };
+    const V9X_HW16_DEVICE *rows[2];
+    static unsigned char registers[0x10000];
+    static unsigned char table[3][256];
+    unsigned int index;
+    unsigned int row;
+
+    rows[0] = &v9x_evergreen_cedar_device;
+    rows[1] = &v9x_vi_carrizo_device;
+    for (index = 0u; index < 256u; ++index) {
+        table[0][index] = (unsigned char)index;
+        table[1][index] = (unsigned char)(255u - index);
+        table[2][index] = 0x80u;
+    }
+    for (row = 0u; row < 2u; ++row) {
+        v9x_test_engine_count = 0u;
+        HCHECK("ati", v9x_ati_load_gamma_leaf(registers, sizeof(registers),
+                                              &table[0][0], rows[row]) == 1u);
+        HCHECK("ati", v9x_test_engine_count == 266u);
+        if (v9x_test_engine_count != 266u) {
+            return;
+        }
+        for (index = 0u; index < 10u; ++index) {
+            HCHECK("ati", v9x_test_engine_offsets[index] == setup[index]);
+            HCHECK("ati", v9x_test_engine_values[index] == values[index]);
+        }
+        for (index = 10u; index < 266u; ++index) {
+            HCHECK("ati", v9x_test_engine_offsets[index] == 0x69f0u);
+        }
+        /* Entry 0: red 0, green FFh, blue 80h. Entry 255 the other way. */
+        HCHECK("ati", v9x_test_engine_values[10] == 0x000ffe02ul);
+        HCHECK("ati", v9x_test_engine_values[265] == 0x3ff00202ul);
+    }
+
+    v9x_test_engine_count = 0u;
+    v9x_test_dce_live = 0x10400310ul;
+    HCHECK("ati", v9x_ati_load_gamma_leaf(registers, sizeof(registers),
+                                          &table[0][0], rows[0]) == 0u);
+    v9x_test_dce_live = 0x10410311ul;
+    HCHECK("ati", v9x_ati_load_gamma_leaf(registers, 0x6e70ul,
+                                          &table[0][0], rows[0]) == 0u);
+    HCHECK("ati", v9x_test_engine_count == 0u);
+}
+
+/*
  * The 256-colour palette on the AVIVO rows goes into the table D1 scans
  * through, as Linux loads it, and not through the VGA ports
  * (docs\issues\2026-12-28-github-94-t5730-x1200-no-engine.md). TABLE is
@@ -1353,6 +1437,7 @@ unsigned int v9x_run_hw16_mode_tests(void)
     test_nvidia_gamma_is_the_g96s_dac();
     test_ati_heap_follows_the_mapping();
     test_avivo_gamma_writes_lut_a();
+    test_dce_gamma_writes_the_first_controllers_table();
     test_avivo_palette_writes_lut_a();
     test_mode_tables_match_manifests();
     test_device_lists_cover_every_manifest_id();
