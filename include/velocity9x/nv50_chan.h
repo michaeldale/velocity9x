@@ -31,8 +31,7 @@
  * by default and a near call cannot cross a segment, so every function
  * nv50_2d.c exports is declared and defined with this qualifier. Nothing in
  * nv50_2d.c calls out of its segment: no clibc helper either (wdis -a,
- * 2026-11-14), which is why nv3_2d.c, which calls __U4M and __U4D, stays in
- * _TEXT. The HAL, the probe's 32-bit hosts and the host tests have no
+ * 2026-11-14). The HAL, the probe's 32-bit hosts and the host tests have no
  * segments, so the qualifier is nothing there; intel16.h has the same
  * arrangement for the Intel family.
  */
