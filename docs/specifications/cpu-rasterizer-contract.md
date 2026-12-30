@@ -128,9 +128,12 @@ Where this document says "tested", the test is named. Where it says
   and λ = log2 ρ, its fraction from a sixteen-entry table (about a
   fiftieth of a level). The y derivatives come from the triangle's plane;
   on the affine path λ is constant along a span and chosen once, on the
-  perspective path it is formed per pixel from the derivatives of
-  (u·q)/q, never from a span's ends
-  (`test_mip_perspective_selects_per_pixel`). POINT (D3D's, GL's
+  perspective path it is formed from the derivatives of (u·q)/q, never
+  from a span's ends, at the first pixel drawn in each block of eight
+  target columns, and kept to the block's end. On a surface steep enough
+  to cross a level within a block it lags
+  (`test_mip_perspective_selects_along_span`). Both units share the
+  blocks. POINT (D3D's, GL's
   `*_MIPMAP_NEAREST`) takes level round(λ); LINEAR (`*_MIPMAP_LINEAR`)
   blends levels floor(λ) and floor(λ) + 1 by the fraction; both clamp to
   the chain, and λ ≤ 0 is level 0 alone

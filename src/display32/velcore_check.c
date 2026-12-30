@@ -1,12 +1,10 @@
 /*
  * The VelocityCore trial's check, exported for V9XVCP.EXE
  * (tools\diag\velcore_probe_win32.c): can a worker run code of this module,
- * at its shared address, and write video memory? Compiled in only with
- * V9X_VELOCITYCORE.
+ * at its shared address, and write video memory? In a HAL built with
+ * V9X_VELOCITYCORE_CHECK set, and no other.
  */
 #include "ddhal_internal.h"
-
-#ifdef V9X_VELOCITYCORE
 
 #include "velocitycore/velcore.h"
 
@@ -118,10 +116,3 @@ DWORD __stdcall V9xVelocityCoreCheck(void *surface, DWORD pitch, DWORD rows,
     vcClose(client);
     return 1ul;
 }
-
-#else
-
-/* Open Watcom refuses an empty translation unit. */
-typedef int v9x_velcore_check_not_built;
-
-#endif

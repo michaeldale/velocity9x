@@ -3765,18 +3765,20 @@ static void test_mip_chain_refusals_and_tails(void)
 }
 
 /*
- * On the perspective path the level follows the derivatives at each pixel,
- * not a span's ends.
+ * On the perspective path the level follows the derivatives along the span,
+ * not a span's ends, taken at the first pixel drawn in each eight columns.
  *
  * A 64x4 chain under the perspective quad (q from 1 to 1/4 across the
  * target): the texels per pixel are 64 * (1/32) * 4 / (4 - 3t)^2, which is
  * 0.5 at the left edge, 1.3 at column 16, 2.8 at column 24 and 6.2 at
  * column 30 - levels 0, 0, 1 and 3 under POINT. A level chosen once per
  * span from its ends and interpolated linearly would put column 24, which
- * sits mid-span in the lower-right triangle, on level 2; per-pixel
- * derivatives put it on level 1, and that is what this checks.
+ * sits mid-span in the lower-right triangle, on level 2; its own derivatives
+ * put it on level 1, and that is what this checks. Column 30 keeps column 24's
+ * level, two short of its own: the block's price on a surface this steep.
+ * Until 2026-12-30 it was taken at every pixel.
  */
-static void test_mip_perspective_selects_per_pixel(void)
+static void test_mip_perspective_selects_along_span(void)
 {
     V9X_D3D_RASTER_TARGET target;
     V9X_D3D_RASTER_TEXTURE texture;
@@ -3789,7 +3791,7 @@ static void test_mip_perspective_selects_per_pixel(void)
     RCHECK(raster_pixel(1u, 10u) == 0xf800u);
     RCHECK(raster_pixel(16u, 10u) == 0xf800u);
     RCHECK(raster_pixel(24u, 10u) == 0x07e0u);
-    RCHECK(raster_pixel(30u, 10u) == 0xffffu);
+    RCHECK(raster_pixel(30u, 10u) == 0x07e0u);
     RCHECK(raster_pixel(24u, 2u) == raster_pixel(24u, 21u));
 }
 
@@ -4201,7 +4203,7 @@ unsigned int v9x_run_d3d_raster_tests(void)
     test_mip_point_selects_by_scale();
     test_mip_linear_blends_levels();
     test_mip_chain_refusals_and_tails();
-    test_mip_perspective_selects_per_pixel();
+    test_mip_perspective_selects_along_span();
     test_fog_mixes_toward_fog_colour();
     test_fog_order_and_refusals();
     test_specular_adds_after_texture();

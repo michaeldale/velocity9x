@@ -557,6 +557,9 @@ $allowedOsBoundaries = @(
     # translation unit of V9XHAL.DLL reaches <windows.h> through that and only
     # that, so a new HAL module cannot quietly acquire its own.
     (Join-Path $repoRoot "src\display32\ddhal_internal.h"),
+    # Not a HAL module: VelocityCore's library, carried unchanged and linked
+    # into the HAL (src\velocitycore\README.md).
+    (Join-Path $repoRoot "src\velocitycore\velcore.c"),
     # The OpenGL ICD's two platform files: gl_icd.c, the Drv* exports
     # OPENGL32 calls, the pixel-format descriptor and the log; gl_surface.c,
     # its DirectDraw device and drawables. Everything else under src\opengl

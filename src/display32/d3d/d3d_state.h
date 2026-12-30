@@ -274,4 +274,12 @@ v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
  */
 float v9x_d3d_state_repeat_base(float a, float b, float c);
 
+/*
+ * How a minification filter chooses a mip level, as V9X_R3D_ABI_MIP_*: the
+ * nearest level for MIPNEAREST and MIPLINEAR, two blended for
+ * LINEARMIPNEAREST and LINEARMIPLINEAR, whose second word is the filter inside
+ * a level. NONE for the rest.
+ */
+v9x_u32 v9x_d3d_state_mip_select(v9x_u32 min_filter);
+
 #endif

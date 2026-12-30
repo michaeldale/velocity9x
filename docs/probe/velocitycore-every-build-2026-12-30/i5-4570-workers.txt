@@ -1,0 +1,7 @@
+VelocityCore 0.1.3 limited by its own MaxWorkers value, i5-4570, boot 710
+MaxWorkers=1: 47.650, 47.823 fps; Workers=1 Running=1 SpareBatches=0 Lost=0
+MaxWorkers=2: 55.080, 55.178 fps; Workers=2 Running=1 SpareBatches=7443 Lost=0
+
+Default, all three workers
+Ballance menu: 315 flips in 10655 ms = 29.6 a second
+3DMark 2000 first scene: 12.54 then 7.86 flips a second

@@ -1171,6 +1171,9 @@ static v9x_s32 v9x_d3d_raster_derivative_q(v9x_s32 scaled_step,
     return v9x_d3d_raster_divide_by_q(numerator, reciprocal);
 }
 
+/* Columns to one choice of level on the perspective path, as a shift: 8. */
+#define V9X_D3D_RASTER_LOD_SHIFT 3
+
 /*
  * Sample at a level of detail: POINT takes the nearest level, LINEAR the two
  * either side blended by the fraction between them, both clamped to the
@@ -1459,14 +1462,15 @@ static void v9x_d3d_raster_edge_next(V9X_D3D_RASTER_EDGE *edge)
  * at the texture coordinates' precision - u and v, or u * q and v * q on
  * the perspective path, divided here by unit 0's per-pixel `reciprocal`.
  * `lambda` is the span's level of detail on the affine path; on the
- * perspective path with `slopes` it is taken per pixel from the span's
- * x steps and the triangle's y gradients, as unit 0's is.
+ * perspective path with `slopes` it is taken afresh when `choose` is set,
+ * from the span's x steps and the triangle's y gradients, as unit 0's is, and
+ * kept for the pixels that follow.
  */
 static void v9x_d3d_raster_fetch(const V9X_D3D_RASTER_SAMPLER *sampler,
                                  int perspective,
                                  v9x_s32 scaled_u, v9x_s32 scaled_v,
                                  v9x_s32 q16, v9x_s32 reciprocal,
-                                 v9x_s32 lambda,
+                                 int choose, v9x_s32 *lambda,
                                  const V9X_D3D_RASTER_GRADIENTS *slopes,
                                  v9x_s32 du_dx, v9x_s32 dv_dx, v9x_s32 dq_dx,
                                  v9x_s32 *red, v9x_s32 *green, v9x_s32 *blue,
@@ -1478,8 +1482,8 @@ static void v9x_d3d_raster_fetch(const V9X_D3D_RASTER_SAMPLER *sampler,
     if (perspective) {
         texel_u = v9x_d3d_raster_divide_by_q(scaled_u, reciprocal);
         texel_v = v9x_d3d_raster_divide_by_q(scaled_v, reciprocal);
-        if (slopes != 0) {
-            lambda = v9x_d3d_raster_lod(
+        if (slopes != 0 && choose) {
+            *lambda = v9x_d3d_raster_lod(
                 sampler,
                 v9x_d3d_raster_derivative_q(du_dx, texel_u, dq_dx, q16,
                                             reciprocal),
@@ -1513,7 +1517,7 @@ static void v9x_d3d_raster_fetch(const V9X_D3D_RASTER_SAMPLER *sampler,
         v9x_d3d_raster_sample(sampler, &sampler->levels[0], texel_u, texel_v,
                               red, green, blue, texel_alpha);
     } else {
-        v9x_d3d_raster_sample_mip(sampler, lambda, texel_u, texel_v, red,
+        v9x_d3d_raster_sample_mip(sampler, *lambda, texel_u, texel_v, red,
                                   green, blue, texel_alpha);
     }
 }
@@ -1600,9 +1604,11 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
     v9x_s32 specular_green_step = 0l;
     v9x_s32 specular_blue_step = 0l;
     /* The level of detail, 16.16; on the affine path once per span, on the
-     * perspective path per pixel from there. Only read when `slopes` is
-     * set, which is when the sampler selects a level. */
+     * perspective path once per block of columns, `lod_block` the last block
+     * it was taken in. Only read when `slopes` is set, which is when the
+     * sampler selects a level. */
     v9x_s32 lod = 0l;
+    v9x_s32 lod_block = -1l;
     v9x_s32 red;
     v9x_s32 green;
     v9x_s32 blue;
@@ -1897,9 +1903,10 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                 v9x_s32 tex_blue;
                 v9x_s32 texel_u;
                 v9x_s32 texel_v;
-                v9x_s32 lambda = lod;
                 v9x_s32 q16 = 0l;
                 v9x_s32 reciprocal = 0l;
+                /* Whether this pixel is the first drawn in its block. */
+                int choose = 0;
 
                 if (perspective) {
                     /* q back to 1.16 - never below 1, since it is
@@ -1914,13 +1921,17 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                         u >> V9X_D3D_RASTER_DEPTH_BITS, reciprocal);
                     texel_v = v9x_d3d_raster_divide_by_q(
                         v >> V9X_D3D_RASTER_DEPTH_BITS, reciprocal);
-                    if (slopes != 0) {
-                        /* The derivatives of (u * q) / q change along the
-                         * span, so the level is chosen per pixel - four
-                         * divides, the price of the plan's correctness-first
-                         * rule; the subdivided variants are its listed
-                         * follow-up. */
-                        lambda = v9x_d3d_raster_lod(
+                    /* The derivatives of (u * q) / q change along the span,
+                     * slowly, and taken at each pixel they added two thirds
+                     * to its cost (docs\decisions\2026-12-30-software-d3d-
+                     * mip-levels.md). Blocks of the target's columns, not of
+                     * the span's, so neighbouring triangles agree. */
+                    if ((column >> V9X_D3D_RASTER_LOD_SHIFT) != lod_block) {
+                        lod_block = column >> V9X_D3D_RASTER_LOD_SHIFT;
+                        choose = 1;
+                    }
+                    if (slopes != 0 && choose) {
+                        lod = v9x_d3d_raster_lod(
                             sampler,
                             v9x_d3d_raster_derivative_q(
                                 u_step / 256l, texel_u, q_step / 256l, q16,
@@ -1998,7 +2009,7 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                                           texel_u, texel_v, &tex_red,
                                           &tex_green, &tex_blue, &tex_alpha);
                 } else {
-                    v9x_d3d_raster_sample_mip(sampler, lambda, texel_u,
+                    v9x_d3d_raster_sample_mip(sampler, lod, texel_u,
                                               texel_v, &tex_red, &tex_green,
                                               &tex_blue, &tex_alpha);
                 }
@@ -2012,7 +2023,8 @@ static void v9x_d3d_raster_span(const V9X_D3D_RASTER_TARGET *target,
                     v9x_d3d_raster_fetch(sampler1, perspective,
                                          u1 >> V9X_D3D_RASTER_DEPTH_BITS,
                                          v1 >> V9X_D3D_RASTER_DEPTH_BITS,
-                                         q16, reciprocal, lod1, slopes1,
+                                         q16, reciprocal, choose, &lod1,
+                                         slopes1,
                                          u1_step / 256l, v1_step / 256l,
                                          q_step / 256l, &tex1_red,
                                          &tex1_green, &tex1_blue,

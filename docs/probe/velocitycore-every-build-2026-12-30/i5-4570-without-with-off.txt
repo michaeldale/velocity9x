@@ -1,0 +1,30 @@
+== without VelocityCore
+VELCORE.VXD there: False
+nov 393 frames 14.071 seconds 27.929 fps
+nov 393 frames 13.182 seconds 29.812 fps
+nov 393 frames 13.132 seconds 29.928 fps
+nov sharing: Running=2 Shared=860591 SharedTriangles=6831489 Small=0 Unreachable=0 Lost=0
+report file touched: False
+== VelocityCore installed, no restart
+VCSETUP exit=0
+withv 393 frames 6.060 seconds 64.851 fps
+withv 393 frames 6.030 seconds 65.170 fps
+withv 393 frames 5.954 seconds 66.009 fps
+withv sharing: Running=2 Shared=700365 SharedTriangles=4164934 Small=511250 Unreachable=0 Lost=0
+T22AOk=0x0000000F
+T22XOk=0x0000000F
+T20Ok=0x0006FD03
+T20Expected=0x0006F003
+T20FarRepeatOk=0x00000001
+T21Result=PASS
+T13Result=PASS
+T12Result=SKIPPED-ONE-STAGE
+T16Result=FAIL
+T25Result=PASS
+T14Result=PASS
+T15Result=PASS
+== switched off by VelocityCore=0
+offv 393 frames 13.248 seconds 29.665 fps
+offv 393 frames 13.116 seconds 29.964 fps
+offv 393 frames 13.142 seconds 29.904 fps
+offv sharing: Running=2 Shared=0 SharedTriangles=0 Small=0 Unreachable=0 Lost=0

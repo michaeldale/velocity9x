@@ -210,7 +210,7 @@ and is worth reading first. Three things changed:
 cores, in place in video memory: fills run about four times as fast, 3DMark 2000
 three to 3.7 times. So the first point below does not hold on that PC. See
 [the record](../decisions/2026-12-29-software-rows-on-four-cores.md). The code is
-linked only when `V9X_VELOCITYCORE_ROOT` is set. Small triangles, and what is
+linked only when `V9X_VELOCITYCORE_ROOT` is set (in every build since 2026-12-30). Small triangles, and what is
 left of steps 2 to 4 below, go on in
 [`software-d3d-batch-queue.md`](software-d3d-batch-queue.md).
 
