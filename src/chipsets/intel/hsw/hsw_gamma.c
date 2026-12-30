@@ -12,6 +12,11 @@
  * The next mode set by the BIOS takes the plane out again, and ddi.c writes
  * the ramp once more.
  *
+ * A straight ramp takes the plane out as the BIOS had it. At 16 bpp the
+ * palette with a straight ramp in it is not the picture without one: the pipe's
+ * CRC of one grey read 4D08700Ah outside it and 8C02DE93h through it, where at
+ * 32 bpp both read alike.
+ *
  * Refused, with nothing written: a pipe or plane that is not running, a
  * palette in another mode than eight bits (GAMMA_MODE on Haswell,
  * PIPECONF 25:24 before it), and IPS, which Linux turns off around a
@@ -29,6 +34,32 @@
 #define V9X_HSW_GAMMA_PIPECONF_MODE  0x03000000ul
 #define V9X_HSW_GAMMA_PLANE          0x40000000ul
 #define V9X_HSW_GAMMA_UNREACHABLE    0xfffffffful
+
+/* Puts pipe A's plane in the palette's way or out of it, at the next blank;
+ * PLANE is DSPCNTR as read. */
+static void v9x_hsw_gamma_route(v9x_u32 plane, v9x_u32 through)
+{
+    if ((plane & V9X_HSW_GAMMA_PLANE) == through) {
+        return;
+    }
+    v9x_intel_hsw_panel_write(V9X_INTEL_HSW_DSPACNTR,
+                              plane ^ V9X_HSW_GAMMA_PLANE);
+    v9x_intel_hsw_panel_write(
+        V9X_INTEL_HSW_DSPASURF,
+        v9x_intel_hsw_panel_read(V9X_INTEL_HSW_DSPASURF));
+}
+
+static v9x_u16 v9x_hsw_gamma_straight(const v9x_u8 *table)
+{
+    v9x_u16 index;
+
+    for (index = 0u; index < 768u; ++index) {
+        if (table[index] != (v9x_u8)index) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
 
 static v9x_u16 v9x_hsw_gamma_haswell(v9x_u16 device_id)
 {
@@ -79,6 +110,10 @@ v9x_u16 V9X_LEAF_FAR v9x_intel_hsw_load_gamma(v9x_u16 device_id,
         return 0u;
     }
 
+    if (v9x_hsw_gamma_straight(table)) {
+        v9x_hsw_gamma_route(plane, 0ul);
+        return 1u;
+    }
     entry = V9X_HSW_GAMMA_PALETTE_A;
     for (index = 0u; index < 256u; ++index) {
         v9x_intel_hsw_panel_write(entry,
@@ -87,12 +122,6 @@ v9x_u16 V9X_LEAF_FAR v9x_intel_hsw_load_gamma(v9x_u16 device_id,
                                       (v9x_u32)table[512u + index]);
         entry += 4ul;
     }
-    if ((plane & V9X_HSW_GAMMA_PLANE) == 0ul) {
-        v9x_intel_hsw_panel_write(V9X_INTEL_HSW_DSPACNTR,
-                                  plane | V9X_HSW_GAMMA_PLANE);
-        v9x_intel_hsw_panel_write(
-            V9X_INTEL_HSW_DSPASURF,
-            v9x_intel_hsw_panel_read(V9X_INTEL_HSW_DSPASURF));
-    }
+    v9x_hsw_gamma_route(plane, V9X_HSW_GAMMA_PLANE);
     return 1u;
 }

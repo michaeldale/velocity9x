@@ -374,6 +374,24 @@ static void v9x_test_hsw_gamma(void)
     CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
     CHECK(v9x_test_panel_writes == 256);
 
+    /* A straight ramp takes the plane out again, as the BIOS has it, and
+     * leaves the entries. A second one finds nothing to do. */
+    for (index = 0u; index < 768u; ++index) {
+        table[index] = (v9x_u8)index;
+    }
+    v9x_test_panel_writes = 0;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(REG(0x70180ul) == 0x98000000ul);
+    CHECK(REG(0x7019cul) == 0x00300000ul);
+    CHECK(v9x_test_panel_writes == 2);
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(v9x_test_panel_writes == 2);
+
+    /* One entry off straight, and it is a ramp. */
+    table[767] = 0xfeu;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(REG(0x70180ul) == 0xd8000000ul && REG(0x4a3fcul) == 0x00fffffeul);
+
     /* Nothing written: a plane or pipe that is off, a palette of ten bits
      * by either chip's register, IPS, no table, another chip. */
     v9x_test_panel_writes = 0;
