@@ -38,6 +38,8 @@ extern void FAR PASCAL V9xShadowFlush(DWORD offset, WORD row_bytes,
                                       WORD rows, DWORD pitch);
 extern void FAR PASCAL V9xShadowFetch(DWORD offset, WORD row_bytes,
                                       WORD rows, DWORD pitch);
+extern void FAR PASCAL V9xShadowRow(DWORD offset, WORD bytes, void FAR *row,
+                                    WORD way);
 extern void FAR PASCAL V9xShadowZero(void);
 #ifdef V9X_CONVERT_16BPP
 extern DWORD FAR PASCAL V9xPhysicalRam(void);
@@ -159,6 +161,10 @@ static DWORD FAR *v9x_shadow_hold;
  * null until dd16.c attaches it. */
 static struct v9x_flip_cursor FAR *v9x_flip_cursor;
 
+/* What the HAL's own cursor in a flipped page covers (V9X_DD_SHARED.
+ * flip_cursor_under); null until dd16.c attaches it. */
+static struct v9x_flip_cursor_under FAR *v9x_flip_under;
+
 /* The HAL's page on screen and flip count (V9X_DD_SHARED.present_front_
  * offset, present_flip_serial), null until dd16.c attaches them, and the
  * bytes the screen selector maps. */
@@ -233,6 +239,7 @@ static void v9x_shadow_note_sides(WORD kind, WORD detail, v9x_s16 left,
  * cursor (CURSOREXCLUDE, 8). The DDK samples' own engine drawing passes
  * CURSOREXCLUDE alone (s3v\RECT.ASM, framebuf\SPECIAL.ASM). */
 #define V9X_SHADOW_FB_ACCESS 0x0001u
+#define V9X_SHADOW_CURSOR_EXCLUDE 0x0008u
 
 /* A bracket with FB_ACCESS began since the nest was last empty: what is
  * pending holds GDI drawing, not only cursor rectangles. */
@@ -324,6 +331,8 @@ static WORD v9x_shadow_held_on_front(void)
 }
 
 static void v9x_shadow_copy(const struct v9x_shadow_rect *rect);
+static void v9x_shadow_lift_hal(void);
+static void v9x_shadow_copy_cursor(void);
 
 /*
  * `rect` is about to be read back inside a drawing nest: what the nest has
@@ -416,9 +425,12 @@ static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
         return V9X_FALSE;
     }
 #endif
-    if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
-        (v9x_shadow_drew != V9X_FALSE &&
-         v9x_shadow_held_on_front() == V9X_FALSE)) {
+    if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul) {
+        return V9X_FALSE;
+    }
+    v9x_shadow_lift_hal();
+    if (v9x_shadow_drew != V9X_FALSE &&
+        v9x_shadow_held_on_front() == V9X_FALSE) {
         return V9X_FALSE;
     }
     v9x_shadow_cursor_block(rect, v9x_shadow_width, v9x_shadow_height,
@@ -517,6 +529,206 @@ static void v9x_shadow_copy_alone(const struct v9x_shadow_rect *rect)
     }
 }
 
+/* V9xShadowRow's ways (runtime.asm). */
+#define V9X_SHADOW_ROW_PAGE_READ    0u
+#define V9X_SHADOW_ROW_SHADOW_READ  1u
+#define V9X_SHADOW_ROW_PAGE_WRITE   2u
+#define V9X_SHADOW_ROW_SHADOW_WRITE 3u
+
+/* Whether the DIB Engine found the screen busy, and so left the pointer
+ * where it was: the flag it tests (DIBENG.INC BUSY), which DirectDraw
+ * sets while it has the primary. */
+static WORD v9x_shadow_screen_busy(void)
+{
+    return v9x_driver_pdevice != 0 &&
+           (v9x_driver_pdevice->deFlags & V9X_DE_BUSY) != 0u
+               ? V9X_TRUE : V9X_FALSE;
+}
+
+/*
+ * A lift under way: the block it is in and the pixels of it the program has
+ * written since the pointer was drawn (v9x_shadow_lift_mark). Static, not on
+ * the mouse interrupt's stack; one at a time, as the interrupt can arrive in
+ * GDI's, and then reads back as before (v9x_shadow_fetch_cursor_if_held).
+ */
+static WORD v9x_lift_open;
+static struct v9x_shadow_rect v9x_lift_block;
+static BYTE v9x_lift_changed[V9X_SHADOW_CURSOR_BLOCK_HEIGHT]
+                            [V9X_SHADOW_LIFT_MARK_BYTES];
+static BYTE v9x_lift_page_row[V9X_SHADOW_LIFT_ROW_BYTES];
+static BYTE v9x_lift_shadow_row[V9X_SHADOW_LIFT_ROW_BYTES];
+
+/* Take the HAL's own cursor out of the page the copies go to: what is read
+ * back there next has to be the program's picture. */
+static void v9x_shadow_lift_hal(void)
+{
+    struct v9x_flip_cursor_under FAR *under = v9x_flip_under;
+    WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
+    WORD row_bytes;
+    WORD row;
+    DWORD offset;
+
+    if (under == 0 || under->saved == 0ul ||
+        under->offset != (DWORD)v9x_shadow_page <<
+                             V9X_SHADOW_REDIRECT_PAGE_SHIFT) {
+        return;
+    }
+    under->saved = 0ul;
+    if (under->pitch != v9x_shadow_pitch ||
+        under->bytes_per_pixel != (DWORD)bytes ||
+        under->width != (DWORD)v9x_shadow_width ||
+        under->height != (DWORD)v9x_shadow_height) {
+        return;
+    }
+    row_bytes = (WORD)V9X_LEAF_MUL16(under->columns, bytes);
+    offset = V9X_LEAF_MUL16(under->top, v9x_shadow_pitch) +
+             V9X_LEAF_MUL16(under->left, bytes);
+    for (row = 0u; row < (WORD)under->rows; ++row) {
+        V9xShadowRow(offset, row_bytes,
+                     (void FAR *)&under->pixels[
+                         (WORD)V9X_LEAF_MUL16(row, row_bytes)],
+                     V9X_SHADOW_ROW_PAGE_WRITE);
+        offset += v9x_shadow_pitch;
+    }
+}
+
+/*
+ * The DIB Engine may be about to lift the pointer while a program holds the
+ * screen. The lift writes back what was under the pointer when it was drawn;
+ * a program that has painted its next picture over it since then got a
+ * 48 x 34 block of an older one, and a shape changed in place handed that
+ * block on from draw to draw until it was black (HP t630, 2026-12-30,
+ * docs\issues\2026-12-30-pointer-over-flipped-pages-square-and-missing.md).
+ * So what the program has written is marked here and kept in
+ * v9x_shadow_lift_close, after the lift.
+ *
+ * Outside any bracket only, and with the pointer drawn at one known place.
+ * Otherwise V9X_FALSE, and the caller reads the block back beforehand.
+ */
+static WORD v9x_shadow_lift_begin(void)
+{
+    struct v9x_shadow_rect now;
+    WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
+    WORD pixels;
+    WORD row;
+    DWORD offset;
+
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        return V9X_FALSE;
+    }
+#endif
+    if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
+        v9x_lift_open != V9X_FALSE || v9x_shadow_in_cursor != 0u ||
+        v9x_shadow_pending.depth != 0u || v9x_shadow_drew != V9X_FALSE ||
+        v9x_cursor_trail.deferred != V9X_FALSE ||
+        v9x_shadow_screen_busy() != V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
+                           v9x_cursor_hot_y, v9x_cursor_width,
+                           v9x_cursor_height, &now);
+    v9x_shadow_cursor_block(&now, v9x_shadow_width, v9x_shadow_height,
+                            &v9x_lift_block);
+    pixels = (WORD)(v9x_lift_block.right - v9x_lift_block.left);
+    if (pixels != V9X_SHADOW_CURSOR_BLOCK_WIDTH ||
+        v9x_lift_block.bottom - v9x_lift_block.top !=
+            V9X_SHADOW_CURSOR_BLOCK_HEIGHT) {
+        return V9X_FALSE;
+    }
+
+    v9x_lift_open = V9X_TRUE;
+    v9x_shadow_lift_hal();
+    v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 2u, &v9x_lift_block);
+    offset = V9X_LEAF_MUL16(v9x_lift_block.top, v9x_shadow_pitch) +
+             V9X_LEAF_MUL16(v9x_lift_block.left, bytes);
+    for (row = 0u; row < V9X_SHADOW_CURSOR_BLOCK_HEIGHT; ++row) {
+        V9xShadowRow(offset, (WORD)(pixels * bytes),
+                     (void FAR *)v9x_lift_page_row,
+                     V9X_SHADOW_ROW_PAGE_READ);
+        V9xShadowRow(offset, (WORD)(pixels * bytes),
+                     (void FAR *)v9x_lift_shadow_row,
+                     V9X_SHADOW_ROW_SHADOW_READ);
+        (void)v9x_shadow_lift_mark(v9x_lift_page_row, v9x_lift_shadow_row,
+                                   pixels, bytes, v9x_lift_changed[row]);
+        offset += v9x_shadow_pitch;
+    }
+    return V9X_TRUE;
+}
+
+/* The DIB Engine has lifted the pointer, or left it: the program's own
+ * pixels back into the shadow. Whether it lifted is the same here, as a
+ * pointer it left is still in both. */
+static void v9x_shadow_lift_close(void)
+{
+    WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
+    WORD row_bytes = (WORD)(V9X_SHADOW_CURSOR_BLOCK_WIDTH * bytes);
+    WORD row;
+    DWORD offset = V9X_LEAF_MUL16(v9x_lift_block.top, v9x_shadow_pitch) +
+                   V9X_LEAF_MUL16(v9x_lift_block.left, bytes);
+
+    for (row = 0u; row < V9X_SHADOW_CURSOR_BLOCK_HEIGHT; ++row) {
+        V9xShadowRow(offset, row_bytes, (void FAR *)v9x_lift_page_row,
+                     V9X_SHADOW_ROW_PAGE_READ);
+        V9xShadowRow(offset, row_bytes, (void FAR *)v9x_lift_shadow_row,
+                     V9X_SHADOW_ROW_SHADOW_READ);
+        if (v9x_shadow_lift_keep(v9x_lift_page_row, v9x_lift_shadow_row,
+                                 V9X_SHADOW_CURSOR_BLOCK_WIDTH, bytes,
+                                 v9x_lift_changed[row]) != V9X_FALSE) {
+            V9xShadowRow(offset, row_bytes, (void FAR *)v9x_lift_shadow_row,
+                         V9X_SHADOW_ROW_SHADOW_WRITE);
+        }
+        offset += v9x_shadow_pitch;
+    }
+    v9x_lift_open = V9X_FALSE;
+}
+
+/*
+ * Before one of the DIB Engine's cursor calls under a program that holds the
+ * screen: lift the pointer on its own, with an empty cursor exclusion, put
+ * the program's pixels right and copy the pointer's place out. The call that follows
+ * then finds no pointer drawn and saves what is under the new one from the
+ * shadow; with one drawn it takes what the two blocks share from its own
+ * old save (DIBENG.DLL 4.10, DIB_BeginAccess and DIB_MoveCursorExt).
+ * V9X_FALSE when it was not done; the caller then reads back beforehand.
+ */
+static WORD v9x_shadow_lift_held(void)
+{
+    if (v9x_shadow_lift_begin() == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    ++v9x_shadow_in_cursor;
+    V9xDibBeginAccessRect((void FAR *)v9x_driver_pdevice,
+                          (WORD)v9x_lift_block.left,
+                          (WORD)v9x_lift_block.top,
+                          (WORD)(v9x_lift_block.right - 1),
+                          (WORD)(v9x_lift_block.bottom - 1),
+                          V9X_SHADOW_CURSOR_EXCLUDE);
+    V9xDibEndAccessRect((void FAR *)v9x_driver_pdevice,
+                        V9X_SHADOW_CURSOR_EXCLUDE);
+    --v9x_shadow_in_cursor;
+    v9x_shadow_lift_close();
+    /* The pointer's own rectangle, not the block: a copy out is widened to
+     * whole dwords, and beside the block the shadow is old. */
+    v9x_shadow_copy_cursor();
+    return V9X_TRUE;
+}
+
+/* What the pointer will be drawn over at (x, y), read back: the block the
+ * DIB Engine saves. After v9x_shadow_lift_held, so no pointer is in it. */
+static void v9x_shadow_fetch_block(short x, short y, short hot_x,
+                                   short hot_y, WORD width, WORD height)
+{
+    struct v9x_shadow_rect rect;
+    struct v9x_shadow_rect block;
+
+    v9x_shadow_cursor_rect(x, y, hot_x, hot_y, width, height, &rect);
+    v9x_shadow_cursor_block(&rect, v9x_shadow_width, v9x_shadow_height,
+                            &block);
+    v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 1u, &block);
+    v9x_shadow_fetch(&block);
+}
+
 static void v9x_shadow_copy_cursor(void)
 {
     struct v9x_shadow_rect rect;
@@ -533,16 +745,6 @@ static void v9x_shadow_cursor_now(struct v9x_shadow_rect *rect)
     v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y,
                            v9x_cursor_hot_x, v9x_cursor_hot_y,
                            v9x_cursor_width, v9x_cursor_height, rect);
-}
-
-/* Whether the DIB Engine found the screen busy, and so left the pointer
- * where it was: the flag it tests (DIBENG.INC BUSY), which DirectDraw
- * sets while it has the primary. */
-static WORD v9x_shadow_screen_busy(void)
-{
-    return v9x_driver_pdevice != 0 &&
-           (v9x_driver_pdevice->deFlags & V9X_DE_BUSY) != 0u
-               ? V9X_TRUE : V9X_FALSE;
 }
 
 /* After the DIB Engine moved, set or checked the pointer: when it drew,
@@ -805,9 +1007,11 @@ void V9X_LEAF_FAR v9x_shadow16_attach_stale(
 }
 
 void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
-    struct v9x_flip_cursor FAR *cursor)
+    struct v9x_flip_cursor FAR *cursor,
+    struct v9x_flip_cursor_under FAR *under)
 {
     v9x_flip_cursor = cursor;
+    v9x_flip_under = under;
 }
 
 void V9X_LEAF_FAR v9x_shadow16_attach_present(DWORD FAR *front,
@@ -996,6 +1200,7 @@ static WORD v9x_shadow_begin_access(void FAR *device,
     struct v9x_shadow_rect cursor;
     struct v9x_shadow_rect lifted;
     WORD held;
+    WORD lift;
     WORD result;
 
     if (v9x_shadow_in_cursor != 0u) {
@@ -1020,12 +1225,17 @@ static WORD v9x_shadow_begin_access(void FAR *device,
                                v9x_cursor_height, &cursor);
         v9x_shadow_lift_rect(&lifted);
         v9x_shadow_overlap_cursor(&lifted);
-        held = v9x_shadow_fetch_cursor_if_held(&lifted);
+        lift = v9x_shadow_lift_begin();
+        held = lift != V9X_FALSE ? V9X_TRUE :
+                                   v9x_shadow_fetch_cursor_if_held(&lifted);
         v9x_shadow_dirty_add_rect(&v9x_shadow_pending, &cursor,
                                   v9x_shadow_width, v9x_shadow_height);
         ++v9x_shadow_pending.depth;
         result = V9xDibBeginAccessRect(device, left, top, right, bottom,
                                        flags);
+        if (lift != V9X_FALSE) {
+            v9x_shadow_lift_close();
+        }
         v9x_shadow_copy_lift_if(held, &lifted);
         return result;
     }
@@ -1039,7 +1249,9 @@ static WORD v9x_shadow_begin_access(void FAR *device,
          * pointer, left a whole pointer at every place it rested. Read
          * before v9x_shadow_drew is set, which stops any read-back. */
         v9x_shadow_lift_rect(&lifted);
-        held = v9x_shadow_fetch_cursor_if_held(&lifted);
+        lift = v9x_shadow_lift_begin();
+        held = lift != V9X_FALSE ? V9X_TRUE :
+                                   v9x_shadow_fetch_cursor_if_held(&lifted);
         /* Before the DIB Engine lifts the cursor or reads anything: what an
          * engine left stale under this access comes back first. */
         v9x_shadow_drew = V9X_TRUE;
@@ -1061,6 +1273,9 @@ static WORD v9x_shadow_begin_access(void FAR *device,
         ++v9x_shadow_pending.depth;
         result = V9xDibBeginAccessRect(device, left, top, right, bottom,
                                        flags);
+        if (lift != V9X_FALSE) {
+            v9x_shadow_lift_close();
+        }
         v9x_shadow_copy_lift_if(held, &lifted);
         return result;
     }
@@ -1243,6 +1458,15 @@ static void v9x_shadow_before_set_cursor(void FAR *shape)
                           v9x_cursor_y,
                           (v9x_s16)(cursor != 0 ? cursor->csWidth : 0),
                           (v9x_s16)(cursor != 0 ? cursor->csHeight : 0));
+    if (v9x_shadow_lift_held() != V9X_FALSE) {
+        if (cursor != 0 && cursor->csWidth > 0 && cursor->csHeight > 0) {
+            v9x_shadow_fetch_block(v9x_cursor_x, v9x_cursor_y,
+                                   cursor->csHotX, cursor->csHotY,
+                                   (WORD)cursor->csWidth,
+                                   (WORD)cursor->csHeight);
+        }
+        return;
+    }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
@@ -1274,6 +1498,12 @@ static void v9x_shadow_before_move_cursor(WORD x, WORD y)
     }
     v9x_shadow_note_sides(V9X_SHADOW_EVENT_CURSOR, 1u, (v9x_s16)x,
                           (v9x_s16)y, 0, 0);
+    if (v9x_shadow_lift_held() != V9X_FALSE) {
+        v9x_shadow_fetch_block((short)x, (short)y, v9x_cursor_hot_x,
+                               v9x_cursor_hot_y, v9x_cursor_width,
+                               v9x_cursor_height);
+        return;
+    }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
@@ -1291,7 +1521,7 @@ static void v9x_shadow_before_check_cursor(void)
 {
     struct v9x_shadow_rect now;
 
-    if (v9x_shadow_on == V9X_FALSE) {
+    if (v9x_shadow_on == V9X_FALSE || v9x_shadow_lift_held() != V9X_FALSE) {
         return;
     }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,

@@ -750,8 +750,72 @@ static void test_held_access_never_reads_over_its_own_drawing(void)
     SHCHECK(v9x_shadow_held_want(&pending, &access, &want) == V9X_FALSE);
 }
 
+/*
+ * One row under the pointer, `bytes` a pixel: the picture `under` when the
+ * DIB Engine drew the pointer (pixels 10 to 19) and copied it out, then what
+ * the program wrote since, then the lift. The frame buffer has to come back
+ * as the program's picture without a pointer.
+ */
+static void shadow_lift_case(v9x_u16 bytes, int first_written,
+                             int past_written)
+{
+    v9x_u8 page[V9X_SHADOW_LIFT_ROW_BYTES];
+    v9x_u8 shadow[V9X_SHADOW_LIFT_ROW_BYTES];
+    v9x_u8 saved[V9X_SHADOW_LIFT_ROW_BYTES];
+    v9x_u8 want[V9X_SHADOW_LIFT_ROW_BYTES];
+    v9x_u8 changed[V9X_SHADOW_LIFT_MARK_BYTES];
+    int total = 48 * (int)bytes;
+    int i;
+    int wrong = 0;
+    int written;
+
+    for (i = 0; i < total; ++i) {
+        int pixel = i / (int)bytes;
+
+        saved[i] = (v9x_u8)(0x20 + pixel);
+        shadow[i] = pixel >= 10 && pixel < 20 ? 0xffu : saved[i];
+        page[i] = shadow[i];
+        want[i] = saved[i];
+        if (pixel >= first_written && pixel < past_written) {
+            /* Only the last byte of a pixel differs from the old picture,
+             * so a pixel has to be compared whole. */
+            page[i] = i % (int)bytes == (int)bytes - 1 ?
+                          (v9x_u8)(0x80 + pixel) : saved[i];
+            want[i] = page[i];
+        }
+    }
+
+    written = past_written > first_written;
+    SHCHECK(v9x_shadow_lift_mark(page, shadow, 48u, bytes, changed) ==
+            (written ? V9X_TRUE : V9X_FALSE));
+    for (i = 0; i < total; ++i) {
+        shadow[i] = saved[i];
+    }
+    SHCHECK(v9x_shadow_lift_keep(page, shadow, 48u, bytes, changed) ==
+            (written ? V9X_TRUE : V9X_FALSE));
+    for (i = 0; i < total; ++i) {
+        if (shadow[i] != want[i]) {
+            ++wrong;
+        }
+    }
+    SHCHECK(wrong == 0);
+}
+
+static void test_a_lift_keeps_what_the_program_drew_since(void)
+{
+    v9x_u16 bytes;
+
+    for (bytes = 1u; bytes <= 4u; ++bytes) {
+        shadow_lift_case(bytes, 0, 48);  /* the whole page redrawn */
+        shadow_lift_case(bytes, 0, 0);   /* nothing: the lift is right */
+        shadow_lift_case(bytes, 15, 33); /* across the pointer's edge */
+        shadow_lift_case(bytes, 47, 48);
+    }
+}
+
 unsigned int v9x_run_shadow_tests(void)
 {
+    test_a_lift_keeps_what_the_program_drew_since();
     test_held_access_reads_the_box_it_will_copy();
     test_held_access_never_reads_over_its_own_drawing();
     test_a_blit_under_the_cursor_settles();

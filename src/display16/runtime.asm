@@ -237,7 +237,9 @@ ENDIF
 ; Five since the flipped-page cursor (2026-12-01): GDI's cursor shape,
 ; colour image and position, 4,372 bytes (velocity9x\flip_cursor.h), did
 ; not fit in three.
-V9X_DD_SHARED_BYTES EQU 20480
+;
+; Six since what that cursor covers is shared too (2026-12-30): 4,136 bytes.
+V9X_DD_SHARED_BYTES EQU 24576
 
 .code
 
@@ -1695,6 +1697,77 @@ V9xShadowFlushDone:
     pop     bp
     retf    12
 V9XSHADOWFLUSH ENDP
+
+; void FAR PASCAL V9xShadowRow(DWORD offset, WORD bytes, void FAR *row,
+;                              WORD way)
+;
+; One run of bytes between memory a C far pointer reaches and the shadow or
+; the frame buffer, which are both larger than a segment. way bit 0: the
+; shadow, else the frame buffer at the page V9xShadowFlush copies to; bit 1:
+; write it from row, else read it into row. Also run from the mouse
+; interrupt.
+PUBLIC V9XSHADOWROW
+V9XSHADOWROW PROC FAR
+    push    bp
+    mov     bp, sp
+    push    ds
+    push    es
+    push    eax
+    push    ecx
+    push    edx
+    push    esi
+    push    edi
+
+    mov     ax, DGROUP
+    mov     ds, ax
+    cmp     dword ptr V9xShadowHandle, 0
+    je      short V9xShadowRowDone
+    mov     edx, dword ptr [bp+14]
+    mov     ax, V9xShadowSel
+    test    word ptr [bp+6], 1
+    jnz     short V9xShadowRowSide
+    mov     ax, V9xScreenSelector
+    movzx   ecx, _v9x_shadow_page
+    shl     ecx, 8
+    add     edx, ecx
+V9xShadowRowSide:
+    or      ax, ax
+    jz      short V9xShadowRowDone
+    cld
+    movzx   ecx, word ptr [bp+12]
+    test    word ptr [bp+6], 2
+    jnz     short V9xShadowRowWrite
+    les     di, dword ptr [bp+8]
+    movzx   edi, di
+    mov     esi, edx
+    mov     ds, ax
+    jmp     short V9xShadowRowCopy
+V9xShadowRowWrite:
+    lds     si, dword ptr [bp+8]
+    movzx   esi, si
+    mov     edi, edx
+    mov     es, ax
+V9xShadowRowCopy:
+    mov     edx, ecx
+    shr     ecx, 2
+    db      67h
+    rep     movsd
+    mov     ecx, edx
+    and     ecx, 3
+    db      67h
+    rep     movsb
+
+V9xShadowRowDone:
+    pop     edi
+    pop     esi
+    pop     edx
+    pop     ecx
+    pop     eax
+    pop     es
+    pop     ds
+    pop     bp
+    retf    12
+V9XSHADOWROW ENDP
 
 ; void FAR PASCAL V9xShadowFetch(DWORD offset, WORD row_bytes, WORD rows,
 ;                                DWORD pitch)
