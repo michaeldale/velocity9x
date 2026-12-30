@@ -160,6 +160,9 @@ unsigned int v9x_run_d3d_zfixed_tests(void);
  * refusals and its Gouraud interpolation, same convention. */
 unsigned int v9x_run_d3d_raster_tests(void);
 
+/* tests\host\test_d3d_share_heap.c: texture storage for VelocityCore. */
+unsigned int v9x_run_d3d_share_heap_tests(void);
+
 /* tests\host\test_d3d_soft_queue.c: its draws queued for several processors
  * leave the bytes of drawing them in order. */
 unsigned int v9x_run_d3d_soft_queue_tests(void);
@@ -1799,6 +1802,7 @@ int main(int argc, char **argv)
     puts("SKIP: ViRGE x87 depth conversion (requires Open Watcom)");
 #endif
     failures += v9x_run_d3d_raster_tests();
+    failures += v9x_run_d3d_share_heap_tests();
     failures += v9x_run_d3d_soft_queue_tests();
     failures += v9x_run_soft_census_tests();
     failures += v9x_run_r3d_cull_tests();

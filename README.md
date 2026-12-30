@@ -1088,8 +1088,9 @@ the table above, and a **CPU rasterizer** for cards without one. The
 rasterizer is on by default in the `vbe` package at 16 bpp and opt-in
 elsewhere; nothing has timed it on a period machine, so expect it to be
 slow. With [VelocityCore](https://github.com/michaeldale/velocitycore)
-installed it draws on every core that offers, by itself
-([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
+installed it draws on every core that offers, by itself, for OpenGL and
+Glide too
+([record](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
 
 Each engine draws only what testing showed it draws correctly. A draw an engine
 cannot express is refused rather than drawn wrong. On the GMA 950 a

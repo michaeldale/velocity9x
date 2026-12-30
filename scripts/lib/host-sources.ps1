@@ -422,6 +422,8 @@ function Get-V9xHostSourceNames {
         # Direct3D render state to the neutral draw: the identity, asserted.
         'src\display32\d3d\d3d_state.c',
         'tests\host\test_d3d_state.c',
+        'src\display32\d3d\d3d_share_heap.c',
+        'tests\host\test_d3d_share_heap.c',
         # Table fog as a per-vertex factor in the specular alpha.
         'src\display32\d3d\d3d_fog.c',
         'tests\host\test_d3d_fog.c',

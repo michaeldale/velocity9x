@@ -14,6 +14,7 @@
  */
 #include "ddhal_internal.h"
 #include "d3d/d3d_dp2_ring.h"
+#include "d3d/d3d_soft_rows.h"
 #include "velocity9x/drawnote.h"
 #include "velocity9x/trace_fold.h"
 #include "velocity9x/vsync.h"
@@ -4321,8 +4322,10 @@ BOOL __stdcall V9xHalEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
      * reserved at detach means the process is exiting, not FreeLibrary. */
     if (reason == DLL_PROCESS_ATTACH) {
         v9x_watch_attach(instance);
+        v9x_soft_rows_loading();
     } else if (reason == DLL_PROCESS_DETACH) {
         v9x_watch_detach(reserved != 0);
+        v9x_soft_rows_unloading(reserved != 0);
     }
     /* Keep the linker-visible reference to the build marker. */
     return v9x_hal_build_id[0] != '\0';

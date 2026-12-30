@@ -32,15 +32,20 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-29-vbe-first-mode-in-system-memory.md)).
   No other PC has run it. It keeps up to 16 MB of RAM for as long as Windows
   runs, and that is then all the memory programs get for surfaces.
-- **Direct3D drawn on the CPU uses every core
-  [VelocityCore](https://github.com/michaeldale/velocitycore) offers.** Install
-  VelocityCore and it works by itself, with no setting and no other build of
-  Velocity9x; without it nothing changes. On an i5-4570 Half-Life went from 30
-  to 65 frames a second in a small window, on an Atom N280 netbook from 2.3 to
-  2.9. `VelocityCore=0` under `[Velocity9x]` in `SYSTEM.INI` turns it off.
-  OpenGL and Glide drawn on the CPU still use one core. The same cards as
-  below; run with up to three extra cores, no game played
-  ([record](docs/decisions/2026-12-30-velocitycore-in-every-build.md)).
+- **3D drawn on the CPU uses every core
+  [VelocityCore](https://github.com/michaeldale/velocitycore) offers**, in
+  Direct3D, OpenGL, Glide and ATI 3DCIF. Install VelocityCore and it works by
+  itself, with no setting and no other build of Velocity9x; without it nothing
+  changes. On an i5-4570 Half-Life went from 30 to 65 frames a second on
+  Direct3D in a small window, and Quake 2 at 640x480 from 18 to 51 on OpenGL
+  and from 14 to 43 on Glide; on an Atom N280 netbook Half-Life went from 2.3
+  to 2.9. `VelocityCore=0` under `[Velocity9x]` in `SYSTEM.INI` turns it off.
+  The same cards as below; run with up to three extra cores, no game played
+  ([Direct3D](docs/decisions/2026-12-30-velocitycore-in-every-build.md),
+  [the others](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
+  Replace any copy of `GLIDE2X.DLL`, `GLIDE3X.DLL` or `ATI3DCIF.DLL` in a
+  game's folder with this release's, whatever your card: older ones no longer
+  start.
 - **Direct3D drawn on the CPU: distant surfaces are smooth.** A texture's
   smaller copies are used at a distance, where the full size was used
   everywhere and far ground looked grainy. Half-Life runs as fast as before.

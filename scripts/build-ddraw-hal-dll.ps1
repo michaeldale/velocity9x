@@ -519,6 +519,7 @@ $sources = @(
     # Some of its rows on the cores VelocityCore runs, and VelocityCore's own
     # library, carried unchanged (src\velocitycore\README.md).
     "src\display32\d3d\d3d_soft_rows.c"
+    "src\display32\d3d\d3d_share_heap.c"
     "src\velocitycore\velcore.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"
