@@ -12,9 +12,20 @@ build identifier so exact guest-tested binaries remain traceable.
   the pointer. On GCN Radeons the pointer was missing from
   most pages of such games and is there now. In our tests on an HD 5450, an HP
   t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
-  0.03 to 0.18 ms where it took 1.8 or more. No game and no NVIDIA card has been run on it.
+  0.03 to 0.18 ms where it took 1.8 or more. Its owner reports
+  Settlers IV free of it. No NVIDIA card has been run on it.
   Intel HD Graphics are not helped by it
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
+- **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
+  bottom** of full-screen games that show two pages in turn. A page was cleared while
+  the monitor still drew its last 40 lines. Measured before and after on a 9500 GT; not
+  run on the GTS 250 that showed it
+  ([record](docs/issues/2026-12-30-gts250-bottom-strip-cleared-while-shown.md)).
+- **`nvidia` package, GeForce 9500 GT, 9800 GT and GTS 250: textures no longer
+  stretch into stripes** in games such as Quake III. The card kept the first texture's
+  wrap setting for the rest of the frame. Measured on a 9500 GT; a GTS 250
+  owner reports Quake III and 3DMark 2001 SE's shadows right
+  ([record](docs/issues/2026-12-30-nv50-stale-sampler-stretches-textures.md)).
 
 ## 1.14.0 - 2026-12-30
 

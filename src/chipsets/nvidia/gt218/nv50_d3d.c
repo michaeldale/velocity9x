@@ -46,7 +46,6 @@
 #define V9X_NV50_D3D_ATTR_EN1        0x00000033ul
 #define V9X_8597_VTX_ATTR_2F_X9      0x03c8ul /* 380h + 9 * 8 */
 #define V9X_8597_CODE_CB_FLUSH       0x1440ul
-#define V9X_8597_TSC_FLUSH           0x1330ul
 #define V9X_8597_FP_CONTROL          0x19a8ul
 #define V9X_8597_FP_USES_KIL         0x00100000ul
 /* The shader interface (nv50_d3d.h): attributes 0-6 whole; UMASK W, 24
@@ -962,7 +961,12 @@ void v9x_nv50_push_d3d_state(struct v9x_nv50_push *push,
                      V9X_NV50_D3D_INTERPOLANTS, state->fp_registers);
 
     if (state->textured != 0ul) {
+        /* The caller rewrote the texture's and the sampler's entries in
+         * place, so both caches go, as Mesa does after an upload
+         * (nv50_tex.c). The texture's alone leaves the last draw's wrap
+         * and filter in use. */
         v9x_nv50_d3d_one(push, V9X_8597_TIC_FLUSH, 0ul);
+        v9x_nv50_d3d_one(push, V9X_8597_TSC_FLUSH, 0ul);
         v9x_nv50_d3d_one(push, V9X_8597_BIND_TIC2, V9X_8597_BIND_TIC_FIRST);
         v9x_nv50_d3d_one(push, V9X_8597_BIND_TIC2, V9X_8597_BIND_TIC_UNIT0);
     }

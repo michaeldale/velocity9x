@@ -315,6 +315,66 @@ static void test_rblock(void)
     CHECK(v9x_nv50_rblock_span(0ul, 0x1000ul, 1ul, 1ul) == 0ul);
 }
 
+/* nv50_crtc.c: where a head is in its frame, with the words M-AM8SGR's
+ * 9500 GT gave at 1280x1024 and W9QI0DAD's GT218 scaling to 1080p. */
+static void test_head_line_state(void)
+{
+    static const v9x_u32 end = 0x00270167ul;
+    static const v9x_u32 start = 0x04270667ul;
+    static const v9x_u32 total = 0x042a06a0ul;
+    v9x_u32 line;
+    v9x_u32 visible = 0ul;
+
+    /* The VGA port's whole retrace, 1023 to 1026, is still picture. */
+    CHECK(v9x_nv50_head_line_state(end, start, total, 1023ul) ==
+          V9X_NV50_LINE_VISIBLE);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 1026ul) ==
+          V9X_NV50_LINE_VISIBLE);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 1063ul) ==
+          V9X_NV50_LINE_VISIBLE);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 1064ul) ==
+          V9X_NV50_LINE_BLANK);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 39ul) ==
+          V9X_NV50_LINE_BLANK);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 40ul) ==
+          V9X_NV50_LINE_VISIBLE);
+    /* The frame count above the line is not part of it. */
+    CHECK(v9x_nv50_head_line_state(end, start, total, 0x2ccf0427ul) ==
+          V9X_NV50_LINE_VISIBLE);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 0x2ccf0000ul) ==
+          V9X_NV50_LINE_BLANK);
+    for (line = 0ul; line < 1066ul; ++line) {
+        if (v9x_nv50_head_line_state(end, start, total, line) ==
+            V9X_NV50_LINE_VISIBLE) {
+            ++visible;
+        }
+    }
+    CHECK(visible == 1024ul);
+
+    visible = 0ul;
+    for (line = 0ul; line < 1125ul; ++line) {
+        if (v9x_nv50_head_line_state(0x002800bful, 0x0460083ful,
+                                     0x04650898ul, line) ==
+            V9X_NV50_LINE_VISIBLE) {
+            ++visible;
+        }
+    }
+    CHECK(visible == 1080ul);
+
+    /* The 9500 GT's idle second head, a head with nothing set, and a line
+     * outside the frame. */
+    CHECK(v9x_nv50_head_line_state(0x00010003ul, 0x00030004ul, 0x00050008ul,
+                                   0ul) == V9X_NV50_LINE_UNKNOWN);
+    CHECK(v9x_nv50_head_line_state(0ul, 0ul, 0ul, 0ul) ==
+          V9X_NV50_LINE_UNKNOWN);
+    CHECK(v9x_nv50_head_line_state(end, start, total, 1066ul) ==
+          V9X_NV50_LINE_UNKNOWN);
+    CHECK(v9x_nv50_head_line_state(start, end, total, 500ul) ==
+          V9X_NV50_LINE_UNKNOWN);
+    CHECK(v9x_nv50_head_line_state(0xfffffffful, 0xfffffffful, 0xfffffffful,
+                                   0xfffffffful) == V9X_NV50_LINE_UNKNOWN);
+}
+
 /* nv50_crtc.c: the start address in the layout W9QI0DAD's VBIOS writes
  * and the /startmove and /starthigh probes confirmed. */
 static void test_crtc_start(void)
@@ -393,6 +453,7 @@ unsigned int v9x_run_nv50_init_tests(void)
 {
     failures = 0u;
     test_crtc_start();
+    test_head_line_state();
     test_reserve();
     test_gf108();
     test_rblock();

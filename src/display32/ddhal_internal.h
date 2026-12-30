@@ -750,6 +750,7 @@ int v9x_nv3_set_display_start(DWORD byte_offset);
  * CR35, CR34<5:0> behind CR3F), in engines/eng_nv50.c: active only for
  * NV50, GF100 and GA102 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
+int v9x_nv50_in_vblank(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
 /* The FX 5200's start address (PCRTC 600800h, in bytes), in
  * engines/eng_nv34.c: active only for NV34 stamped with

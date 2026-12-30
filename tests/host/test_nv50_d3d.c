@@ -710,6 +710,18 @@ static void test_state(void)
     CHECK(header != 0xfffffffful && words[at] == 0xd00ul);
     header = find(&push, V9X_8597_TIC_FLUSH, &at);
     CHECK(header != 0xfffffffful);
+    /* The sampler's cache too, before the texture is bound: the caller
+     * rewrites the same TSC entry for every draw, so without it a wall
+     * that repeats is drawn with the clamp of the draw before (GitHub
+     * 100, Quake III on a GTS 250). */
+    {
+        v9x_u32 tsc_at = 0ul;
+
+        header = find(&push, V9X_8597_TSC_FLUSH, &tsc_at);
+        CHECK(header != 0xfffffffful && words[tsc_at] == 0ul);
+        header = find(&push, V9X_8597_BIND_TIC2, &at);
+        CHECK(header != 0xfffffffful && tsc_at < at);
+    }
     header = find(&push, V9X_8597_BIND_TIC2, &at);
     CHECK(header != 0xfffffffful && words[at] == V9X_8597_BIND_TIC_FIRST);
 

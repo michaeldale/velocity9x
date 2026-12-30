@@ -1615,6 +1615,9 @@ int v9x_in_vblank(void)
     if (v9x_rv280_scanout_active()) {
         return v9x_rv280_in_vblank();
     }
+    if (v9x_nv50_scanout_active()) {
+        return v9x_nv50_in_vblank();
+    }
     return v9x_vga_in_vblank();
 }
 

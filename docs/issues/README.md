@@ -5,6 +5,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 ## Open
 
 - [2026-12-30 HD 4600, and by reading every Intel HD Graphics: a program that flips has the Windows pointer in GDI's page only, with black beside it when the mouse moves while it draws; the GMA 900 to 3150 have a hardware pointer, the others need theirs](2026-12-30-intel-hd-pointer-over-flipped-pages.md)
+- [2026-12-30 GTS 250: a strip at the bottom goes black in games with two pages; the page was given back some 40 lines before the monitor had finished it, measured and fixed on a 9500 GT, not run on the GTS 250 (GitHub 100)](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)
 - [2026-12-30 Volume textures without a pixel shader are not drawn on the HD 5450, HD 7570, t630, HD 4600, HD 2500 and VMware; found by new test rows, not looked into](2026-12-30-volume-textures-without-a-shader-not-drawn.md)
 - [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)
 - [2026-12-30 HD 4600: V9XD9 finds a float render target's copy keeping older pixels, and table fog full at every depth with vertices on the card; older than the day's changes; not looked into](2026-12-30-hd4600-float-copy-and-fog-rows.md)
@@ -16,7 +17,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 - [2026-12-30 GMA 950, and by reading every card: wireframe and point fill are drawn solid; found by dispbench, not fixed](2026-12-30-fill-mode-is-ignored.md)
 - [2026-12-30 GMA 950: DirectX 7 cube maps mix in a little of the next level, and two faces of an A4R4G4B4 cube are wrong after other textures; causes unknown; found by dispbench](2026-12-30-gen3-cube-maps-two-small-faults.md)
 - [2026-12-30 Pixie (3DCIF) drawn on the CPU: its title is a plain grey box and ATI's logo is missing; not from VelocityCore, cause unknown](2026-12-30-pixie-3dcif-title-grey-box.md)
-- [2026-12-30 The Windows pointer over a program that flips its pages: older picture or black round it, and none at all on the t630, both gone from every test on the HD 5450, t630 and the reporter's Cezanne since the pointer calls leave the pages alone and queued pages get theirs when shown; Settlers IV itself not yet seen on it](2026-12-30-pointer-over-flipped-pages-square-and-missing.md)
+- [2026-12-30 The Windows pointer over a program that flips its pages: older picture or black round it, and none at all on the t630, both gone from every test on the HD 5450, t630 and the reporter's Cezanne since the pointer calls leave the pages alone and queued pages get theirs when shown; its owner reports Settlers IV fixed](2026-12-30-pointer-over-flipped-pages-square-and-missing.md)
 - [2026-12-29 Cezanne (M-VEYK4N): Settlers IV's mouse pointer flickers, for a frame gone or a black or white square; cause unknown. Its slow map dragging (a CPU copy in single bytes for odd moves, 681 to about 6 ms) and its glitches are fixed in `02b9fd2e5`, confirmed by the owner](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)
 - [2026-12-30 GMA 950: a texture multiplied by the vertex colour is faded by its own alpha and not the vertex's, a plain way to fade things; Gen3 never reads `alpha_diffuse`, and has the program; found by dispbench, cause by reading, not fixed](2026-12-30-gen3-vertex-alpha-lost-beside-modulate.md)
 - [2026-12-30 GMA 950, and by reading every card with pixel shaders: alpha ADDSIGNED of two complemented arguments is drawn as the texture's alpha, its program not being written; rare; found by dispbench, not fixed](2026-12-30-addsigned-of-two-complements.md)
@@ -260,6 +261,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 GTS 250 and 9500 GT: textures stretched into stripes and shadows out of place, the sampler cache was never flushed; fixed, measured on a 9500 GT and seen right by the GTS 250's owner (GitHub 100)](2026-12-30-nv50-stale-sampler-stretches-textures.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): models missing in Portal and Episode Two; pixel shaders marked 2.0 with r12 and up, with oC1 to oC3, or past the 1,024th were refused; fixed for every card, the HD 4600 still refuses 66 of Portal's](2026-12-30-portal-pixel-shaders-refused.md)
 - [2026-12-30 Episode Two black but for its HUD: the runtime refused each copy of the screen, no StretchRect filter being claimed; fixed in the shared core, measured on the RTX 3080, HD 4600 and t630](2026-12-30-stretchrect-filter-refused.md)
 - [2026-12-30 HD 4600: vertex shaders past the first 49,152 DWORDs were not kept; fixed, no game run](2026-12-30-vertex-shaders-past-the-pool.md)

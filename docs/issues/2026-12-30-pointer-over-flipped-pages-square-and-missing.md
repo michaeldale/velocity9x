@@ -256,9 +256,10 @@ again some way into those 3.3 ms, which by reading is a blink the eye may catch.
 | A move takes | 1.8 ms | 0.03 |
 
 The pointer is in every page and follows in every pause. The release probes pass but for
-V9XD32 `/bpp16`. The owner is asked to play Settlers IV.
+V9XD32 `/bpp16`. The owner played Settlers IV on it the
+same day: "no flickering anymore. Settlers IV is completly fixed."
 
-Not run: any game, 32 bpp in these tests, and the `nvidia` and `vbe`
+Not run: any other game, 32 bpp in these tests, and the `nvidia` and `vbe`
 packages, which share the 16-bit half. Intel's has none of this and is worse off:
 [its own record](2026-12-30-intel-hd-pointer-over-flipped-pages.md).
 
@@ -266,5 +267,4 @@ Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2
 
 ## Next
 
-- Settlers IV on the Cezanne, by its owner.
 - FS98 on the fixes.

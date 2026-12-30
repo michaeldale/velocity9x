@@ -2914,6 +2914,28 @@ static void v9x_glp_attrib(GLint width, GLint height)
     v9x_glp_hex("ErrorAfterAttrib", (DWORD)glGetError());
 }
 
+/*
+ * What one quad of the wrap test read. first_half is its texel at u = 0.25,
+ * red whatever the wrap; second_half the one at u = 1.25, red where the
+ * texture repeats and green where it clamps. A quad that was not drawn, or
+ * a blended colour, is a fault of its own and not the wrap's, so each has
+ * its name.
+ */
+static const char *v9x_glp_wrap_verdict(DWORD first_half, DWORD second_half,
+                                        int repeats)
+{
+    int red = v9x_glp_near(second_half, 255ul, 0ul, 0ul);
+    int green = v9x_glp_near(second_half, 0ul, 255ul, 0ul);
+
+    if (!v9x_glp_near(first_half, 255ul, 0ul, 0ul)) {
+        return "FAIL-NOT-DRAWN";
+    }
+    if (repeats ? red : green) {
+        return "PASS";
+    }
+    return (repeats ? green : red) ? "FAIL-WRAP" : "FAIL-COLOUR";
+}
+
 void __stdcall V9xGlProbeEntry(void)
 {
     WNDCLASSA window_class;
@@ -2925,6 +2947,7 @@ void __stdcall V9xGlProbeEntry(void)
     int chosen;
     HGLRC context = 0;
     int ok = 0;
+    int wrong_wrap = 0;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_DIAG_GLP_INI);
@@ -3608,18 +3631,31 @@ void __stdcall V9xGlProbeEntry(void)
              * 2: at u = 1.25 REPEAT reads red and CLAMP green. Green means
              * the engine sampled with the first draw's address mode (a
              * sampler cache nobody flushed; Quake 3's streaks on M-BXMFA8,
-             * 2026-11-16).
+             * 2026-11-16). A third quad has the same texture clamped, right
+             * after the repeating one.
+             *
+             * Until 2026-12-30 this was written down and not judged: the
+             * 9500 GT read green from its first run on, under a PASS
+             * (docs\issues\
+             * 2026-12-30-nv50-stale-sampler-stretches-textures.md). A wrong
+             * wrap now fails the probe; a quad not drawn or of another
+             * colour shows in WrapResult only, as the other scenes do.
              */
             {
                 static const GLubyte grey[4 * 4 * 3] = { 0 };
                 static const GLubyte pair[2 * 3] = { 255, 0, 0, 0, 255, 0 };
-                GLuint names[2] = { 0u, 0u };
+                GLuint names[3] = { 0u, 0u, 0u };
                 DWORD pixel;
+                DWORD first_half;
+                DWORD clamp_pixel;
+                DWORD clamp_first_half;
+                const char *repeat_verdict;
+                const char *clamp_verdict;
                 int t;
 
-                glGenTextures(2, names);
+                glGenTextures(3, names);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                for (t = 0; t < 2; ++t) {
+                for (t = 0; t < 3; ++t) {
                     glBindTexture(GL_TEXTURE_2D, names[t]);
                     if (t == 0) {
                         glTexImage2D(GL_TEXTURE_2D, 0, 3, 4, 4, 0, GL_RGB,
@@ -3633,9 +3669,9 @@ void __stdcall V9xGlProbeEntry(void)
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
                                     GL_NEAREST);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S,
-                                    t == 0 ? GL_CLAMP : GL_REPEAT);
+                                    t != 1 ? GL_CLAMP : GL_REPEAT);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T,
-                                    t == 0 ? GL_CLAMP : GL_REPEAT);
+                                    t != 1 ? GL_CLAMP : GL_REPEAT);
                 }
                 glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
                 glEnable(GL_TEXTURE_2D);
@@ -3649,7 +3685,7 @@ void __stdcall V9xGlProbeEntry(void)
                 glLoadIdentity();
                 glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
-                for (t = 0; t < 2; ++t) {
+                for (t = 0; t < 3; ++t) {
                     GLfloat y0 = (GLfloat)(20 + t * 60);
                     GLfloat u1 = t == 0 ? 1.0f : 2.0f;
 
@@ -3669,13 +3705,28 @@ void __stdcall V9xGlProbeEntry(void)
                 /* u = 1.25 at x = 20 + 200 * 1.25 / 2. */
                 pixel = v9x_glp_read(145, 100);
                 v9x_glp_hex("WrapAfterClampPixel", pixel);
-                v9x_glp_hex("WrapAfterClampFirstHalf", v9x_glp_read(45, 100));
+                first_half = v9x_glp_read(45, 100);
+                v9x_glp_hex("WrapAfterClampFirstHalf", first_half);
                 v9x_glp_uint("WrapAfterClampOk",
                             ((pixel >> 16) & 0xffu) > 0x80u &&
                                 ((pixel >> 8) & 0xffu) < 0x80u ? 1ul : 0ul);
                 v9x_glp_hex("ErrorAfterWrapAfterClamp", (DWORD)glGetError());
+                clamp_pixel = v9x_glp_read(145, 160);
+                v9x_glp_hex("ClampAfterWrapPixel", clamp_pixel);
+                clamp_first_half = v9x_glp_read(45, 160);
+                v9x_glp_hex("ClampAfterWrapFirstHalf", clamp_first_half);
+                repeat_verdict = v9x_glp_wrap_verdict(first_half, pixel, 1);
+                clamp_verdict = v9x_glp_wrap_verdict(clamp_first_half,
+                                                     clamp_pixel, 0);
+                wrong_wrap = lstrcmpA(repeat_verdict, "FAIL-WRAP") == 0 ||
+                             lstrcmpA(clamp_verdict, "FAIL-WRAP") == 0;
+                v9x_glp_text("WrapResult",
+                             wrong_wrap ? "FAIL-WRAP"
+                                        : lstrcmpA(repeat_verdict, "PASS") != 0
+                                              ? repeat_verdict
+                                              : clamp_verdict);
                 glDisable(GL_TEXTURE_2D);
-                glDeleteTextures(2, names);
+                glDeleteTextures(3, names);
             }
 
             /*
@@ -4767,6 +4818,9 @@ void __stdcall V9xGlProbeEntry(void)
         v9x_glp_uint("DeleteContextOk", wglDeleteContext(context) ? 1ul : 0ul);
     }
     ReleaseDC(window, hdc);
+    if (wrong_wrap) {
+        ok = 0;
+    }
     v9x_glp_text("Stage", "done");
     v9x_glp_text("Result", ok ? "PASS" : "FAIL");
     WritePrivateProfileStringA(0, 0, 0, V9X_DIAG_GLP_INI);
