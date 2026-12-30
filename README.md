@@ -456,6 +456,12 @@ New in 1.0.0:
 - **Cezanne, video:** while a video plays the mouse pointer is jerky and
   leaves copies, with or without the overlay
   ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
+- **Radeon HD 5000 to HD 7000 on a 4K or 2560x1440 monitor, on Intel boards of the
+  Ivy Bridge, Haswell, GM965 or G33 generation:** 1.14.0 adds sizes by changing the timings in
+  the BIOS's copy in memory, at the second start. This has not run on any PC. If the
+  screen stays dark after the second start, `RECOVER.TXT` in the package has the way
+  back
+  ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
 - **Cezanne, Settlers IV:** the mouse pointer still flickers at times and shows
   black squares, less than before 1.14.0
   ([issue](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
