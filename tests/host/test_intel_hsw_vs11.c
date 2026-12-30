@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ga102_vs_check.h"
 #include "velocity9x/intel_hsw_vs11.h"
 #include "velocity9x/r3d_vs11.h"
 #include "hsw_eu_sim.h"
@@ -391,6 +392,11 @@ static void v11_compare(const char *name, const V9X_VS11_PROGRAM *p,
             }
             v9x_vs11_run(p, (const float (*)[4])v11_c,
                          (const float (*)[4])v11_v[vtx], &want[vtx]);
+            /* The same for the GeForce RTX 3080's translation. */
+            v11_failures += v9x_ga102_check_vs11(
+                name, p, (const float (*)[4])v11_c,
+                (const float (*)[4])v11_v[vtx], o->texture_from, o->fog,
+                v11_tolerance);
         }
         memset(&sim, 0, sizeof(sim));
         sim.mask = 0xffu;

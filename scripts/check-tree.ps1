@@ -167,6 +167,8 @@ $required = @(
     "include\velocity9x\ga102_vs.h",
     "tests\host\ga102_vs_check.h",
     "tests\host\test_ga102_vs.c",
+    "src\display32\d3d\d3d_vs11_sm.h",
+    "src\display32\d3d\d3d_vs11_sm.c",
     "tests\host\test_d3d_ga102_map.c",
     "tests\host\ga102_card_model.c",
     "tests\host\test_ga102_start.c",

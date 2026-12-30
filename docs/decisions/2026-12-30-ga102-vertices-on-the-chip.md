@@ -77,8 +77,7 @@ right, no more. Each form that is new has to run on the card before it counts.
 
 ## Not known
 
-- DirectX 7 and 8 devices still have their vertices on the processor. The core
-  offers this path to DirectX 9 alone; Haswell's for the others are different
-  entries.
+- DirectX 7 and 8 devices had their vertices on the processor in this build. They
+  followed [on boot 99](2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md).
 - Vertex shaders 3.0 stay the runtime's.
 - What keeping static buffers on the card would add.

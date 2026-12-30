@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-30 RTX 3080 (M-Y594FB): Portal in DirectX 9 mode is far too bright, greys gone yellow; the likely cause is that no engine here converts sRGB, not confirmed; its own choice, level 81, does not need it](2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)
 - [2026-12-30 Pixie (3DCIF) drawn on the CPU: its title is a plain grey box and ATI's logo is missing; not from VelocityCore, cause unknown](2026-12-30-pixie-3dcif-title-grey-box.md)
 - [2026-12-30 The Windows pointer over a program that flips its pages: a square of black around it in GDI's page, fixed and measured on the t630 and an HD 5450 but for moves while the card still paints the page, and none at all on cards that queue their flips (GCN), measured there and open; gone for part of a refresh on the Cezanne by reading, not shown yet; behind Settlers IV's flickering pointer on M-VEYK4N](2026-12-30-pointer-over-flipped-pages-square-and-missing.md)
 - [2026-12-29 Cezanne (M-VEYK4N): Settlers IV's mouse pointer flickers, for a frame gone or a black or white square; cause unknown. Its slow map dragging (a CPU copy in single bytes for odd moves, 681 to about 6 ms) and its glitches are fixed in `02b9fd2e5`, confirmed by the owner](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)

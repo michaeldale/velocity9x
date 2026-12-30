@@ -4,9 +4,11 @@
  * run in the host's GCN model on one vertex, and every output compared
  * with what the reference computes from the same vertex and constants.
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "gcn_sim.h"
+#include "ga102_vs_check.h"
 #include "velocity9x/vi_vs.h"
 #include "velocity9x/vi_fetch.h"
 #include "../../src/display32/d3d/d3d_ffvs.h"
@@ -171,6 +173,162 @@ static const V9X_D3D_FFVS_SETS *ff_sets;
 /* Null, or the two sets the reference is given in place of ff_input's. */
 static const float *ff_reference;
 
+/* The program and the reference's outputs to the GA102's translator too. */
+static void ff_ga102(const char *name, const V9X_SM_PROGRAM *program,
+                     const V9X_R3D_TNL_OUTPUT *want,
+                     const float (*texture)[4], v9x_u32 sets,
+                     const float *const *more)
+{
+    struct v9x_ga102_fixed_case with;
+    v9x_u32 n;
+
+    memset(&with, 0, sizeof(with));
+    for (n = 0u; n < 6u; ++n) {
+        with.input[n] = ff_register(n);
+    }
+    for (n = 0u; more != 0 && n < 3u; ++n) {
+        with.input[6u + n] = more[n];
+    }
+    with.clip = want->clip;
+    with.color = (const float (*)[4])want->color;
+    with.fog = &want->fog;
+    with.texture = texture;
+    with.sets = sets;
+    ff_failures += v9x_ga102_check_fixed(
+        name, program, (const float (*)[4])&ff_constants, V9X_R3D_TNL_VEC4S,
+        &with, 1.0e-4f);
+}
+
+/*
+ * A pixel shader's four sets (V9X_R3D_TNL_WIDE): the reference has two, so
+ * sets 2 and 3 are what it gives for the same vertex with them, and their
+ * matrices, in the first two's place.
+ */
+static void ff_wide(const char *name, const V9X_R3D_TNL_KEY *narrow,
+                    v9x_u32 matrix, v9x_u32 gen)
+{
+    static const float later[2][4] = {
+        { 3.0f, -0.5f, 0.25f, 1.0f }, { -2.0f, 1.5f, 4.0f, 0.5f }
+    };
+    static V9X_R3D_TNL_CONSTANTS moved;
+    const float *more[3];
+    V9X_R3D_TNL_KEY wide = *narrow;
+    V9X_R3D_TNL_KEY second = *narrow;
+    V9X_R3D_TNL_INPUT input = ff_input;
+    V9X_R3D_TNL_OUTPUT want;
+    V9X_R3D_TNL_OUTPUT want23;
+    V9X_SM_PROGRAM program;
+    float texture[4][4];
+
+    wide.flags |= V9X_R3D_TNL_WIDE;
+    wide.texture_matrix |= matrix << 2;
+    wide.texture_gen |= gen << 8;
+    second.texture_matrix = matrix;
+    second.texture_gen = gen;
+    memset(&program, 0, sizeof(program));
+    program.inst = ff_room;
+    program.room = V9X_D3D_FFVS_INSTS;
+    FCHECK(v9x_d3d_ffvs_build(&wide, 0, &program) == V9X_STATUS_OK);
+    FCHECK(v9x_r3d_tnl_ref_vertex(narrow, &ff_constants, &input, &want) ==
+           V9X_STATUS_OK);
+    moved = ff_constants;
+    memcpy(moved.texture, ff_constants.texture23, sizeof(moved.texture));
+    memcpy(input.texture, later, sizeof(later));
+    FCHECK(v9x_r3d_tnl_ref_vertex(&second, &moved, &input, &want23) ==
+           V9X_STATUS_OK);
+    memcpy(texture, want.texture, sizeof(want.texture));
+    memcpy(texture + 2, want23.texture, sizeof(want23.texture));
+    more[0] = later[0];
+    more[1] = later[1];
+    more[2] = 0;
+    ff_ga102(name, &program, &want, (const float (*)[4])texture, 4u, more);
+}
+
+/* oPts, run by the vertex reference: size, or the vertex's own, and under
+ * POINT_SCALE Direct3D's height * size * sqrt(1 / (A + B d + C d d)). */
+static void ff_points(void)
+{
+    static const V9X_R3D_TNL_KEY plain = { V9X_R3D_TNL_MODEL_D3D7,
+                                           V9X_R3D_TNL_POINT_SIZE };
+    V9X_R3D_TNL_KEY key;
+    V9X_SM_PROGRAM program;
+    V9X_SM_CONSTANTS constants;
+    V9X_SM_VS_INPUT input;
+    V9X_SM_VS_OUTPUT out;
+    v9x_u32 way;
+
+    ff_constants.point[0] = 6.0f;
+    ff_constants.point[1] = 1.0f;
+    ff_constants.point[2] = 64.0f;
+    ff_constants.point[3] = 480.0f;
+    ff_constants.point_scale[0] = 1.0f;
+    ff_constants.point_scale[1] = 0.5f;
+    ff_constants.point_scale[2] = 0.25f;
+    memset(&constants, 0, sizeof(constants));
+    constants.c = (const float (*)[4])&ff_constants;
+    constants.c_count = V9X_R3D_TNL_VEC4S;
+    memset(&input, 0, sizeof(input));
+    memcpy(input.v[0], ff_input.position, sizeof(ff_input.position));
+    input.v[8][0] = 2.5f;
+    for (way = 0u; way < 4u; ++way) {
+        float size = (way & 1u) != 0u ? 2.5f : 6.0f;
+        float eye[3];
+        float d2 = 0.0f;
+        v9x_u32 row;
+        v9x_u32 c;
+
+        key = plain;
+        key.inputs = (way & 1u) != 0u ? V9X_R3D_TNL_IN_PSIZE : 0ul;
+        key.flags |= (way & 2u) != 0u ? V9X_R3D_TNL_POINT_SCALE : 0ul;
+        memset(&program, 0, sizeof(program));
+        program.inst = ff_room;
+        program.room = V9X_D3D_FFVS_INSTS;
+        FCHECK(v9x_d3d_ffvs_build(&key, 0, &program) == V9X_STATUS_OK);
+        FCHECK(v9x_sm_run_vs(&program, &constants, &input, &out) ==
+               V9X_SM_OK);
+        if ((way & 2u) != 0u) {
+            for (row = 0u; row < 3u; ++row) {
+                eye[row] = 0.0f;
+                for (c = 0u; c < 4u; ++c) {
+                    eye[row] += ff_constants.model_view[row][c] *
+                                ff_input.position[c];
+                }
+                d2 += eye[row] * eye[row];
+            }
+            size *= 480.0f * (float)(1.0 / sqrt(
+                1.0 + 0.5 * sqrt((double)d2) + 0.25 * (double)d2));
+        }
+        FCHECK(ff_close(out.pts, size));
+    }
+}
+
+/* The key's texture_divide, by each component, with and without a matrix. */
+static void ff_divide(void)
+{
+    static const V9X_D3D_FFVS_SETS divided = { { 0u, 1u }, { 4u, 4u }, 1u };
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_OUTPUT want;
+    V9X_SM_PROGRAM program;
+    v9x_u32 by;
+
+    for (by = 1u; by < 4u; ++by) {
+        memset(&key, 0, sizeof(key));
+        key.model = V9X_R3D_TNL_MODEL_D3D7;
+        key.texture_count = 2u;
+        key.texture_matrix = 2u;
+        key.texture_divide = by | (((by % 3u) + 1u) << 4);
+        memset(&program, 0, sizeof(program));
+        program.inst = ff_room;
+        program.room = V9X_D3D_FFVS_INSTS;
+        FCHECK(v9x_d3d_ffvs_build(&key, &divided, &program) ==
+               V9X_STATUS_OK);
+        FCHECK(v9x_r3d_tnl_ref_vertex(&key, &ff_constants, &ff_input,
+                                      &want) == V9X_STATUS_OK);
+        ff_ga102("divided", &program, &want,
+                 (const float (*)[4])want.texture, 2u, 0);
+    }
+}
+
 static void ff_compare(const char *name, const V9X_R3D_TNL_KEY *key)
 {
     V9X_SM_PROGRAM program;
@@ -196,6 +354,8 @@ static void ff_compare(const char *name, const V9X_R3D_TNL_KEY *key)
         FCHECK(v9x_r3d_tnl_ref_vertex(key, &ff_constants, &given, &want) ==
                V9X_STATUS_OK);
     }
+    ff_ga102(name, &program, &want, (const float (*)[4])want.texture,
+             key->texture_count, 0);
     desc.defaulted = 0u;
     desc.points = 0u;
     desc.fog = 0u;
@@ -318,6 +478,17 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
     key.fog_mode = V9X_R3D_TNL_FOG_EXP2;
     key.fog_distance = V9X_R3D_TNL_FOG_DEPTH;
     ff_compare("exp2-depth", &key);
+
+    ff_divide();
+    memset(&key, 0, sizeof(key));
+    key.model = V9X_R3D_TNL_MODEL_D3D7;
+    key.texture_count = 2u;
+    key.texture_matrix = 1u;
+    ff_wide("wide", &key, 0u, 0u);
+    ff_wide("wide-matrices", &key, 3u, 0u);
+    ff_wide("wide-generated", &key, 1u,
+            V9X_R3D_TNL_GEN_POSITION | (V9X_R3D_TNL_GEN_REFLECTION << 4));
+    ff_points();
 
     /* Sets of one and two components through their matrices, each with a 1
      * after its last: the reference is given them so, the program as the

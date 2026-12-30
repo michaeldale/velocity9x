@@ -19,6 +19,7 @@
 #include "ga102_vs_check.h"
 #include "velocity9x/ga102_ps20.h"
 #include "velocity9x/ga102_vs.h"
+#include "../../src/display32/d3d/d3d_vs11_sm.h"
 
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
@@ -178,6 +179,7 @@ unsigned int v9x_ga102_check_vs(const char *name,
     }
     desc.points = with->points;
     desc.fog = with->fog;
+    desc.from = V9X_GA102_VS_FROM_SAME;
     status = v9x_ga102_vs_build(program_words, PROGRAM_WORDS, program, &desc,
                                 &info, &built);
     if (status != V9X_STATUS_OK) {
@@ -228,6 +230,197 @@ unsigned int v9x_ga102_check_vs(const char *name,
                     n < 2ul ? want->d[n] : want->t[n - 2ul], 4ul,
                     tolerance) != 0u) {
             return 1u;
+        }
+    }
+    return 0u;
+}
+
+/* ---- The layouts of DirectX 7's and 8's pixel programs. ---- */
+
+/* The program built for give and from, and run on v (null: junk). */
+static int run_layout(const char *name, const V9X_SM_PROGRAM *program,
+                      const float (*c)[4], v9x_u32 c_count,
+                      const float *const *v, v9x_u32 from, v9x_u32 give)
+{
+    static const v9x_u32 figures[V9X_GA102_VS_FIGURE_WORDS] = { 0ul };
+    struct v9x_ga102_vs_desc desc;
+    struct v9x_ga102_vs_info info;
+    struct v9x_ga102_program built;
+    v9x_u32 n;
+    v9x_u32 k;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.from = from;
+    desc.give = give;
+    if (v9x_ga102_vs_build(program_words, PROGRAM_WORDS, program, &desc,
+                           &info, &built) != V9X_STATUS_OK) {
+        printf("FAIL ga102_vs %s: does not translate\n", name);
+        return 0;
+    }
+    v9x_ga102_vs_constants(program, &info, (const v9x_u32 (*)[4])c, c_count,
+                           figures, table);
+    memset(sim.in, 0xcc, sizeof(sim.in));
+    for (n = 0ul; n < V9X_GA102_VS_INPUTS; ++n) {
+        for (k = 0ul; k < 4ul && v[n] != 0; ++k) {
+            sim.in[V9X_GA102_ATTR_GENERIC(n) / 4ul + k] = as_bits(v[n][k]);
+        }
+    }
+    return run_built(name, &built, &info);
+}
+
+#define COLOUR(n) (V9X_GA102_ATTR_GENERIC(n) / 4ul)
+#define SET(n) \
+    (V9X_GA102_ATTR_GENERIC(V9X_GA102_PS20_IN_TEXTURE + (n)) / 4ul)
+
+static float held(float value)
+{
+    return value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+}
+
+/* The components of an output that the program writes, a macro's as its
+ * mask says. What a shader leaves unwritten is not Direct3D's to say. */
+static v9x_u32 written(const V9X_VS11_PROGRAM *program, v9x_u32 set)
+{
+    v9x_u32 mask = 0ul;
+    v9x_u32 n;
+
+    for (n = 0ul; n < program->count; ++n) {
+        if (program->inst[n].dst.file == V9X_VS11_FILE_TEXOUT &&
+            program->inst[n].dst.index == set) {
+            mask |= program->inst[n].dst.mask;
+        }
+    }
+    return mask;
+}
+
+/* The colours, colour 1's alpha being the fog factor where give says. */
+static unsigned int compare_colours(const char *name,
+                                    const float (*color)[4], float fog,
+                                    v9x_u32 give, float tolerance)
+{
+    float want[2][4];
+    v9x_u32 n;
+    v9x_u32 c;
+
+    for (n = 0ul; n < 2ul; ++n) {
+        for (c = 0ul; c < 4ul; ++c) {
+            want[n][c] = held(color[n][c]);
+        }
+    }
+    if ((give & V9X_GA102_VS_GIVE_FOG_ALPHA) != 0ul) {
+        want[1][3] = held(fog);
+    }
+    return compare(name, "colour 0", COLOUR(0ul), want[0], 4ul, tolerance) |
+           compare(name, "colour 1", COLOUR(1ul), want[1], 4ul, tolerance);
+}
+
+unsigned int v9x_ga102_check_vs11(const char *name,
+                                  const V9X_VS11_PROGRAM *program,
+                                  const float (*c)[4], const float (*v)[4],
+                                  const v9x_u8 *from, v9x_u32 fog,
+                                  float tolerance)
+{
+    static V9X_SM_INST room[V9X_D3D_VS11_SM_INSTS];
+    V9X_SM_PROGRAM converted;
+    V9X_VS11_OUTPUT want;
+    const float *input[V9X_GA102_VS_INPUTS];
+    static const char *const setname[4][4] = {
+        { "set 0.x", "set 0.y", "set 0.z", "set 0.w" },
+        { "set 1.x", "set 1.y", "set 1.z", "set 1.w" },
+        { "set 2.x", "set 2.y", "set 2.z", "set 2.w" },
+        { "set 3.x", "set 3.y", "set 3.z", "set 3.w" }
+    };
+    v9x_u32 sets = V9X_GA102_VS_FROM_SAME & ~0xfffful;
+    v9x_u32 give;
+    v9x_u32 way;
+    v9x_u32 n;
+
+    if (program->version > 0x0101ul) {
+        return 0u;
+    }
+    converted.inst = room;
+    converted.room = V9X_D3D_VS11_SM_INSTS;
+    if (v9x_d3d_vs11_sm(program, &converted) != V9X_STATUS_OK) {
+        printf("FAIL ga102_vs %s: does not convert\n", name);
+        return 1u;
+    }
+    for (n = 0ul; n < V9X_GA102_VS_INPUTS; ++n) {
+        input[n] = v[n];
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        sets |= (v9x_u32)(from[n] & 7u) << (4ul * n);
+    }
+    v9x_vs11_run(program, c, v, &want);
+    /* Each layout, then again with the sets in another order. */
+    for (way = 0ul; way < 8ul; ++way) {
+        give = way & 3ul;
+        if (way == 4ul) {
+            sets = (sets & ~0xfffful) | ((sets >> 4) & 0xffful) |
+                   ((sets & 0xful) << 12);
+        }
+        if (((give & V9X_GA102_VS_GIVE_FOG_ALPHA) != 0ul) != (fog != 0ul)) {
+            continue;
+        }
+        if (!run_layout(name, &converted, c, V9X_VS11_CONSTANTS, input, sets,
+                        give) ||
+            compare(name, "oPos", POSITION, want.position, 4ul,
+                    tolerance) != 0u ||
+            compare_colours(name, (const float (*)[4])want.color, want.fog,
+                            give, tolerance) != 0u) {
+            return 1u;
+        }
+        for (n = 0ul; n < 4ul; ++n) {
+            const float *set = want.texture[(sets >> (4ul * n)) & 7ul];
+
+            v9x_u32 mask = written(program, (sets >> (4ul * n)) & 7ul);
+            v9x_u32 at = SET(n);
+            v9x_u32 k;
+
+            if ((give & V9X_GA102_VS_GIVE_PAIRS) != 0ul) {
+                mask = n < 2ul ? mask & 3ul : 0ul;
+                at = SET(0ul) + 2ul * n;
+            }
+            for (k = 0ul; k < 4ul; ++k) {
+                if ((mask & (1ul << k)) != 0ul &&
+                    compare(name, setname[n][k], at + k, set + k, 1ul,
+                            tolerance)) {
+                    return 1u;
+                }
+            }
+        }
+    }
+    return 0u;
+}
+
+unsigned int v9x_ga102_check_fixed(const char *name,
+                                   const V9X_SM_PROGRAM *program,
+                                   const float (*c)[4], v9x_u32 c_count,
+                                   const struct v9x_ga102_fixed_case *with,
+                                   float tolerance)
+{
+    v9x_u32 give;
+    v9x_u32 n;
+
+    for (give = 0ul; give < 4ul; ++give) {
+        if (!run_layout(name, program, c, c_count, with->input,
+                        V9X_GA102_VS_FROM_SAME, give) ||
+            compare(name, "oPos", POSITION, with->clip, 4ul,
+                    tolerance) != 0u ||
+            compare_colours(name, with->color, *with->fog, give,
+                            tolerance) != 0u) {
+            return 1u;
+        }
+        for (n = 0ul; n < with->sets; ++n) {
+            if ((give & V9X_GA102_VS_GIVE_PAIRS) == 0ul) {
+                if (compare(name, "set", SET(n), with->texture[n], 4ul,
+                            tolerance)) {
+                    return 1u;
+                }
+            } else if (n < 2ul &&
+                       compare(name, "pair", SET(0ul) + 2ul * n,
+                               with->texture[n], 2ul, tolerance)) {
+                return 1u;
+            }
         }
     }
     return 0u;
@@ -343,6 +536,7 @@ static void test_rows(void)
     struct v9x_ga102_vs_info info;
 
     memset(&desc, 0, sizeof(desc));
+    desc.from = V9X_GA102_VS_FROM_SAME;
     CHECK(build(none, 5ul, &desc, &info) == V9X_STATUS_OK);
     CHECK(info.inputs == 8ul && info.rows == 1ul &&
           info.corner == V9X_GA102_VS_NO_CORNER);
@@ -380,6 +574,7 @@ static void test_refused(void)
     v9x_u32 n;
 
     memset(&desc, 0, sizeof(desc));
+    desc.from = V9X_GA102_VS_FROM_SAME;
     CHECK(build(vs3, 2ul, &desc, &info) == V9X_STATUS_UNSUPPORTED);
     CHECK(build(ps2, 2ul, &desc, &info) == V9X_STATUS_UNSUPPORTED);
     CHECK(build(flow, 5ul, &desc, &info) == V9X_STATUS_UNSUPPORTED);

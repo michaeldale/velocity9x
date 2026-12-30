@@ -478,7 +478,8 @@ void v9x_ga102_d3d_sampler_words(v9x_u32 *words,
 
 v9x_u32 v9x_ga102_d3d_combine_key(const struct v9x_ga102_d3d_combine *c)
 {
-    v9x_u32 key = c->units | (c->specular << 2) | (c->fog << 3);
+    v9x_u32 key = c->units | (c->specular << 2) | (c->fog << 3) |
+                  (c->flat << 15);
     v9x_u32 unit;
 
     if (c->units != 0ul) {
@@ -659,6 +660,20 @@ static void v9x_ga102_d3d_vary(struct v9x_ga102_sh *sh, v9x_u32 *header,
     }
 }
 
+/* count words of a varying that is not interpolated, and so not over w. */
+static void v9x_ga102_d3d_vary_flat(struct v9x_ga102_sh *sh, v9x_u32 *header,
+                                    v9x_u32 reg, v9x_u32 address,
+                                    v9x_u32 count)
+{
+    v9x_u32 index;
+
+    v9x_ga102_sph_pixel_in(header, address, count, V9X_GA102_INTERP_FLAT);
+    for (index = 0ul; index < count; ++index) {
+        v9x_ga102_sh_ipa(sh, V9X_GA102_SH_R(reg + index),
+                         address + index * 4ul, V9X_GA102_SH_IPA_FLAT);
+    }
+}
+
 static void v9x_ga102_d3d_unproject(struct v9x_ga102_sh *sh, v9x_u32 reg,
                                     v9x_u32 count)
 {
@@ -768,20 +783,42 @@ v9x_status v9x_ga102_d3d_pixel_program(v9x_u32 *words, v9x_u32 max,
     v9x_ga102_sh_mufu(&sh, V9X_GA102_SH_R(V9X_GA102_D3D_R_W),
                       V9X_GA102_SH_MUFU_RCP,
                       V9X_GA102_SH_R(V9X_GA102_D3D_R_W));
-    v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_COLOR,
-                       V9X_GA102_D3D_ATTR_DIFFUSE, 4ul);
+    if (c->flat != 0ul) {
+        v9x_ga102_d3d_vary_flat(&sh, words, V9X_GA102_D3D_R_COLOR,
+                                V9X_GA102_D3D_ATTR_DIFFUSE, 4ul);
+    } else {
+        v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_COLOR,
+                           V9X_GA102_D3D_ATTR_DIFFUSE, 4ul);
+    }
     if (c->units != 0ul) {
         v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_UV,
                            V9X_GA102_D3D_ATTR_UV, c->units * 2ul);
     }
     if (c->specular != 0ul || c->fog != 0ul) {
         specular = 4ul;
-        v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_SPECULAR,
-                           V9X_GA102_D3D_ATTR_SPECULAR, specular);
+        if (c->flat != 0ul) {
+            v9x_ga102_d3d_vary_flat(&sh, words, V9X_GA102_D3D_R_SPECULAR,
+                                    V9X_GA102_D3D_ATTR_SPECULAR,
+                                    V9X_GA102_D3D_ALPHA);
+            v9x_ga102_d3d_vary(&sh, words,
+                               V9X_GA102_D3D_R_SPECULAR + V9X_GA102_D3D_ALPHA,
+                               V9X_GA102_D3D_ATTR_SPECULAR +
+                                   4ul * V9X_GA102_D3D_ALPHA, 1ul);
+        } else {
+            v9x_ga102_d3d_vary(&sh, words, V9X_GA102_D3D_R_SPECULAR,
+                               V9X_GA102_D3D_ATTR_SPECULAR, specular);
+        }
     }
-    v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_COLOR, 4ul);
+    if (c->flat == 0ul) {
+        v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_COLOR, 4ul);
+    }
     v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_UV, c->units * 2ul);
-    v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_SPECULAR, specular);
+    if (c->flat != 0ul && specular != 0ul) {
+        v9x_ga102_d3d_unproject(
+            &sh, V9X_GA102_D3D_R_SPECULAR + V9X_GA102_D3D_ALPHA, 1ul);
+    } else {
+        v9x_ga102_d3d_unproject(&sh, V9X_GA102_D3D_R_SPECULAR, specular);
+    }
 
     for (unit = 0ul; unit < c->units; ++unit) {
         to = V9X_GA102_D3D_R_TEXEL + unit * 4ul;

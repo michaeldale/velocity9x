@@ -389,7 +389,7 @@ static void expect(const struct v9x_ga102_d3d_combine *c, float *rgba)
     }
 }
 
-static void pixel_inputs(struct machine *m)
+static void pixel_inputs(struct machine *m, v9x_u32 flat)
 {
     static const float uv[4] = { 0.25f, 0.75f, 0.375f, 0.875f };
     const float rhw = 0.25f;
@@ -399,8 +399,10 @@ static void pixel_inputs(struct machine *m)
     /* The interpolator's: each over w, and 1 over w itself. */
     m->in[0x7c / 4] = rhw;
     for (index = 0ul; index < 4ul; ++index) {
-        m->in[0x80 / 4 + index] = diffuse[index] * rhw;
-        m->in[0x90 / 4 + index] = specular[index] * rhw;
+        /* A flat triangle's come as they are, but for the fog factor. */
+        m->in[0x80 / 4 + index] = diffuse[index] * (flat != 0ul ? 1.0f : rhw);
+        m->in[0x90 / 4 + index] =
+            specular[index] * (flat != 0ul && index < 3ul ? 1.0f : rhw);
         m->in[0xa0 / 4 + index] = uv[index] * rhw;
     }
     memcpy(m->texel, texels, sizeof texels);
@@ -444,7 +446,7 @@ static int nth(v9x_u32 n, struct v9x_ga102_d3d_combine *c)
 static void test_pixel(void)
 {
     static struct machine m;
-    static v9x_u32 keys[4096];
+    static v9x_u32 keys[8192];
     struct v9x_ga102_d3d_combine c;
     struct v9x_ga102_program program;
     float rgba[4];
@@ -452,18 +454,22 @@ static void test_pixel(void)
     v9x_u32 index;
     v9x_u32 key;
 
-    for (count = 0ul; nth(count, &c); ++count) {
+    /* Each as it is, then flat. */
+    for (count = 0ul; nth(count / 2ul, &c); ++count) {
+        c.flat = count & 1ul;
         CHECK(v9x_ga102_d3d_pixel_program(words, V9X_GA102_D3D_PROGRAM_WORDS,
                                           &c, &program) == V9X_STATUS_OK);
         CHECK(ga102_sh_hazard(words + 32, program.words - 32ul) == 0ul);
         CHECK(((words[0] >> 15) & 1ul) == (c.units != 0ul ? c.key : 0ul));
         /* Each word the header says is read, two bits a word from 80h:
          * diffuse, specular, coordinates. */
-        CHECK(words[6] == (0xaaul | (c.specular | c.fog ? 0xaa00ul : 0ul) |
+        CHECK(words[6] == ((c.flat ? 0x55ul : 0xaaul) |
+                           (c.specular | c.fog ? c.flat ? 0x9500ul : 0xaa00ul
+                                               : 0ul) |
                            (c.units > 0ul ? 0x000a0000ul : 0ul) |
                            (c.units > 1ul ? 0x00a00000ul : 0ul)));
 
-        pixel_inputs(&m);
+        pixel_inputs(&m, c.flat);
         run(&m, words + 32, program.words - 32ul);
         CHECK(m.killed == (int)(c.units != 0ul ? c.key : 0ul));
         CHECK(m.handles == (1ul << c.units) - 1ul);
@@ -477,25 +483,25 @@ static void test_pixel(void)
         }
         if (c.key != 0ul) {
             /* One step of green away is kept. */
-            pixel_inputs(&m);
+            pixel_inputs(&m, c.flat);
             m.constant[V9X_GA102_D3D_PC_KEY + 1ul] =
                 float_bits(62.0f / 63.0f);
             run(&m, words + 32, program.words - 32ul);
             CHECK(!m.killed);
         }
         key = v9x_ga102_d3d_combine_key(&c);
-        CHECK(key < 0x8000ul);
-        for (index = 0ul; index < count && index < 4096ul; ++index) {
+        CHECK(key < 0x10000ul);
+        for (index = 0ul; index < count && index < 8192ul; ++index) {
             CHECK(keys[index] != key);
         }
-        if (count < 4096ul) {
+        if (count < 8192ul) {
             keys[count] = key;
         }
         if (failures > 20u) {
             return;
         }
     }
-    CHECK(count == 4ul * (1ul + 36ul + 648ul));
+    CHECK(count == 8ul * (1ul + 36ul + 648ul));
     c.units = 3ul;
     CHECK(v9x_ga102_d3d_pixel_program(words, V9X_GA102_D3D_PROGRAM_WORDS, &c,
                                       &program) ==

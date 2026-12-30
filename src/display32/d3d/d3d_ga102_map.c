@@ -841,6 +841,7 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
      * table fog alike (d3d_fog.h). */
     state->combine.specular = draw->specular_enable != 0ul ? 1ul : 0ul;
     state->combine.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
+    state->combine.flat = 0ul;
     state->fog[0] = v9x_d3d_ga102_part((draw->fog_color >> 16) & 0xfful,
                                        255ul);
     state->fog[1] = v9x_d3d_ga102_part((draw->fog_color >> 8) & 0xfful,

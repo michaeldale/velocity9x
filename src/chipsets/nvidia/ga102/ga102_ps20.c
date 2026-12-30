@@ -1137,7 +1137,7 @@ static v9x_u32 v9x_ga102_ps20_kind(const V9X_GA102_PS20_GEN *gen,
 }
 
 /* Whether a channel written straight to the destination would be read by a
- * later one. */
+ * later one. A matrix is as many registers as it has rows. */
 static int v9x_ga102_ps20_aliased(const V9X_GA102_PS20_GEN *gen,
                                   const V9X_SM_INST *inst)
 {
@@ -1151,7 +1151,9 @@ static int v9x_ga102_ps20_aliased(const V9X_GA102_PS20_GEN *gen,
     }
     for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
         if (inst->src[s].file != inst->dst.file ||
-            inst->src[s].index != inst->dst.index) {
+            inst->dst.index < inst->src[s].index ||
+            inst->dst.index >= (v9x_u32)inst->src[s].index +
+                                   v9x_ga102_ps20_rows(inst, s)) {
             continue;
         }
         if (kind == V9X_GA102_PS20_MIXED) {
@@ -3376,14 +3378,39 @@ static void v9x_ga102_vs_fog(V9X_GA102_PS20_GEN *gen,
     v9x_ga102_sh_mov(sh, R(gen->vs_out[V9X_GA102_PS20_IN_FOG]), work);
 }
 
+/* The registers output n is in, one that nothing writes included: all ones,
+ * all zeros, or a one last, each made once in the registers the relative rows
+ * no longer need. */
+static v9x_u32 v9x_ga102_vs_output_at(V9X_GA102_PS20_GEN *gen, v9x_u32 n,
+                                      v9x_u32 *made)
+{
+    v9x_u32 at = gen->vs_out[n];
+    v9x_u32 kind;
+    v9x_u32 c;
+
+    if (at != V9X_GA102_PS20_NONE) {
+        return at;
+    }
+    kind = v9x_ga102_vs_unwritten(n, 0ul) != 0ul ? 0ul :
+           v9x_ga102_vs_unwritten(n, 3ul) == 0ul ? 1ul : 2ul;
+    at = V9X_GA102_VS_R_ROW + kind * 4ul;
+    for (c = 0ul; c < 4ul && made[kind] == 0ul; ++c) {
+        v9x_ga102_ps20_load(gen, R(at + c),
+                            kind == 0ul || (kind == 2ul && c == 3ul) ?
+                                V9X_GA102_PS20_ONE : 0ul);
+    }
+    made[kind] = 1ul;
+    return at;
+}
+
 /* The outputs to the next stage. Those nothing writes are given all the same:
  * what a pixel program would read of one is not known here. */
-static void v9x_ga102_vs_give(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
+static void v9x_ga102_vs_give(V9X_GA102_PS20_GEN *gen, v9x_u32 *header,
+                              const struct v9x_ga102_vs_desc *desc)
 {
     struct v9x_ga102_sh *sh = &gen->sh;
     v9x_u32 made[V9X_GA102_VS_ROWS];
     v9x_u32 count;
-    v9x_u32 kind;
     v9x_u32 at;
     v9x_u32 n;
     v9x_u32 c;
@@ -3394,30 +3421,43 @@ static void v9x_ga102_vs_give(V9X_GA102_PS20_GEN *gen, v9x_u32 *header)
     v9x_ga102_sph_vertex_out(header, V9X_GA102_ATTR_POSITION, 4ul);
     v9x_ga102_sh_ast(sh, V9X_GA102_ATTR_POSITION,
                      R(gen->vs_out[V9X_GA102_VS_OUT_POS]), 4ul);
+    /* The colours and the fog are held to 0 to 1 before they are
+     * interpolated, as Direct3D's own vertex processing holds them. */
     for (n = 0ul; n < V9X_GA102_PS20_INPUTS; ++n) {
-        count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
         at = gen->vs_out[n];
-        if (at == V9X_GA102_PS20_NONE) {
-            /* All ones, all zeros, or a one last, each made once in the
-             * registers the relative rows no longer need. */
-            kind = v9x_ga102_vs_unwritten(n, 0ul) != 0ul ? 0ul :
-                   v9x_ga102_vs_unwritten(n, 3ul) == 0ul ? 1ul : 2ul;
-            at = V9X_GA102_VS_R_ROW + kind * 4ul;
-            for (c = 0ul; c < 4ul && made[kind] == 0ul; ++c) {
-                v9x_ga102_ps20_load(gen, R(at + c),
-                                    kind == 0ul || (kind == 2ul &&
-                                                    c == 3ul) ?
-                                        V9X_GA102_PS20_ONE : 0ul);
-            }
-            made[kind] = 1ul;
-        } else if (n < V9X_GA102_PS20_IN_TEXTURE ||
-                   n == V9X_GA102_PS20_IN_FOG) {
-            /* Held to 0 to 1 before they are interpolated, as Direct3D's own
-             * vertex processing holds them. */
-            for (c = 0ul; c < count; ++c) {
-                v9x_ga102_ps20_clamp(gen, R(at + c));
-            }
+        count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
+        for (c = 0ul; c < count && at != V9X_GA102_PS20_NONE &&
+                      (n < V9X_GA102_PS20_IN_TEXTURE ||
+                       n == V9X_GA102_PS20_IN_FOG); ++c) {
+            v9x_ga102_ps20_clamp(gen, R(at + c));
         }
+    }
+    if ((desc->give & V9X_GA102_VS_GIVE_FOG_ALPHA) != 0ul) {
+        /* Both have registers of their own (v9x_ga102_vs_open). */
+        v9x_ga102_sh_mov(sh, R(gen->vs_out[V9X_GA102_PS20_IN_COLOUR + 1ul] +
+                               3ul), R(gen->vs_out[V9X_GA102_PS20_IN_FOG]));
+    }
+    for (n = 0ul; n < V9X_GA102_PS20_INPUTS; ++n) {
+        if (n == V9X_GA102_PS20_IN_TEXTURE &&
+            (desc->give & V9X_GA102_VS_GIVE_PAIRS) != 0ul) {
+            v9x_ga102_sph_vertex_out(header, V9X_GA102_ATTR_GENERIC(n), 4ul);
+            for (c = 0ul; c < 2ul; ++c) {
+                at = v9x_ga102_vs_output_at(
+                    gen, n + ((desc->from >> (4u * (unsigned)c)) & 7ul),
+                    made);
+                v9x_ga102_sh_ast(sh, V9X_GA102_ATTR_GENERIC(n) + 8ul * c,
+                                 R(at), 2ul);
+            }
+            return;
+        }
+        at = n;
+        if (n >= V9X_GA102_PS20_IN_TEXTURE && n < V9X_GA102_PS20_IN_FOG) {
+            c = n - V9X_GA102_PS20_IN_TEXTURE;
+            at = V9X_GA102_PS20_IN_TEXTURE +
+                 ((desc->from >> (4u * (unsigned)c)) & 7ul);
+        }
+        at = v9x_ga102_vs_output_at(gen, at, made);
+        count = n == V9X_GA102_PS20_IN_FOG ? 1ul : 4ul;
         v9x_ga102_sph_vertex_out(header, V9X_GA102_ATTR_GENERIC(n), count);
         v9x_ga102_sh_ast(sh, V9X_GA102_ATTR_GENERIC(n), R(at), count);
     }
@@ -3465,9 +3505,14 @@ static void v9x_ga102_vs_open(V9X_GA102_PS20_GEN *gen,
 
     v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
                         V9X_GA102_VS_OUT_POS);
-    if (desc->fog != 0ul) {
+    if (desc->fog != 0ul ||
+        (desc->give & V9X_GA102_VS_GIVE_FOG_ALPHA) != 0ul) {
         v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
                             V9X_GA102_PS20_IN_FOG);
+    }
+    if ((desc->give & V9X_GA102_VS_GIVE_FOG_ALPHA) != 0ul) {
+        v9x_ga102_ps20_name(gen, gen->vs_out, V9X_GA102_VS_OUTPUTS,
+                            V9X_GA102_PS20_IN_COLOUR + 1ul);
     }
     for (n = 0ul; (desc->points & V9X_GA102_VS_SPRITE) != 0ul &&
                   n < V9X_GA102_PS20_TEXCOORDS; ++n) {
@@ -3551,7 +3596,7 @@ v9x_status v9x_ga102_vs_build(v9x_u32 *words, v9x_u32 max,
     if (desc->fog != 0ul) {
         v9x_ga102_vs_fog(&gen, info, desc->fog);
     }
-    v9x_ga102_vs_give(&gen, words);
+    v9x_ga102_vs_give(&gen, words, desc);
     v9x_ga102_sh_exit(&gen.sh);
     if (gen.unsupported != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
