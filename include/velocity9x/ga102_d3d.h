@@ -112,6 +112,7 @@ struct v9x_ga102_d3d_texture {
     v9x_u32 cube;            /* six faces, v9x_ga102_d3d_cube's; tiled only */
     v9x_u32 depth;           /* a volume's slices, v9x_ga102_d3d_volume's, or
                               * 0; tiled only, block 0 */
+    v9x_u32 srgb;            /* red, green and blue are sRGB, read as linear */
 };
 
 #define V9X_GA102_D3D_WRAP           0ul
@@ -279,6 +280,7 @@ struct v9x_ga102_d3d_state {
     struct v9x_ga102_d3d_surface target;
     /* V9X_GA102_D3D_TEX_R5G6B5, _A8R8G8B8 or a float one. */
     v9x_u32 target_format;
+    v9x_u32 target_srgb;     /* linear colours stored as sRGB; A8R8G8B8's */
     v9x_u32 has_zeta;
     struct v9x_ga102_d3d_surface zeta;
     v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */

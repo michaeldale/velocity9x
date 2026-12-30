@@ -2137,6 +2137,7 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     draw->target.object = context->target;
     /* An A8R8G8B8 target on an engine that keeps its alpha. */
     draw->target_alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
+    draw->srgb_write = context->ddi9 != 0ul ? context->srgb_write : 0ul;
     draw->depth.offset = context->depth_offset;
     draw->depth.pitch = context->depth_pitch;
     draw->depth.width = context->width;
@@ -2449,6 +2450,7 @@ static int v9x_d3d_describe_unit1(const V9X_D3D_ENGINE_OPS *ops,
     unit1->mip = 0ul;
     unit1->env_color = 0ul;
     unit1->lod_bias = context->stage1_lod_bias;
+    unit1->srgb = 0ul;
     unit1->border = context->stage1_border;
     unit1->address_u = v9x_d3d_axis_address(context->stage1_address_u);
     unit1->address_v = v9x_d3d_axis_address(context->stage1_address_v);
@@ -5822,6 +5824,9 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_COLORWRITEENABLE:
         context->color_write = argument;
         break;
+    case V9X_D3DRS_SRGBWRITEENABLE:
+        context->srgb_write = argument != 0ul ? 1ul : 0ul;
+        break;
     case V9X_D3DRS_DEPTHBIAS:
         context->depth_bias = argument;
         break;
@@ -5896,6 +5901,7 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->blend_op = V9X_R3D_BLENDOP_ADD;
     context->blend_factor = 0xfffffffful;
     context->color_write = 0xful;
+    context->srgb_write = 0ul;
     /* And slice 5f2's biases, all 0. */
     context->depth_bias = 0ul;
     context->slope_bias = 0ul;
@@ -12187,6 +12193,45 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
     }
 }
 
+DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
+                           const LONG *rect)
+{
+    const V9X_DDPIXELFORMAT *format;
+    DWORD edge;
+    DWORD bytes;
+    DWORD row;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+        return 0ul;
+    }
+    format = &surface->lpGbl->ddpfSurface;
+    if ((format->dwFlags & (V9X_DDPF_FOURCC | V9X_DDPF_D3DFORMAT)) == 0ul) {
+        return 0ul;
+    }
+    v9x_d3d_surface_cell(surface, &edge, &bytes);
+    row = (DWORD)surface->lpGbl->lPitch;
+    if (edge != 1ul) {
+        /* DXT: its rows of blocks lie one after another where the CPU has
+         * it, and lPitch is all of them. */
+        if (rect == 0) {
+            return 0ul;
+        }
+        row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
+    } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               (format->dwFourCC < V9X_D3DFMT_R16F ||
+                format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
+        return 0ul;
+    }
+    if (rect == 0) {
+        return surface->lpGbl->fpVidMem;
+    }
+    return surface->lpGbl->fpVidMem + (DWORD)rect[1] / edge * row +
+           (DWORD)rect[0] / edge * bytes;
+}
+
 /* The next mip level attached to `level`, or null. */
 static const V9X_DD_SURFACE_LCL *v9x_d3d_mip_next(
     const V9X_DD_SURFACE_LCL *level)
@@ -14209,6 +14254,7 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     out->alpha_op = 0ul;
     out->env_color = 0ul;
     out->lod_bias = stage->lod_bias;
+    out->srgb = stage->srgb;
     out->address_u = v9x_d3d_axis_address(stage->address_u);
     out->address_v = v9x_d3d_axis_address(stage->address_v);
     out->anisotropy = stage->min_filter == V9X_D3DTFN_ANISOTROPIC
@@ -21417,6 +21463,10 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
             }
         }
     }
+    if (ops != 0 && ops->limits != 0 && ops->limits->srgb != 0ul) {
+        v9x_d3d_caps8_srgb(list, count < V9X_D3D_FORMATS8_ROOM
+                                     ? count : V9X_D3D_FORMATS8_ROOM);
+    }
     return count;
 }
 
@@ -22467,6 +22517,7 @@ static DWORD v9x_r3d_describe_texture(const V9X_R3D_ABI_TEXTURE *source,
     /* Direct3D's LOD bias, per-axis address and anisotropy are the
      * Direct3D front end's alone. */
     texture->lod_bias = 0ul;
+    texture->srgb = 0ul;
     texture->address_u = 0ul;
     texture->address_v = 0ul;
     texture->anisotropy = 0ul;
@@ -22592,6 +22643,7 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
     draw->blend_op = 0ul;
     draw->blend_factor = 0ul;
     draw->color_write_off = 0ul;
+    draw->srgb_write = 0ul;
     /* ABI 10: a back buffer made A8R8G8B8 keeps its alpha, and DESTALPHA
      * reads it, on an engine that describes alpha_targets; the mask's
      * alpha bit goes through DirectX 9's colour-write disables, which

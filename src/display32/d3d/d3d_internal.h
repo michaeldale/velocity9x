@@ -268,6 +268,8 @@ typedef struct v9x_d3d_context {
     DWORD blend_op;
     DWORD blend_factor;
     DWORD color_write;
+    /* D3DRS_SRGBWRITEENABLE, 0 or 1; default 0. */
+    DWORD srgb_write;
     /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, and stages 0
      * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
     DWORD depth_bias;
@@ -888,6 +890,15 @@ typedef struct v9x_d3d_engine_limits {
      * leaves it zero.
      */
     DWORD fog_per_pixel;
+    /*
+     * Nonzero when the engine reads 8-bit textures as sRGB and writes such
+     * targets so (V9X_R3D_TEXTURE.srgb, V9X_R3D_DRAW.srgb_write): claims
+     * D3DFORMAT_OP_SRGBREAD and SRGBWRITE. Told no, a program may still light
+     * in linear space and come out far too bright: Portal at DirectX level 90
+     * (docs\issues\2026-12-30-rtx3080-portal-directx-9-far-too-bright.md).
+     * Appended 2026-12-30.
+     */
+    DWORD srgb;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an

@@ -4,7 +4,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-30 RTX 3080 (M-Y594FB): Portal in DirectX 9 mode is far too bright, greys gone yellow; the likely cause is that no engine here converts sRGB, not confirmed; its own choice, level 81, does not need it](2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)
 - [2026-12-30 Pixie (3DCIF) drawn on the CPU: its title is a plain grey box and ATI's logo is missing; not from VelocityCore, cause unknown](2026-12-30-pixie-3dcif-title-grey-box.md)
 - [2026-12-30 The Windows pointer over a program that flips its pages: a square of black around it in GDI's page, fixed and measured on the t630 and an HD 5450 but for moves while the card still paints the page, and none at all on cards that queue their flips (GCN), measured there and open; gone for part of a refresh on the Cezanne by reading, not shown yet; behind Settlers IV's flickering pointer on M-VEYK4N](2026-12-30-pointer-over-flipped-pages-square-and-missing.md)
 - [2026-12-29 Cezanne (M-VEYK4N): Settlers IV's mouse pointer flickers, for a frame gone or a black or white square; cause unknown. Its slow map dragging (a CPU copy in single bytes for odd moves, 681 to about 6 ms) and its glitches are fixed in `02b9fd2e5`, confirmed by the owner](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)
@@ -250,6 +249,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 A locked rectangle of a float, L16 or DXT texture was at a wrong address, on every card that offers them: Portal's lightmaps never reached the texture; fixed in the shared core, run on the RTX 3080 alone; the card stopping once before it is not explained](2026-12-30-float-texture-lock-address.md)
+- [2026-12-30 RTX 3080 (M-Y594FB): Portal in DirectX 9 mode was far too bright; no engine converted sRGB; fixed on this card, the others with DirectX 9 still lack it](2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): Portal stopped on its blurred loading screen; it had crashed inside Microsoft's own processor vertex code, on a stream with no buffer; gone with vertices on the chip, boot 98; a card without that may show the same](2026-12-30-rtx3080-portal-crashes-in-the-runtimes-vertices.md)
 - [2026-12-30 Radeon HD 5000 to HD 7000, GCN and Cezanne: a full-width picture moved down over itself came out as one strip repeated, because it went to the card as a single copy; Settlers IV's map on M-VEYK4N; fixed in `02b9fd2e5`, measured on the t630 and M-VEYK4N, confirmed by the owner; no HD 5000 to HD 7000 card has run it](2026-12-30-radeon-full-width-copy-down-repeats.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): faint wedges in 3DMark03's fill-rate tests; surfaces lying on the far plane lost slivers to our own cut when a corner was a rounding step past it; fixed for every card with DirectX 8 or pixel shaders 3.0, seen right on the RTX 3080 only](2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)

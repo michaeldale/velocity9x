@@ -610,6 +610,15 @@ static void d9_zero(void *memory, DWORD bytes)
 typedef HRESULT (WINAPI *d9_check_format_fn)(D9_OBJECT *, UINT, DWORD, DWORD,
                                               DWORD, DWORD, DWORD);
 
+/*
+ * D3DUSAGE_QUERY_SRGBREAD and _SRGBWRITE: whether A8R8G8B8 is read and
+ * X8R8G8B8 written as sRGB, which an engine that lights in linear space asks
+ * before it does (Portal). Srgb9 below draws where both are said.
+ */
+#define D9_USAGE_QUERY_SRGBREAD  0x00010000ul
+#define D9_USAGE_QUERY_SRGBWRITE 0x00040000ul
+static int d9_srgb_claimed;
+
 static void d9_formats(D9_OBJECT *d3d, DWORD desktop)
 {
     static const DWORD formats[3] = { D9_FMT_DXT1, D9_FMT_DXT3, D9_FMT_DXT5 };
@@ -625,6 +634,21 @@ static void d9_formats(D9_OBJECT *d3d, DWORD desktop)
     HRESULT hr;
 
     d9_line("Stage", "formats9");
+    hr = ((d9_check_format_fn)d3d->vtbl[D3D9_CHECK_DEVICE_FORMAT])(
+        d3d, 0u, D9_DEVTYPE_HAL, D9_FMT_X8R8G8B8, D9_USAGE_QUERY_SRGBREAD,
+        D9_RTYPE_TEXTURE, D9_FMT_A8R8G8B8);
+    d9_hx("Srgb9ReadHr", (DWORD)hr);
+    d9_srgb_claimed = hr == 0;
+    hr = ((d9_check_format_fn)d3d->vtbl[D3D9_CHECK_DEVICE_FORMAT])(
+        d3d, 0u, D9_DEVTYPE_HAL, D9_FMT_X8R8G8B8, D9_USAGE_QUERY_SRGBREAD,
+        D9_RTYPE_TEXTURE, D9_FMT_DXT1);
+    d9_hx("Srgb9ReadDxt1Hr", (DWORD)hr);
+    hr = ((d9_check_format_fn)d3d->vtbl[D3D9_CHECK_DEVICE_FORMAT])(
+        d3d, 0u, D9_DEVTYPE_HAL, D9_FMT_X8R8G8B8,
+        D9_USAGE_QUERY_SRGBWRITE | 1ul /* RENDERTARGET */, D9_RTYPE_TEXTURE,
+        D9_FMT_A8R8G8B8);
+    d9_hx("Srgb9WriteHr", (DWORD)hr);
+    d9_srgb_claimed = d9_srgb_claimed && hr == 0;
     adapters[0] = desktop;
     adapters[1] = D9_FMT_X8R8G8B8;
     for (a = 0ul; a < 2ul; ++a) {
@@ -6152,6 +6176,217 @@ static int d9_floatrt9(D9_OBJECT *device)
 }
 
 /*
+ * Srgb9: D3DSAMP_SRGBTEXTURE and D3DRS_SRGBWRITEENABLE over ps_2_0 quads. A
+ * texture of 8040FFh read as sRGB is 370DFFh; the shader's 370DFFh written as
+ * sRGB is 8040FFh; read and written so it comes out as it went in; and with
+ * both off again it does too. DXT1's nearest colour, 8441FFh, reads 3B0DFFh.
+ * The clear, made while the write state is on, keeps its colour. Where the
+ * runtime does not say both formats convert, nothing is drawn.
+ */
+#define D9_SAMP_SRGBTEXTURE 11ul
+#define D9_RS_SRGBWRITEENABLE 194ul
+
+/* A 4 x 4 managed texture of one colour, A8R8G8B8 or DXT1. */
+static D9_OBJECT *d9_srgb_texture(D9_OBJECT *device, DWORD format)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    DWORD *row;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, 4u, 4u, 1u, 0ul, format, D9_POOL_MANAGED, &texture, 0);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    if (format == D9_FMT_DXT1) {
+        /* Colour 0 for all sixteen: 5:6:5 of 16, 16, 31. */
+        row = (DWORD *)locked.bits;
+        row[0] = (16ul << 11) | (16ul << 5) | 31ul;
+        row[1] = 0ul;
+    } else {
+        for (y = 0u; y < 4u; ++y) {
+            row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+            for (x = 0u; x < 4u; ++x) {
+                row[x] = 0xff8040fful;
+            }
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+static int d9_srgb9(D9_OBJECT *device)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const float linear[4] = { 0.21586f, 0.05127f, 1.0f, 1.0f };
+    static const struct {
+        const char *name;
+        DWORD dxt;
+        DWORD shaded;       /* the shader's constant, not a texture */
+        DWORD read;
+        DWORD write;
+        DWORD want;
+    } cases[7] = {
+        { "Srgb9Read", 0ul, 0ul, 1ul, 0ul, 0xff370dfful },
+        { "Srgb9ReadDxt1", 1ul, 0ul, 1ul, 0ul, 0xff3b0dfful },
+        { "Srgb9Write", 0ul, 1ul, 0ul, 1ul, 0xff8040fful },
+        { "Srgb9WriteOff", 0ul, 1ul, 0ul, 0ul, 0xff370dfful },
+        { "Srgb9Both", 0ul, 0ul, 1ul, 1ul, 0xff8040fful },
+        { "Srgb9BothDxt1", 1ul, 0ul, 1ul, 1ul, 0xff8441fful },
+        { "Srgb9Off", 0ul, 0ul, 0ul, 0ul, 0xff8040fful }
+    };
+    static const UINT at[1] = { 8u };
+    static const DWORD cleared[1] = { 0xff8040fful };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_OBJECT *constant = 0;
+    D9_OBJECT *sample = 0;
+    D9_OBJECT *texture[2];
+    DWORD i;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0 || !d9_srgb_claimed) {
+        d9_line("Srgb9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "srgb9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &constant);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &sample);
+    texture[0] = d9_srgb_texture(device, D9_FMT_A8R8G8B8);
+    texture[1] = d9_srgb_texture(device, D9_FMT_DXT1);
+    if (constant == 0 || sample == 0 || texture[0] == 0 || texture[1] == 0) {
+        d9_line("Srgb9", "NO-OBJECTS");
+        pass = 0;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_LINEAR);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_LINEAR);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    for (i = 0ul; i < 7ul && constant != 0 && sample != 0 &&
+                  texture[0] != 0 && texture[1] != 0; ++i) {
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
+            device, cases[i].shaded ? constant : sample);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, cases[i].shaded ? linear : white, 1u);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(
+            device, 15ul, texture[cases[i].dxt]);
+        set(device, 15ul, D9_SAMP_SRGBTEXTURE, cases[i].read);
+        state(device, D9_RS_SRGBWRITEENABLE, cases[i].write);
+        pass = d9_ps_quad(device, cases[i].name, cases[i].want) && pass;
+    }
+    state(device, D9_RS_SRGBWRITEENABLE, 1ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            cleared[0], 1.0f, 0ul);
+    pass = d9_points_are(device, "Srgb9Clear", 1ul, at, at, cleared) && pass;
+    state(device, D9_RS_SRGBWRITEENABLE, 0ul);
+    set(device, 15ul, D9_SAMP_SRGBTEXTURE, 0ul);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(texture[0]);
+    d9_release(texture[1]);
+    d9_release(constant);
+    d9_release(sample);
+    d9_line("Srgb9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * LockRect9: a rectangle locked in a dynamic texture on the card is its own
+ * texels: the address handed out lies left texels and top rows past the whole
+ * texture's. DirectDraw works that out from the format's bit count, which L16
+ * and the float formats do not have, and put every rectangle at the left edge
+ * (Portal's lightmaps, 2026-12-30). A format that does not create is skipped.
+ */
+#define D9_USAGE_DYNAMIC 0x200ul
+#define D9_LOCKRECT_FORMATS 11
+
+static int d9_lockrect9(D9_OBJECT *device)
+{
+    static const struct {
+        const char *name;
+        DWORD format;
+        DWORD bytes;            /* a pixel, or a block of edge squared */
+        DWORD edge;
+    } formats[D9_LOCKRECT_FORMATS] = {
+        { "LockRect9Argb", D9_FMT_A8R8G8B8, 4ul, 1ul },
+        { "LockRect9R5G6B5", 23ul, 2ul, 1ul },
+        { "LockRect9Dxt1", D9_FMT_DXT1, 8ul, 4ul },
+        { "LockRect9Dxt5", D9_FMT_DXT5, 16ul, 4ul },
+        { "LockRect9L16", 81ul, 2ul, 1ul },
+        { "LockRect9R16F", D9_FMT_R16F, 2ul, 1ul },
+        { "LockRect9G16R16F", D9_FMT_R16F + 1ul, 4ul, 1ul },
+        { "LockRect9A16B16G16R16F", D9_FMT_R16F + 2ul, 8ul, 1ul },
+        { "LockRect9R32F", D9_FMT_R16F + 3ul, 4ul, 1ul },
+        { "LockRect9G32R32F", D9_FMT_R16F + 4ul, 8ul, 1ul },
+        { "LockRect9A32B32G32R32F", D9_FMT_R16F + 5ul, 16ul, 1ul }
+    };
+    char key[48];
+    DWORD i;
+    int pass = 1;
+
+    d9_line("Stage", "lockrect9");
+    for (i = 0ul; i < D9_LOCKRECT_FORMATS; ++i) {
+        D9_OBJECT *texture = 0;
+        D9_LOCKED whole;
+        D9_LOCKED part;
+        RECT rect;
+        DWORD at;
+        HRESULT hr;
+
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, 64u, 64u, 1u, D9_USAGE_DYNAMIC, formats[i].format,
+            D9_POOL_DEFAULT, &texture, 0);
+        if (hr != 0 || texture == 0) {
+            d9_line(formats[i].name, "SKIP-NOT-CREATED");
+            continue;
+        }
+        d9_zero(&whole, sizeof(whole));
+        d9_zero(&part, sizeof(part));
+        hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                             &whole, 0, 0ul);
+        ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+        rect.left = 24;
+        rect.top = 8;
+        rect.right = 40;
+        rect.bottom = 16;
+        if (hr == 0) {
+            hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+                texture, 0u, &part, &rect, 0ul);
+            ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+        }
+        at = (DWORD)part.bits - (DWORD)whole.bits;
+        wsprintfA(key, "%sWhole", formats[i].name);
+        d9_hx(key, (DWORD)whole.bits);
+        wsprintfA(key, "%sAt", formats[i].name);
+        d9_hx(key, at);
+        if (hr == 0 && part.pitch == whole.pitch &&
+            at == 8ul / formats[i].edge * (DWORD)whole.pitch +
+                      24ul / formats[i].edge * formats[i].bytes) {
+            d9_line(formats[i].name, "PASS");
+        } else {
+            d9_line(formats[i].name, "FAIL");
+            pass = 0;
+        }
+        d9_release(texture);
+    }
+    d9_line("LockRect9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * FloatWide9: an A16B16G16R16F target of 1920 x 1080, what a game with
  * high dynamic range draws its frame in, 16 MB. Cleared to FF408020h, the
  * constant (2, 0.25, 0.5, 1) drawn over its top left 64 x 64, then a
@@ -7046,7 +7281,6 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
 #define BUF9_UNLOCK 12
 #define D9_PT_TRIANGLEFAN 6ul
 #define D9_USAGE_WRITEONLY 0x008ul
-#define D9_USAGE_DYNAMIC 0x200ul
 #define D9_FMT_INDEX16 101ul
 #define D9_LOCK_DISCARD 0x2000ul
 #define DEV9_SET_TRANSFORM 44
@@ -10983,6 +11217,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_limits(device) && pass;
     pass = d9_floatrt9(device) && pass;
     pass = d9_floatwide9(device) && pass;
+    pass = d9_srgb9(device) && pass;
+    pass = d9_lockrect9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

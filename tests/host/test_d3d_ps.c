@@ -45,6 +45,12 @@ static void stage_tests(void)
           stage.lscale == 0.0f && stage.transform == 0ul);
 
     CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_TEXTUREMAP, 7ul));
+    /* SRGBTEXTURE, off until it is set and again by 0. */
+    CHECK(stage.srgb == 0ul);
+    CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_SRGBTEXTURE, 1ul) &&
+          stage.srgb == 1ul);
+    CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_SRGBTEXTURE, 0ul) &&
+          stage.srgb == 0ul);
     CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_BUMPENVMAT00,
                                  bits(0.25f)));
     CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_BUMPENVMAT01,
