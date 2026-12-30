@@ -1,6 +1,7 @@
-# GTS 250, GeForce 210: textures stretched into stripes, the sampler cache is never flushed
+# GTS 250, 9500 GT: textures stretched into stripes, the sampler cache is never flushed
 
-Date: 2026-12-30. Status: fixed in source, **not run on a card**; the cause is by reading.
+Date: 2026-12-30. Status: fixed, measured on a 9500 GT (`b6deb8d94`); not yet run on the
+GTS 250 that has the report, and no game run.
 GitHub 100, the first G92 to run the driver, on test build `1b12060d6`.
 
 ## What is seen
@@ -12,8 +13,9 @@ on everything is right
 ([clean](../probe/github-100-gts250-first-run-2026-12-30/quake3-clean.jpg)). That is what
 clamping draws where the texture should repeat.
 
-The same was filed for the GeForce 210 on
-[2026-11-16](2026-11-16-gt218-quake3-wall-texture-streaks.md), cause unknown.
+Streaks were filed for the GeForce 210 on
+[2026-11-16](2026-11-16-gt218-quake3-wall-texture-streaks.md); see below, they may be another
+fault.
 
 3DMark 2001 SE's Lobby has
 [figures' shadows high on a wall](../probe/github-100-gts250-first-run-2026-12-30/3dmark2001-lobby.jpg),
@@ -27,13 +29,37 @@ same place. `v9x_nv50_push_d3d_state` then sent `TIC_FLUSH` only. The sampler, w
 filter, could stay the one of an earlier draw. The pixel shader path sends both flushes,
 as Mesa does.
 
-What speaks for it: the owner's log has all 214,902 batches drawn by the card, none
-refused, no engine fault. What it does not explain: why most frames are right although
-no draw ever flushed that cache.
+## Measured
+
+`glwrap.c`: 192 quads a frame through OpenGL, some repeating, some clamping, one pixel of
+each read back ([reports](../probe/nv50-sampler-wrap-2026-12-30/)). M-AM8SGR, 9500 GT:
+
+| Clamping quads that repeated instead, 12 frames | `d9eb2c715` | `b6deb8d94` |
+|---|---|---|
+| Two textures in turn | 1,152 of 1,152 | 0 |
+| One texture, its wrap changed in turn | 1,152 of 1,152 | 0 |
+| 64 textures with mip levels | 1,056, and 64 repeating ones clamped | 0 |
+| Half a frame repeats, then half clamps | 1,152 of 1,152 | 0 |
+| One frame repeats, the next clamps | 0 | 0 |
+
+So the first wrap of a frame held to its end, and what a view shows depends on what is
+drawn first. That is why most views are right. The HD 5450 and HD 4600 read 0 throughout.
+
+`V9XGLP` has asked the same since November (`WrapAfterClampOk`). It read 0 on the 9500 GT
+[on 2026-12-01](../probe/1.2.0-release-checks-2026-12-01/g96/glp-V9XGLP.INI) and in the
+1.14.0 checks, and 1 now. The probe does not judge that line, so its verdict was PASS and
+nobody saw it. Not changed here.
+
+**The GeForce 210 is not the same.** It read `WrapAfterClampOk=1` without the flush, and the
+flush was left out for that reason
+([record](../decisions/2026-11-16-gt218-tiled-64k-pages.md)). That chip gets it now too; whether it
+changes anything there is not known.
+
+The release probes on the 9500 GT read as before the change, V9XD32's one failure included.
 
 ## Fix
 
-`TSC_FLUSH` beside `TIC_FLUSH`. `test_nv50_d3d.c` failed without it. Fixed for the
+`TSC_FLUSH` beside `TIC_FLUSH`. `test_nv50_d3d.c` failed without it. Sent on the
 GeForce 210, 9500 GT, 9800 GT and GTS 250, which share the code.
 
 ## The owner's other reports
