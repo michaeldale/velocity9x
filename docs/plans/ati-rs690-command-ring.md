@@ -1,7 +1,8 @@
 # Radeon X1200 (RS690): Direct3D through a command ring
 
-Date: 2026-12-28. Status: Phase 1's test program is built; nothing has run
-on a chip. Not for 1.13.0.
+Date: 2026-12-28. Status: **Phase 1 passed on the t5730's X1200 on 2026-12-28,
+read 2026-12-30: the ring works from video memory and sending costs less than a
+quarter. By Phase 2's rule, go on.** Phase 3, the driver, is not started.
 
 Asked for by the owner of the HP t5730 on
 [GitHub 94](../issues/2026-12-28-github-94-t5730-x1200-no-engine.md). The
@@ -53,6 +54,31 @@ and would rather not need one, so the ring goes in video memory, at the
 address the 3D engine already draws to. If the ring test fails there, the
 next step is the GART (`rs400_gart_enable`), which writes the memory
 controller, a bigger risk.
+
+**Settled by the run below: yes, it can.**
+
+## Phase 1's run, 2026-12-28
+
+`V9XRING.EXE` (`ab891f9c5`) on the t5730, run by its owner, "without any freezes
+or issues" ([`V9XRING.TXT`](../probe/github-94-x1200-ring-2026-12-28/V9XRING.TXT)).
+
+| 2,688 triangles, CPU cycles each at 999 MHz | Registers | Ring |
+|---|---|---|
+| Sent | 945 | 224 |
+| Sent and drawn | 947 | 384 |
+
+- The ring test passes on the first read, with the ring in video memory. No GART
+  is needed.
+- 49 of 50 surfaces are the same both ways, and so is the timed picture. The
+  packets cross the ring's end without a fault.
+- The CP stops, and a quad and a 2D fill then work by registers.
+- The file ends `Result=FAIL` for one test, `TexBilinearOdd32`, which fails by
+  registers too. Its texture starts on a 32-byte boundary, and this chip needs 64
+  (fixed in the driver in 1.13.0). It is also the one surface that differs.
+
+**What it may give.** Sending was at most 126 s of a run of at most 487 s. At
+224 cycles for 945 that falls to about 30 s, so the run would be about a quarter
+faster at best. That is arithmetic from two runs, not a measurement.
 
 ## Phases
 
