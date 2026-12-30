@@ -4,6 +4,9 @@
 #include "d3d_handles.h"
 
 #define V9X_D3D_HANDLE_MASK (V9X_D3D_SURFACE_HANDLES - 1u)
+/* V9X_D3D_HANDLE_HOME gives 14 bits. */
+typedef char v9x_d3d_handles_home_bits[
+    V9X_D3D_SURFACE_HANDLES == (1u << 14) ? 1 : -1];
 
 typedef char v9x_d3d_assert_handles_pow2[
     (V9X_D3D_SURFACE_HANDLES & V9X_D3D_HANDLE_MASK) == 0u ? 1 : -1];
@@ -25,14 +28,16 @@ V9X_D3D_SURFACE_HANDLE *v9x_d3d_handles_find(V9X_D3D_HANDLES *table,
                                              const void *local,
                                              v9x_u32 handle)
 {
+    unsigned int home;
     unsigned int probe;
 
     if (handle == 0ul) {
         return 0;
     }
+    home = V9X_D3D_HANDLE_HOME(local, handle);
     for (probe = 0u; probe < V9X_D3D_SURFACE_HANDLES; ++probe) {
         V9X_D3D_SURFACE_HANDLE *entry =
-            &table->entry[(handle + probe) & V9X_D3D_HANDLE_MASK];
+            &table->entry[(home + probe) & V9X_D3D_HANDLE_MASK];
 
         if (!entry->used) {
             return 0;
@@ -69,7 +74,8 @@ V9X_D3D_SURFACE_HANDLE *v9x_d3d_handles_set(V9X_D3D_HANDLES *table,
     }
     /* The first free slot on the probe path, freed or never used. */
     for (probe = 0u; probe < V9X_D3D_SURFACE_HANDLES; ++probe) {
-        entry = &table->entry[(handle + probe) & V9X_D3D_HANDLE_MASK];
+        entry = &table->entry[(V9X_D3D_HANDLE_HOME(local, handle) + probe) &
+                              V9X_D3D_HANDLE_MASK];
         if (entry->handle == 0ul) {
             entry->handle = handle;
             entry->used = 1ul;

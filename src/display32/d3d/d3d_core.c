@@ -2137,6 +2137,7 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     draw->target.object = context->target;
     /* An A8R8G8B8 target on an engine that keeps its alpha. */
     draw->target_alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
+    draw->srgb_write = context->ddi9 != 0ul ? context->srgb_write : 0ul;
     draw->depth.offset = context->depth_offset;
     draw->depth.pitch = context->depth_pitch;
     draw->depth.width = context->width;
@@ -2449,6 +2450,7 @@ static int v9x_d3d_describe_unit1(const V9X_D3D_ENGINE_OPS *ops,
     unit1->mip = 0ul;
     unit1->env_color = 0ul;
     unit1->lod_bias = context->stage1_lod_bias;
+    unit1->srgb = 0ul;
     unit1->border = context->stage1_border;
     unit1->address_u = v9x_d3d_axis_address(context->stage1_address_u);
     unit1->address_v = v9x_d3d_axis_address(context->stage1_address_v);
@@ -4916,7 +4918,8 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
              * memory. Without it the context draws pre-transformed
              * vertices only, as at DDI 6. */
             context->tnl = 0;
-            if (ddi7 && targeted && ops->draw_tnl != 0 &&
+            if (ddi7 && targeted &&
+                (ops->draw_tnl != 0 || ops->draw_tnl_fvf != 0) &&
                 ops->tnl_available != 0 && ops->tnl_available()) {
                 context->tnl = v9x_d3d_tnl_block_new();
             }
@@ -5821,6 +5824,9 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_COLORWRITEENABLE:
         context->color_write = argument;
         break;
+    case V9X_D3DRS_SRGBWRITEENABLE:
+        context->srgb_write = argument != 0ul ? 1ul : 0ul;
+        break;
     case V9X_D3DRS_DEPTHBIAS:
         context->depth_bias = argument;
         break;
@@ -5895,6 +5901,7 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->blend_op = V9X_R3D_BLENDOP_ADD;
     context->blend_factor = 0xfffffffful;
     context->color_write = 0xful;
+    context->srgb_write = 0ul;
     /* And slice 5f2's biases, all 0. */
     context->depth_bias = 0ul;
     context->slope_bias = 0ul;
@@ -8859,7 +8866,9 @@ static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context)
     tnl.normals = (block->key.inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
                       ? block->normals : 0;
     v9x_d3d_flip_guard(ops, draw.target.offset);
-    result = ops->draw_tnl(&draw, block->vertices, 1ul, &tnl);
+    /* An engine with draw_tnl_fvf alone gathers no such batch. */
+    result = ops->draw_tnl != 0
+                 ? ops->draw_tnl(&draw, block->vertices, 1ul, &tnl) : -1;
     if (result < 0) {
         ++block->declined;
         if (block->declined <= 8ul) {
@@ -12184,6 +12193,45 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
     }
 }
 
+DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
+                           const LONG *rect)
+{
+    const V9X_DDPIXELFORMAT *format;
+    DWORD edge;
+    DWORD bytes;
+    DWORD row;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+        return 0ul;
+    }
+    format = &surface->lpGbl->ddpfSurface;
+    if ((format->dwFlags & (V9X_DDPF_FOURCC | V9X_DDPF_D3DFORMAT)) == 0ul) {
+        return 0ul;
+    }
+    v9x_d3d_surface_cell(surface, &edge, &bytes);
+    row = (DWORD)surface->lpGbl->lPitch;
+    if (edge != 1ul) {
+        /* DXT: its rows of blocks lie one after another where the CPU has
+         * it, and lPitch is all of them. */
+        if (rect == 0) {
+            return 0ul;
+        }
+        row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
+    } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               (format->dwFourCC < V9X_D3DFMT_R16F ||
+                format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
+        return 0ul;
+    }
+    if (rect == 0) {
+        return surface->lpGbl->fpVidMem;
+    }
+    return surface->lpGbl->fpVidMem + (DWORD)rect[1] / edge * row +
+           (DWORD)rect[0] / edge * bytes;
+}
+
 /* The next mip level attached to `level`, or null. */
 static const V9X_DD_SURFACE_LCL *v9x_d3d_mip_next(
     const V9X_DD_SURFACE_LCL *level)
@@ -14206,6 +14254,7 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     out->alpha_op = 0ul;
     out->env_color = 0ul;
     out->lod_bias = stage->lod_bias;
+    out->srgb = stage->srgb;
     out->address_u = v9x_d3d_axis_address(stage->address_u);
     out->address_v = v9x_d3d_axis_address(stage->address_v);
     out->anisotropy = stage->min_filter == V9X_D3DTFN_ANISOTROPIC
@@ -21225,8 +21274,8 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
             }
             /* Driver-allocated vertex buffers (DDI 8's HWVERTEXBUFFER,
              * through the execute-buffer callbacks dd16.c gives Haswell
-             * alone; the engine with a shader T&L op is Haswell). */
-            if (point_ops != 0 && point_ops->draw_shader_tnl != 0) {
+             * alone, the engine that keeps them). */
+            if (point_ops != 0 && point_ops->vertex_buffer != 0) {
                 caps->DevCaps |= V9X_D3DDEVCAPS_HWVERTEXBUFFER;
                 /* And index buffers (2026-12-20): the engine keeps the
                  * static ones on the GPU and draws from them in place
@@ -21413,6 +21462,10 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
                     V9X_D3DFORMAT_OP_OFFSCREEN_RENDERTARGET;
             }
         }
+    }
+    if (ops != 0 && ops->limits != 0 && ops->limits->srgb != 0ul) {
+        v9x_d3d_caps8_srgb(list, count < V9X_D3D_FORMATS8_ROOM
+                                     ? count : V9X_D3D_FORMATS8_ROOM);
     }
     return count;
 }
@@ -22464,6 +22517,7 @@ static DWORD v9x_r3d_describe_texture(const V9X_R3D_ABI_TEXTURE *source,
     /* Direct3D's LOD bias, per-axis address and anisotropy are the
      * Direct3D front end's alone. */
     texture->lod_bias = 0ul;
+    texture->srgb = 0ul;
     texture->address_u = 0ul;
     texture->address_v = 0ul;
     texture->anisotropy = 0ul;
@@ -22589,6 +22643,7 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
     draw->blend_op = 0ul;
     draw->blend_factor = 0ul;
     draw->color_write_off = 0ul;
+    draw->srgb_write = 0ul;
     /* ABI 10: a back buffer made A8R8G8B8 keeps its alpha, and DESTALPHA
      * reads it, on an engine that describes alpha_targets; the mask's
      * alpha bit goes through DirectX 9's colour-write disables, which
@@ -24107,6 +24162,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         if (v9x_hal->engine.pci_device ==
             (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT) {
             name = "Velocity9x GeForce 9500 GT";
+        } else if (v9x_hal->engine.pci_device ==
+                   (DWORD)V9X_PCI_DEVICE_G92_GEFORCEGTS250) {
+            name = "Velocity9x GeForce GTS 250";
         } else if (V9X_NVIDIA_IS_G92(v9x_hal->engine.pci_device)) {
             name = "Velocity9x GeForce 9800 GT";
         } else {
@@ -24569,6 +24627,26 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_finish(v9x_u32 generation)
     return result;
 }
 
+static void *V9X_R3D_CALL v9x_r3d_entry_storage_alloc(v9x_u32 bytes)
+{
+    void *storage;
+
+    /* The table of processes is the HAL's one instance's. */
+    if (!v9x_win16_enter()) {
+        return 0;
+    }
+    storage = v9x_soft_rows_storage_alloc(bytes);
+    v9x_win16_leave();
+    return storage;
+}
+
+/* Without the mutex, which may be refused, and then nobody could say whose the
+ * storage is: this reads and writes the calling process's own entry alone. */
+static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_storage_free(void *storage)
+{
+    return v9x_soft_rows_storage_free(storage) ? 1ul : 0ul;
+}
+
 static const V9X_R3D_INTERFACE v9x_r3d_interface = {
     V9X_R3D_ABI_VERSION,
     sizeof(V9X_R3D_INTERFACE),
@@ -24578,7 +24656,9 @@ static const V9X_R3D_INTERFACE v9x_r3d_interface = {
     v9x_r3d_entry_flush,
     v9x_r3d_entry_finish,
     v9x_r3d_entry_draw_tnl,
-    v9x_r3d_entry_draw_shader
+    v9x_r3d_entry_draw_shader,
+    v9x_r3d_entry_storage_alloc,
+    v9x_r3d_entry_storage_free
 };
 
 /* The export (build-ddraw-hal-dll.ps1 names it). Exact negotiation: the

@@ -1055,7 +1055,29 @@ static void v9x_d3d_eg_table_fog(DWORD color)
     v9x_d3d_eg_fog_floats(color, v9x_d3d_eg_table + V9X_TS_PS11_FOG * 4ul);
 }
 
-/* bytes from memory to the arena, the last dword filled out with zeros. */
+/* The arena is write-combined, and its lines go over the bus whole only
+ * when they are filled whole: rep movsd does that (d3d_hsw.c,
+ * v9x_d3d_hsw_movsd), and what is left of the last line is filled. */
+#define V9X_D3D_EG_LINE_DWORDS 16ul
+
+static void v9x_d3d_eg_movsd(volatile DWORD *dst, const void *src,
+                             DWORD dwords);
+#pragma aux v9x_d3d_eg_movsd = \
+    "cld" \
+    "rep movsd" \
+    parm [edi] [esi] [ecx] \
+    modify exact [edi esi ecx];
+
+static void v9x_d3d_eg_stosd(volatile DWORD *dst, DWORD value, DWORD dwords);
+#pragma aux v9x_d3d_eg_stosd = \
+    "cld" \
+    "rep stosd" \
+    parm [edi] [eax] [ecx] \
+    modify exact [edi ecx];
+
+/* bytes from memory to the arena at the start of a line, and zeros to the
+ * end of the last one: every piece has the whole of its last line to itself
+ * (the arena is given out in 256 bytes, and a table's parts are lines). */
 static void v9x_d3d_eg_arena_put(volatile DWORD *linear, const void *memory,
                                  DWORD bytes)
 {
@@ -1064,15 +1086,15 @@ static void v9x_d3d_eg_arena_put(volatile DWORD *linear, const void *memory,
     DWORD tail = 0ul;
     DWORD index;
 
-    for (index = 0ul; index < whole; ++index) {
-        linear[index] = ((const DWORD *)from)[index];
-    }
+    v9x_d3d_eg_movsd(linear, memory, whole);
     for (index = 0ul; index < (bytes & 3ul); ++index) {
         tail |= (DWORD)from[4ul * whole + index] << (8u * (unsigned)index);
     }
     if ((bytes & 3ul) != 0ul) {
-        linear[whole] = tail;
+        linear[whole++] = tail;
     }
+    v9x_d3d_eg_stosd(linear + whole, 0ul,
+                     (0ul - whole) & (V9X_D3D_EG_LINE_DWORDS - 1ul));
 }
 
 /* The part of a table its program reads: its first rows, and four dwords
@@ -1761,7 +1783,8 @@ static int v9x_d3d_eg_prepare9(const V9X_R3D_DRAW *draw,
     stages.cube = cubes;
     v9x_ts_ps20_constants(shader->program, shader->constants,
                           V9X_R3D_SHADER9_CONSTANTS, &stages,
-                          shader->ints, shader->bools, v9x_d3d_eg_table9);
+                          shader->ints, shader->bools,
+                          run->entry->constant_rows, v9x_d3d_eg_table9);
     v9x_d3d_eg_fog_floats(draw->fog_color,
                           v9x_d3d_eg_table9 +
                               v9x_ts_ps20_table_fog(shader->program));

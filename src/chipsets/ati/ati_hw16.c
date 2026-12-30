@@ -86,8 +86,10 @@ extern const V9X_HW16_DEVICE v9x_si_pitcairn_w7000_device;
 extern const V9X_HW16_DEVICE v9x_si_tahiti_w9000_device;
 /* oland_hw16.c: the same, for the Oland row. */
 void v9x_oland_publish_diagnostics(v9x_hw16_write_fn write);
-/* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan. */
+/* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan, and the
+ * Evergreen and GCN 1 cards' for a monitor past a single link. */
 void V9X_LEAF_FAR v9x_rv515_plan_timing(void);
+void V9X_LEAF_FAR v9x_ati_plan_wide(void);
 extern const V9X_HW16_DEVICE v9x_mach64_vt3_device;
 extern const V9X_HW16_DEVICE v9x_mach64_vt4_device;
 extern const V9X_HW16_DEVICE v9x_ati_4754_device;
@@ -417,6 +419,19 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
      * (ati_timing16.c). */
     if (device == &v9x_rv515_x1300_device) {
         v9x_rv515_plan_timing();
+    }
+    /* A 4K monitor's 1600x1200 and 1920x1080, which these cards' BIOSes pass
+     * over: the same, by their own rule. The integrated ones (Palm, Trinity)
+     * stand on AMD boards, where the plan stops at the host bridge. */
+    if (device == &v9x_evergreen_cedar_device ||
+        device == &v9x_evergreen_cedar_68fa_device ||
+        device == &v9x_evergreen_caicos_device ||
+        device == &v9x_evergreen_caicos_6779_device ||
+        device == &v9x_evergreen_juniper_device ||
+        device == &v9x_evergreen_redwood_device ||
+        device == &v9x_evergreen_turks_device ||
+        v9x_ati_si_row(device)) {
+        v9x_ati_plan_wide();
     }
 }
 

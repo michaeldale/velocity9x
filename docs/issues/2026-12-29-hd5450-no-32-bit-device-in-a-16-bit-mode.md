@@ -20,7 +20,8 @@ began.
 ## Not known
 
 Not this card alone: the t630 (GCN, `1002:9874`) fails the row alike, 80004005h,
-with its older driver and with main `347d8083b` (boots 121 and 122, 2026-12-30).
+with its older driver and with main `347d8083b` (boots 121 and 122, 2026-12-30),
+and so does an HD 7570 (`1002:675D`, M-P2BQPT) with main `9074be2f3`.
 Whether a card of another make does is not known. The engine claims 16 and 32-bit targets as the others do
 (`dwDeviceRenderBitDepth`), and nothing in the driver's log names a refusal.
 

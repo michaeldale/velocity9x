@@ -1940,8 +1940,8 @@ void v9x_gdi_accel_configure(void)
           v9x_driver_pdevice->deBitsPixel != 32))) {
         enabled = 0ul;
     }
-    /* The GT218 draws fill and copy at 8 and 16 bpp (5:6:5) on the HAL's
-     * channel; the family has no other depth. Text stays on the CPU (the
+    /* The GT218 and the G96 draw fill and copy at 8, 16 (5:6:5) and 32 bpp
+     * on the HAL's channel. Text stays on the CPU (the
      * text gate above). Whether the channel is live is asked per
      * operation at gate 8, not here: the HAL may build it later in the
      * boot. */
@@ -2313,19 +2313,25 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
 #endif
 #ifdef V9X_NVIDIA_FAMILY
     } else if (destination_device->deBitsPixel == 32u &&
-               v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV3) {
-        /* The NV3's fill and copy were measured at 32 bpp by the write
-         * probe (docs\decisions\2026-11-02-riva128-2d-engine-writes.md). */
-        op.bytes_per_pixel = 4u;
-        all_ones = 0xfffffffful;
-    } else if (destination_device->deBitsPixel == 32u &&
-               v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
-        /* The NV34's fill and copy were measured at 32 bpp by the write
-         * probe, V9XBLTX and the overlap probe; the builder picks the
-         * surface format by the colour's top byte (nv34_2d.c), and GDI's
-         * X8R8G8B8 colours carry 00 there
+               (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV3 ||
+                v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34 ||
+                v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV50)) {
+        /*
+         * The NV3's fill and copy were measured at 32 bpp by the write
+         * probe (docs\decisions\2026-11-02-riva128-2d-engine-writes.md),
+         * and the NV34's by it, V9XBLTX and the overlap probe; that builder
+         * picks the surface format by the colour's top byte (nv34_2d.c), and
+         * GDI's X8R8G8B8 colours carry 00 there
          * (docs\decisions\2026-12-06-nv34-hal-engine.md). The owner found
-         * the 32 bpp desktop laggy with GDI on the uncached CPU. */
+         * the 32 bpp desktop laggy with GDI on the uncached CPU.
+         *
+         * The NV50's builder takes 32 bpp, and DirectDraw copies and fills
+         * with it there (eng_nv50.c). Left out of this gate, a 9500 GT read
+         * every pixel of a screen copy back over the bus: 35.8 ms for
+         * 256x256, against 0.096 at 16 bpp (M-AM8SGR, 2026-12-30,
+         * docs\issues\
+         * 2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md).
+         */
         op.bytes_per_pixel = 4u;
         all_ones = 0xfffffffful;
 #endif

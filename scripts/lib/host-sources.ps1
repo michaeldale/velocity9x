@@ -422,6 +422,8 @@ function Get-V9xHostSourceNames {
         # Direct3D render state to the neutral draw: the identity, asserted.
         'src\display32\d3d\d3d_state.c',
         'tests\host\test_d3d_state.c',
+        'src\display32\d3d\d3d_share_heap.c',
+        'tests\host\test_d3d_share_heap.c',
         # Table fog as a per-vertex factor in the specular alpha.
         'src\display32\d3d\d3d_fog.c',
         'tests\host\test_d3d_fog.c',
@@ -726,6 +728,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ts_ps20.c',
         'tests\host\test_ts_vs.c',
         'tests\host\test_ga102_ps20.c',
+        'tests\host\test_ga102_vs.c',
+        # DirectX 8's vertex shaders as DirectX 9's, by the same test.
+        'src\display32\d3d\d3d_vs11_sm.c',
         'tests\host\test_eg_3d.c',
         # V9XEG3D /ps11's draws, run in the model before a card.
         'tests\host\test_eg_ps11_draw.c',

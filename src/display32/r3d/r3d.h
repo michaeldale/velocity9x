@@ -323,6 +323,9 @@ typedef struct v9x_r3d_texture {
     v9x_u32 address_u;
     v9x_u32 address_v;
     v9x_u32 anisotropy;
+    /* DirectX 9 only: D3DSAMP_SRGBTEXTURE, the red, green and blue read as
+     * sRGB and made linear. 0 from every other caller. */
+    v9x_u32 srgb;
 } V9X_R3D_TEXTURE;
 
 /* A colour combine past the render interface's, which only the Direct3D
@@ -442,6 +445,9 @@ typedef struct v9x_r3d_draw {
      * is written and DESTALPHA reads it. Zero - every other target and
      * every caller that clears the draw - is Direct3D's alpha of one. */
     v9x_u32 target_alpha;
+    /* DirectX 9 only: D3DRS_SRGBWRITEENABLE, what the draw writes is linear
+     * and stored as sRGB. 0 from every other caller. */
+    v9x_u32 srgb_write;
 } V9X_R3D_DRAW;
 
 /*

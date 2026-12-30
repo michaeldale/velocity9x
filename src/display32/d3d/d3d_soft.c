@@ -1380,6 +1380,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
             sharing.specular = vertices[index].specular & 0x00fffffful;
         }
     }
+    if (explicit_draw) {
+        v9x_soft_rows_hold();
+    }
     rows =v9x_soft_rows_begin(&sharing, vertices, triangle_count);
     for (index = 0ul; index < triangle_count; ++index) {
         V9X_D3D_RASTER_VERTEX own[3];

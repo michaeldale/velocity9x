@@ -8,7 +8,8 @@ the game's own setting. Driver: main `be02f7d77`. Evidence:
 
 The first four changes it asks for and a larger ring were made the same day:
 28.7 frames a second for 15.8 ([three](#the-first-three-made),
-[two](#a-larger-ring-and-only-what-changed)).
+[two](#a-larger-ring-and-only-what-changed)). Less work for the processor
+[after that](#less-work-for-the-processor) gives 31.2.
 
 ## Measured
 
@@ -168,6 +169,95 @@ The driver still has over 80% of the samples: copying vertices and constants
 18%, register reads 13%, finding textures by handle 9%. The card's own limit is
 not reached.
 
-Every Evergreen card and Trinity share this code; only the HD 5450 has run it.
-A Caicos, which a change to these flushes hung once, should run V9XD32 before a
-release.
+## Ashore
+
+Where the boat lands, bushes and palms close by, standing still; the installed
+build `6d1a3464c` (the pointer's work on top of these changes, boot 225), which
+draws the start and the shore right and gives 28.8 frames a second at the start.
+A frame grabbed before and one after the 20 seconds show the same view.
+
+| Milliseconds a frame | Start, 1024x768 | Shore, 1024x768 | Shore, 640x480 |
+|---|---|---|---|
+| Whole frame | 34.7 | 38.6 | 33.1 |
+| Frames a second | 28.8 | 25.9 | 30.2 |
+| The game and Windows | 6.1 | 5.9 | 6.0 |
+| Register reads | 5.6 | 7.3 | 2.1 |
+| Copies to the card | 6.1 | 7.4 | 7.2 |
+| State gathered and compared | 4.2 | 4.6 | 4.4 |
+| Textures found by handle | 3.3 | 2.5 | 2.9 |
+| Constants laid out | 1.6 | 1.7 | 1.7 |
+| The rest of the engine's work a draw | 3.0 | 3.5 | 3.2 |
+| The core's | 4.4 | 5.1 | 4.9 |
+| Commands into the ring | 0.5 | 0.6 | 0.6 |
+
+The shore is not much slower. At the small size only the register reads change,
+7.3 to 2.1, and that is nearly all of the 5.5 ms gained: what is left of the
+reads is now waiting for the card, some 5 ms a frame here. Everything else is
+the processor's and stays: about 31 ms, so 32 frames a second is near the most
+this path gives on this PC however fast the card.
+
+Which wait it is was not measured: the arena's turn, the ring, or the drains
+before clears and flips. The arena's turn cost 0.3 ms when the card was idle most
+of the frame; it may cost more now that it is not.
+
+Not looked at: a fight, indoors, the jungle further in.
+
+## Less work for the processor
+
+Four changes, one build (boot 226), with main's pointer fix but not the later one
+of `6d1a3464c`, which was in the figures before:
+
+- **Textures by handle.** The table looked for a handle from the slot of its own
+  number. The game has two DirectDraw objects, each numbering from 1, so the
+  second's lay behind all of the first's and every lookup walked them, some 80
+  slots going by where the samples fell. The slot is now a hash of both. A host
+  test with two objects of 2,500 handles failed before. This table is every
+  card's.
+- **The state filter** compares a register with the card's as it is set, and
+  looks at the draw only at what differed or what the last draw left. It puts
+  the same dwords as before in the host test's 4,000 draws.
+- **Pixel shader constants** are laid out for the rows the program reads.
+- **Copies** use the string move and fill the last 64 bytes of each piece with
+  zeros, so that no line goes over the bus in parts.
+
+| Milliseconds a frame, 1024x768 | Start, before | Start, after | Shore, before | Shore, after |
+|---|---|---|---|---|
+| Whole frame | 34.7 | 32.1 | 38.6 | 34.0 |
+| Frames a second | 28.8 | 31.2 | 25.9 | 29.4 |
+| Register reads | 5.6 | 8.6 | 7.3 | 9.2 |
+| Copies to the card | 6.1 | 5.8 | 7.4 | 6.8 |
+| State gathered and compared | 4.2 | 3.1 | 4.6 | 3.5 |
+| Textures found by handle | 3.3 | 0.2 | 2.5 | 0.2 |
+| Constants laid out | 1.6 | 0.7 | 1.7 | 0.7 |
+
+Without the reads the processor's part went from 29.1 to 23.5 ms at the start and
+from 31.3 to 24.8 on the shore. Some 2 to 3 ms of it came back as reads: the
+processor is ahead of the card more often and waits. The copies gained little,
+so the lines sent in parts were not most of their cost.
+
+The start and the shore look right. V9XD9 191, `/hwvs` 86 and `/lost` 4 pass, none
+failing; V9XD32 as before. 3DMark03 was not run again on this card.
+
+The handle slots are every card's. On the HP t630 (GCN, `1002:9874`) main
+`45abd801a` (boot 128) gives the verdicts the driver before it gave (boot 127): V9XD9
+191, `/hwvs` 86, `/lost` 4 and V9XD32 38 pass, none failing, `/bpp16` failing T26 on
+both. 3DMark03 runs to its score and its four games look right in the frames taken
+through it; with those the score, 2,333, is not one to compare. No card of
+another make has run them.
+
+## On an HD 7570
+
+The same day, main `9074be2f3` on M-P2BQPT (remote help), an HD 7570 (Turks,
+`1002:675D`), boot 143, over release 1.13.1. It is the first run of the vertex
+path and of these changes on another card of the group. V9XD9 191 rows, `/hwvs`
+86, `/lost` 4 and V9XD32 38 pass, none failing; V9XD32 `/bpp16` fails T26, as the
+HD 5450 and the t630 do. 3DMark 2001 SE, DirectX 8, runs to 4,900; two days
+before, on main `a76895ace`, it gave 3,691. Its lobby and Nature look right in
+the frames taken. How much of the gain is from these changes and how much from
+others since is not separated.
+
+No DirectX 9 game's picture has been seen on it: AquaMark 3 is no longer on that
+PC. The hills lost on the HD 5450 passed every test program, so that is owed.
+
+Every Evergreen card and Trinity share this code. A Caicos, which a change to
+these flushes hung once, should run V9XD32 before a release.

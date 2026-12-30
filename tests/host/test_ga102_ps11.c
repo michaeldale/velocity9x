@@ -171,8 +171,13 @@ static void zero_env(V9X_PS11_ENV *env)
     memset(env, 0, sizeof(*env));
 }
 
-/* The header names each varying the program reads as perspective, and no
- * other; and says whether it discards and writes a depth. */
+/* Drawn flat: the colours' eight floats, less v1's alpha, the fog. */
+static v9x_u32 flat_on;
+#define FLAT_END ((0x80ul + 7ul * 4ul) / 4ul)
+
+/* The header names each varying the program reads as perspective or, of a
+ * flat triangle's colours, as constant, and no other; and says whether it
+ * discards and writes a depth. */
 static void check_header(const char *name, const struct ga102_sim *sim,
                          const V9X_PS11_PROGRAM *program)
 {
@@ -183,7 +188,11 @@ static void check_header(const char *name, const struct ga102_sim *sim,
     for (at = 0x80ul / 4ul; at < 0xe0ul / 4ul; ++at) {
         code = (program_words[6ul + (at - 0x20ul) / 16ul] >>
                 (((at - 0x20ul) % 16ul) * 2ul)) & 3ul;
-        if (code != (sim->in_read[at] != 0ul ? 2ul : 0ul)) {
+        /* Read plainly 1 and flat 2; named perspective 2 and flat 1. */
+        if (code != (sim->in_read[at] != 0ul ? 3ul - sim->in_read[at]
+                                             : 0ul) ||
+            (code != 0ul &&
+             (code == 1ul) != (flat_on != 0ul && at < FLAT_END))) {
             right = 0;
         }
     }
@@ -198,8 +207,8 @@ static void check_header(const char *name, const struct ga102_sim *sim,
     CHECK(program_words[18] == 0xful);
 }
 
-static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
-                          const V9X_PS11_ENV *env, v9x_u32 expect_killed_some)
+static void check_shaded(const char *name, const V9X_PS11_PROGRAM *program,
+                         const V9X_PS11_ENV *env, v9x_u32 expect_killed_some)
 {
     static struct ga102_sim sim;
     struct v9x_ga102_ps11_desc desc;
@@ -217,6 +226,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
     desc.projected = env->projected;
     desc.unbound = env->unbound;
     desc.fog = fog_on;
+    desc.flat = flat_on;
     cube_stages = env->cube;
     status = v9x_ga102_ps11_build(program_words, PROGRAM_WORDS, program,
                                   &desc, &built);
@@ -264,8 +274,10 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
                 } else {
                     pixel.tc[a - 2ul][c] = value;
                 }
-                sim.in[V9X_GA102_ATTR_GENERIC(a) / 4ul + c] =
-                    as_bits(value * WEIGHT);
+                /* A flat one comes as it is. */
+                sim.in[V9X_GA102_ATTR_GENERIC(a) / 4ul + c] = as_bits(
+                    flat_on != 0ul && 4ul * a + c < 7ul ? value
+                                                        : value * WEIGHT);
             }
         }
         kept = v9x_ps11_run_depth(program, env, &pixel, interpreter_texel, 0,
@@ -330,6 +342,15 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
     if (bad) {
         ++failures;
     }
+}
+
+static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
+                          const V9X_PS11_ENV *env, v9x_u32 expect_killed_some)
+{
+    check_shaded(name, program, env, expect_killed_some);
+    flat_on = 1ul;
+    check_shaded(name, program, env, expect_killed_some);
+    flat_on = 0ul;
 }
 
 static void check_case(const char *name, const V9X_PS11_ENV *env,

@@ -4,7 +4,7 @@ Date: 2026-12-30. Status: open. The square (1) is fixed, measured on the HP t630
 (R7E, `1002:9874`) and an HD 5450 (`1002:68F9`); what is left of it is a pointer
 moved while the card is still painting the page. The missing pointer (2) is
 measured on the t630 and not fixed. The pointer gone for part of a refresh (3)
-has a fix, written from reading and never shown on a card that has the fault.
+was shown on M-VEYK4N and is fixed there.
 
 ## Reported
 
@@ -115,7 +115,7 @@ as a queued frame may still be drawing. The GCN cards queue
 has none there, but for what GDI puts in its own page. The HD 4600 queues too, by
 reading; not run.
 
-## 3. Gone for part of a refresh: a fix, the fault itself not shown yet
+## 3. Gone for part of a refresh: shown and fixed on the Cezanne
 
 By reading, `v9x_flip_cursor_put_back` takes the pointer out of the old page at
 the Flip call, before the new page's address is written. Where the card takes the
@@ -151,12 +151,33 @@ the counter in its four captured frames reads 6 to 23, with the capture running.
 It draws no Windows pointer in the level, so it says
 nothing about the pointer.
 
+### On the card that has the fault
+
+M-VEYK4N, Cezanne `1002:1638`, the same day, `02b9fd2e5` (boot 372) and then
+`6d1a3464c` (boot 373). Pages still on screen whose pointer was already gone:
+
+| 237 flips a case | `02b9fd2e5` | `6d1a3464c` |
+|---|---|---|
+| Two pages, still | 118 | 0 |
+| Two pages, SetCursor each frame | 118 | 0 |
+| Two pages, shape changing | 118 | 0 |
+| Three pages, still | 158 | 0 |
+| Two or three pages, moving | 0 | 0 |
+
+- The square: at most 720 pixels in the pointer's cell before, 115 after; the
+  arrow is 105.
+- Moving, on the fix, up to 10 pixels in one row beside the pointer are two frames
+  old in 114 of 237 frames with two pages, and up to 9 in 74 with three. In the
+  frames looked at the driver's own copy holds a larger old block there. The run
+  before painted every frame the same colour and could not see such pixels, so
+  whether this is new is not known; nor is the cause.
+- Release probes pass there but for V9XD32 `/bpp16` T26, which fails on main too.
+- The owner has not said yet how Settlers IV looks.
+
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- `flipptr.c` on M-VEYK4N, on the driver there now and then on these fixes. It is
-  refused unless built for the driver it runs on: the shared block grew with
-  both.
 - FS98 and Settlers IV on the fixes.
+- The old pixels beside a moving pointer on the Cezanne.
 - The pointer on queued flips.

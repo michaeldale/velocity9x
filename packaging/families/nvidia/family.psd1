@@ -243,9 +243,9 @@
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'hardware-nv50'
             EngineType = 'NV50'
-            # No FLIP until this card's BIOS has been read (gt218_hw16.c).
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'D3D')
-            # The G96's; this card's 4F00h answer is not known.
+            # FLIP from a GTS 250's BIOS (gt218_hw16.c).
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
+            # What the GTS 250's VBE reports through 4F00h, and the G96's.
             VideoMemoryBytes = 14680064
 
             Modes = @(
@@ -265,7 +265,8 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_g92_device')
-            # pci.ids gives all four ids this name.
+            # pci.ids gives the first four ids this name; the GTS 250 is the
+            # same chip, surveyed by its owner (GitHub issue 100).
             Aliases = @(
                 @{ DeviceId = '0601'
                    Name = 'NVIDIA GeForce 9800 GT (0601)'
@@ -276,6 +277,9 @@
                 @{ DeviceId = '0414'
                    Name = 'NVIDIA GeForce 9800 GT (0414)'
                    DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT (0414)' }
+                @{ DeviceId = '0615'
+                   Name = 'NVIDIA GeForce GTS 250'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce GTS 250' }
             )
         }
         @{
@@ -479,6 +483,8 @@
             @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
+            # The gamma hook's body: _TEXT has no room (nvidia_gamma16.c).
+            @{ Name = 'nvidia_gamma16'; Path = 'src\chipsets\nvidia\nvidia_gamma16.c'; CodeSegment = 'LEAFCODE' }
             # The memory splits are in LEAFCODE since the RTX 3080's row
             # took _TEXT past its budget (leaf16.h).
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c'; CodeSegment = 'LEAFCODE' }
@@ -500,8 +506,10 @@
             @{ Name = 'ddi'; Path = 'src\display16\ddi.c' }
             @{ Name = 'sswitch16'; Path = 'src\display16\sswitch16.c'; CodeSegment = 'SSWCODE' }
             @{ Name = 'dd16'; Path = 'src\display16\dd16.c' }
-            # The HAL's 2D builder, for gdi_accel.c's NV3 arm.
-            @{ Name = 'nv3_2d'; Path = 'src\chipsets\nvidia\nv3_2d.c' }
+            # The HAL's 2D builder, for gdi_accel.c's NV3 arm. In LEAFCODE
+            # since _TEXT had 16 bytes of its budget left, fewer than a
+            # "-dirty" build name takes (leaf16.h).
+            @{ Name = 'nv3_2d'; Path = 'src\chipsets\nvidia\nv3_2d.c'; CodeSegment = 'LEAFCODE' }
             # The HAL's NV50 push builders, for gdi_accel.c's GT218 arm, in a
             # segment of their own to keep _TEXT under its budget; every
             # call in is far (velocity9x\nv50_chan.h, V9X_NV50_FAR).

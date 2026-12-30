@@ -11,13 +11,15 @@
  * g94_bus_hwsq_exec runs it; V9XN5MM /reclock ran the same 19 words there
  * and read 550/1400 back.
  *
- * The list is built only from the exact state measured: chipset 96h, both
- * PLLs on the 100 MHz PCIe reference, core and shader on their PLLs at
- * POST's coefficients, the VID line at VID 0, and the card's own VBIOS
- * naming 550/1400 as its level 3. Any other card or state gets an empty
- * list and keeps its clocks: a 9500 GT whose VBIOS asks for other clocks
- * (GitHub 39's, 62.94.1F.00.00, runs its shader at 1375 under NVIDIA's
- * driver) is not raised to another board's.
+ * The list is built only from the state measured: chipset 96h, both PLLs on
+ * the 100 MHz PCIe reference, core and shader on their PLLs at POST's
+ * coefficients. The clocks set are the card's own VBIOS's level 3, or the
+ * nearest the PLLs reach below it: GitHub 39's 9500 GT (62.94.1F.00.00)
+ * asks for 550/1375, and gets 550/1350. And only at a voltage no lower
+ * than that level's, by the VBIOS's voltage table and the GPIO lines its
+ * DCB names; the voltage is never moved, because no board was measured
+ * doing it. Any other card or state gets an empty list and keeps its
+ * clocks.
  *
  * Also here, for the clock record: the three clocks decoded from their
  * registers by nouveau's nv50_clk_read rules, and the perf table's level 3
@@ -57,12 +59,34 @@ struct v9x_nv50_clk_input {
     v9x_u32 spll_coef;      /* 4024h */
     v9x_u32 nvpll_ctrl;     /* 4028h */
     v9x_u32 nvpll_coef;     /* 402Ch */
-    v9x_u32 gpio_0_7;       /* E104h */
+    v9x_u32 gpio_0_7;       /* E104h; for the record and the rule for the
+                             * measured board, below */
     /* The card's VBIOS's perf level 3 (v9x_nv50_perf_level3), 0 when it
      * was not read: then the list is empty. */
     v9x_u32 level3_core_khz;
     v9x_u32 level3_shader_khz;
+    /* The voltage that level asks for and the one the VID lines select now
+     * (v9x_nv50_volt_read), in microvolts; 0 when not known. */
+    v9x_u32 level3_uv;
+    v9x_u32 now_uv;
+    /* Non-zero when the VBIOS's tables were read and give no VID line
+     * (v9x_nv50_volt_read, fixed). */
+    v9x_u32 volt_fixed;
 };
+
+/*
+ * Whether the voltage allows level 3: V9X_NV50_CLK_VOLT_OK, _LOW (known to
+ * be below what the level asks for) or _UNKNOWN. A board without a VID
+ * line has one voltage, for every level, and its level names none: that is
+ * OK. GitHub 39's is one, and runs that level under NVIDIA's driver. When the VBIOS's voltage
+ * was not read, only the board measured passes, by its own level 3 (550 and
+ * 1400) and its own VID line (GPIO 5 low, 1.00 V).
+ */
+#define V9X_NV50_CLK_VOLT_UNKNOWN 0ul
+#define V9X_NV50_CLK_VOLT_LOW     1ul
+#define V9X_NV50_CLK_VOLT_OK      2ul
+
+v9x_u32 v9x_nv50_clk_voltage(const struct v9x_nv50_clk_input *input);
 
 /*
  * Build the list into ops (room for max). *count is 0 when the clocks are
@@ -144,10 +168,43 @@ struct v9x_nv50_perf_level {
     v9x_u32 core_khz;
     v9x_u32 shader_khz;
     v9x_u32 memory_khz;
+    v9x_u32 microvolts;     /* what the level asks for */
 };
 
 v9x_status v9x_nv50_perf_level3(v9x_nv50_rom_read8 read8, void *context,
                                 v9x_u32 rom_bytes,
                                 struct v9x_nv50_perf_level *level);
+
+/*
+ * The voltage the card runs at, by nouveau's nvbios_volt_parse,
+ * dcb_gpio_parse and nvkm_voltgpio_get: the VBIOS's voltage table names the
+ * VID bits in use and a voltage for each VID, and the DCB's GPIO table the
+ * line behind each bit. Voltage table version 20h and DCB GPIO table 40h
+ * only, M-Z2T02D's; any other leaves *found clear, as does a VID that no
+ * entry names. A VID bit without a GPIO is dropped, as nouveau does. With
+ * none left the voltage is not known but cannot be selected either, and
+ * fixed is set. gpio is the four line registers.
+ */
+#define V9X_NV50_GPIO_REGS        4ul
+#define V9X_NV50_GPIO_REG_0_7     0x00e104ul
+#define V9X_NV50_GPIO_REG_8_15    0x00e108ul
+#define V9X_NV50_GPIO_REG_16_23   0x00e280ul
+#define V9X_NV50_GPIO_REG_24_31   0x00e284ul
+
+struct v9x_nv50_volt {
+    v9x_u32 found;
+    v9x_u32 version;        /* the voltage table's */
+    v9x_u32 gpio_version;   /* the DCB GPIO table's */
+    v9x_u32 fixed;          /* both tables read, no bit has a line */
+    v9x_u32 vid_wanted;     /* the bits the voltage table names */
+    v9x_u32 vid_mask;       /* those of them with a line */
+    v9x_u32 vid0_entry;     /* the DCB entry of VID bit 0, 0 without one */
+    v9x_u32 vid;
+    v9x_u32 microvolts;
+};
+
+v9x_status v9x_nv50_volt_read(v9x_nv50_rom_read8 read8, void *context,
+                              v9x_u32 rom_bytes, const v9x_u32 *gpio,
+                              struct v9x_nv50_volt *volt);
 
 #endif

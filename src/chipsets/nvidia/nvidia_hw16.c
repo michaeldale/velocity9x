@@ -44,6 +44,7 @@ extern const V9X_HW16_DEVICE v9x_g92_device;
 extern const V9X_HW16_DEVICE v9x_g92_0601_device;
 extern const V9X_HW16_DEVICE v9x_g92_0614_device;
 extern const V9X_HW16_DEVICE v9x_g92_0414_device;
+extern const V9X_HW16_DEVICE v9x_g92_0615_device;
 extern const V9X_HW16_DEVICE v9x_gf108_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
 extern const V9X_HW16_DEVICE v9x_ga102_device;
@@ -98,12 +99,13 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_g92_0601_device,
     &v9x_g92_0614_device,
     &v9x_g92_0414_device,
+    &v9x_g92_0615_device,
     &v9x_gf108_device,
     &v9x_nv34_device,
     &v9x_ga102_device
 };
 #define V9X_NVIDIA_TESLA_FIRST 1u
-#define V9X_NVIDIA_TESLA_COUNT 14u
+#define V9X_NVIDIA_TESLA_COUNT 15u
 
 /*
  * The VESA-standard rows. Every mode number is in the STB Velocity 128 ZXV
@@ -371,6 +373,29 @@ static unsigned long v9x_nvidia_measure_video_memory(
     return v9x_gt218_measure_video_memory(mapped_bytes, reported_bytes);
 }
 
+/* nvidia_gamma16.c, in LEAFCODE: which rows have a DAC the pixels go
+ * through, and the writes. The ops table's hooks are near pointers, so they
+ * point here and these call the bodies far. */
+extern unsigned short V9X_LEAF_FAR v9x_nvidia_load_gamma_leaf(
+    const unsigned char *table);
+extern unsigned short V9X_LEAF_FAR v9x_nvidia_gamma_device_leaf(
+    const V9X_HW16_DEVICE *device);
+
+static unsigned short v9x_nvidia_load_gamma(volatile unsigned char *registers,
+                                            unsigned long register_bytes,
+                                            const unsigned char *table)
+{
+    /* The VGA ports, not the register window. */
+    (void)registers;
+    (void)register_bytes;
+    return v9x_nvidia_load_gamma_leaf(table);
+}
+
+static unsigned short v9x_nvidia_gamma_device(const V9X_HW16_DEVICE *device)
+{
+    return v9x_nvidia_gamma_device_leaf(device);
+}
+
 const V9X_HW16_OPS v9x_hw16 = {
     "nvidia",
     v9x_nvidia_devices,
@@ -409,5 +434,7 @@ const V9X_HW16_OPS v9x_hw16 = {
     0u,
     /* 4F00h's size on the RIVA 128; the BAR1 mapping on the GT218. */
     v9x_nvidia_measure_video_memory,
-    v9x_nvidia_place_desktop
+    v9x_nvidia_place_desktop,
+    v9x_nvidia_load_gamma,
+    v9x_nvidia_gamma_device
 };

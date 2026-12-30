@@ -84,3 +84,34 @@ Fixed in source (branch g96-clocks-vram-page), not run on a card:
 The same evidence showed the card at its POST clocks under 1.2.0 and the
 reclock aiming at another board's level 3:
 [2026-12-05-g96-reclock-another-boards-level3.md](2026-12-05-g96-reclock-another-boards-level3.md).
+
+## 2026-12-30: the DAC read on the reporter's card, and a hook written
+
+M-AM8SGR, the reporter's PC on 1.13.1, 1280x1024x32. A test program read the
+VGA DAC's 256 entries through 3C7h and 3C9h: a ramp from 0 to 255, equal in red,
+green and blue, eight bits wide, the same on two reads. Halved and written back,
+it read as written, and after five seconds the first table went back in whole
+([before](../probe/github-39-9500gt-gamma-2026-12-30/dac-before.txt),
+[the dimmed run](../probe/github-39-9500gt-gamma-2026-12-30/dac-dim.txt)).
+
+That the ramp is there says the BIOS loads it for these modes. On the HP t630,
+whose desktop looked right, the same program found an old 256-colour palette in
+it, so there the pixels do not go through this table. **Whether the monitor went dark is for the owner to
+say; they were asked and have not answered yet.** A screenshot cannot show it.
+
+Written on branch g96-gamma: `nvidia_gamma16.c` loads a ramp through the DAC's
+ports, and the 9500 GT's row alone claims `C1_GAMMA_RAMP`. The width, six or
+eight bits, is read back from the last entry each time. Host-tested against a DAC
+of either width. Not run on a card. If the screen did not go dark, this hook is
+wrong and goes.
+
+## 2026-12-30, later: SetDeviceGammaRamp reaches the DAC
+
+`d9eb2c715` on the same PC. `V9XGAMMA /keep`: `DDCAPS2_PRIMARYGAMMA` is set, the
+ramp reads as the identity, `SetDeviceGammaRamp` answers 1, and reads back 1.5 times
+brighter. A read of the DAC while it held shows that ramp, entry 60 at 90, 120 at
+180, 180 at 255; `/identity` put the straight one back. GDI's
+`CM_GAMMA_RAMP` still reads 0, though the call works.
+
+Open: that the monitor follows, and Unreal Tournament's slider. Both are the
+reporter's to see; asked, no answer yet.

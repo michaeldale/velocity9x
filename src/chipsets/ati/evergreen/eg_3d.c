@@ -644,14 +644,14 @@ void v9x_eg_pm4_shadow_forget(struct v9x_eg_pm4_shadow *shadow)
     shadow->known = 0ul;
 }
 
-/* A new draw's registers are gathered from here. */
+/* A new draw's registers are gathered from here: the last one's are in
+ * last. What a draw that was never put left in now is gone with the shadow. */
 static void v9x_eg_shadow_next(struct v9x_eg_pm4_shadow *shadow)
 {
-    v9x_u32 word;
+    v9x_u32 block;
 
-    ++shadow->draw;
-    for (word = 0ul; word < V9X_EG_SHADOW_WORDS; ++word) {
-        shadow->dirty[word] = 0ul;
+    for (block = 0ul; block < V9X_EG_SHADOW_WORDS; ++block) {
+        shadow->dirty[block] = 0ul;
     }
 }
 
@@ -701,16 +701,32 @@ static void v9x_eg_shadow_cleared(struct v9x_eg_pm4_shadow *shadow,
     for (reg = 0ul; reg < V9X_EG_SHADOW_WORDS; ++reg) {
         shadow->before[reg] = 0ul;
     }
+    for (reg = 0ul; reg < V9X_EG_SHADOW_BLOCKS; ++reg) {
+        shadow->now[reg] = 0u;
+        shadow->last[reg] = 0u;
+        shadow->differ[reg] = 0u;
+    }
     shadow->known = 1ul;
 }
 
 static void v9x_eg_shadow_want(struct v9x_eg_pm4_shadow *shadow, v9x_u32 reg,
                                const v9x_u32 *values, v9x_u32 count)
 {
+    v9x_u32 block;
+    v9x_u8 bit;
+
     for (; count != 0ul; --count, ++reg, ++values) {
-        shadow->want_stamp[reg] = shadow->draw;
-        shadow->want[reg] = *values;
-        shadow->dirty[reg >> 8] |= 1ul << ((reg >> 3) & 31ul);
+        block = reg >> 3;
+        bit = (v9x_u8)(1u << (reg & 7ul));
+        shadow->now[block] |= bit;
+        shadow->dirty[block >> 5] |= 1ul << (block & 31ul);
+        if (shadow->have[reg] == *values &&
+            shadow->have_stamp[reg] == shadow->epoch) {
+            shadow->differ[block] &= (v9x_u8)~bit;
+        } else {
+            shadow->differ[block] |= bit;
+            shadow->want[reg] = *values;
+        }
     }
 }
 
@@ -723,27 +739,33 @@ static void v9x_eg_shadow_commit(struct v9x_eg_pm4 *stream)
     v9x_u32 word;
     v9x_u32 bits;
     v9x_u32 block;
+    v9x_u32 look;
     v9x_u32 reg;
     v9x_u32 value;
-    v9x_u32 n;
 
     for (word = 0ul; word < V9X_EG_SHADOW_WORDS; ++word) {
         bits = shadow->dirty[word] | shadow->before[word];
-        for (block = 0ul; bits != 0ul; ++block, bits >>= 1) {
+        for (block = word * 32ul; bits != 0ul; ++block, bits >>= 1) {
             if ((bits & 1ul) == 0ul) {
                 continue;
             }
-            reg = (word * 32ul + block) * 8ul;
-            for (n = 0ul; n < 8ul; ++n, ++reg) {
-                if (shadow->want_stamp[reg] == shadow->draw) {
+            /* What this draw changes, and what the last one set and this
+             * one leaves. */
+            look = shadow->differ[block] |
+                   (shadow->last[block] & ~(v9x_u32)shadow->now[block]);
+            for (reg = block * 8ul; look != 0ul; ++reg, look >>= 1) {
+                if ((look & 1ul) == 0ul) {
+                    continue;
+                }
+                if ((shadow->differ[block] & (1u << (reg & 7ul))) != 0u) {
                     value = shadow->want[reg];
                 } else if (shadow->has_default[reg] != 0ul) {
                     value = shadow->value[reg];
+                    if (shadow->have_stamp[reg] == shadow->epoch &&
+                        shadow->have[reg] == value) {
+                        continue;
+                    }
                 } else {
-                    continue;
-                }
-                if (shadow->have_stamp[reg] == shadow->epoch &&
-                    shadow->have[reg] == value) {
                     continue;
                 }
                 shadow->have_stamp[reg] = shadow->epoch;
@@ -761,6 +783,9 @@ static void v9x_eg_shadow_commit(struct v9x_eg_pm4 *stream)
                     V9X_EG_P3_SET_CONTEXT_REG, stream->count - at - 1ul);
                 end = reg + 1ul;
             }
+            shadow->last[block] = shadow->now[block];
+            shadow->now[block] = 0u;
+            shadow->differ[block] = 0u;
         }
         shadow->before[word] = shadow->dirty[word];
     }

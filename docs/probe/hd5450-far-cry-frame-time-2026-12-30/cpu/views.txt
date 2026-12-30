@@ -1,0 +1,12 @@
+                                         start after shore after
+whole frame                                     32.1        34.0
+outside the driver                               6.0         5.2
+register reads                                   8.6         9.2
+copies to the card                               5.8         6.8
+state filter                                     3.1         3.5
+texture handles                                  0.2         0.2
+ring writes                                      0.5         0.5
+constants laid out                               0.7         0.7
+per-draw set-up in d3d_eg                        3.0         3.4
+the core (d3d_core, d3d_vp, d3d_ps9)             4.1         4.5
+driver, rest                                     0.0         0.0

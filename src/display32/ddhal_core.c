@@ -14,6 +14,7 @@
  */
 #include "ddhal_internal.h"
 #include "d3d/d3d_dp2_ring.h"
+#include "d3d/d3d_soft_rows.h"
 #include "velocity9x/drawnote.h"
 #include "velocity9x/trace_fold.h"
 #include "velocity9x/vsync.h"
@@ -2567,6 +2568,8 @@ static DWORD v9x_lock_kind(const V9X_DD_SURFACE_LCL *surface)
 
 static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
 {
+    DWORD address;
+
     v9x_trace_enter(V9X_TRACE_LOCK, data->dwFlags);
     if (v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.lock_kind[
@@ -2605,6 +2608,16 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
     v9x_shadow_note_lock(data);
     data->ddRVal = V9X_DD_OK;
     v9x_trace_exit(V9X_TRACE_LOCK, data->ddRVal);
+    /* A format DirectDraw cannot place a rectangle in: it handed out an
+     * address outside the surface, and Portal's lightmaps were written there
+     * (docs\issues\2026-12-30-float-texture-lock-address.md). */
+    address = v9x_d3d_lock_address(
+        (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+        data->bHasRect != 0ul ? data->rArea : 0);
+    if (address != 0ul) {
+        data->lpSurfData = address;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
@@ -4391,8 +4404,10 @@ BOOL __stdcall V9xHalEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
      * reserved at detach means the process is exiting, not FreeLibrary. */
     if (reason == DLL_PROCESS_ATTACH) {
         v9x_watch_attach(instance);
+        v9x_soft_rows_loading();
     } else if (reason == DLL_PROCESS_DETACH) {
         v9x_watch_detach(reserved != 0);
+        v9x_soft_rows_unloading(reserved != 0);
     }
     /* Keep the linker-visible reference to the build marker. */
     return v9x_hal_build_id[0] != '\0';

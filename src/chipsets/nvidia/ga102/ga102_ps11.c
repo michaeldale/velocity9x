@@ -653,6 +653,8 @@ static void v9x_ga102_ps11_inputs(V9X_GA102_PS11_GEN *gen, v9x_u32 *header,
     v9x_u32 reg;
     v9x_u32 set;
     v9x_u32 c;
+    /* The colours' eight, less the fog factor's. */
+    v9x_u32 flat = gen->desc->flat != 0ul ? 7ul : 0ul;
 
     v9x_ga102_sh_ipa(sh, w, V9X_GA102_PS11_ATTR_W, V9X_GA102_SH_IPA_PASS);
     v9x_ga102_sh_mufu(sh, w, V9X_GA102_SH_MUFU_RCP, w);
@@ -662,18 +664,25 @@ static void v9x_ga102_ps11_inputs(V9X_GA102_PS11_GEN *gen, v9x_u32 *header,
         if ((sets & (1ul << set)) == 0ul) {
             continue;
         }
-        v9x_ga102_sph_pixel_in(header, V9X_GA102_ATTR_GENERIC(set), 4ul,
-                               V9X_GA102_INTERP_PERSPECTIVE);
         for (c = 0ul; c < 4ul; ++c) {
+            v9x_ga102_sph_pixel_in(header,
+                                   V9X_GA102_ATTR_GENERIC(set) + 4ul * c, 1ul,
+                                   4ul * set + c < flat ?
+                                       V9X_GA102_INTERP_FLAT :
+                                       V9X_GA102_INTERP_PERSPECTIVE);
             v9x_ga102_sh_ipa(sh, R(V9X_GA102_PS11_R_V + 4ul * set + c),
                              V9X_GA102_ATTR_GENERIC(set) + 4ul * c,
-                             V9X_GA102_SH_IPA_PASS);
+                             4ul * set + c < flat ? V9X_GA102_SH_IPA_FLAT :
+                                                    V9X_GA102_SH_IPA_PASS);
         }
     }
     for (set = 0ul; set < 2ul + V9X_GA102_PS11_STAGES; ++set) {
         for (c = 0ul; c < 4ul && (sets & (1ul << set)) != 0ul; ++c) {
             reg = R(V9X_GA102_PS11_R_V + 4ul * set + c);
-            v9x_ga102_sh_fmul_rz(sh, reg, reg, w);
+            /* A flat one is a corner's own value, not over w. */
+            if (4ul * set + c >= flat) {
+                v9x_ga102_sh_fmul_rz(sh, reg, reg, w);
+            }
         }
     }
 }

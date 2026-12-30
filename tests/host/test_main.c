@@ -160,6 +160,9 @@ unsigned int v9x_run_d3d_zfixed_tests(void);
  * refusals and its Gouraud interpolation, same convention. */
 unsigned int v9x_run_d3d_raster_tests(void);
 
+/* tests\host\test_d3d_share_heap.c: texture storage for VelocityCore. */
+unsigned int v9x_run_d3d_share_heap_tests(void);
+
 /* tests\host\test_d3d_soft_queue.c: its draws queued for several processors
  * leave the bytes of drawing them in order. */
 unsigned int v9x_run_d3d_soft_queue_tests(void);
@@ -673,6 +676,9 @@ unsigned int v9x_run_ts_vs_tests(void);
 
 /* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
 unsigned int v9x_run_ga102_ps20_tests(void);
+
+/* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
+unsigned int v9x_run_ga102_vs_tests(void);
 
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
@@ -1799,6 +1805,7 @@ int main(int argc, char **argv)
     puts("SKIP: ViRGE x87 depth conversion (requires Open Watcom)");
 #endif
     failures += v9x_run_d3d_raster_tests();
+    failures += v9x_run_d3d_share_heap_tests();
     failures += v9x_run_d3d_soft_queue_tests();
     failures += v9x_run_soft_census_tests();
     failures += v9x_run_r3d_cull_tests();
@@ -1974,6 +1981,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_ps20_tests();
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
+    failures += v9x_run_ga102_vs_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

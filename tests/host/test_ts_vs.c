@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "ts_sim.h"
+#include "ga102_vs_check.h"
 #include "ts_vs_check.h"
 #include "velocity9x/eg_shader.h"
 #include "velocity9x/ts_vs.h"
@@ -211,7 +212,9 @@ static unsigned int check_vs(const char *name, const V9X_SM_PROGRAM *program,
             return 1u;
         }
     }
-    return 0u;
+    /* The RTX 3080's translation of the same. */
+    return v9x_ga102_check_vs(name, program, c, c_count, input, want, with,
+                              tolerance);
 }
 
 unsigned int v9x_ts_check_vs(const char *name, const V9X_SM_PROGRAM *program,

@@ -81,14 +81,15 @@ int v9x_ts_ps20_samples1x(v9x_u32 op);
 
 /* The table's c0 to c31 for program over the application's c_count
  * constants at c (fewer read as zero), as float bits; the rest is left as
- * it is. For a 1.x program the constants held to [-1, 1], as Direct3D has
+ * it is, and so are the rows from rows on (ts_ps11.h, constant_rows), which
+ * the program does not read. For a 1.x program the constants held to [-1, 1], as Direct3D has
  * them, and stages' matrices and luminances (zero when null). For a 3.0 one
  * ints and bools too, under the shader's defi and defb. */
 void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            const V9X_SM_STAGES *stages,
                            const v9x_s32 (*ints)[4], const v9x_u32 *bools,
-                           v9x_u32 *table);
+                           v9x_u32 rows, v9x_u32 *table);
 
 /* The dwords of program's table, and where in it the fog colour is. */
 v9x_u32 v9x_ts_ps20_table_dwords(const V9X_SM_PROGRAM *program);

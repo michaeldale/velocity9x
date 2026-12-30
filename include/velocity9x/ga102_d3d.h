@@ -112,6 +112,7 @@ struct v9x_ga102_d3d_texture {
     v9x_u32 cube;            /* six faces, v9x_ga102_d3d_cube's; tiled only */
     v9x_u32 depth;           /* a volume's slices, v9x_ga102_d3d_volume's, or
                               * 0; tiled only, block 0 */
+    v9x_u32 srgb;            /* red, green and blue are sRGB, read as linear */
 };
 
 #define V9X_GA102_D3D_WRAP           0ul
@@ -161,6 +162,8 @@ struct v9x_ga102_d3d_combine {
     v9x_u32 key;
     v9x_u32 specular;
     v9x_u32 fog;
+    /* Both colours a triangle's first corner's; not the fog factor. */
+    v9x_u32 flat;
 };
 
 /* One number for each different program: equal combines, equal numbers. */
@@ -277,6 +280,7 @@ struct v9x_ga102_d3d_state {
     struct v9x_ga102_d3d_surface target;
     /* V9X_GA102_D3D_TEX_R5G6B5, _A8R8G8B8 or a float one. */
     v9x_u32 target_format;
+    v9x_u32 target_srgb;     /* linear colours stored as sRGB; A8R8G8B8's */
     v9x_u32 has_zeta;
     struct v9x_ga102_d3d_surface zeta;
     v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */
@@ -333,6 +337,66 @@ struct v9x_ga102_d3d_parts {
 
 /* The most words the three below write. */
 #define V9X_GA102_D3D_DRAW_WORDS     256ul
+
+/*
+ * A draw whose vertices the chip fetches as the application left them and
+ * transforms under a vertex shader (ga102_vs.h): slice 8 of docs\plans\
+ * nvidia-ga102-dx8-dx9.md. Attribute n is the program's v_n.
+ */
+#define V9X_GA102_D3D_FETCHES        16ul
+
+/* An attribute's word: a D3DDECLTYPE, 0 to 16, at offset in stream's vertex.
+ * 0 for one the chip cannot fetch. */
+int v9x_ga102_d3d_attribute(v9x_u32 type, v9x_u32 stream, v9x_u32 offset,
+                            v9x_u32 *word);
+/* No element: (0, 0, 0, 1). */
+#define V9X_GA102_D3D_ATTRIBUTE_NONE 0x38200040ul
+/* UDEC3 and DEC3N: the top two bits are no w, which is 1. */
+#define V9X_GA102_D3D_TYPE_HAS_ONE(type) \
+    ((type) == 13ul || (type) == 14ul)
+
+/* The class's topologies. */
+#define V9X_GA102_D3D_TOPOLOGY_LINES      1ul
+#define V9X_GA102_D3D_TOPOLOGY_LINE_STRIP 3ul
+#define V9X_GA102_D3D_TOPOLOGY_LIST       4ul
+#define V9X_GA102_D3D_TOPOLOGY_STRIP      5ul
+#define V9X_GA102_D3D_TOPOLOGY_FAN        6ul
+
+/* Direct3D's numbers; any other culls nothing. */
+#define V9X_GA102_D3D_CULL_CW        2ul
+#define V9X_GA102_D3D_CULL_CCW       3ul
+
+struct v9x_ga102_d3d_fetch {
+    v9x_u32 attribute[V9X_GA102_D3D_FETCHES];
+    v9x_u32 streams;         /* bit s: stream s is fetched from */
+    struct {
+        v9x_u32 address;     /* of its first vertex, a multiple of 4 */
+        v9x_u32 stride;      /* 4095 at most; 0 is one vertex for all */
+        v9x_u32 bytes;
+    } stream[V9X_GA102_D3D_FETCHES];
+    v9x_u32 constant_bytes;  /* the vertex program's */
+    v9x_u32 topology;
+    v9x_u32 index_address;   /* 16-bit ones, 0 for none */
+    v9x_u32 count;           /* of indices, or of vertices without */
+    v9x_u32 viewport[6];     /* scales x, y, z, then offsets, floats' bits */
+    struct v9x_ga102_rect rect;     /* the viewport's, in the target */
+    v9x_u32 z_min;           /* its depths, floats' bits, the less first */
+    v9x_u32 z_max;
+    v9x_u32 z_clip;          /* what lies past them is cut, not held */
+    v9x_u32 cull;            /* V9X_GA102_D3D_CULL_* */
+};
+
+/* The most words it writes. */
+#define V9X_GA102_D3D_VERTEX_DRAW_WORDS 512ul
+
+/* parts' vertices, coordinates, count and wide are not read. A triangle's
+ * flat varyings are its first corner's. */
+v9x_status v9x_ga102_d3d_push_draw_fetched(
+    struct v9x_ga102_push *push, const struct v9x_ga102_d3d_state *state,
+    const struct v9x_ga102_d3d_parts *parts,
+    const struct v9x_ga102_d3d_fetch *fetch,
+    const struct v9x_ga102_program *vertex,
+    const struct v9x_ga102_program *pixel);
 
 /* Everything a draw needs beyond v9x_ga102_push_3d_setup. */
 v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,

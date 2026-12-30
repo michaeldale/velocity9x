@@ -11,6 +11,7 @@
  * process: one client each, opened and closed in that process.
  */
 #include "d3d_soft_rows.h"
+#include "d3d_share_heap.h"
 
 #include "velocitycore/velcore.h"
 
@@ -42,6 +43,9 @@
  * jobs. Each time costs calls into the driver, several microseconds, so the
  * bar is higher; not measured. VelocityCoreJobPixels overrides it. */
 #define V9X_ROWS_JOB_PIXELS 20000
+/* Texture storage is taken from VelocityCore this much at a time. It gives a
+ * program 32 pieces, and the heap keeps V9X_SHARE_HEAP_CHUNKS. */
+#define V9X_ROWS_STORAGE_CHUNK 0x00800000ul
 /* How often the wait looks whether the worker is still alive, and how long
  * it may take for one queue before it is given up. */
 #define V9X_ROWS_LOOK 4096ul
@@ -106,7 +110,8 @@ struct v9x_soft_rows {
     DWORD spare_late;        /* batches it did not begin in time */
     V9X_SOFT_ROWS_JOB *job;
     DWORD fb_base;
-    DWORD fb_bytes;
+    DWORD fb_bytes;          /* 0: it could not be shared */
+    DWORD fb_asked;
     float min_pixels;
     float min_triangle_pixels;
     DWORD workers;
@@ -117,6 +122,12 @@ struct v9x_soft_rows {
     DWORD unreachable;       /* ... or memory a worker cannot reach */
     DWORD lost;              /* a worker failed, and all were stopped */
     DWORD lost_result;
+    /* The render interface keeps no context, so its first draw or storage
+     * counts as one until the program ends. */
+    int held;
+    V9X_SHARE_HEAP storage;  /* its callers' textures */
+    DWORD storage_bytes;
+    int storage_full;        /* no more is asked for */
 };
 
 static V9X_SOFT_ROWS v9x_soft_rows_table[V9X_ROWS_PROCESSES];
@@ -200,6 +211,8 @@ static void v9x_soft_rows_report(const V9X_SOFT_ROWS *rows)
     v9x_soft_rows_note("SpareLate", rows->spare_late);
     v9x_soft_rows_note("Small", rows->small);
     v9x_soft_rows_note("Unreachable", rows->unreachable);
+    v9x_soft_rows_note("StorageBytes", rows->storage_bytes);
+    v9x_soft_rows_note("StorageFull", (DWORD)rows->storage_full);
     v9x_soft_rows_note("Lost", rows->lost);
     v9x_soft_rows_note("LostResult", rows->lost_result);
 }
@@ -269,6 +282,7 @@ static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
                                                V9X_ROWS_JOB_PIXELS);
     rows->fb_base = v9x_hal->fb.linear_base;
     rows->fb_bytes = v9x_hal->fb.vram_bytes;
+    rows->fb_asked = rows->fb_bytes;
     rows->job = (V9X_SOFT_ROWS_JOB *)vcAlloc(rows->client, sizeof(*rows->job));
     if (rows->job == 0 ||
         !vcRegister(rows->client, (void *)rows->fb_base, rows->fb_bytes)) {
@@ -304,6 +318,28 @@ static void v9x_soft_rows_start(V9X_SOFT_ROWS *rows)
                        rows->helpers < info.workers;
 }
 
+/* An entry whose process has ended without a word, killed in OpenGL or Glide:
+ * nothing calls process_gone for those. Null when every process lives. */
+static V9X_SOFT_ROWS *v9x_soft_rows_sweep(void)
+{
+    V9X_SOFT_ROWS *found = 0;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_ROWS_PROCESSES; ++index) {
+        V9X_SOFT_ROWS *rows = &v9x_soft_rows_table[index];
+        HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE,
+                                     rows->pid);
+
+        if (process != 0) {
+            (void)CloseHandle(process);
+        } else {
+            rows->pid = 0ul;
+            found = rows;
+        }
+    }
+    return found;
+}
+
 void v9x_soft_rows_context_open(void)
 {
     static const V9X_SOFT_ROWS empty;
@@ -317,17 +353,21 @@ void v9x_soft_rows_context_open(void)
         ++rows->contexts;
         return;
     }
-    if (GetPrivateProfileIntA(V9X_ROWS_SECTION, "VelocityCore", 1,
-                              V9X_ROWS_SYSTEM_INI) == 0u) {
-        return;
-    }
     rows = v9x_soft_rows_find(0ul);
+    if (rows == 0) {
+        rows = v9x_soft_rows_sweep();
+    }
     if (rows == 0) {
         return;
     }
     *rows = empty;
     rows->pid = pid;
     rows->contexts = 1ul;
+    /* Off: the entry stays, so that nobody asks the file again. */
+    if (GetPrivateProfileIntA(V9X_ROWS_SECTION, "VelocityCore", 1,
+                              V9X_ROWS_SYSTEM_INI) == 0u) {
+        return;
+    }
     v9x_soft_rows_start(rows);
     v9x_soft_rows_report(rows);
     /* No use keeping it open, and on a PC without it, its memory. */
@@ -361,13 +401,109 @@ void v9x_soft_rows_process_gone(DWORD pid)
         return;
     }
     if (pid == GetCurrentProcessId()) {
-        rows->contexts = 1ul;
+        /* What the render interface holds outlives its Direct3D contexts. */
+        rows->contexts = rows->held ? 2ul : 1ul;
         v9x_soft_rows_context_close();
         return;
     }
     /* The driver ended its jobs when Windows closed the dead process's
      * handle; the client's block went with the process. */
     rows->pid = 0ul;
+}
+
+/* An entry of this number is a killed program's: Windows gives a number out
+ * again, and what the entry points at went with that program. */
+void v9x_soft_rows_loading(void)
+{
+    V9X_SOFT_ROWS *rows = v9x_soft_rows_find(GetCurrentProcessId());
+
+    if (rows != 0) {
+        rows->pid = 0ul;
+    }
+}
+
+void v9x_soft_rows_unloading(int terminating)
+{
+    V9X_SOFT_ROWS *rows = v9x_soft_rows_find(GetCurrentProcessId());
+
+    if (rows == 0) {
+        return;
+    }
+    if (terminating) {
+        v9x_soft_rows_report(rows);
+        rows->pid = 0ul;
+        return;
+    }
+    rows->contexts = 1ul;
+    v9x_soft_rows_context_close();
+}
+
+/* ---- the render interface's draws, OpenGL's, Glide's and 3DCIF's ---- */
+
+void v9x_soft_rows_hold(void)
+{
+    V9X_SOFT_ROWS *rows = v9x_soft_rows_find(GetCurrentProcessId());
+
+    if (rows == 0) {
+        v9x_soft_rows_context_open();
+        rows = v9x_soft_rows_find(GetCurrentProcessId());
+        if (rows != 0) {
+            rows->held = 1;
+        }
+    } else if (!rows->held) {
+        ++rows->contexts;
+        rows->held = 1;
+    }
+}
+
+void *v9x_soft_rows_storage_alloc(DWORD bytes)
+{
+    V9X_SOFT_ROWS *rows;
+    MEMORYSTATUS memory;
+    void *storage;
+    void *chunk;
+    DWORD room = v9x_share_heap_room(bytes);
+
+    v9x_soft_rows_hold();
+    rows = v9x_soft_rows_find(GetCurrentProcessId());
+    if (rows == 0 || rows->helpers == 0ul || room == 0ul) {
+        return 0;
+    }
+    storage = v9x_share_heap_alloc(&rows->storage, bytes);
+    if (storage != 0 || rows->storage_full) {
+        return storage;
+    }
+    /* The memory stays in RAM while it is shared, so a program gets no more
+     * than a quarter of it. What does not fit is drawn on one processor. */
+    if (room < V9X_ROWS_STORAGE_CHUNK) {
+        room = V9X_ROWS_STORAGE_CHUNK;
+    }
+    memory.dwLength = sizeof(memory);
+    GlobalMemoryStatus(&memory);
+    if (room > memory.dwTotalPhys / 4ul ||
+        rows->storage_bytes > memory.dwTotalPhys / 4ul - room) {
+        rows->storage_full = 1;
+        return 0;
+    }
+    chunk = vcAlloc(rows->client, room);
+    if (chunk == 0) {
+        rows->storage_full = 1;
+        return 0;
+    }
+    if (!v9x_share_heap_add(&rows->storage, chunk, room)) {
+        (void)vcFree(rows->client, chunk);
+        rows->storage_full = 1;
+        return 0;
+    }
+    rows->storage_bytes += room;
+    return v9x_share_heap_alloc(&rows->storage, bytes);
+}
+
+int v9x_soft_rows_storage_free(void *storage)
+{
+    V9X_SOFT_ROWS *rows = v9x_soft_rows_find(GetCurrentProcessId());
+
+    return rows != 0 && v9x_share_heap_free(&rows->storage, storage);
 }
 
 /* ---- a batch ---- */
@@ -450,7 +586,25 @@ static void v9x_soft_rows_wait(V9X_SOFT_ROWS *rows, DWORD behind)
 
 static int v9x_soft_rows_reaches(const V9X_SOFT_ROWS *rows, const void *memory)
 {
-    return (DWORD)memory - rows->fb_base < rows->fb_bytes;
+    return (DWORD)memory - rows->fb_base < rows->fb_bytes ||
+           v9x_share_heap_holds(&rows->storage, memory);
+}
+
+/* The surfaces' memory moved with a change of mode: OpenGL and Glide hold on
+ * across one, where a Direct3D context ends. No worker runs between batches. */
+static void v9x_soft_rows_follow_surfaces(V9X_SOFT_ROWS *rows)
+{
+    if (v9x_hal->fb.linear_base == rows->fb_base &&
+        v9x_hal->fb.vram_bytes == rows->fb_asked) {
+        return;
+    }
+    if (rows->fb_bytes != 0ul) {
+        (void)vcUnregister(rows->client, (void *)rows->fb_base);
+    }
+    rows->fb_base = v9x_hal->fb.linear_base;
+    rows->fb_asked = v9x_hal->fb.vram_bytes;
+    rows->fb_bytes = vcRegister(rows->client, (void *)rows->fb_base,
+                                rows->fb_asked) ? rows->fb_asked : 0ul;
 }
 
 static int v9x_soft_rows_texture_reaches(const V9X_SOFT_ROWS *rows,
@@ -560,8 +714,8 @@ V9X_SOFT_ROWS *v9x_soft_rows_begin(const V9X_SOFT_ROWS_STATE *state,
         ++rows->small;
         return 0;
     }
-    if (v9x_hal->fb.linear_base != rows->fb_base ||
-        !v9x_soft_rows_reaches(rows, state->target->pixels) ||
+    v9x_soft_rows_follow_surfaces(rows);
+    if (!v9x_soft_rows_reaches(rows, state->target->pixels) ||
         (state->depth != 0 &&
          !v9x_soft_rows_reaches(rows, state->depth->pixels)) ||
         !v9x_soft_rows_texture_reaches(rows, state->texture) ||

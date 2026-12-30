@@ -446,7 +446,7 @@ unsigned int v9x_ts_check_ps20(const char *name,
     memset(table, 0xcc, sizeof(table));
     v9x_ts_ps20_constants(program, constants->c, constants->c_count,
                           constants->stages, constants->i, constants->b,
-                          table);
+                          list.constant_rows, table);
     /* The caller copies constant_rows of them and the fog row alone. */
     for (c = 4ul * list.constant_rows; c < sizeof(table) / sizeof(table[0]);
          ++c) {
@@ -1432,7 +1432,8 @@ static void flags_table(void)
     ints[15][0] = -1l;
     bools[1] = 0x80ul;
     v9x_ts_ps20_constants(&program, (const float (*)[4])constants, 1ul, 0,
-                          (const v9x_s32 (*)[4])ints, bools, out);
+                          (const v9x_s32 (*)[4])ints, bools,
+                          V9X_TS_PS30_FOG, out);
     at = out + V9X_TS_PS30_INTS * 4ul;
     CHECK(at[0] == as_bits(255.0f) && at[1] == as_bits(-5.0f) &&
           at[2] == as_bits(7.0f) && at[60] == 0ul);

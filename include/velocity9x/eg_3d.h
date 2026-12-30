@@ -229,11 +229,15 @@ struct v9x_eg_pm4 {
  * does not set goes back to the default, as the clear had it. One the
  * default context has not is left: the draws that read it set it.
  *
- * dirty and before are the registers this draw and the last one set, a bit
- * for each eight: none but those can differ. All zeros is a forgotten one.
+ * now and last are the registers this draw and the one before set, and
+ * differ those of now whose last value is not the card's, a bit each; dirty
+ * and before the bytes of now and last that are not zero, a bit each. So
+ * the draw looks only at differ and at what is in last and not in now. All
+ * zeros is a forgotten one.
  */
 #define V9X_EG_SHADOW_REGS      1024ul
 #define V9X_EG_SHADOW_WORDS     4ul     /* of 32 bits, 8 registers a bit */
+#define V9X_EG_SHADOW_BLOCKS    128ul
 #define V9X_EG_SHADOW_SLOTS     16ul
 #define V9X_EG_SHADOW_RESOURCE  8ul
 #define V9X_EG_SHADOW_SAMPLER   3ul
@@ -241,13 +245,14 @@ struct v9x_eg_pm4 {
 struct v9x_eg_pm4_shadow {
     v9x_u32 known;
     v9x_u32 epoch;
-    v9x_u32 draw;
     v9x_u32 have_stamp[V9X_EG_SHADOW_REGS];
     v9x_u32 have[V9X_EG_SHADOW_REGS];
-    v9x_u32 want_stamp[V9X_EG_SHADOW_REGS];     /* draw */
     v9x_u32 want[V9X_EG_SHADOW_REGS];
     v9x_u32 dirty[V9X_EG_SHADOW_WORDS];
     v9x_u32 before[V9X_EG_SHADOW_WORDS];
+    v9x_u8 now[V9X_EG_SHADOW_BLOCKS];
+    v9x_u8 last[V9X_EG_SHADOW_BLOCKS];
+    v9x_u8 differ[V9X_EG_SHADOW_BLOCKS];
     v9x_u32 defaults;                           /* the two below are made */
     v9x_u32 has_default[V9X_EG_SHADOW_REGS];
     v9x_u32 value[V9X_EG_SHADOW_REGS];

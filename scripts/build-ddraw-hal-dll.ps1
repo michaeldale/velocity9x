@@ -444,6 +444,7 @@ $sources = @(
     # The depth cut for draws read in place; tests\host\test_d3d_cut.c.
     "src\display32\d3d\d3d_cut.c",
     "src\display32\d3d\d3d_ffvs.c",
+    "src\display32\d3d\d3d_vs11_sm.c",
     # Resident vertex and index buffers: the pool (pure, host-tested in
     # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.
     "src\display32\d3d\d3d_vbpool.c",
@@ -519,6 +520,7 @@ $sources = @(
     # Some of its rows on the cores VelocityCore runs, and VelocityCore's own
     # library, carried unchanged (src\velocitycore\README.md).
     "src\display32\d3d\d3d_soft_rows.c"
+    "src\display32\d3d\d3d_share_heap.c"
     "src\velocitycore\velcore.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"

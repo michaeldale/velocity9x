@@ -721,6 +721,78 @@ static void test_vbios_adds_a_1440x900_slot(void)
     VBIOSCHECK(strcmp(text, "0163") == 0);
 }
 
+/*
+ * Sandy Bridge (GitHub issue 96): the screen's own size into a blank slot,
+ * through the PAM registers at 81h, only when the BIOS offers it nowhere.
+ */
+static void test_vbios_native_slot_on_sandy_bridge(void)
+{
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+    char text[V9X_VBIOS_HEADER_TEXT_BYTES];
+
+    make_rom(SLOT_768 - 1u, SLOT_800 - 1u);
+    put_blank_slot(SLOT_768 - 1u);
+    put_blank_slot(SLOT_800 - 1u);
+    make_edid(edid, 1366u, 768u);
+
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.width == 1366u && patch.height == 768u);
+    VBIOSCHECK(patch.header_offset == SLOT_768 - 1u);
+    VBIOSCHECK(patch.pam_register == 0x81u && patch.pam_rw == 0x03u);
+    VBIOSCHECK(patch.header_new[2] == 0x56u && patch.header_new[3] == 0x05u);
+    VBIOSCHECK(memcmp(patch.new_bytes, &edid[54], 18) == 0);
+    VBIOSCHECK(patch.mode >= 0x60u);
+    v9x_vbios_format_mode(&patch, text);
+    VBIOSCHECK(text[0] == '0' && text[1] == '1');
+
+    /* The BIOS offers the size by itself, as the Acer's does. */
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid,
+                                     V9X_VBIOS_LISTED_NATIVE, &patch) ==
+               V9X_VBIOS_PANEL_IN_LIMIT);
+    VBIOSCHECK(patch.width == 0u);
+
+    /* Written: the slot is what offers the size, and the records stay. */
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    memcpy(&rom[patch.header_offset], patch.header_new, 8);
+    memcpy(&rom[patch.rom_offset], patch.new_bytes, 18);
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid,
+                                     V9X_VBIOS_LISTED_NATIVE, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+
+    /* A timing past a single link's: 241.50 MHz, a 2560x1440 monitor's. */
+    make_rom(SLOT_768 - 1u, SLOT_800 - 1u);
+    put_blank_slot(SLOT_768 - 1u);
+    put_blank_slot(SLOT_800 - 1u);
+    make_edid(edid, 1366u, 768u);
+    edid[54] = 0x56u;
+    edid[55] = 0x5eu;
+    edid[127] = 0u;
+    {
+        unsigned int index;
+        v9x_u8 sum = 0u;
+
+        for (index = 0u; index < 127u; ++index) {
+            sum = (v9x_u8)(sum + edid[index]);
+        }
+        edid[127] = (v9x_u8)(0x100u - sum);
+    }
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_NO_OTHER);
+
+    /* No EDID, and a BIOS without the table: nothing. */
+    make_edid(edid, 1366u, 768u);
+    edid[0] = 0x12u;
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_NO_EDID);
+    make_edid(edid, 1366u, 768u);
+    memset(rom, 0, ROM_BYTES);
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_NOT_ROM);
+}
+
 static void test_vbios_formats_the_header_record(void)
 {
     struct v9x_vbios_patch patch;
@@ -778,6 +850,7 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_leaves_a_list_with_larger_sizes();
     test_vbios_edid_refusals();
     test_vbios_adds_a_1440x900_slot();
+    test_vbios_native_slot_on_sandy_bridge();
     test_vbios_formats_the_header_record();
     return vbios_failures;
 }

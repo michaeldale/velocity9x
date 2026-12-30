@@ -106,6 +106,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x8086u, 0x0152u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */
     { 0x8086u, 0x0112u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb */
     { 0x8086u, 0x0122u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb alias */
+    { 0x8086u, 0x0126u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb alias */
     { 0x102Bu, 0x0519u, v9x_matrox_mga_backend }, /* matrox / mga2064w */
     { 0x102Bu, 0x051Bu, v9x_matrox_mga_backend }, /* matrox / mga2164w */
     { 0x102Bu, 0x051Fu, v9x_matrox_mga_backend }, /* matrox / mga2164w alias */
@@ -126,6 +127,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x10DEu, 0x0601u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0614u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0414u, v9x_nvidia_backend }, /* nvidia / g92 alias */
+    { 0x10DEu, 0x0615u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0F00u, v9x_nvidia_backend }, /* nvidia / gf108 */
     { 0x10DEu, 0x0322u, v9x_nvidia_backend }, /* nvidia / nv34 */
     { 0x10DEu, 0x2216u, v9x_nvidia_backend }, /* nvidia / ga102 */

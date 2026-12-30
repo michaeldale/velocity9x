@@ -106,6 +106,14 @@ static void test_target(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
           state.target_format == V9X_GA102_D3D_TEX_A8R8G8B8);
     CHECK(state.color_mask == V9X_GA102_D3D_MASK_RGB);
+    /* sRGB is written into this format and no other. */
+    CHECK(state.target_srgb == 0ul);
+    draw.srgb_write = 1ul;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.target_srgb == 1ul);
+    draw.target.format = V9X_R3D_FORMAT_RGB565;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && state.target_srgb == 0ul);
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    draw.srgb_write = 0ul;
     /* An A8R8G8B8 one keeps its alpha, unless that is masked off. */
     draw.target_alpha = 1ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
@@ -651,6 +659,39 @@ static void test_stage(void)
     base();
     bind(&draw.texture);
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    /* sRGB: the 8-bit formats alone, whatever the sampler says. */
+    {
+        static const struct {
+            v9x_u32 format;
+            v9x_u32 bit;
+        } formats[] = {
+            { V9X_GA102_D3D_TEX_A8R8G8B8, 0x00400000ul },
+            { V9X_GA102_D3D_TEX_X8R8G8B8, 0x00400000ul },
+            { V9X_GA102_D3D_TEX_R5G6B5, 0ul },
+            { V9X_GA102_D3D_TEX_Q8W8V8U8, 0ul }
+        };
+        V9X_D3D_GA102_TEXTURE one = texture[0];
+        V9X_R3D_TEXTURE unit = draw.texture;
+        v9x_u32 table[8];
+        v9x_u32 words[8];
+        v9x_u32 n;
+
+        one.tiled_address = 0ul;
+        one.width = 64ul;
+        one.height = 32ul;
+        one.pitch = 256ul;
+        one.address = 0x04200000ul;
+        one.cube = 0ul;
+        one.depth = 0ul;
+        for (n = 0ul; n < 8ul; ++n) {
+            one.format = formats[n / 2ul].format;
+            unit.srgb = n & 1ul;
+            CHECK(v9x_d3d_ga102_map_texture(&unit, &one, table, words) ==
+                  V9X_D3D_GA102_REFUSE_NONE);
+            CHECK((table[4] & 0x00400000ul) ==
+                  (unit.srgb != 0ul ? formats[n / 2ul].bit : 0ul));
+        }
+    }
     CHECK(v9x_d3d_ga102_map_texture(&draw.texture, &texture[0], header,
                                     words) == V9X_D3D_GA102_REFUSE_NONE);
     CHECK(memcmp(header, headers, sizeof(header)) == 0 &&

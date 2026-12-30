@@ -166,3 +166,31 @@ reporter still asks for the brightness slider and faster windows at 32 bpp.
 No Tesla card is online: Avon1's 9500 GT came out on 2026-12-02. Avon1 asked
 the reporter on 2026-12-16 to offer their PC through remote help; no answer
 yet.
+
+## 2026-12-30: section 2 measured and fixed: GDI's copies were kept off the card at 32 bpp
+
+The reporter lent the PC (M-AM8SGR, 1280x1024). `V9XGDIT` times GDI's calls; the
+rows that say something, in microseconds a call
+([files](../probe/github-39-9500gt-gdi-32bpp-2026-12-30/)):
+
+| Call | 32 bpp, 1.13.1 | 32 bpp, `55c3385f5` | 16 bpp, 1.13.1 |
+|---|---|---|---|
+| Copy 256x256 on the screen | **35,764** | **95** | 96 |
+| Fill 256x256 | 92 | 92 | 46 |
+| Drag frame, 400x300 | 4,433 | 4,444 | 2,459 |
+| Invert 256x256 | 51,666 | 51,666 | 26,956 |
+| Read 256x256 back | 36,764 | 38,062 | 18,303 |
+
+The first suspect was right. `BitBlt`'s depth gate in `gdi_accel.c` names the
+engines it lets through at 32 bpp, and the NV50 was not one, though its builder
+takes that depth and DirectDraw uses it. The FX 5200 had been missing from the same
+gate until 2026-12-06. The GeForce 210's run of 2026-11-15 that stayed on the CPU at
+32 bpp "for a reason never found" fits it, by reading; not run again.
+
+On `55c3385f5` (agent start 11) the release probes pass but V9XD32's T5, a 24-bit Z
+case that also fails on the first 9500 GT. V9XD9 got no Direct3D 9 on this PC
+(DirectX 9.0b).
+
+Left as they were: the outline a window is dragged with, and inversions, which read
+the screen with the CPU at both depths. Whether dragging feels right now is the
+reporter's to say.

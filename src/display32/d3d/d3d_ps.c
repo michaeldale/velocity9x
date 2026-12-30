@@ -41,6 +41,7 @@ void v9x_d3d_ps_stage_reset(V9X_D3D_PS_STAGE *stage, v9x_u32 index)
     stage->lod_bias = 0ul;
     stage->border = 0ul;
     stage->max_aniso = 1ul;
+    stage->srgb = 0ul;
 }
 
 /* D3DTEXF_NONE..LINEAR (d3d8types.h) and D3DTFP_NONE..LINEAR (d3dtypes.h):
@@ -111,6 +112,9 @@ int v9x_d3d_ps_stage_state(V9X_D3D_PS_STAGE *stage, v9x_u32 state,
         return 1;
     case V9X_D3D_PS_TSS_TRANSFORMFLAGS:
         stage->transform = value;
+        return 1;
+    case V9X_D3D_PS_TSS_SRGBTEXTURE:
+        stage->srgb = value != 0ul ? 1ul : 0ul;
         return 1;
     case V9X_D3D_PS_TSS_MIPMAPLODBIAS:
         stage->lod_bias = value;
