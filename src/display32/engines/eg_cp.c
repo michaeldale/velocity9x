@@ -86,6 +86,12 @@
  * process, which is what these need. The write pointer is in dwords. */
 static int v9x_eg_cp_state = V9X_EG_CP_NOT_TRIED;
 static DWORD v9x_eg_cp_wptr;
+/* The CP's read pointer as last read. It only moves on towards ours, so the
+ * room it leaves is there, if not all there is. A read of the register
+ * comes back only when the writes ahead of it have reached the card: two a
+ * batch were most of 37% of Far Cry's time on an HD 5450 (docs\decisions\
+ * 2026-12-30-hd5450-far-cry-frame-time.md). */
+static DWORD v9x_eg_cp_rptr;
 static DWORD v9x_eg_cp_gpu_high;
 static DWORD v9x_eg_cp_window_gpu;
 static DWORD v9x_eg_cp_heap_gpu;
@@ -305,46 +311,60 @@ static void v9x_eg_cp_kick(void)
     v9x_eg_cp_write32(V9X_EG_CP_RB_WPTR, v9x_eg_cp_wptr);
 }
 
+/* Dwords the CP had not yet read when its read pointer was last read. */
+static DWORD v9x_eg_cp_pending_known(void)
+{
+    return (v9x_eg_cp_wptr - v9x_eg_cp_rptr) & (V9X_EG_CP_RING_DWORDS - 1ul);
+}
+
 /* Dwords the CP has not yet read, between its read pointer and ours. */
 static DWORD v9x_eg_cp_pending(void)
 {
-    DWORD rptr = v9x_eg_cp_read32(V9X_EG_CP_RB_RPTR) &
-                 (V9X_EG_CP_RING_DWORDS - 1ul);
-
-    return (v9x_eg_cp_wptr - rptr) & (V9X_EG_CP_RING_DWORDS - 1ul);
+    v9x_eg_cp_rptr = v9x_eg_cp_read32(V9X_EG_CP_RB_RPTR) &
+                     (V9X_EG_CP_RING_DWORDS - 1ul);
+    return v9x_eg_cp_pending_known();
 }
 
 /*
  * count dwords into the ring, which the caller has padded to the CP's
  * 16-dword fetch, then the write pointer. A stream that would cross the
  * ring's end is put after type-2 padding to it, from the start; the room
- * is waited for, as the read pointer leaves it. Non-zero on success.
+ * is waited for, as the read pointer leaves it. tail_count dwords from
+ * tail, padded too, go in behind them under the one write of the write
+ * pointer: the CP sees what two puts would give it. Non-zero on success.
  */
-static int v9x_eg_cp_put(const v9x_u32 *dwords, DWORD count)
+static int v9x_eg_cp_put(const v9x_u32 *dwords, DWORD dword_count,
+                         const v9x_u32 *tail, DWORD tail_count)
 {
     volatile DWORD *ring = v9x_eg_cp_window(V9X_EG_WINDOW_CP_RING);
     V9X_EG_CP_LOG_ENTRY *entry;
+    DWORD count = dword_count + tail_count;
     DWORD needed = count;
     DWORD spins;
     DWORD index;
 
-    if (count == 0ul || count >= V9X_EG_CP_RING_DWORDS / 2ul ||
-        (count % V9X_EG_CP_ALIGN_DWORDS) != 0ul) {
+    if (dword_count == 0ul || count >= V9X_EG_CP_RING_DWORDS / 2ul ||
+        (dword_count % V9X_EG_CP_ALIGN_DWORDS) != 0ul ||
+        (tail_count % V9X_EG_CP_ALIGN_DWORDS) != 0ul) {
         return 0;
     }
     if (v9x_eg_cp_wptr + count > V9X_EG_CP_RING_DWORDS) {
         needed += V9X_EG_CP_RING_DWORDS - v9x_eg_cp_wptr;
     }
-    for (spins = 0ul; spins < V9X_EG_CP_SPINS; ++spins) {
-        if (V9X_EG_CP_RING_DWORDS - 1ul - v9x_eg_cp_pending() >= needed) {
-            break;
+    spins = 0ul;
+    if (V9X_EG_CP_RING_DWORDS - 1ul - v9x_eg_cp_pending_known() < needed) {
+        for (; spins < V9X_EG_CP_SPINS; ++spins) {
+            if (V9X_EG_CP_RING_DWORDS - 1ul - v9x_eg_cp_pending() >=
+                needed) {
+                break;
+            }
         }
     }
     entry = &v9x_eg_cp_log[v9x_eg_cp_log_next % V9X_EG_CP_LOG_ENTRIES];
     ++v9x_eg_cp_log_next;
     entry->wptr_before = v9x_eg_cp_wptr;
     entry->count = count;
-    entry->rptr_seen = v9x_eg_cp_read32(V9X_EG_CP_RB_RPTR);
+    entry->rptr_seen = v9x_eg_cp_rptr;
     entry->wptr_after = 0xfffffffful;
     if (spins == V9X_EG_CP_SPINS) {
         return 0;
@@ -355,8 +375,11 @@ static int v9x_eg_cp_put(const v9x_u32 *dwords, DWORD count)
         }
         v9x_eg_cp_wptr = 0ul;
     }
-    for (index = 0ul; index < count; ++index) {
+    for (index = 0ul; index < dword_count; ++index) {
         ring[v9x_eg_cp_wptr++] = dwords[index];
+    }
+    for (index = 0ul; index < tail_count; ++index) {
+        ring[v9x_eg_cp_wptr++] = tail[index];
     }
     v9x_eg_cp_wptr &= V9X_EG_CP_RING_DWORDS - 1ul;
     entry->wptr_after = v9x_eg_cp_wptr;
@@ -559,6 +582,7 @@ static void v9x_eg_cp_load_cayman(DWORD ring_gpu)
                           V9X_EG_CP_RB_CNTL_VALUE | V9X_EG_RB_NO_UPDATE);
     }
     v9x_eg_cp_wptr = 0ul;
+    v9x_eg_cp_rptr = 0ul;
 }
 
 /* r700_cp_stop, evergreen_cp_load_microcode and evergreen_cp_resume. */
@@ -633,6 +657,7 @@ static void v9x_eg_cp_load(DWORD ring_gpu)
     v9x_eg_cp_write32(V9X_EG_CP_RB_BASE, v9x_eg_cp_base256(ring_gpu));
     v9x_eg_cp_write32(V9X_EG_CP_DEBUG, V9X_EG_CP_DEBUG_VALUE);
     v9x_eg_cp_wptr = 0ul;
+    v9x_eg_cp_rptr = 0ul;
 }
 
 /* The Direct3D shaders into their slots (eg_shader.h, V9X_EG_SLOT_*).
@@ -692,7 +717,7 @@ static int v9x_eg_cp_run(struct v9x_eg_pm4 *stream)
 {
     v9x_eg_pm4_pad(stream);
     if (stream->overflow != 0ul ||
-        !v9x_eg_cp_put(stream->dwords, stream->count)) {
+        !v9x_eg_cp_put(stream->dwords, stream->count, 0, 0ul)) {
         return 0;
     }
     return v9x_eg_cp_poll_idle(V9X_EG_CP_SPINS);
@@ -779,7 +804,7 @@ static int v9x_eg_cp_start(void)
         v9x_eg_3d_me_initialize(&stream, v9x_eg_cp_chip());
     }
     v9x_eg_pm4_pad(&stream);
-    if (!v9x_eg_cp_put(stream.dwords, stream.count)) {
+    if (!v9x_eg_cp_put(stream.dwords, stream.count, 0, 0ul)) {
         v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_START);
         return 0;
     }
@@ -806,7 +831,7 @@ static int v9x_eg_cp_start(void)
     v9x_eg_pm4_begin(&stream, buffer, sizeof(buffer) / sizeof(buffer[0]));
     v9x_eg_3d_fence(&stream, V9X_EG_CP_SCRATCH_TEST);
     v9x_eg_pm4_pad(&stream);
-    if (!v9x_eg_cp_put(stream.dwords, stream.count) ||
+    if (!v9x_eg_cp_put(stream.dwords, stream.count, 0, 0ul) ||
         !v9x_eg_cp_wait(V9X_EG_SCRATCH_REG0, 0xfffffffful,
                         V9X_EG_CP_SCRATCH_TEST)) {
         v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_TEST);
@@ -830,7 +855,9 @@ int v9x_eg_cp_running(void)
     return v9x_eg_cp_state == V9X_EG_CP_RUNNING;
 }
 
-int v9x_eg_cp_submit(const v9x_u32 *dwords, DWORD count)
+/* v9x_eg_cp_submit, with a tail behind it (v9x_eg_cp_put). */
+static int v9x_eg_cp_submit_tail(const v9x_u32 *dwords, DWORD count,
+                                 const v9x_u32 *tail, DWORD tail_count)
 {
     if (dwords == 0 || !v9x_eg_cp_start()) {
         return 0;
@@ -838,12 +865,17 @@ int v9x_eg_cp_submit(const v9x_u32 *dwords, DWORD count)
     if (!v9x_eg_dma_settle()) {
         return 0;
     }
-    if (!v9x_eg_cp_put(dwords, count)) {
+    if (!v9x_eg_cp_put(dwords, count, tail, tail_count)) {
         v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_PUT);
         return 0;
     }
     v9x_eg_cp_dirty = 1;
     return 1;
+}
+
+int v9x_eg_cp_submit(const v9x_u32 *dwords, DWORD count)
+{
+    return v9x_eg_cp_submit_tail(dwords, count, 0, 0ul);
 }
 
 /* The open group's flush, on its own (v9x_eg_3d_flush); none open,
@@ -861,7 +893,7 @@ static int v9x_eg_cp_close(void)
     v9x_eg_3d_flush(&stream);
     v9x_eg_pm4_pad(&stream);
     if (stream.overflow != 0ul ||
-        !v9x_eg_cp_put(stream.dwords, stream.count)) {
+        !v9x_eg_cp_put(stream.dwords, stream.count, 0, 0ul)) {
         v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_PUT);
         return 0;
     }
@@ -877,6 +909,24 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
     DWORD which;
     DWORD index;
     int close = 0;
+
+    /* Groups are measured on Trinity only. Released 0.56.1, the first with
+     * them, hung M-D7TFW4's HD 7470 (Caicos) in its first V9XD32 run where
+     * 0.56.0 ran (docs\issues\2026-11-22-caicos-hd7470-hangs-in-direct3d-
+     * from-0.56.1.md), so every other Evergreen part closes its group
+     * after each batch, which is what 0.56.0 did: the flush goes in behind
+     * the batch, and no group is open. */
+    if (!v9x_eg_cp_trinity()) {
+        v9x_u32 buffer[V9X_EG_CP_ALIGN_DWORDS];
+        struct v9x_eg_pm4 flush;
+
+        v9x_eg_pm4_begin(&flush, buffer, sizeof(buffer) / sizeof(buffer[0]));
+        v9x_eg_3d_flush(&flush);
+        v9x_eg_pm4_pad(&flush);
+        return flush.overflow == 0ul &&
+               v9x_eg_cp_submit_tail(dwords, count, flush.dwords,
+                                     flush.count);
+    }
 
     if (!v9x_eg_cp_submit(dwords, count)) {
         return 0;
@@ -902,13 +952,7 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
         }
         v9x_eg_cp_open_surface[v9x_eg_cp_open_surfaces++] = drawn[which];
     }
-    /* Groups are measured on Trinity only. Released 0.56.1, the first with
-     * them, hung M-D7TFW4's HD 7470 (Caicos) in its first V9XD32 run where
-     * 0.56.0 ran (docs\issues\2026-11-22-caicos-hd7470-hangs-in-direct3d-
-     * from-0.56.1.md), so every other Evergreen part closes its group
-     * after each batch, which is what 0.56.0 did. */
-    if (close || v9x_eg_cp_open >= V9X_EG_CP_OPEN_MAX ||
-        !v9x_eg_cp_trinity()) {
+    if (close || v9x_eg_cp_open >= V9X_EG_CP_OPEN_MAX) {
         return v9x_eg_cp_close();
     }
     return 1;

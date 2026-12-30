@@ -178,7 +178,14 @@ static unsigned int check_vs(const char *name, const V9X_SM_PROGRAM *program,
         TABLE[n] = JUNK;
     }
     v9x_ts_vs_constants(program, (const v9x_u32 (*)[4])c, c_count,
-                        info.constants, TABLE);
+                        list.constant_rows, TABLE);
+    if (list.constant_rows > V9X_TS_VS_CONSTS ||
+        list.constant_rows > info.constants) {
+        printf("FAIL ts_vs %s: %lu rows of constants, of %lu\n", name,
+               (unsigned long)list.constant_rows,
+               (unsigned long)info.constants);
+        return 1u;
+    }
     for (n = 0ul; n < 5ul && with->points != 0ul; ++n) {
         TABLE[4ul * V9X_TS_VS_POINT + n] = as_bits(with->point_fig[n]);
     }
@@ -248,6 +255,9 @@ static v9x_u32 token[1024];
 static v9x_u32 used;
 static V9X_SM_INST parsed[256];
 static float random_c[RANDOM_CONSTANTS][4];
+/* REL, or 0 for a program with no a0, whose rows are only those it
+ * names (ts_ps11.h, constant_rows). */
+static v9x_u32 random_rel;
 
 /* -2 to 2. */
 static float pick_float(void)
@@ -270,7 +280,7 @@ static v9x_u32 pick_source(int exact)
                modifier;
     case 2ul:       /* before c0 and past the last are reached too */
         return SRC(V9X_SM_FILE_CONST, pick(RANDOM_CONSTANTS + 8ul),
-                   swizzle) | modifier | REL;
+                   swizzle) | modifier | random_rel;
     default:
         return SRC(V9X_SM_FILE_TEMP, pick(TEMPS), swizzle) | modifier;
     }
@@ -306,7 +316,8 @@ static void random_program(void)
     used = 0ul;
     token[used++] = VS_1_1;
     token[used++] = V9X_SM_OP_MOV;
-    token[used++] = DST(V9X_SM_FILE_ADDR, 0ul, 1ul);
+    token[used++] = random_rel != 0ul ? DST(V9X_SM_FILE_ADDR, 0ul, 1ul)
+                                      : DST(V9X_SM_FILE_TEMP, 0ul, 15ul);
     token[used++] = SRC(V9X_SM_FILE_CONST, pick(RANDOM_CONSTANTS), 0ul);
     for (n = 0ul; n < TEMPS; ++n) {
         token[used++] = V9X_SM_OP_MOV;
@@ -331,7 +342,7 @@ static void random_program(void)
             }
             if (matrix != 0ul && s == 1ul) {
                 source = SRC(V9X_SM_FILE_CONST, pick(RANDOM_CONSTANTS - 3ul),
-                             XYZW) | (pick(2ul) != 0ul ? REL : 0ul);
+                             XYZW) | (pick(2ul) != 0ul ? random_rel : 0ul);
             }
             token[used++] = source;
         }
@@ -389,6 +400,7 @@ static void test_random(void)
                 input.v[a][c] = pick_float();
             }
         }
+        random_rel = (n & 1ul) == 0ul ? REL : 0ul;
         random_program();
         memset(&program, 0, sizeof(program));
         program.inst = parsed;

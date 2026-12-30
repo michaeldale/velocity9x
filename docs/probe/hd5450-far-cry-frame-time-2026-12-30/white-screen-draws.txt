@@ -1,0 +1,19 @@
+frame 81785: 15 draws seen, 15 kept, screen 1024x768
+  #  op path prim  count  read fvf      ps       ze zw zf ab src dst  z min    z max      x min   x max   y min   y max  target   depth
+   0 STATE 62=1 60=FFFFFFFF ZENABLE=1 ALPHATESTENABLE=0 ALPHABLENDENABLE=0 ZWRITEENABLE=1
+   1 STATE CULLMODE=2 ZWRITEENABLE=0 60=FF7FFFE5 ALPHABLENDENABLE=1 ZENABLE=0 CULLMODE=1
+   2 TARGET via dp2 ddi8=1 z 0/0 -> 0/0 target 00300000 depth 00600000
+   3 TARGET via dp2 ddi8=1 z 0/0 -> 0/0 target 00300000 depth 00600000
+   4 34 ff   6      2     4 00000144 00000000  0  0  4  1   5   6 0.000000 0.000000     0.0  1024.0     0.0   768.0 00300000 00600000
+       s0 mul(tex,dif) mul(tex,dif); s1 off(tex,cur) off(tex,cur); factor FF7FFFE5 vertex FFFFFFFF 00000000; tex 0 0x0 00000000; tex 0 0x0 00000000; spec/fog/test 000
+   5 34 ff   6      2     4 00000144 00000000  0  0  4  1   5   6 0.000000 0.000000   598.0   628.0   372.0   402.0 00300000 00600000
+       s0 mul(tex,dif) mul(tex,dif); s1 off(tex,cur) off(tex,cur); factor FF7FFFE5 vertex FFFFFFFF 3C800000; tex 4E27 32x32 35545844; tex 0 0x0 00000000; spec/fog/test 000
+   6 STATE ALPHABLENDENABLE=0 ZWRITEENABLE=1 ZENABLE=1 ZWRITEENABLE=0 ZENABLE=0 ALPHABLENDENABLE=1
+   7 STATE ALPHATESTENABLE=1
+   8 FF 4 x144   vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.11 0.98 1.00) (0.12 0.98 1.00) (0.12 0.93 1.00) (0.12 0.93 1.00)
+   9 FF 4 x52    vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.69 0.92 1.00) (0.70 0.92 1.00) (0.70 0.87 1.00) (0.70 0.87 1.00)
+  10 FF 4 x56    vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.71 0.86 1.00) (0.72 0.86 1.00) (0.72 0.81 1.00) (0.72 0.81 1.00)
+  11 FF 4 x88    vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.51 0.80 1.00) (0.52 0.80 1.00) (0.52 0.75 1.00) (0.52 0.75 1.00)
+  12 FF 4 x64    vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.67 0.74 1.00) (0.68 0.74 1.00) (0.68 0.69 1.00) (0.68 0.69 1.00)
+  13 FF 4 x80    vs 8000AA4B ps 0 ops 2/1/1 a 4/1/1 z 0/0/4 ab 1 5>6 at 1 fog 0 tex 3D7 512x512, 0 0x0 addr 01110011 tf FF7FFFE5 target 00300000 (0.63 0.68 1.00) (0.64 0.68 1.00) (0.64 0.63 1.00) (0.64 0.63 1.00)
+  14 STATE 62=0
