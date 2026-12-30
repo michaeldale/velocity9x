@@ -4,7 +4,8 @@ Date: 2026-12-30. Status: open. The square (1) is fixed, measured on the HP t630
 (R7E, `1002:9874`) and an HD 5450 (`1002:68F9`); what is left of it is a pointer
 moved while the card is still painting the page. The missing pointer (2) is
 measured on the t630 and not fixed. The pointer gone for part of a refresh (3)
-was shown on M-VEYK4N and is fixed there.
+was shown on M-VEYK4N and is gone from this test
+there; its owner still sees a flicker and black squares.
 
 ## Reported
 
@@ -115,7 +116,7 @@ as a queued frame may still be drawing. The GCN cards queue
 has none there, but for what GDI puts in its own page. The HD 4600 queues too, by
 reading; not run.
 
-## 3. Gone for part of a refresh: shown and fixed on the Cezanne
+## 3. Gone for part of a refresh: shown on the Cezanne, gone from the test
 
 By reading, `v9x_flip_cursor_put_back` takes the pointer out of the old page at
 the Flip call, before the new page's address is written. Where the card takes the
@@ -172,12 +173,16 @@ M-VEYK4N, Cezanne `1002:1638`, the same day, `02b9fd2e5` (boot 372) and then
   before painted every frame the same colour and could not see such pixels, so
   whether this is new is not known; nor is the cause.
 - Release probes pass there but for V9XD32 `/bpp16` T26, which fails on main too.
-- The owner has not said yet how Settlers IV looks.
+- **The owner, on the fix, in Settlers IV:** "It's less flickering. But I saw it. I
+  saw also black sqares." They saw both on the screen during this test as well,
+  where the test read neither. It reads the pages in memory, so what is seen is
+  between the page and the screen, or between two reads. Not looked into.
 
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- FS98 and Settlers IV on the fixes.
+- What the owner still sees on the Cezanne, which `flipptr.c` does not.
+- FS98 on the fixes.
 - The old pixels beside a moving pointer on the Cezanne.
 - The pointer on queued flips.
