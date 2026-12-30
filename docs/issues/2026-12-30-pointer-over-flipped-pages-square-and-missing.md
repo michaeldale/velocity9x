@@ -244,9 +244,9 @@ again some way into those 3.3 ms, which by reading is a blink the eye may catch.
   followed each time.
 - `V9XCURSQ` passes on both, and the release probes read as on 1.14.0.
 
-Not run: M-VEYK4N's Cezanne, any game, and 32 bpp in these tests. On cards whose GDI
-has no copy of the desktop (NVIDIA, Intel) the DIB Engine works in the page itself at
-each move; whether the same race shows there was not looked at.
+Not run: M-VEYK4N's Cezanne, any game, 32 bpp in these tests, and the `nvidia` and `vbe`
+packages, which share the 16-bit half. Intel's has none of this and is worse off:
+[its own record](2026-12-30-intel-hd-pointer-over-flipped-pages.md).
 
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
