@@ -48,8 +48,9 @@ on the netbook full screen at 640x480, with the 0.1.0 test build it already had.
 **A hypothesis killed.** The build under test chose the larger limits where every worker is a
 hyperthread, from triangles that had lost 4 to 8 % on the netbook in December's first trial.
 Half-Life there is no slower with the smaller ones, so the choice was taken out. The two
-values were run on both machines through SYSTEM.INI and as the i5-4570's default; the build
-without the choice was not itself run.
+values were run on both machines through SYSTEM.INI and as the i5-4570's default. The final
+build, `21f89e76e`, ran on the i5-4570 (boot 712): 30.1 without VelocityCore, 65.2 and 66.0
+with it. It was not run on the netbook.
 
 ## Not shown
 
@@ -60,4 +61,4 @@ without the choice was not itself run.
 - A program killed with a scene open, beyond the kills these runs ended 3DMark with.
 
 VelocityCore was removed from the i5-4570 and left on the netbook, where it was. Both have
-their own driver back (boots 711 and 547).
+their own driver back (boots 713 and 547).
