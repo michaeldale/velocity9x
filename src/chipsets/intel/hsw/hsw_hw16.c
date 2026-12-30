@@ -36,6 +36,7 @@ extern unsigned short __far __pascal V9xMiniHswEngineOpen(
 /* Defined below; v9x_ivb_fill_engine tells Sandy Bridge by them. */
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_0122_device;
+extern const V9X_HW16_DEVICE v9x_snb_hd3000_0126_device;
 extern unsigned short __far __pascal V9xMiniHswEngineClose(void);
 extern unsigned short __far __pascal V9xMiniHswRps(
     unsigned long request, unsigned long __far *cap,
@@ -597,7 +598,8 @@ static void v9x_ivb_fill_engine(unsigned long framebuffer_linear_base,
     /* Sandy Bridge shares this hook: a wrapper of its own cost _TEXT bytes
      * it does not have. */
     v9x_hsw_fill_engine_for(device == &v9x_snb_hd3000_device ||
-                                    device == &v9x_snb_hd3000_0122_device ?
+                                    device == &v9x_snb_hd3000_0122_device ||
+                                    device == &v9x_snb_hd3000_0126_device ?
                                 V9X_HSW_OPEN_CHIP_SANDYBRIDGE :
                                 V9X_HSW_OPEN_CHIP_IVYBRIDGE,
                             control_linear_base,
@@ -854,6 +856,30 @@ const V9X_HW16_DEVICE v9x_snb_hd3000_0122_device = {
     0x8086u, 0x0122u,
     "Intel HD Graphics 3000 (Sandy Bridge 0122)",
     "8086", "0122",
+    "none",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen6",
+    0,
+    v9x_ivb_fill_engine,
+    2u,
+    1u,
+    V9X_HSW_MAP_BYTES,
+    v9x_hsw_reserve_offset,
+    1u,
+    v9x_hsw_write_combine
+};
+
+/*
+ * The 0112's mobile alias, in an HP EliteBook 8460p's i5-2520M (GitHub issue
+ * 96): i915 and Mesa give it the 0112's generation and GT2 limits. Its panel
+ * is LVDS, which the 0166 above needed nothing for. Not run
+ * (docs\decisions\2026-12-29-hd3000-mobile-0126-claimed-unrun.md).
+ */
+const V9X_HW16_DEVICE v9x_snb_hd3000_0126_device = {
+    0x8086u, 0x0126u,
+    "Intel HD Graphics 3000 (Sandy Bridge mobile)",
+    "8086", "0126",
     "none",
     "vbe-lfb",
     "directdraw-fill-blt",

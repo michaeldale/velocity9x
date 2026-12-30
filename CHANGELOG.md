@@ -266,6 +266,10 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.13.1 - 2026-12-29
 
+- **`intel-gma` package: the laptop HD Graphics 3000 (Sandy Bridge,
+  `8086:0126`) is recognised**, as the desktop one is (GitHub issue 96). Not run
+  on one yet
+  ([record](docs/decisions/2026-12-29-hd3000-mobile-0126-claimed-unrun.md)).
 - **`intel-gma` package, HD 2500 to HD 4600 class on a monitor above 165 MHz,
   a 4K one for example: the sizes the BIOS offers are back.** Since 1.12.0 an
   HD 4000 on a 4K monitor lost 1600x1200, and 1024x768 was stretched. The driver

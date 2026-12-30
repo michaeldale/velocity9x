@@ -90,7 +90,7 @@ between the ID and a binding:
 |---|---|---|---|
 | Millennium II / Mystique | `102B:051B`, `051A` | ~~`051F`, `051E` (AGP)~~ | Claimed unrun, 2026-11-20. |
 | Radeon 9250 / 9200SE (RV280) | `5960`, `5964` | ~~`5961`, `5962` (9200)~~, `5965` (FireMV 2200 PCI); `5C61`, `5C63` (Mobility 9200) | 5961 and 5962 claimed unrun, 2026-11-20. RV280 is native AGP/PCI, no bridge. Do not bind the `59x0`/`5Dxx` "Secondary" functions. |
-| HD 3000 (Sandy Bridge GT2) | `0112` | ~~`0122` (desktop GT2)~~; `0116`, `0126` (mobile GT2) | 0122 claimed unrun, 2026-11-20. Mobile adds the panel path the IVB `0166` needed. |
+| HD 3000 (Sandy Bridge GT2) | `0112` | ~~`0122` (desktop GT2)~~; `0116`, ~~`0126`~~ (mobile GT2) | 0122 claimed unrun, 2026-11-20; 0126 claimed unrun, 2026-12-29. Mobile adds the panel path the IVB `0166` needed. |
 | HD 2500 (Ivy Bridge GT1) | `0152` | `0156` (mobile), `015A` (Xeon) | Now siblings of a claimed GT1, not a separate resource tier: the GT1 thread limits exist. |
 | Rage 128 Pro | `5046` (AGP 4X) | `5050` (PCI), `5052` (AGP 4X) | Bus variants by `pci.ids`; the CCE work is parked. |
 | GeForce 210 (GT218) | `0A65` | `0A60`, `0A62`, `0A63`, `0A66`, `0A67`, `0A7B`, `10C0`, `10C3`, `10C5`, `10D8` | Same die on desktop boards; memory type differs by board and is POSTed by the VBIOS. |
@@ -298,7 +298,7 @@ As of 2026-11-20. IDs below are device IDs; the vendor is shown separately. Alia
 | intel-gma | Intel HD Graphics (Ironlake) | `8086` | `0042` | `0046` |
 | intel-gma | Intel HD Graphics 4600 (Haswell) | `8086` | `0412` | `041E` |
 | intel-gma | Intel HD Graphics 4000 (Ivy Bridge) | `8086` | `0162` | `0166`, `0152` |
-| intel-gma | Intel HD Graphics 3000 (Sandy Bridge) | `8086` | `0112` | `0122` |
+| intel-gma | Intel HD Graphics 3000 (Sandy Bridge) | `8086` | `0112` | `0122`, `0126` |
 | matrox | Matrox Millennium MGA-2064W | `102B` | `0519` | none |
 | matrox | Matrox Millennium II MGA-2164W | `102B` | `051B` | `051F` |
 | matrox | Matrox Mystique | `102B` | `051A` | `051E` |
@@ -323,7 +323,7 @@ These are absent from all current manifests as of 2026-11-20. A row is a researc
 | G4x desktop variants | `8086` | `2E02`, `2E32`, `2E42`, `2E92` | sibling-survey-required |
 | Ivy Bridge GT2 server | `8086` | `016A` | sibling-survey-required |
 | Ivy Bridge GT1 (siblings of the claimed `0152`) | `8086` | `0156`, `015A` | sibling-survey-required |
-| Sandy Bridge GT2 | `8086` | `0116`, `0126` | sibling-survey-required |
+| Sandy Bridge GT2 | `8086` | `0116` | sibling-survey-required |
 | Sandy Bridge GT1 | `8086` | `0102`, `0106`, `010A` | resource-variant |
 | Haswell GT1 production variants | `8086` | `0402`, `0406`, `040A`, `0A02`, `0A06`, `0A0A`, `0A0E`, `0D02`, `0D06`, `0D0A` | resource-variant |
 | Haswell GT1 reserved / SDV | `8086` | `040B`, `040E`, `0A0B`, `0C02`, `0C06`, `0C0A`, `0C0B`, `0C0E`, `0D0B`, `0D0E` | do-not-auto-bind |
