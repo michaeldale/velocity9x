@@ -47,8 +47,9 @@ drawn first. That is why most views are right. The HD 5450 and HD 4600 read 0 th
 
 `V9XGLP` has asked the same since November (`WrapAfterClampOk`). It read 0 on the 9500 GT
 [on 2026-12-01](../probe/1.2.0-release-checks-2026-12-01/g96/glp-V9XGLP.INI) and in the
-1.14.0 checks, and 1 now. The probe does not judge that line, so its verdict was PASS and
-nobody saw it. Not changed here.
+1.14.0 checks, and 1 now. The probe did not judge that line, so its verdict was PASS and
+nobody saw it. It does now: `WrapResult` names a wrong wrap, a quad not drawn or another
+colour, for both directions, and a wrong wrap fails the probe.
 
 **The GeForce 210 is not the same.** It read `WrapAfterClampOk=1` without the flush, and the
 flush was left out for that reason
