@@ -127,6 +127,11 @@ build identifier so exact guest-tested binaries remain traceable.
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: float textures and render targets**
+  in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
+  range. The project's own tests pass on the card; no game that uses them has
+  been run
+  ([record](docs/decisions/2026-12-30-ga102-float-formats.md)).
 - **DirectX 8, and DirectX 9 on cards with pixel shaders 3.0: the farthest surface
   that can be drawn keeps its edges.** Rounding put a corner a hair past it, and the
   driver cut a sliver off. 3DMark03's fill-rate tests showed it as faint
@@ -162,6 +167,14 @@ build identifier so exact guest-tested binaries remain traceable.
   could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
   family has run it
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
+- **Every package with a screen copy (`ati`, `nvidia`, `vbe`): no more square
+  of an old picture, or of black, round the Windows pointer in full-screen
+  games that flip their pages.** Measured with a test program that moves the
+  pointer every frame: on an HP t630 1 frame in 118 has it, 117 before; on an
+  HD 5450 with two pages 2 in 237, 114 before. With three pages a line one pixel
+  high can still flash there. No game has been run on it yet. On GCN Radeons the pointer is still missing from most pages of such
+  games
+  ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **All packages: scrolling by an odd number of pixels is faster.** Where the
   processor does the copy, it moved single bytes unless both ends lined up. It now
   moves whole blocks. One such move of a 780x380 picture went from about 310 to
@@ -191,10 +204,10 @@ build identifier so exact guest-tested binaries remain traceable.
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
   filtering. DirectX 9 programs also get hardware transform and lighting and
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
-  DirectX 9 tests pass, 3DMark03 gives 1,723 and AquaMark 3 11,274; with the
+  DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
   processor score fell from 191 to 125. The Far Cry demo's level opens at
-  about 25 frames a second; nothing has run on another card of the group
+  about 29 frames a second; nothing has run on another card of the group
   ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
   [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts

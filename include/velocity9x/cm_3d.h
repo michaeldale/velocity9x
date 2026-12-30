@@ -85,6 +85,8 @@ void v9x_cm_3d_coher_cntl2(struct v9x_eg_pm4 *stream);
  */
 #define V9X_CM_WINDOW_CP_RING1      0x00018000ul
 #define V9X_CM_WINDOW_CP_RING2      0x0001c000ul
+/* CP_RB_CNTL for those two, 16 KiB each (RB_BUFSZ 11, RB_BLKSZ 9). */
+#define V9X_CM_CP_RB_IDLE_VALUE     ((9ul << 8) | 11ul)
 #define V9X_CM_CP_RB2_RPTR          0x86f8ul
 #define V9X_CM_CP_RB1_RPTR          0x86fcul
 #define V9X_CM_CP_RB1_BASE          0xc180ul

@@ -309,6 +309,15 @@ static void test_copy_words(void)
     set_blt(&blt, 1ul);
     CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
     CHECK(push[7] == 33ul);
+    /* A float surface's, moved as the bytes they are. */
+    set_blt(&blt, 8ul);
+    CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
+    CHECK(push[7] == 264ul);
+    blt.dest_pitch = 512ul;
+    blt.width = 32ul;
+    blt.bytes_per_pixel = 16ul;
+    CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
+    CHECK(push[7] == 512ul);
 }
 
 static void test_fill_words(void)
@@ -346,6 +355,9 @@ static void test_blt_refusals(void)
     set_blt(&blt, 3ul);
     CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);
     CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 0ul);
+    /* A fill's colour is 32 bits. */
+    set_blt(&blt, 8ul);
+    CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);
     set_blt(&blt, 4ul);
     blt.width = 0ul;
     CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);

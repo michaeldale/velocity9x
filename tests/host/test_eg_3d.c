@@ -1236,9 +1236,264 @@ static void test_volume(void)
                                   offsets, slices, pitches, &total) == 0);
 }
 
+/* ---- Only what changes ----------------------------------------------- */
+
+/* A card as far as its state goes. A clear leaves each register a value of
+ * its own that no draw sets. */
+struct card {
+    v9x_u32 context[1024];
+    v9x_u32 written[1024];
+    v9x_u32 resource[16][8];
+    v9x_u32 sampler[16][3];
+};
+
+static void card_takes(struct card *card, const v9x_u32 *dwords,
+                       v9x_u32 count)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 n;
+
+    memset(card->written, 0, sizeof(card->written));
+    while (at < count) {
+        v9x_u32 op = op_of(dwords[at]);
+        v9x_u32 body = body_of(dwords[at]);
+
+        if (dwords[at] == V9X_EG_PACKET2) {
+            ++at;
+            continue;
+        }
+        for (n = 0ul; op == V9X_EG_P3_CLEAR_STATE && n < 1024ul; ++n) {
+            card->context[n] = 0xc1ea0000ul | n;
+        }
+        for (n = 0ul; op == V9X_EG_P3_SET_CONTEXT_REG && n + 1ul < body;
+             ++n) {
+            card->context[dwords[at + 1ul] + n] = dwords[at + 2ul + n];
+            card->written[dwords[at + 1ul] + n] = 1ul;
+        }
+        if (op == V9X_EG_P3_SET_RESOURCE && dwords[at + 1ul] < 128ul) {
+            memcpy(card->resource[dwords[at + 1ul] / 8ul], &dwords[at + 2ul],
+                   32u);
+        }
+        if (op == V9X_EG_P3_SET_SAMPLER && dwords[at + 1ul] < 48ul) {
+            memcpy(card->sampler[dwords[at + 1ul] / 3ul], &dwords[at + 2ul],
+                   12u);
+        }
+        at += 1ul + body;
+    }
+}
+
+static v9x_u32 shadow_seed;
+
+static v9x_u32 roll(v9x_u32 count)
+{
+    shadow_seed = shadow_seed * 1664525ul + 1013904223ul;
+    return ((shadow_seed >> 16) & 0x7ffful) % count;
+}
+
+struct any_draw {
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    struct v9x_eg_3d_vertex vertex;
+    v9x_u32 translated;
+    v9x_u32 transformed;
+};
+
+/* A few values of each thing, so that many draws agree and many do not. */
+static void roll_draw(struct any_draw *draw)
+{
+    v9x_u32 n;
+
+    fill_state(&draw->state);
+    draw->state.ps_gpu += 256ul * roll(3ul);
+    draw->state.target_gpu += 0x100000ul * roll(2ul) * 8ul;
+    draw->state.has_depth = roll(4ul) != 0ul ? 1ul : 0ul;
+    draw->state.depth_control = v9x_eg_3d_depth_control(1ul, roll(2ul), 3ul);
+    draw->state.blend_control = v9x_eg_3d_blend(roll(2ul), 5ul, 6ul);
+    draw->state.blend_constant = roll(4ul) == 0ul ? 1ul : 0ul;
+    draw->state.blend_color[1] = roll(3ul);
+    draw->state.masked_channels = roll(4ul) == 0ul ? 2ul : 0ul;
+    draw->state.write_alpha = roll(2ul);
+    draw->state.kill = roll(2ul);
+    draw->state.scissor_left = roll(3ul);
+    draw->state.alpha_ref = roll(3ul);
+    draw->state.has_texture = roll(2ul);
+    draw->state.texture_gpu += 0x10000ul * roll(3ul);
+    if (draw->state.has_depth != 0ul && roll(3ul) == 0ul) {
+        draw->state.depth_32 = 1ul;
+        draw->state.has_stencil = 1ul;
+        draw->state.stencil_gpu = 0x00380000ul;
+        draw->state.stencil_ref = roll(3ul);
+    }
+    if (roll(4ul) == 0ul) {
+        draw->state.poly_offset = 1ul;
+        draw->state.poly_units = roll(3ul);
+    }
+    memset(&draw->ps11, 0, sizeof(draw->ps11));
+    memset(&draw->vertex, 0, sizeof(draw->vertex));
+    draw->translated = roll(4ul) != 0ul ? 1ul : 0ul;
+    draw->transformed = draw->translated != 0ul ? roll(2ul) : 0ul;
+    draw->state.has_texture &= 1ul - draw->translated;
+    draw->ps11.export_count = 11ul;
+    draw->ps11.input_count = 1ul + roll(4ul);
+    for (n = 0ul; n < draw->ps11.input_count; ++n) {
+        draw->ps11.input[n] = (v9x_u8)roll(11ul);
+    }
+    draw->ps11.position = roll(4ul) == 0ul ? 2ul : 0ul;
+    draw->ps11.face = roll(4ul) == 0ul ? 3ul : 0ul;
+    draw->ps11.constants_gpu = 0x0f200000ul + 256ul * roll(4ul);
+    draw->ps11.constants_bytes = 256ul;
+    draw->ps11.textures = roll(16ul);
+    for (n = 0ul; n < 4ul; ++n) {
+        struct v9x_eg_3d_texture *texture = &draw->ps11.texture[n];
+
+        texture->gpu = 0x00400000ul + 0x10000ul * roll(3ul);
+        texture->width = texture->height = 64ul;
+        texture->pitch = 64ul;
+        texture->levels = 1ul;
+        texture->format = V9X_EG_COLOR_8_8_8_8;
+        texture->sampler_word0 = v9x_eg_3d_sampler(roll(2ul), 1ul, 0ul, 0ul);
+    }
+    if (draw->transformed == 0ul) {
+        return;
+    }
+    draw->state.own_vertices = 1ul;
+    draw->vertex.buffers = 1ul;
+    draw->vertex.buffer[0].gpu = 0x0f210000ul;
+    draw->vertex.buffer[0].stride = 32ul;
+    draw->vertex.buffer[0].bytes = 320ul;
+    draw->vertex.constants_gpu = 0x0f220000ul + 256ul * roll(4ul);
+    draw->vertex.constants_bytes = roll(4ul) != 0ul ? 512ul : 0ul;
+    draw->vertex.viewport[0] = roll(3ul);
+    draw->vertex.z_range[1] = roll(2ul);
+    draw->vertex.z_clip = roll(2ul);
+    draw->vertex.cull = 1ul + roll(3ul);
+    draw->vertex.flat = roll(4ul) == 0ul ? 1ul : 0ul;
+    draw->vertex.primitive = V9X_EG_PRIM_TRIANGLE_LIST;
+    draw->vertex.count = 9ul;
+}
+
+static int build_draw(const struct any_draw *draw, struct v9x_eg_pm4 *stream)
+{
+    v9x_eg_3d_default_state(stream, 0ul);
+    if (v9x_eg_3d_build_state(&draw->state, stream) != V9X_STATUS_OK ||
+        (draw->translated != 0ul &&
+         v9x_eg_3d_build_ps11(&draw->state, &draw->ps11, stream) !=
+             V9X_STATUS_OK) ||
+        (draw->transformed != 0ul &&
+         v9x_eg_3d_build_vertex(&draw->state, &draw->ps11, &draw->vertex,
+                                stream) != V9X_STATUS_OK)) {
+        return 0;
+    }
+    if (draw->transformed != 0ul) {
+        v9x_eg_3d_draw_vertex(stream, &draw->vertex, 0ul);
+    } else {
+        v9x_eg_3d_draw(stream, 9ul);
+    }
+    v9x_eg_pm4_pad(stream);
+    return stream->overflow == 0ul;
+}
+
+/* Two cards, one sent whole streams and one what differs, are alike at each
+ * draw: in every register the draw or the default context sets, and in the
+ * textures and samplers it reads. */
+static void test_shadow(void)
+{
+    static struct v9x_eg_pm4_shadow shadow;
+    static struct card whole;
+    static struct card less;
+    static v9x_u32 other[BUFFER_DWORDS];
+    static struct any_draw draw;
+    static struct any_draw last;
+    struct v9x_eg_pm4 a;
+    struct v9x_eg_pm4 b;
+    v9x_u32 whole_dwords = 0ul;
+    v9x_u32 less_dwords = 0ul;
+    v9x_u32 wrong = 0ul;
+    v9x_u32 n;
+    v9x_u32 reg;
+    v9x_u32 used;
+
+    memset(&shadow, 0, sizeof(shadow));
+    memset(&less, 0xee, sizeof(less));
+    shadow_seed = 0x68f9ul;
+    for (n = 0ul; n < 4000ul && wrong == 0ul; ++n) {
+        roll_draw(&draw);
+        v9x_eg_pm4_begin(&a, buffer, BUFFER_DWORDS);
+        v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+        b.shadow = &shadow;
+        /* Whatever the card holds by then. */
+        if (roll(20ul) == 0ul) {
+            v9x_eg_pm4_shadow_forget(&shadow);
+            memset(&less, 0xdd, sizeof(less));
+        }
+        if (!build_draw(&draw, &a) || !build_draw(&draw, &b)) {
+            CHECK(!"a random draw does not build");
+            return;
+        }
+        /* One that is built and never sent. */
+        if (roll(20ul) == 0ul) {
+            v9x_eg_pm4_shadow_forget(&shadow);
+            continue;
+        }
+        CHECK(walks(buffer, a.count) && walks(other, b.count));
+        card_takes(&whole, buffer, a.count);
+        card_takes(&less, other, b.count);
+        whole_dwords += a.count;
+        less_dwords += b.count;
+        for (reg = 0ul; reg < 1024ul; ++reg) {
+            if (whole.written[reg] != 0ul &&
+                whole.context[reg] != less.context[reg]) {
+                printf("draw %lu register %lx: %lx, whole %lx\n",
+                       (unsigned long)n,
+                       (unsigned long)(0x28000ul + 4ul * reg),
+                       (unsigned long)less.context[reg],
+                       (unsigned long)whole.context[reg]);
+                ++wrong;
+            }
+        }
+        /* The constant buffers whole and ahead of the last sync, as a
+         * card needs them though a register keeps its value. */
+        if (draw.translated != 0ul) {
+            CHECK(less.written[0x50] != 0ul && less.written[0x250] != 0ul);
+        }
+        if (draw.transformed != 0ul &&
+            draw.vertex.constants_bytes != 0ul) {
+            CHECK(less.written[0x60] != 0ul && less.written[0x260] != 0ul);
+            CHECK(find_reg(other, b.count, 0x28980ul) <
+                  find_reg(other, b.count, 0x8958ul));
+        }
+        used = draw.translated != 0ul ? draw.ps11.textures
+                                      : draw.state.has_texture;
+        for (reg = 0ul; reg < 4ul; ++reg) {
+            if ((used & (1ul << reg)) != 0ul &&
+                (memcmp(whole.resource[reg], less.resource[reg], 32u) != 0 ||
+                 memcmp(whole.sampler[reg], less.sampler[reg], 12u) != 0)) {
+                printf("draw %lu texture %lu\n", (unsigned long)n,
+                       (unsigned long)reg);
+                ++wrong;
+            }
+        }
+    }
+    CHECK(wrong == 0ul);
+    CHECK(less_dwords * 2ul < whole_dwords);
+
+    /* The same draw again: the caches, the vertices and the draw. */
+    last = draw;
+    v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+    b.shadow = &shadow;
+    CHECK(build_draw(&last, &b));
+    v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+    b.shadow = &shadow;
+    CHECK(build_draw(&last, &b) && b.count <= 64ul &&
+          find_reg(other, b.count, 0x28c60ul) == b.count);
+    printf("eg_3d shadow: %lu dwords for %lu\n", (unsigned long)less_dwords,
+           (unsigned long)whole_dwords);
+}
+
 unsigned int v9x_run_eg_3d_tests(void)
 {
     failures = 0u;
+    test_shadow();
     test_state9();
     test_vertex();
     test_volume();

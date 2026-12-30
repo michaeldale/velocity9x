@@ -75,6 +75,32 @@ typedef char v9x_flip_cursor_assert_size[
     sizeof(struct v9x_flip_cursor) == 4392 ? 1 : -1];
 
 /*
+ * The pixels a drawn cursor covered, to put back when its page leaves the
+ * screen. A program need not redraw a whole page each frame: FS98's
+ * cockpit is not redrawn under the pointer, and kept every arrow drawn into
+ * it until there was a trail (M-P2BQPT's HD 7570, 2026-12-08). The whole
+ * 32x32 cell at the drawn position, clipped to the page, so a shape GDI
+ * changes during the draw is still covered. The page's geometry is kept to
+ * refuse a restore after a mode change. offset is the HAL's, for finding
+ * the page again; nothing here reads it. In the shared block, 4,136 bytes:
+ * the 16-bit driver takes the cursor out of the page itself before the DIB
+ * Engine moves its own there (shadow16.c), and clears saved.
+ */
+struct v9x_flip_cursor_under {
+    v9x_u32 saved;
+    v9x_u32 offset;
+    v9x_u32 pitch;
+    v9x_u32 bytes_per_pixel;
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_s32 left;
+    v9x_s32 top;
+    v9x_u32 columns;
+    v9x_u32 rows;
+    v9x_u8 pixels[V9X_FLIP_CURSOR_SIDE * V9X_FLIP_CURSOR_SIDE * 4u];
+};
+
+/*
  * GDI's CURSORSHAPE (Win16 windows.h, tagCURSORSHAPE; the CURSORICONINFO
  * USER hands a C1_COLORCURSOR driver): hot spot, size in pixels, bytes an
  * XOR row, planes and bits a pixel, then the monochrome AND mask, its rows
@@ -111,30 +137,6 @@ v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
                              v9x_u8 *page, v9x_u32 pitch,
                              v9x_u32 bytes_per_pixel, v9x_u32 width,
                              v9x_u32 height);
-
-/*
- * The pixels a drawn cursor covered, to put back when its page leaves the
- * screen. A program need not redraw a whole page each frame: FS98's
- * cockpit is not redrawn under the pointer, and kept every arrow drawn into
- * it until there was a trail (M-P2BQPT's HD 7570, 2026-12-08). The whole
- * 32x32 cell at the drawn position, clipped to the page, so a shape GDI
- * changes during the draw is still covered. The page's geometry is kept to
- * refuse a restore after a mode change. offset is the HAL's, for finding
- * the page again; nothing here reads it. The HAL's alone; 4,136 bytes.
- */
-struct v9x_flip_cursor_under {
-    v9x_u32 saved;
-    v9x_u32 offset;
-    v9x_u32 pitch;
-    v9x_u32 bytes_per_pixel;
-    v9x_u32 width;
-    v9x_u32 height;
-    v9x_s32 left;
-    v9x_s32 top;
-    v9x_u32 columns;
-    v9x_u32 rows;
-    v9x_u8 pixels[V9X_FLIP_CURSOR_SIDE * V9X_FLIP_CURSOR_SIDE * 4u];
-};
 
 /*
  * v9x_flip_cursor_draw, with the covered cell copied into under first and

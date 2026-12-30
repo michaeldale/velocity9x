@@ -5158,6 +5158,14 @@ typedef struct v9x_dd_shared {
      * within ABI 2026112001.
      */
     DWORD caps_withheld;
+    /*
+     * What the cursor the HAL last drew into a flipped page covers
+     * (velocity9x\flip_cursor.h): put back by the HAL when the page leaves
+     * the screen, or by shadow16.c before the DIB Engine moves the pointer
+     * in that page, whichever is first. Appended 2026-12-30 within ABI
+     * 2026112001.
+     */
+    struct v9x_flip_cursor_under flip_cursor_under;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */
@@ -5243,7 +5251,7 @@ typedef char v9x_dd_assert_opengl_getinfo[
 /* Must match V9X_DD_SHARED_BYTES in src/display16/runtime.asm, which is the
  * size the 16-bit side DPMI-allocates and the limit it sets on the selector. */
 typedef char v9x_dd_assert_shared_fits_dpmi_block[
-    sizeof(V9X_DD_SHARED) <= 20480 ? 1 : -1];
+    sizeof(V9X_DD_SHARED) <= 24576 ? 1 : -1];
 
 /*
  * How much of Gen3's second aperture the driver maps, in bytes.

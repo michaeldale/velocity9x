@@ -349,13 +349,17 @@ static v9x_u32 v9x_ga102_push_launch(v9x_u32 *push,
     return at;
 }
 
+/* A fill's colour is one constant of 32 bits. */
+#define V9X_GA102_FILL_BYTES_MAX     4ul
+
 static v9x_u16 v9x_ga102_blt_valid(const struct v9x_ga102_blt *blt)
 {
     if (blt == 0 || blt->width == 0ul || blt->height == 0ul) {
         return V9X_FALSE;
     }
     if (blt->bytes_per_pixel != 1ul && blt->bytes_per_pixel != 2ul &&
-        blt->bytes_per_pixel != 4ul) {
+        blt->bytes_per_pixel != 4ul && blt->bytes_per_pixel != 8ul &&
+        blt->bytes_per_pixel != 16ul) {
         return V9X_FALSE;
     }
     return V9X_TRUE;
@@ -367,7 +371,8 @@ v9x_u32 v9x_ga102_push_fill(v9x_u32 *push, const struct v9x_ga102_blt *blt,
     struct v9x_ga102_blt fill;
     v9x_u32 at = 0ul;
 
-    if (v9x_ga102_blt_valid(blt) == V9X_FALSE) {
+    if (v9x_ga102_blt_valid(blt) == V9X_FALSE ||
+        blt->bytes_per_pixel > V9X_GA102_FILL_BYTES_MAX) {
         return 0ul;
     }
     fill = *blt;

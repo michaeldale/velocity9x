@@ -90,10 +90,12 @@ void V9X_LEAF_FAR v9x_shadow16_attach_present(DWORD FAR *front,
 
 /* Where the cursor thunks keep GDI's cursor for the HAL to draw into the
  * pages a full-screen program flips (V9X_DD_SHARED.flip_cursor,
- * velocity9x\flip_cursor.h); null to detach. dd16.c attaches it with the
+ * velocity9x\flip_cursor.h), and what the drawn cursor covers
+ * (V9X_DD_SHARED.flip_cursor_under); null to detach. dd16.c attaches it with the
  * rest of the block, whether or not the shadow itself is on. */
 void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
-    struct v9x_flip_cursor FAR *cursor);
+    struct v9x_flip_cursor FAR *cursor,
+    struct v9x_flip_cursor_under FAR *under);
 
 /* The screen PDEVICE's deBeginAccess and deEndAccess while the shadow is
  * active. */

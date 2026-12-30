@@ -337,6 +337,53 @@ void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
                                  &block->top, &block->bottom);
 }
 
+v9x_u16 v9x_shadow_lift_mark(const v9x_u8 *page, const v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             v9x_u8 *changed)
+{
+    v9x_u16 index;
+    v9x_u16 pixel;
+    v9x_u16 at = 0u;
+    v9x_u16 any = V9X_FALSE;
+
+    for (index = 0u; index < V9X_SHADOW_LIFT_MARK_BYTES; ++index) {
+        changed[index] = 0u;
+    }
+    for (pixel = 0u; pixel < pixels; ++pixel) {
+        for (index = 0u; index < bytes_per_pixel; ++index) {
+            if (page[at + index] != shadow[at + index]) {
+                changed[pixel >> 3] = (v9x_u8)(changed[pixel >> 3] |
+                                               (1u << (pixel & 7u)));
+                any = V9X_TRUE;
+                break;
+            }
+        }
+        at = (v9x_u16)(at + bytes_per_pixel);
+    }
+    return any;
+}
+
+v9x_u16 v9x_shadow_lift_keep(const v9x_u8 *page, v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             const v9x_u8 *changed)
+{
+    v9x_u16 index;
+    v9x_u16 pixel;
+    v9x_u16 at = 0u;
+    v9x_u16 any = V9X_FALSE;
+
+    for (pixel = 0u; pixel < pixels; ++pixel) {
+        if ((changed[pixel >> 3] & (1u << (pixel & 7u))) != 0u) {
+            for (index = 0u; index < bytes_per_pixel; ++index) {
+                shadow[at + index] = page[at + index];
+            }
+            any = V9X_TRUE;
+        }
+        at = (v9x_u16)(at + bytes_per_pixel);
+    }
+    return any;
+}
+
 v9x_u16 v9x_shadow_span(const struct v9x_shadow_rect *rect,
                         v9x_u16 bits_per_pixel, v9x_u32 pitch,
                         struct v9x_shadow_span *span)
