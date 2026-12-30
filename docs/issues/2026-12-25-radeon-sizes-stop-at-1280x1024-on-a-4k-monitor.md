@@ -19,6 +19,10 @@ The HD 7570 is fitted now, and `V9XBOOT.INI` says
 `Display=3840x2160 source=edid outcome=unpublished`: the monitor reports a 4K
 size that the video BIOS does not list.
 
+2026-12-30: the owner reports the same again by chat for the HD 7570 with
+1.13.1, 1280x1024 the largest. 1.13.1's fix for the HD 4000 on this monitor is
+Intel's and does not touch this. Nothing new was measured.
+
 ## Reading
 
 This is the gap that [route M](../plans/display-native-modes-route-m-ati.md)
