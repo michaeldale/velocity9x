@@ -73,9 +73,10 @@ V9XD32 passes as before
 - 3DMark 2001 SE 8,627; 8,601 on the build before
   ([score](../probe/ga102-ps30-2026-12-30/boot92-3dmark2001-score.png)).
 - Half-Life 2's opening 28 and then 20 frames a second at 1920x1080, as before.
-- Its opening film has wrong frames. The build before was put back for one start
-  (boot 93) and draws the same ones at the same places, so they are not from
-  this change ([issue](../issues/2026-12-30-rtx3080-half-life-2-film-frames.md)).
+- Its opening film has frames that look wrong. The build before was put back for
+  one start (boot 93) and draws the same ones at the same places, so they are
+  not from this change; later the same day they were found to be
+  [the game's own](../issues/2026-12-30-rtx3080-half-life-2-film-frames.md).
 
 ## Not covered
 

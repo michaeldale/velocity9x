@@ -4,9 +4,7 @@ Date: 2026-12-29. Status: slices 1 to 6 run on the card: V9XD32 and V9XD9
 pass, the second with pixel shader 3.0 claimed, and 3DMark 2001 SE runs whole,
 Nature included. Half-Life 2 runs at 19 to 28 frames a second, held back by
 [waits for the card](../issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
-and not by vertices, and [some frames of its opening film are
-wrong](../issues/2026-12-30-rtx3080-half-life-2-film-frames.md). Slice 7, float
-formats, is next and not started.
+and not by vertices. Slice 7, float formats, is next and not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
