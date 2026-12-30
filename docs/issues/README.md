@@ -4,8 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-31 Brightness sliders do nothing on most cards, as no gamma ramp is claimed; fixed for the HD 5000 to HD 8000 Radeons and Carrizo, and for Sandy Bridge to Haswell, half brightness measured on the HD 5450's video output and in the HD 4600's picture sums; older Intel, Cezanne, HD 2000 to HD 4000 and most NVIDIA cards still open](2026-12-31-no-gamma-ramp-on-most-cards.md)
 - [2026-12-30 HD 4600, and by reading every Intel HD Graphics: a program that flips has the Windows pointer in GDI's page only, with black beside it when the mouse moves while it draws; the GMA 900 to 3150 have a hardware pointer, the others need theirs](2026-12-30-intel-hd-pointer-over-flipped-pages.md)
-- [2026-12-30 GTS 250: a strip at the bottom goes black in games with two pages; the page was given back some 40 lines before the monitor had finished it, measured and fixed on a 9500 GT, not run on the GTS 250 (GitHub 100)](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)
 - [2026-12-30 Volume textures without a pixel shader are not drawn on the HD 5450, HD 7570, t630, HD 4600, HD 2500 and VMware; found by new test rows, not looked into](2026-12-30-volume-textures-without-a-shader-not-drawn.md)
 - [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)
 - [2026-12-30 HD 4600: V9XD9 finds a float render target's copy keeping older pixels, and table fog full at every depth with vertices on the card; older than the day's changes; not looked into](2026-12-30-hd4600-float-copy-and-fog-rows.md)
@@ -261,6 +261,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 GTS 250: a strip at the bottom goes black in games with two pages; the page was given back some 40 lines before the monitor had finished it, measured and fixed on a 9500 GT, seen gone by the GTS 250's owner (GitHub 100)](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)
 - [2026-12-30 GTS 250 and 9500 GT: textures stretched into stripes and shadows out of place, the sampler cache was never flushed; fixed, measured on a 9500 GT and seen right by the GTS 250's owner (GitHub 100)](2026-12-30-nv50-stale-sampler-stretches-textures.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): models missing in Portal and Episode Two; pixel shaders marked 2.0 with r12 and up, with oC1 to oC3, or past the 1,024th were refused; fixed for every card, the HD 4600 still refuses 66 of Portal's](2026-12-30-portal-pixel-shaders-refused.md)
 - [2026-12-30 Episode Two black but for its HUD: the runtime refused each copy of the screen, no StretchRect filter being claimed; fixed in the shared core, measured on the RTX 3080, HD 4600 and t630](2026-12-30-stretchrect-filter-refused.md)

@@ -528,6 +528,8 @@
             @{ Name = 'panel16'; Path = 'src\display16\panel16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'gm45_panel'; Path = 'src\chipsets\intel\gm45_panel.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'hsw_panel'; Path = 'src\chipsets\intel\hsw\hsw_panel.c'; CodeSegment = 'LEAFCODE' }
+            # The gamma ramp's palette, through the same accessors.
+            @{ Name = 'hsw_gamma'; Path = 'src\chipsets\intel\hsw\hsw_gamma.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_hsw_mmio16'; Path = 'src\display16\intel_hsw_mmio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_panel16'; Path = 'src\display16\intel_panel16.c'; CodeSegment = 'LEAFCODE' }
             # The after_mode_set hook: Haswell's scanout back to the desktop
@@ -614,6 +616,8 @@
                     'V9X_HW16_PANEL_CONTROLS',
                     # The after_mode_set hook (hw16.h): intel_scanout16.c.
                     'V9X_HW16_AFTER_MODE_SET',
+                    # load_gamma reaches its registers itself (ddi.c).
+                    'V9X_GAMMA_OWN_WINDOW',
                     # The SetCursor/MoveCursor entries are cursor16.c's.
                     'V9X_HW_CURSOR',
                     # Phase 5's sequencer and its submit path. Both are now

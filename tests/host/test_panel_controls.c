@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "velocity9x/intel_hsw_panel.h"
+#include "velocity9x/intel_hsw_gamma.h"
 #include "velocity9x/intel_gm45_panel.h"
 #include "velocity9x/panel_controls.h"
 
@@ -338,11 +339,95 @@ static void v9x_test_panel_gm45(void)
     CHECK(v9x_gm45_panel(V9X_PANEL_OP_QUERY, 0, 0) == 0u);
 }
 
+/*
+ * The gamma ramp (hsw_gamma.c), from the registers IGLUT read on the
+ * i5-4570 at 32 bpp: the plane outside the palette, a 256-colour one in it.
+ */
+static void v9x_test_hsw_gamma(void)
+{
+    static v9x_u8 table[768];
+    unsigned index;
+
+    for (index = 0u; index < 256u; ++index) {
+        table[index] = (v9x_u8)index;
+        table[256u + index] = (v9x_u8)(255u - index);
+        table[512u + index] = 0x80u;
+    }
+    memset(v9x_test_panel_registers, 0, sizeof(v9x_test_panel_registers));
+    REG(0x70008ul) = 0xc0000010ul;
+    REG(0x70180ul) = 0x98000000ul;
+    REG(0x7019cul) = 0x00300000ul;
+    REG(0x4a000ul) = 0x007c9c3cul;
+    v9x_test_panel_writes = 0;
+
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(REG(0x4a000ul) == 0x0000ff80ul);
+    CHECK(REG(0x4a200ul) == 0x00807f80ul);
+    CHECK(REG(0x4a3fcul) == 0x00ff0080ul);
+    CHECK(REG(0x4a400ul) == 0ul && REG(0x4a800ul) == 0ul);
+    CHECK(REG(0x70180ul) == 0xd8000000ul);
+    CHECK(REG(0x7019cul) == 0x00300000ul);
+    CHECK(v9x_test_panel_writes == 258);
+
+    /* The plane is through it already: the entries alone. */
+    v9x_test_panel_writes = 0;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(v9x_test_panel_writes == 256);
+
+    /* A straight ramp takes the plane out again, as the BIOS has it, and
+     * leaves the entries. A second one finds nothing to do. */
+    for (index = 0u; index < 768u; ++index) {
+        table[index] = (v9x_u8)index;
+    }
+    v9x_test_panel_writes = 0;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(REG(0x70180ul) == 0x98000000ul);
+    CHECK(REG(0x7019cul) == 0x00300000ul);
+    CHECK(v9x_test_panel_writes == 2);
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(v9x_test_panel_writes == 2);
+
+    /* One entry off straight, and it is a ramp. */
+    table[767] = 0xfeu;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 1u);
+    CHECK(REG(0x70180ul) == 0xd8000000ul && REG(0x4a3fcul) == 0x00fffffeul);
+
+    /* Nothing written: a plane or pipe that is off, a palette of ten bits
+     * by either chip's register, IPS, no table, another chip. */
+    v9x_test_panel_writes = 0;
+    REG(0x70180ul) = 0x18000000ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 0u);
+    REG(0x70180ul) = 0x98000000ul;
+    REG(0x70008ul) = 0x80000010ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 0u);
+    REG(0x70008ul) = 0xffffffffu;
+    CHECK(v9x_intel_hsw_load_gamma(0x0162u, table) == 0u);
+    REG(0x70008ul) = 0xc1000010ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0162u, table) == 0u);
+    REG(0x70008ul) = 0xc0000010ul;
+    REG(0x4a480ul) = 1ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, table) == 0u);
+    REG(0x4a480ul) = 0ul;
+    REG(0x43408ul) = 0x80000000ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0a0eu, table) == 0u);
+    REG(0x43408ul) = 0ul;
+    CHECK(v9x_intel_hsw_load_gamma(0x0412u, 0) == 0u);
+    CHECK(v9x_intel_hsw_load_gamma(0x0416u, table) == 0u);
+    CHECK(v9x_intel_hsw_load_gamma(0x27aeu, table) == 0u);
+    CHECK(v9x_test_panel_writes == 0);
+
+    CHECK(v9x_intel_hsw_load_gamma(0x0162u, table) == 1u);
+    CHECK(v9x_intel_hsw_gamma_chip(0x0126u) != 0u);
+    CHECK(v9x_intel_hsw_gamma_chip(0x0416u) == 0u);
+    CHECK(v9x_intel_hsw_gamma_chip(0x2a42u) == 0u);
+}
+
 unsigned v9x_run_panel_controls_tests(void)
 {
     v9x_test_panel_failures = 0u;
     v9x_test_panel_profile();
     v9x_test_panel_hsw();
     v9x_test_panel_gm45();
+    v9x_test_hsw_gamma();
     return v9x_test_panel_failures;
 }
