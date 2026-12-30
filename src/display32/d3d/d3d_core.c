@@ -23787,10 +23787,8 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                               V9X_D3D_TARGET_FORMAT_XRGB1555 &&
                           v9x_d3d_ga102_colour_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
-                              context->target_format ==
-                                      V9X_D3D_TARGET_FORMAT_XRGB8888
-                                  ? 4ul : 2ul,
-                              x1, y1, x2, y2, packed)) ||
+                              context->target_format, x1, y1, x2, y2,
+                              packed)) ||
                          (v9x_d3d_engine_gen7() &&
                           v9x_d3d_hsw_color_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
@@ -23827,11 +23825,16 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                           ? (LONG)context->height : rect->y2;
 
             if (x1 < x2 && y1 < y2) {
-                filled = v9x_d3d_engine_gen7() &&
-                         v9x_d3d_hsw_color_fill(
-                             (const V9X_DD_SURFACE_LCL *)context->target,
-                             context->target_format, x1, y1, x2, y2,
-                             clear.color_value);
+                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
+                          v9x_d3d_ga102_colour_fill(
+                              (const V9X_DD_SURFACE_LCL *)context->target,
+                              context->target_format, x1, y1, x2, y2,
+                              clear.color_value)) ||
+                         (v9x_d3d_engine_gen7() &&
+                          v9x_d3d_hsw_color_fill(
+                              (const V9X_DD_SURFACE_LCL *)context->target,
+                              context->target_format, x1, y1, x2, y2,
+                              clear.color_value));
             }
         }
         if (!filled) {

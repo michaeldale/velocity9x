@@ -103,7 +103,7 @@ struct v9x_ga102_blt {
     v9x_u32 dest_pitch;
     v9x_u32 width;           /* pixels */
     v9x_u32 height;          /* lines */
-    v9x_u32 bytes_per_pixel; /* 1, 2 or 4 */
+    v9x_u32 bytes_per_pixel; /* 1, 2 or 4; of a copy 8 or 16 too */
     v9x_u32 colour;          /* fills only */
 };
 
