@@ -1,11 +1,12 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: slices 1 to 5 run on the card: V9XD32 and V9XD9
-pass, the second with pixel shader 2.0 claimed, and 3DMark 2001 SE runs whole,
-Nature included. Half-Life 2 draws right, at 19 to 28 frames a second,
-held back by
+Date: 2026-12-29. Status: slices 1 to 6 run on the card: V9XD32 and V9XD9
+pass, the second with pixel shader 3.0 claimed, and 3DMark 2001 SE runs whole,
+Nature included. Half-Life 2 runs at 19 to 28 frames a second, held back by
 [waits for the card](../issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
-and not by vertices. Slice 6, pixel shaders 3.0, is next and not started.
+and not by vertices, and [some frames of its opening film are
+wrong](../issues/2026-12-30-rtx3080-half-life-2-film-frames.md). Slice 7, float
+formats, is next and not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -34,7 +35,7 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 | Pixel shaders 1.4 and 2.0, DirectX 9 device (DDI 9) | yes | yes, boot 69 | 5 |
 | Blend operations, depth bias, decal stage, 4096-texel textures | yes | yes, boot 70 | 5 |
 | Volume textures | yes | yes, boot 69 | 5 |
-| Pixel shaders 3.0 | yes | no | 6 |
+| Pixel shaders 3.0 | yes | yes, boot 92 | 6 |
 | Float textures and targets | yes | no | 7 |
 | Indexed draws, vertex shaders and T&L on the chip | yes | on the CPU | 8 |
 
@@ -93,6 +94,10 @@ decides.
    Derivatives and an explicit level are 3.0's and wait for slice 6.
 6. **Pixel shaders 3.0.** Branches in the encoder, or the shader's flow
    control turned into predicates; vPos and vFace.
+   **Done 2026-12-30, boot 92**
+   ([record](../decisions/2026-12-30-ga102-pixel-shaders-3.md)): both, the
+   predicates for the pixels and the branches for whole groups of them. V9XD9
+   passes with 3.0 claimed, on the first run.
 7. **Float formats.** Textures and targets, 16 and 32 bits a channel.
 8. **Vertices on the chip.** Indexed draws from the pool, then vertex shaders
    and T&L.
