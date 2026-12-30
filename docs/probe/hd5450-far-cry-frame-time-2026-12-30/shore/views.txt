@@ -1,0 +1,12 @@
+                                          start 1024  shore 1024   shore 640
+whole frame                                     34.7        38.6        33.1
+outside the driver                               6.1         5.9         6.0
+register reads                                   5.6         7.3         2.1
+copies to the card                               6.1         7.4         7.2
+state filter                                     4.2         4.6         4.4
+texture handles                                  3.3         2.5         2.9
+ring writes                                      0.5         0.6         0.6
+constants laid out                               1.6         1.7         1.7
+per-draw set-up in d3d_eg                        3.0         3.5         3.2
+the core (d3d_core, d3d_vp, d3d_ps9)             4.4         5.1         4.9
+driver, rest                                     0.0         0.0         0.0

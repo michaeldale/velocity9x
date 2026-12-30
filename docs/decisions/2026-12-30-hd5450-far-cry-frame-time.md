@@ -168,6 +168,39 @@ The driver still has over 80% of the samples: copying vertices and constants
 18%, register reads 13%, finding textures by handle 9%. The card's own limit is
 not reached.
 
+## Ashore
+
+Where the boat lands, bushes and palms close by, standing still; the installed
+build `6d1a3464c` (the pointer's work on top of these changes, boot 225), which
+draws the start and the shore right and gives 28.8 frames a second at the start.
+A frame grabbed before and one after the 20 seconds show the same view.
+
+| Milliseconds a frame | Start, 1024x768 | Shore, 1024x768 | Shore, 640x480 |
+|---|---|---|---|
+| Whole frame | 34.7 | 38.6 | 33.1 |
+| Frames a second | 28.8 | 25.9 | 30.2 |
+| The game and Windows | 6.1 | 5.9 | 6.0 |
+| Register reads | 5.6 | 7.3 | 2.1 |
+| Copies to the card | 6.1 | 7.4 | 7.2 |
+| State gathered and compared | 4.2 | 4.6 | 4.4 |
+| Textures found by handle | 3.3 | 2.5 | 2.9 |
+| Constants laid out | 1.6 | 1.7 | 1.7 |
+| The rest of the engine's work a draw | 3.0 | 3.5 | 3.2 |
+| The core's | 4.4 | 5.1 | 4.9 |
+| Commands into the ring | 0.5 | 0.6 | 0.6 |
+
+The shore is not much slower. At the small size only the register reads change,
+7.3 to 2.1, and that is nearly all of the 5.5 ms gained: what is left of the
+reads is now waiting for the card, some 5 ms a frame here. Everything else is
+the processor's and stays: about 31 ms, so 32 frames a second is near the most
+this path gives on this PC however fast the card.
+
+Which wait it is was not measured: the arena's turn, the ring, or the drains
+before clears and flips. The arena's turn cost 0.3 ms when the card was idle most
+of the frame; it may cost more now that it is not.
+
+Not looked at: a fight, indoors, the jungle further in.
+
 ## On an HD 7570
 
 The same day, main `9074be2f3` on M-P2BQPT (remote help), an HD 7570 (Turks,
