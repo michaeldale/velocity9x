@@ -93,7 +93,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
      * copy back into the page waits (v9x_d3d_ga102_flush). */
     1ul,
     1ul,            /* float_textures */
-    1ul             /* float_targets */
+    1ul,            /* float_targets */
+    0ul,            /* float_four_channel */
+    0ul,            /* max_anisotropy */
+    0ul,            /* fog_per_pixel */
+    1ul             /* srgb */
 };
 
 /* As d3d_nv50.c's, whose measurement was on another chip: a triangle with

@@ -39,7 +39,8 @@
  * detection took _TEXT 145 bytes past. The nvidia family moved its rows'
  * memory arithmetic (gt218_reserve.c, gf108_fb.c, ga102_fb.c) when the
  * RTX 3080's row and the converted 16 bpp modes took _TEXT 872 bytes past
- * (2026-12-27).
+ * (2026-12-27), and the RIVA 128's 2D builder, nv3_2d.c, when _TEXT had 16
+ * bytes left (2026-12-30).
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild

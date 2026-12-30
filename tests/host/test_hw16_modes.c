@@ -454,6 +454,9 @@ const V9X_HW16_DEVICE v9x_g92_0614_device = {
 const V9X_HW16_DEVICE v9x_g92_0414_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+const V9X_HW16_DEVICE v9x_g92_0615_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 const V9X_HW16_DEVICE v9x_gf108_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -760,6 +763,9 @@ const char *v9x_rs690_memory_diagnostic(unsigned short index,
  * X1300; it reads the ROM and writes INI files, and the plan itself is
  * test_atom_vesa.c's. */
 void v9x_rv515_plan_timing(void)
+{
+}
+void v9x_ati_plan_wide(void)
 {
 }
 

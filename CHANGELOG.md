@@ -24,6 +24,16 @@ build identifier so exact guest-tested binaries remain traceable.
     no run on either is reported. No game's picture has been compared on an
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
+- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1600x1200 and
+  1920x1080**, where 1280x1024 was the largest size. For Intel boards with an
+  Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
+  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet
+  ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
+- **`nvidia` package: GeForce GTS 250 (`10DE:0615`) recognised**, on the
+  GeForce 9500 GT's path, at its start-up clocks (GitHub issue 100). The
+  GeForce 9800 GT, the same chip, gets page flips with it. Built from the
+  owner's survey; neither card has run
+  ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)).
 - **`vbe` package: 3D in the mode Windows started in is drawn in system
   memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
   have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size
@@ -127,14 +137,22 @@ build identifier so exact guest-tested binaries remain traceable.
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: sRGB textures and targets**, for
+  DirectX 9 games that light in linear space. Portal with `-dxlevel 90` has its
+  HDR lighting, where it was far too bright. It stopped the card once before the
+  next entry's fix, and has not since
+  ([record](docs/issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)).
+- **Fixed: a part of a float, L16 or compressed texture locked by a game was
+  handed out at a wrong address**, on every card that offers those formats. In
+  Portal whole walls showed blocks of colour. Tested on an RTX 3080, an HD 4600
+  and a GCN Radeon
+  ([record](docs/issues/2026-12-30-float-texture-lock-address.md)).
 - **`nvidia` package, GeForce RTX 3080: games have their vertices worked out by
   the card.** Hardware transform and lighting for DirectX 7 to 9, and vertex
   shaders: 1.1 in DirectX 8, up to 2.0 in DirectX 9. Half-Life 2's opening goes
   from between 19 and 28 frames a second to a steady 29 at 1920x1080, and
-  3DMark 2001 SE from 8,610 to 13,108. Portal,
-  which crashed before its menu, starts; forced to DirectX 9 with `-dxlevel 90`
-  it is far too bright, so leave it at its own choice. No DirectX 7 game was
-  tried
+  3DMark 2001 SE from 8,610 to 13,108. Portal, which crashed before its menu,
+  starts. No DirectX 7 game was tried
   ([DirectX 9](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md),
   [7 and 8](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)).
 - **`nvidia` package, GeForce RTX 3080: float textures and render targets**

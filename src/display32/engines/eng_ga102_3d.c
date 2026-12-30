@@ -330,6 +330,54 @@ static volatile DWORD *v9x_ga102_3d_work(DWORD offset)
                               offset);
 }
 
+/*
+ * What the engine was given and did not finish, for tools on another machine:
+ * its GPFIFO places, then the entry it stands at and the one before, the
+ * segment of the stream that entry's words are in, whole, and the shader
+ * programs. The words name each address they use.
+ */
+#define V9X_GA102_3D_STUCK_WORDS 8ul
+
+static void v9x_ga102_3d_dump(void)
+{
+    static DWORD header[V9X_GA102_3D_STUCK_WORDS];
+    DWORD get = *v9x_ga102_3d_work(V9X_GA102_USERD + V9X_GA102_USERD_GP_GET) %
+                V9X_GA102_GPFIFO_ENTRIES;
+    DWORD before = (get + V9X_GA102_GPFIFO_ENTRIES - 1ul) %
+                   V9X_GA102_GPFIFO_ENTRIES;
+    DWORD first = V9X_GA102_3D_WORK + V9X_GA102_3D_FIRST;
+    DWORD segment;
+    DWORD written;
+    HANDLE file;
+
+    header[0] = 0x4b545347ul;           /* "GSTK" */
+    header[1] = get;
+    header[2] = v9x_ga102_3d_put;
+    header[3] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + get * 8ul);
+    header[4] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + get * 8ul + 4ul);
+    header[5] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + before * 8ul);
+    header[6] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + before * 8ul + 4ul);
+    segment = (header[3] & ~3ul) >= first ?
+              ((header[3] & ~3ul) - first) / V9X_GA102_STREAM_SEGMENT : 0ul;
+    header[7] = first + segment * V9X_GA102_STREAM_SEGMENT;
+    if (segment >= V9X_GA102_STREAM_SEGMENTS) {
+        return;
+    }
+    file = v9x_debug_file("C:\\V9XDIAG\\V9XGASTK.BIN", 0ul, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, (const void *)v9x_ga102_3d_work(
+                              V9X_GA102_3D_FIRST +
+                              segment * V9X_GA102_STREAM_SEGMENT),
+                    V9X_GA102_STREAM_SEGMENT, &written, 0);
+    (void)WriteFile(file, (const void *)v9x_ga102_3d_work(V9X_GA102_3D_CODE),
+                    V9X_GA102_3D_CODE_BYTES, &written, 0);
+    CloseHandle(file);
+}
+
 /* The engine is not used again until Windows restarts, by any program. */
 static void v9x_ga102_3d_fail(const char *reason)
 {
@@ -346,6 +394,27 @@ static void v9x_ga102_3d_fail(const char *reason)
         { "GraphicsMethod", 0x400704ul },
         { "GraphicsData", 0x400708ul },
         { "GraphicsDataHigh", 0x40070cul },
+        /* What of it is busy, and where the two units that read the channel
+         * stand (dev_pbdma.h: entries, words, the method at hand). */
+        { "GraphicsStatus", 0x400700ul },
+        { "GraphicsActive0", 0x400380ul },
+        { "GraphicsActive1", 0x400384ul },
+        { "GraphicsActive2", 0x400388ul },
+        { "GraphicsActive4", 0x400390ul },
+        { "HostAGpPut", 0x040000ul },
+        { "HostAGpGet", 0x040014ul },
+        { "HostAGet", 0x040018ul },
+        { "HostAPut", 0x04005cul },
+        { "HostAHeader", 0x040084ul },
+        { "HostAMethod", 0x0400c0ul },
+        { "HostAData", 0x0400c4ul },
+        { "HostAStatus", 0x040100ul },
+        { "HostAChannel", 0x040120ul },
+        { "HostBGpPut", 0x040800ul },
+        { "HostBGpGet", 0x040814ul },
+        { "HostBGet", 0x040818ul },
+        { "HostBMethod", 0x0408c0ul },
+        { "HostBStatus", 0x040900ul },
         { "HostAIntr0", 0x040108ul },
         { "HostAIntr1", 0x040148ul },
         { "HostBIntr0", 0x040908ul },
@@ -377,6 +446,7 @@ static void v9x_ga102_3d_fail(const char *reason)
                           v9x_ga102_3d_read(regs[index].reg));
     }
     v9x_ga102_3d_log_close();
+    v9x_ga102_3d_dump();
 }
 
 static int v9x_ga102_3d_clear(DWORD offset, DWORD mask)

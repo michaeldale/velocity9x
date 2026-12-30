@@ -460,6 +460,11 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
     view.cube = texture->cube;
     view.depth = texture->depth;
     view.format = texture->format;
+    /* Direct3D converts the 8-bit formats; it asks for no other here
+     * (limits.srgb). */
+    view.srgb = sampler->srgb != 0ul &&
+                (dxt || texture->format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
+                 texture->format == V9X_GA102_D3D_TEX_X8R8G8B8) ? 1ul : 0ul;
     view.width = texture->width;
     view.height = texture->height;
     if (tiled) {
@@ -727,6 +732,9 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
         draw->target.width == 0ul || draw->target.height == 0ul) {
         return V9X_D3D_GA102_REFUSE_TARGET;
     }
+    state->target_srgb = draw->srgb_write != 0ul &&
+                         state->target_format == V9X_GA102_D3D_TEX_A8R8G8B8 ?
+                             1ul : 0ul;
     state->scissor.x1 = draw->target.width;
     state->scissor.y1 = draw->target.height;
     /* Alpha is written where the application asked for a target that keeps

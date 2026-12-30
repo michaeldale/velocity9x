@@ -44,6 +44,7 @@ extern const V9X_HW16_DEVICE v9x_g92_device;
 extern const V9X_HW16_DEVICE v9x_g92_0601_device;
 extern const V9X_HW16_DEVICE v9x_g92_0614_device;
 extern const V9X_HW16_DEVICE v9x_g92_0414_device;
+extern const V9X_HW16_DEVICE v9x_g92_0615_device;
 extern const V9X_HW16_DEVICE v9x_gf108_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
 extern const V9X_HW16_DEVICE v9x_ga102_device;
@@ -98,12 +99,13 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_g92_0601_device,
     &v9x_g92_0614_device,
     &v9x_g92_0414_device,
+    &v9x_g92_0615_device,
     &v9x_gf108_device,
     &v9x_nv34_device,
     &v9x_ga102_device
 };
 #define V9X_NVIDIA_TESLA_FIRST 1u
-#define V9X_NVIDIA_TESLA_COUNT 14u
+#define V9X_NVIDIA_TESLA_COUNT 15u
 
 /*
  * The VESA-standard rows. Every mode number is in the STB Velocity 128 ZXV

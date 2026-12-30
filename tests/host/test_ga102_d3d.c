@@ -630,6 +630,14 @@ static void test_tables(void)
     CHECK(v9x_ga102_d3d_header(header, &texture));
     /* What the card read in Step 3, at another address. */
     CHECK(memcmp(header, linear, sizeof header) == 0);
+    /* sRGB: bit 150, and nothing else. */
+    texture.srgb = 1ul;
+    CHECK(v9x_ga102_d3d_header(header, &texture));
+    for (index = 0ul; index < 8ul; ++index) {
+        CHECK(header[index] ==
+              (linear[index] ^ (index == 4ul ? 0x00400000ul : 0ul)));
+    }
+    texture.srgb = 0ul;
     texture.format = V9X_GA102_D3D_TEX_R5G6B5;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x74e24915ul);
@@ -670,6 +678,10 @@ static void test_tables(void)
     CHECK(header[0] == 0x58d24926ul && header[2] == 0x00600000ul &&
           header[3] == 0x60070010ul && header[4] == 0xe080003ful &&
           header[5] == 0x8000001ful && header[7] == 0x00000060ul);
+    texture.srgb = 1ul;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[4] == 0xe0c0003ful);
+    texture.srgb = 0ul;
     /* A cube: type 3 in place of 1, square, and never linear. */
     texture.cube = 1ul;
     CHECK(!v9x_ga102_d3d_header(header, &texture));     /* 64 by 32 */
@@ -925,6 +937,17 @@ static void test_draw(void)
     (void)value_of(&push, 0ul, 0x1574ul, &times);
     CHECK(times == 0ul);
 
+    /* sRGB: the target's other number and the write enable, together. */
+    state.target.pitch = 2560ul;
+    state.target_format = V9X_GA102_D3D_TEX_A8R8G8B8;
+    state.target_srgb = 1ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw(&push, &state, &parts, &vertex, &pixel) ==
+          V9X_STATUS_OK);
+    CHECK(once(&push, 0ul, 0x0810ul) == 0xd0ul);
+    CHECK(once(&push, 0ul, 0x15b8ul) == 1ul);
+    state.target_srgb = 0ul;
+
     /* Everything on. */
     state.target.pitch = 2560ul;
     state.target_format = V9X_GA102_D3D_TEX_A8R8G8B8;
@@ -952,6 +975,7 @@ static void test_draw(void)
           V9X_STATUS_OK);
     CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
+    CHECK(once(&push, 0ul, 0x15b8ul) == 0ul);
     CHECK(once(&push, 0ul, 0x0fe4ul) == 0x18000000ul);
     /* S8Z24: depth the low 24 bits, stencil the top byte. */
     CHECK(once(&push, 0ul, 0x0fe8ul) == 0x16ul);

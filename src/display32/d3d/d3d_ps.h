@@ -47,6 +47,7 @@
 #define V9X_D3D_PS_TSS_BUMPENVLSCALE   22u
 #define V9X_D3D_PS_TSS_BUMPENVLOFFSET  23u
 #define V9X_D3D_PS_TSS_TRANSFORMFLAGS  24u
+#define V9X_D3D_PS_TSS_SRGBTEXTURE     29u  /* DirectX 9's */
 
 /* D3DTTFF_PROJECTED: the stage divides its coordinates by the last. */
 #define V9X_D3D_PS_TTFF_PROJECTED      0x100u
@@ -66,6 +67,7 @@ typedef struct v9x_d3d_ps_stage {
     v9x_u32 lod_bias;       /* MIPMAPLODBIAS, a float's bits          */
     v9x_u32 border;         /* BORDERCOLOR, a D3DCOLOR                */
     v9x_u32 max_aniso;      /* MAXANISOTROPY                          */
+    v9x_u32 srgb;           /* SRGBTEXTURE, 0 or 1                    */
 } V9X_D3D_PS_STAGE;
 
 /* A stage as Direct3D defaults it: stage N reads set N, wrap, point. */
