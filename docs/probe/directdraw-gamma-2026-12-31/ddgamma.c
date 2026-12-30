@@ -58,10 +58,26 @@ static const V9X_DD_SHARED *v9x_csq_shared(void)
 
 
 
+/* The checksum Haswell makes of the picture that leaves pipe A, after the
+ * palette (i915: PIPE_CRC_CTL_A, source "pf"). Equal pictures, equal sums. */
+static DWORD crc(volatile BYTE *m)
+{
+    DWORD keep = *(volatile DWORD *)(m + 0x60050), v;
+    *(volatile DWORD *)(m + 0x60050) = 0xC0000000ul; Sleep(120);
+    v = *(volatile DWORD *)(m + 0x60064); Sleep(40);
+    if (v != *(volatile DWORD *)(m + 0x60064)) v = 0;
+    *(volatile DWORD *)(m + 0x60050) = keep;
+    return v;
+}
 /* Entry 128 of the first controller's table on a Radeon with DCE 4 to 11. */
 static void radeon(char *line)
 {
     const V9X_DD_SHARED *s = v9x_csq_shared(); volatile BYTE *m; DWORD keep, v;
+    if (s && s->engine.control_linear_base && s->engine.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+        m = (volatile BYTE *)s->engine.control_linear_base;
+        wsprintfA(line + lstrlenA(line), " | card's table 128 = %06lX, plane %08lX, picture checksum %08lX", *(volatile DWORD *)(m + 0x4a200), *(volatile DWORD *)(m + 0x70180), crc(m));
+        return;
+    }
     if (!s || !s->engine.control_linear_base || (s->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_EVERGREEN && s->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_VI)) return;
     m = (volatile BYTE *)s->engine.control_linear_base;
     keep = *(volatile DWORD *)(m + 0x69e4); *(volatile DWORD *)(m + 0x69e4) = 128; v = *(volatile DWORD *)(m + 0x69f0); *(volatile DWORD *)(m + 0x69e4) = keep;
@@ -69,7 +85,7 @@ static void radeon(char *line)
 }
 static void state(const char *what)
 {
-    char line[320]; HDC dc = GetDC(0); BOOL ok; int i; unsigned char d[3];
+    char line[420]; HDC dc = GetDC(0); BOOL ok; int i; unsigned char d[3];
     for (i = 0; i < 768; ++i) g_gdi[i] = 0xEEEE;
     ok = GetDeviceGammaRamp(dc, g_gdi); ReleaseDC(0, dc);
     outpb(0x3c7, 128); for (i = 0; i < 3; ++i) d[i] = inpb(0x3c9);
@@ -94,6 +110,13 @@ static void depth(void *dd, HWND w, int bpp)
     zero(caps, 4); caps[0] = 4; ((F2)VT(front, 12))(front, (DWORD)caps, (DWORD)&back);
     zero(fx, 25); fx[0] = 100; fx[20] = bpp == 32 ? 0x00C0C0C0ul : 0xC618C618ul;
     for (i = 0; i < 2; ++i) { ((F5)VT(back, 5))(back, 0, 0, 0, 0x01000400ul, (DWORD)fx); ((F2)VT(front, 11))(front, 0, 1); }
+    if (bpp == 32) {
+        fx[20] = 0x00606060ul;
+        for (i = 0; i < 2; ++i) { ((F5)VT(back, 5))(back, 0, 0, 0, 0x01000400ul, (DWORD)fx); ((F2)VT(front, 11))(front, 0, 1); }
+        state("real half grey, 606060");
+        fx[20] = 0x00C0C0C0ul;
+        for (i = 0; i < 2; ++i) { ((F5)VT(back, 5))(back, 0, 0, 0, 0x01000400ul, (DWORD)fx); ((F2)VT(front, 11))(front, 0, 1); }
+    }
     if (g_hold) Sleep(3000);
     state("before");
     hr = ((F2)VT(front, 0))(front, (DWORD)&IID_GAMMA, (DWORD)&g);
@@ -130,7 +153,7 @@ void __stdcall DdGammaMain(void)
     zero((DWORD *)&c, sizeof(c) / 4); c.lpfnWndProc = DefWindowProcA; c.hInstance = GetModuleHandleA(0); c.lpszClassName = "DDGAMMA";
     RegisterClassA(&c);
     w = CreateWindowExA(8, "DDGAMMA", "DDGAMMA", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, 0, 0, c.hInstance, 0);
-    SetForegroundWindow(w);
+    SetForegroundWindow(w); while (ShowCursor(0) >= 0) { }
     create(0, &dd1, 0); ((F2)VT(dd1, 0))(dd1, (DWORD)&IID_DD4, (DWORD)&dd);
     hal[0] = 380; hel[0] = 380; hr = ((F2)VT(dd, 11))(dd, (DWORD)hal, (DWORD)hel);
     wsprintfA(line, "desktop: caps hr=%08lX dwCaps2=%08lX primary gamma %d can calibrate %d", hr, hal[2], (hal[2] >> 17) & 1, (hal[2] >> 20) & 1); put(line);

@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-31 Brightness sliders do nothing on most cards, as no gamma ramp is claimed; fixed for the HD 5000 to HD 8000 Radeons and Carrizo, half brightness measured on the HD 5450's video output; Intel, Cezanne, HD 2000 to HD 4000 and most NVIDIA cards still open](2026-12-31-no-gamma-ramp-on-most-cards.md)
+- [2026-12-31 Brightness sliders do nothing on most cards, as no gamma ramp is claimed; fixed for the HD 5000 to HD 8000 Radeons and Carrizo, and for Sandy Bridge to Haswell, half brightness measured on the HD 5450's video output and in the HD 4600's picture sums; older Intel, Cezanne, HD 2000 to HD 4000 and most NVIDIA cards still open](2026-12-31-no-gamma-ramp-on-most-cards.md)
 - [2026-12-30 HD 4600, and by reading every Intel HD Graphics: a program that flips has the Windows pointer in GDI's page only, with black beside it when the mouse moves while it draws; the GMA 900 to 3150 have a hardware pointer, the others need theirs](2026-12-30-intel-hd-pointer-over-flipped-pages.md)
 - [2026-12-30 Volume textures without a pixel shader are not drawn on the HD 5450, HD 7570, t630, HD 4600, HD 2500 and VMware; found by new test rows, not looked into](2026-12-30-volume-textures-without-a-shader-not-drawn.md)
 - [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)

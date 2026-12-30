@@ -11,6 +11,9 @@ build identifier so exact guest-tested binaries remain traceable.
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
   HD 5450 down to the video output; no game run yet
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
+  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600; no game run yet
+  ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`ati`, `nvidia` and `vbe` packages: full-screen games that use the Windows pointer
   show it cleanly.**
   Moving the mouse while the card was drawing left old picture or a black square round

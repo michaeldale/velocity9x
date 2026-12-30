@@ -1,7 +1,8 @@
 # Brightness sliders do nothing on most cards: no gamma ramp was claimed
 
 Date: 2026-12-31. Status: fixed for the Radeons with display engine DCE 4 to 11, measured
-on the HD 5450 and the t630; open for the rest. Found while looking into Unreal
+on the HD 5450 and the t630, and for Sandy Bridge to Haswell, measured on the HD 4600; open for
+the rest. Found while looking into Unreal
 Tournament's slider on the [9500 GT](2026-12-03-github-39-nvidia-no-gamma-ramp.md).
 
 ## Seen
@@ -33,6 +34,38 @@ V9XD32 `/bpp16` failing as it did.
 17 rows claim it: nine Evergreen and Northern Islands, five GCN 1, the two Mullins and
 Carrizo. Only Cedar and Carrizo were run. No game was run.
 
+## Sandy Bridge, Ivy Bridge and Haswell
+
+`iglut.c` on the i5-4570: in high colour the VBE leaves the plane out of pipe A's palette
+(`DSPCNTR` bit 30 clear), with a 256-colour palette in it. `hsw_gamma.c` writes the ramp
+there, as Linux's `ilk_load_lut_8`, and then puts the plane through it. A straight ramp takes
+the plane out again.
+
+Haswell sums each picture that leaves the pipe, after the palette (`PIPE_CRC_CTL_A`). Equal
+sums, equal pictures. HD 4600, 1024x768, `48c89867b-dirty` (one report file not yet
+committed) ([before](../probe/directdraw-gamma-2026-12-31/before-hd4600-checksums.txt),
+[after](../probe/directdraw-gamma-2026-12-31/after-hd4600.txt)):
+
+| Picture | Old driver | This one |
+|---|---|---|
+| 32 bpp, real half grey 606060 | `82788799` | `82788799` |
+| 32 bpp, C0C0C0 | `76F99983` | `76F99983` |
+| **32 bpp, C0C0C0 at half** | refused | **`82788799`** |
+| 16 bpp, grey C618 | `4D08700A` | `4D08700A` |
+| 16 bpp, at half | refused | `D73EDC72` |
+| Desktop afterwards | `125A4B8D` | `125A4B8D` |
+
+A first build, `09ba2e242`, left the plane in the palette at normal brightness, and the 16 bpp
+grey read `8C02DE93`. After 256 colours the ramp is written again. The release probes read as before,
+V9XD9 with its known eight rows.
+
+- Claimed: `0412`, `041E`, `0A0E`, `0162`, `0166`, `0152`, `0112`, `0122`, `0126`. Only `0412` was run.
+- Not the mobile HD 4600 (`0416`): its panel controls keep a curve in the same palette.
+- Refused while the palette is in another mode, or with IPS on, which Linux turns off for
+  the write.
+- `ddi.c` does not ask this family's engine hook for the window: on Haswell that opens the
+  engine again, and a game sets the ramp while it draws.
+
 ## What it says about the 9500 GT
 
 DirectDraw's control works once the driver claims a ramp. So on that card either
@@ -41,8 +74,8 @@ apart yet: `ddgamma.c /hold` needs its owner's eye.
 
 ## Still without a ramp
 
-- **Intel, all:** pipe palettes with a plane enable bit; the family's `_TEXT` has 9 bytes
-  free.
+- **The other Intel chips:** GMA 900 to 4500 have the palette at A000h, Ironlake where Haswell
+  has it; none was read.
 - **Cezanne:** DCN 2.1's own table.
 - **HD 2000 to HD 4000:** Linux loads them as the X1300, whose writer exists; no card of ours to
   measure.
