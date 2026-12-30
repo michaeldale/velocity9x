@@ -31,6 +31,11 @@ build identifier so exact guest-tested binaries remain traceable.
     no run on either is reported. No game's picture has been compared on an
     HD 4000 for flicker, which the HD 4600 showed at high thread counts before
     its fix.
+- **`nvidia` package, GeForce RTX 3080: what follows needs twelve firmware files
+  from NVIDIA**, as Direct3D on this card has since 1.13.0. We don't ship them. The
+  [README](README.md#geforce-rtx-3080-nvidias-firmware-files) lists them, where to
+  get them and how to check them, and so does the package's `INSTALL.TXT` from this
+  release on. Without them the card does 2D and page flips only.
 - **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
   Hitman 2 uses it throughout, and those surfaces were drawn at half the
   brightness.

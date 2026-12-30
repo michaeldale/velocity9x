@@ -584,6 +584,34 @@
     Package = @{
         ModesSummary = '640x480, 800x600, 1024x768 at 8/16 bpp and 60 Hz'
         HalDescription = 'V9XHAL.DLL (vidmem + flip, engine fill and copy at 8 and 32 bpp, Direct3D at 16 bpp)'
+        # INSTALL.TXT's own paragraph for this family. The names and sizes are
+        # src\chipsets\nvidia\ga102\ga102_files.c's.
+        InstallNotes = @(
+            'GEFORCE RTX 3080 ONLY: FIRMWARE FILES FOR DIRECT3D'
+            ''
+            'The RTX 3080 draws Direct3D only with twelve firmware files signed by'
+            'NVIDIA. They are not in this package: their licence, as we read it,'
+            'does not let us pass them on for Windows 98. Without them the card does'
+            '2D and page flips, and Windows'' own software Direct3D is used. No other'
+            'card in this package needs them.'
+            ''
+            '1. On a PC with a current browser open'
+            '   https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/nvidia/ga102'
+            '   and download these files. The size in bytes is after each name:'
+            '     acr\ucode_ahesasc.bin  57088     gr\NET_img.bin       146088'
+            '     acr\ucode_asb.bin      28672     nvdec\scrubber.bin     8704'
+            '     gr\fecs_bl.bin           288     sec2\desc.bin           660'
+            '     gr\fecs_sig.bin         2248     sec2\hs_bl_sig.bin     1280'
+            '     gr\gpccs_bl.bin          288     sec2\image.bin        99584'
+            '     gr\gpccs_sig.bin        2248     sec2\sig.bin           2248'
+            '2. Make the folder C:\WINDOWS\V9XGA102 and copy all twelve into it,'
+            '   without the subfolders and with their names unchanged.'
+            '3. Restart Windows. No setting is needed.'
+            ''
+            'To check: run a Direct3D game or DxDiag''s Direct3D test, then open'
+            'C:\V9XDIAG\V9XGA3D.TXT. "Result=running" means the card draws. If the'
+            'file is not there, one of the twelve is missing or has the wrong size.'
+        )
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
