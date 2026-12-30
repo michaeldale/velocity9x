@@ -136,3 +136,16 @@ The rule took "nothing to select" for "not known". Now a board whose tables were
 read and give no VID line counts as having one voltage, and may be raised to a
 level that names none. `VoltFixed` and `VidWanted` are recorded too. Four host
 checks failed before. On branch g96-gamma, not run on the card yet.
+
+## 2026-12-30, last: raised on that board, 550/1350
+
+`d9eb2c715` on M-AM8SGR, agent start 12, about 06:21 UTC: `Result=raised`, core
+550,000 and shader 1,350,000 kHz by the registers read back, `Voltage=ok`,
+`VoltFixed=1`. `VidWanted=3`: the voltage table names two VID bits and the DCB has
+a line for neither, which nouveau treats the same way.
+
+The release probes ran at the new clocks: V9XD32's verdicts are the same, line for
+line, as at 400/800 an hour before, T5 its one failure there too; V9XGLP, V9XGLIDP,
+V9XR3DP, V9XWPRS and V9XFBCMP pass. That is a few minutes of 3D. **No game and no
+long load has run at these clocks**, and no score was taken. The reporter was asked
+to play.

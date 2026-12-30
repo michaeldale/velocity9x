@@ -104,3 +104,14 @@ ports, and the 9500 GT's row alone claims `C1_GAMMA_RAMP`. The width, six or
 eight bits, is read back from the last entry each time. Host-tested against a DAC
 of either width. Not run on a card. If the screen did not go dark, this hook is
 wrong and goes.
+
+## 2026-12-30, later: SetDeviceGammaRamp reaches the DAC
+
+`d9eb2c715` on the same PC. `V9XGAMMA /keep`: `DDCAPS2_PRIMARYGAMMA` is set, the
+ramp reads as the identity, `SetDeviceGammaRamp` answers 1, and reads back 1.5 times
+brighter. A read of the DAC while it held shows that ramp, entry 60 at 90, 120 at
+180, 180 at 255; `/identity` put the straight one back. GDI's
+`CM_GAMMA_RAMP` still reads 0, though the call works.
+
+Open: that the monitor follows, and Unreal Tournament's slider. Both are the
+reporter's to see; asked, no answer yet.

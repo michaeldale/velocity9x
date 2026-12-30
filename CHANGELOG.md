@@ -235,13 +235,15 @@ build identifier so exact guest-tested binaries remain traceable.
   Not run on a GeForce 210
   ([record](docs/issues/2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)).
 - **`nvidia` package, GeForce 9500 GT: programs can set the screen's brightness**,
-  such as Unreal Tournament's slider. Not run on a card
+  such as Unreal Tournament's slider. On one card the setting reaches its colour
+  table; no game has been tried
   ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
 - **`nvidia` package, GeForce 9500 GT: boards with other clocks than the one
   measured can run at their own full speed.** The driver reads the speed, and the
   voltage it needs, from the card's own BIOS, and raises the clocks only when the
   voltage is already high enough or the board has only one. A board whose voltage
-  is too low stays at its start-up speed, as before. Not run on any card
+  is too low stays at its start-up speed, as before. On one such card the clocks
+  went from 400/800 to 550/1350 MHz; no game has been run on it since
   ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)).
 
 ## 1.13.1 - 2026-12-29
