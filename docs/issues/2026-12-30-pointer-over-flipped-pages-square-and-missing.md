@@ -178,11 +178,48 @@ M-VEYK4N, Cezanne `1002:1638`, the same day, `02b9fd2e5` (boot 372) and then
   where the test read neither. It reads the pages in memory, so what is seen is
   between the page and the screen, or between two reads. Not looked into.
 
+## 4. The black square still seen: the page being drawn, read and written back
+
+`flipptr.c` paints each page once, in one colour, so what it can find beside the
+pointer is an older colour. A game clears its page to black and then paints. So
+`flipblk.c` does that, keeps the card busy with more clears in between, and moves the
+pointer while the card is at it, or after it is done. Black that is not the pointer's
+own, and any older picture, within 60 pixels of it, 1.14.0's code:
+
+| | GDI's page, black | GDI's page, older picture | Other pages |
+|---|---|---|---|
+| HD 5450, 2 pages, moved while drawing | 3 of 118, up to 83 pixels | 114 of 118 | none |
+| The same, moved after the drawing | 0 | 0 | none |
+| t630, 2 pages, moved while drawing | 3 of 118, up to 65 pixels | 113 of 118 | none |
+| The same, moved after the drawing | 0 | 1 of 118 | none |
+| Both, 3 pages, moved while drawing | 1 and 4 of 79 | 74 of 79 | none |
+
+**Cause.** At each move the 16-bit side reads the pointer's block from GDI's page
+into its copy, has the DIB Engine draw there, and writes it back, whether or not that
+page is on screen. While the program draws its next picture into it, the card paints
+between the read and the write, and the write puts the old pixels back: black, if the
+page had just been cleared. A move takes 3.3 ms on both PCs, most of it slow reads of
+video memory, so the gap is wide. Then the page is shown.
+
+That this is what M-VEYK4N's owner sees fits what they describe and is not shown on
+that PC. What `flipptr.c` left there, up to 10 old pixels, is the same fault.
+
+**Way to fix it.** While a program holds the screen and shows another page than
+GDI's, the pointer in GDI's page is seen by nobody until that page is flipped to, and
+where flips are not queued the HAL draws the pointer into it then. So the 16-bit side
+can leave the page alone and keep its own copy only. Where flips are queued (the
+t630, the HD 4600) the HAL draws none, and GDI's page is the only one with a pointer:
+left alone, it would have none either, so section 2 has to be solved with it.
+
+Not looked into: with GDI's page on screen a move takes the pointer out and draws it
+again some way into those 3.3 ms, which by reading is a blink the eye may catch.
+
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- What the owner still sees on the Cezanne, which `flipptr.c` does not.
+- Section 4 in the driver, with host tests, then `flipblk.c` on the HD 5450, the t630
+  and the Cezanne.
 - FS98 on the fixes.
 - The old pixels beside a moving pointer on the Cezanne.
 - The pointer on queued flips.
