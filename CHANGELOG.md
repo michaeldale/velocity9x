@@ -6,6 +6,10 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`nvidia` package, GeForce 9500 GT: the brightness control of 1.14.0 is taken out.** It
+  changed nothing on the monitor, as the card's owner found, and it can make Quake III
+  too dark in full screen, which counts on it. Brightness on this card is still to be solved
+  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
   sliders work** in games that use DirectDraw's or Windows' brightness control. The
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
