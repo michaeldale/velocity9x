@@ -144,6 +144,13 @@ of all six cases and leaves none behind; `V9XCURSQ` passes there and on the t630
 HD 5450, all with three pages moving, at most 95 pixels; 3 of 1,422 on the t630.
 That is the read during the fill described under 1, and varies from run to run.
 
+One game has run on it, the Far Cry demo on the HD 5450: 28.8 frames a second at
+the level's start, 28.7 on main's 3D code before this change, and the two places
+looked at are drawn whole. The rates are as reported by the session that ran it;
+the counter in its four captured frames reads 6 to 23, with the capture running.
+It draws no Windows pointer in the level, so it says
+nothing about the pointer.
+
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
