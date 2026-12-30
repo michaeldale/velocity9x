@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-31 No 256-colour games on the t630 and the Cezanne: their BIOSes list no 8 bpp mode; the t630's and HD 5450's display engine shows 256 colours in a high-colour mode all the same, by hand; nothing in the driver yet](2026-12-31-no-256-colours-on-newer-radeons.md)
+- [2026-12-31 No 256-colour games on the t630 and the Cezanne: their BIOSes list no 8 bpp mode; the driver now makes 640x480 to 1024x768 from the 16 bpp modes, Quake 2's software renderer runs in them on the t630; 640x400, 320x200, 320x240 and the Cezanne still open](2026-12-31-no-256-colours-on-newer-radeons.md)
 - [2026-12-31 Brightness sliders do nothing on most cards, as no gamma ramp is claimed; fixed for the HD 5000 to HD 8000 Radeons and Carrizo, and for Sandy Bridge to Haswell, half brightness measured on the HD 5450's video output and in the HD 4600's picture sums; older Intel, Cezanne, HD 2000 to HD 4000 and most NVIDIA cards still open](2026-12-31-no-gamma-ramp-on-most-cards.md)
 - [2026-12-30 HD 4600, and by reading every Intel HD Graphics: a program that flips has the Windows pointer in GDI's page only, with black beside it when the mouse moves while it draws; the GMA 900 to 3150 have a hardware pointer, the others need theirs](2026-12-30-intel-hd-pointer-over-flipped-pages.md)
 - [2026-12-30 Volume textures without a pixel shader are not drawn on the HD 5450, HD 7570, t630, HD 4600, HD 2500 and VMware; found by new test rows, not looked into](2026-12-30-volume-textures-without-a-shader-not-drawn.md)

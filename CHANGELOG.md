@@ -6,6 +6,12 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`ati` package, HP t630: games in 256 colours work** at 640x480, 800x600 and 1024x768.
+  Its BIOS has no such modes, so games that asked for one were refused. Measured with
+  Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
+  should get them too; none has been tried. 640x400 is still missing, and
+  320x200 and 320x240 are not known to show a picture
+  ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce 9500 GT: the brightness control of 1.14.0 is taken out.** It
   changed nothing on the monitor, as the card's owner found, and it can make Quake III
   too dark in full screen, which counts on it. Brightness on this card is still to be solved

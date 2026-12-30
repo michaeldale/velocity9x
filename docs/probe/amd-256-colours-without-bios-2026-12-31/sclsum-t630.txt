@@ -1,0 +1,4 @@
+512 x 384: by the chip 4A3293FF, by hand 78F909B5 different
+1024 x 384: by the chip AE85D6BA, by hand A863BBE5 different
+512 x 768: by the chip 698DA42F, by hand A790A0B3 different
+RESULT DONE

@@ -1,7 +1,7 @@
 # No 256-colour games on the t630 and the Cezanne: their BIOSes have no 8 bpp mode
 
-Date: 2026-12-31. Status: open; a way round it is shown by hand on two cards, nothing in the
-driver yet. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
+Date: 2026-12-31. Status: open. 640x480, 800x600 and 1024x768 work on the t630 since `2cbb25d02`;
+the smaller sizes and the Cezanne are left. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
 biggest gap left on their Ryzen.
 
 ## Why
@@ -41,3 +41,49 @@ display engine (DCN 2.1):** its plane format and colour table are other register
 
 320x200 and 320x240, which many such games use, are not among the four; what a game gets
 when it asks for them here was not looked at.
+
+## In the driver, `2cbb25d02`
+
+Where a BIOS lists no 8 bpp mode at all, the `ati` family adds an 8 bpp row over each
+16 bpp one. Such a row sets the 16 bpp mode; the first palette GDI loads after it turns the
+plane to 8 bpp indexed, at the same pixels a line, and goes into the controller's table.
+
+On the t630, `dd256.c` through DirectDraw. Before, all six sizes were refused
+(`88760078`; that report was overwritten by the
+[one after](../probe/amd-256-colours-without-bios-2026-12-31/dd256-t630-2cbb25d02.txt)):
+
+- **640x480, 800x600, 1024x768:** palette, `Lock`, 256 fills and a copy, no wrong byte.
+  60 flips take 965 to 986 ms. Turning the palette round changes the picture's sum, and turning
+  it back restores it at 640x480 and 800x600. At 1024x768 there is no first sum to compare: the
+  sums soon after the change to 800x600 and 1024x768 read 0, the same three in both runs. The
+  later ones do not. Why was not established.
+- **Quake 2 demo, software renderer:** 640x480 and 800x600 run and quit cleanly.
+  [The shown page with the card's own colours](../probe/amd-256-colours-without-bios-2026-12-31/t630-quake2-640x480-256-colours.png)
+  (`shot8.c`: read from memory, not from a monitor).
+- **The desktop** at 800x600 in 256 colours: `V9XGDI` passes
+  ([screen](../probe/amd-256-colours-without-bios-2026-12-31/t630-desktop-800x600-256-colours.png)).
+  Back at 1024x768x32 the colour table is the straight one again.
+- The release tests pass, but for the `V9XD32 /bpp16` failure known from before.
+- **HD 5450**, whose BIOS has 8 bpp modes and gets no added rows: with this driver `dd256.c`
+  gives the [same report](../probe/amd-256-colours-without-bios-2026-12-31/dd256-hd5450-b1abd614c.txt)
+  as before it, and no release test verdict changed from 1.14.0.
+
+Not run: a DOS box in and out of a 256-colour mode, and any other Radeon without 8 bpp modes.
+Nobody has looked at the t630's monitor.
+
+## Still open: the small sizes
+
+- **640x400** is refused: the BIOS has no 16 bpp mode of that size.
+- **320x200 and 320x240** are set, by DirectDraw's own VGA path, not by a row of ours.
+  `dd256.c` gets no flip chain there (`8876017C`); at 320x200 the HD 5450 gives none either.
+  Quake 2 at 320x240 falls back to Mode X and
+  [reports no error](../probe/amd-256-colours-without-bios-2026-12-31/t630-quake2-320x240-qconsole.txt).
+  The controller is then on the VGA's picture, but
+  [its sum stays 0](../probe/amd-256-colours-without-bios-2026-12-31/vgascan-t630.txt), where
+  640x480 gives a new one each time. Either the screen is black or the sum does not
+  cover the VGA path; which was not established.
+- **A route for them:** the controller can enlarge. With `VIEWPORT_SIZE` halved and nothing
+  else changed, the HD 5450's video output shows a quarter of the desktop over the
+  whole screen, and the t630's picture sum changes and returns (`scltry.c`). It does not repeat pixels
+  exactly: on the t630 the sums differ from the same picture doubled by hand, in width, in height
+  and in both (`sclsum.c`), so expect a softer picture.

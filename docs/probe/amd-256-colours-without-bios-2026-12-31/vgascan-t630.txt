@@ -1,0 +1,7 @@
+vgascan.c on the t630, driver 2cbb25d02: the desktop, then the Quake 2 demo's
+software renderer 20 s into demo1, in mode 3 (640x480) and mode 0 (320x240 by
+Mode X). Four picture sums, half a second apart.
+
+desktop | VGA render 0201000F D1VGA 00000000 plane on 00000001 control 0A10800A pitch 1024 viewport 04000300 sums A27F1E76 A27F1E76 A27F1789 A27F1789
+Quake 2 mode 3 | VGA render 0201000F D1VGA 00000000 plane on 00000001 control 0A108008 pitch 640 viewport 028001E0 sums BB85808E 82B0CC42 B964DA27 E5DA04A3
+Quake 2 mode 0 | VGA render 0201000F D1VGA 00000001 plane on 00000001 control 0A10800A pitch 1280 viewport 05000300 sums 00000000 00000000 00000000 00000000
