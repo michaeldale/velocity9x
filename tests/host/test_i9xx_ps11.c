@@ -76,7 +76,8 @@ static unsigned int failures;
 /* test_i9xx_shader.c: the program in a whole stream through the shader
  * licence (step 5d). */
 v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
-                                v9x_u32 units, v9x_u32 cubes, v9x_u32 sets,
+                                v9x_u32 units, v9x_u32 cubes,
+                                v9x_u32 volumes, v9x_u32 sets,
                                 v9x_u32 constants, v9x_u32 *where);
 
 static v9x_u32 words[128];
@@ -199,6 +200,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
     int bad = 0;
 
     desc.cube = env->cube;
+    desc.volume = 0ul;
     desc.projected = env->projected;
     desc.unbound = env->unbound;
     desc.fog = fog_on;
@@ -225,7 +227,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
             }
         }
         answer = v9x_test_shader_licence(program_words, dwords, units,
-                                         env->cube & units, 4ul,
+                                         env->cube & units, 0ul, 4ul,
                                          V9X_I9XX_PS11_CONST_REGS, &where);
         if (answer != licence_expect) {
             printf("FAIL %s: licence %u at dword %lu, expected %u\n", name,
@@ -369,6 +371,7 @@ static void check_ps20(const char *name, const V9X_PS11_PROGRAM *program,
     stages.projected = env->projected;
     stages.cube = env->cube;
     desc.cube = env->cube;
+    desc.volume = 0ul;
     desc.projected = env->projected;
     desc.max1x = 1.0f;
     desc.unbound = env->unbound;
@@ -400,7 +403,7 @@ static void check_ps20(const char *name, const V9X_PS11_PROGRAM *program,
     CHECK(sets <= 4ul + fog_on);
     CHECK((units & env->unbound) == 0ul);
     answer = v9x_test_shader_licence(program_words, dwords, units,
-                                     env->cube & units, sets,
+                                     env->cube & units, 0ul, sets,
                                      V9X_I9XX_PS20_CONSTANTS, &where);
     if (answer != licence_expect) {
         printf("FAIL %s (2.0 path): licence %u at dword %lu, expected %u\n",
@@ -501,12 +504,94 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
     check_ps20(name, &program, env);
 }
 
+/*
+ * A volume under the stages' own program: tex reads three coordinates, as
+ * the shared texture gives for them, and the licence holds it to a volume.
+ * The interpreter has no volume stage, so the model is held to the texture
+ * here. The GMA 950 drew slice 0 for every such draw (2026-12-30).
+ */
+static void volume_case(void)
+{
+    static struct v9x_i9xx_fs_sim sim;
+    struct v9x_i9xx_ps11_desc desc;
+    V9X_PS11_PROGRAM program;
+    v9x_u32 dwords = 0ul;
+    v9x_u32 where = 0ul;
+    v9x_u32 p;
+    v9x_u32 c;
+
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(END);
+    memset(&desc, 0, sizeof(desc));
+    desc.volume = 1ul;
+    if (v9x_ps11_parse(words, used, &program, &where) != V9X_PS11_OK ||
+        v9x_i9xx_ps11_build(program_words, PROGRAM_DWORDS, &program, &desc,
+                            &dwords) != V9X_STATUS_OK) {
+        printf("FAIL tex volume: does not build\n");
+        ++failures;
+        return;
+    }
+    if (v9x_test_shader_licence(program_words, dwords, 1ul, 0ul, 1ul, 4ul,
+                                V9X_I9XX_PS11_CONST_REGS, &where) !=
+        V9X_I9XX_P5_OK) {
+        printf("FAIL tex volume: licence at dword %lu\n",
+               (unsigned long)where);
+        ++failures;
+    }
+    memset(&sim, 0, sizeof(sim));
+    sim.sample = sim_texel;
+    for (p = 0ul; p < PIXELS; ++p) {
+        float coords[3];
+        float want[4];
+
+        for (c = 0ul; c < 4ul; ++c) {
+            sim.t[0][c] = attribute(p, 2ul, c);
+        }
+        for (c = 0ul; c < 3ul; ++c) {
+            coords[c] = sim.t[0][c];
+        }
+        texel(0ul, 3ul, coords, want);
+        v9x_i9xx_fs_sim_reset(&sim);
+        if (!v9x_i9xx_fs_sim_run(&sim, program_words, dwords)) {
+            printf("FAIL tex volume: the model stopped\n");
+            ++failures;
+            return;
+        }
+        for (c = 0ul; c < 4ul; ++c) {
+            if (fabs((double)(sim.oc[c] - want[c])) > (double)TOLERANCE) {
+                printf("FAIL tex volume: pixel %lu\n", (unsigned long)p);
+                ++failures;
+                break;
+            }
+        }
+    }
+
+    /* texbem's offset is a 2D map's: refused, as on a cube. */
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXBEM); put(DST(T, 1, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 1, XYZW, 0));
+    put(END);
+    desc.volume = 2ul;
+    if (v9x_ps11_parse(words, used, &program, &where) != V9X_PS11_OK ||
+        v9x_i9xx_ps11_build(program_words, PROGRAM_DWORDS, &program, &desc,
+                            &dwords) != V9X_STATUS_UNSUPPORTED) {
+        printf("FAIL texbem volume: not refused\n");
+        ++failures;
+    }
+}
+
 static void cases(void)
 {
     V9X_PS11_ENV env;
     v9x_u32 k;
 
     /* tex t0; mov r0, t0 */
+    volume_case();
     zero_env(&env);
     used = 0ul;
     put(VER(1ul, 0ul));

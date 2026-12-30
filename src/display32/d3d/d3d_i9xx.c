@@ -232,7 +232,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     /* Direct3D 9's blending, biases, sampler and volumes (i9xx_dx9.h);
      * not two-sided stencil, point sprites or SIZE, which are not built. */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_VOLUME,     /* dx9_features           */
+        V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_VOLUME_STAGES, /* dx9_features        */
     /* COLR_BUF_ARGB8888 keeps the alpha drawn; DST_ALPHA reads it where
      * the target is A8R8G8B8 (v9x_d3d_i9xx_target_alpha). */
     1ul,                        /* alpha_targets          */
@@ -1488,9 +1489,29 @@ typedef struct v9x_d3d_i9xx_volume {
     DWORD levels;
     DWORD format;           /* the map format and its texel size */
     DWORD bytes;
+    DWORD locked;           /* laid out for LockBox, below */
+    DWORD sampled;          /* the levels the sampler may use */
 } V9X_D3D_I9XX_VOLUME;
 
 static V9X_D3D_I9XX_VOLUME v9x_d3d_i9xx_volumes[V9X_D3D_I9XX_VOLUMES];
+
+/* A volume's layout: the sampler's, or for one a program may lock
+ * (DDSCAPS2_HINTDYNAMIC) that whose slices are evenly apart. */
+static v9x_u16 v9x_d3d_i9xx_volume_tree(V9X_D3D_I9XX_VOLUME *volume,
+                                        struct v9x_d3d_i9xx_voltree *tree)
+{
+    if (volume->locked != 0ul) {
+        return v9x_d3d_i9xx_layout_volume_locked(
+            volume->width, volume->height, volume->depth, volume->levels,
+            v9x_d3d_i9xx_mip_stacked(), volume->bytes, tree,
+            &volume->sampled);
+    }
+    volume->sampled = volume->levels;
+    return v9x_d3d_i9xx_layout_volume(volume->width, volume->height,
+                                      volume->depth, volume->levels,
+                                      v9x_d3d_i9xx_mip_stacked(),
+                                      volume->bytes, tree);
+}
 
 /* The placed volume whose level 0 is at offset, or null. */
 static V9X_D3D_I9XX_VOLUME *v9x_d3d_i9xx_volume_at(DWORD offset)
@@ -1527,6 +1548,7 @@ static DWORD v9x_d3d_i9xx_create_volume(V9X_DDHAL_CREATESURFACEDATA *data)
     v9x_u32 offsets[V9X_D3D_I9XX_VOLUME_LEVELS];
     struct v9x_d3d_i9xx_voltree tree;
     V9X_D3D_I9XX_VOLUME *slot = 0;
+    V9X_D3D_I9XX_VOLUME made;
     DWORD width = (DWORD)list[0]->lpGbl->wWidth;
     DWORD height = (DWORD)list[0]->lpGbl->wHeight;
     DWORD depth = v9x_d3d_i9xx_volume_depth(list[0]);
@@ -1542,10 +1564,17 @@ static DWORD v9x_d3d_i9xx_create_volume(V9X_DDHAL_CREATESURFACEDATA *data)
     if (levels > V9X_D3D_I9XX_VOLUME_LEVELS ||
         ((width | height) >> (levels - 1ul)) == 0ul ||
         !v9x_d3d_i9xx_surface_map_format(list[0], &format, &bytes) ||
-        v9x_i9xx_map_compressed(format) != V9X_FALSE ||
-        v9x_d3d_i9xx_layout_volume(width, height, depth, levels,
-                                   v9x_d3d_i9xx_mip_stacked(), bytes,
-                                   &tree) == V9X_FALSE) {
+        v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    made.width = width;
+    made.height = height;
+    made.depth = depth;
+    made.levels = levels;
+    made.format = format;
+    made.bytes = bytes;
+    made.locked = v9x_d3d_i9xx_caps2(list[0]) & V9X_DDSCAPS2_HINTDYNAMIC;
+    if (v9x_d3d_i9xx_volume_tree(&made, &tree) == V9X_FALSE) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     for (level = 0ul; level < levels; ++level) {
@@ -1582,13 +1611,15 @@ static DWORD v9x_d3d_i9xx_create_volume(V9X_DDHAL_CREATESURFACEDATA *data)
     if (reason != 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    slot->base = base;
-    slot->width = width;
-    slot->height = height;
-    slot->depth = depth;
-    slot->levels = levels;
-    slot->format = format;
-    slot->bytes = bytes;
+    /* What LockBox answers for each level. Unset, the runtime answered 0
+     * and every slice a program wrote landed on the first (the GMA 950,
+     * 2026-12-30). A level the sampler wants uneven has no such number. */
+    for (level = 0ul; level < levels; ++level) {
+        list[level]->lpGbl->dwBlockSizeY =
+            v9x_d3d_i9xx_volume_slice_pitch(&tree, level);
+    }
+    made.base = base;
+    *slot = made;
     ++v9x_hal->d3d_diagnostics.mip_tree_allocs;
     data->ddRVal = V9X_DD_OK;
     return V9X_DDHAL_DRIVER_HANDLED;
@@ -1613,13 +1644,10 @@ static int v9x_d3d_i9xx_volume_slice(const V9X_DD_SURFACE_LCL *surface,
         return 0;
     }
     for (n = 0ul; n < V9X_D3D_I9XX_VOLUMES; ++n) {
-        const V9X_D3D_I9XX_VOLUME *volume = &v9x_d3d_i9xx_volumes[n];
+        V9X_D3D_I9XX_VOLUME *volume = &v9x_d3d_i9xx_volumes[n];
 
         if (volume->base == 0ul || offset < volume->base ||
-            v9x_d3d_i9xx_layout_volume(volume->width, volume->height,
-                                       volume->depth, volume->levels,
-                                       v9x_d3d_i9xx_mip_stacked(),
-                                       volume->bytes, &tree) == V9X_FALSE ||
+            v9x_d3d_i9xx_volume_tree(volume, &tree) == V9X_FALSE ||
             offset - volume->base >= tree.pitch * tree.rows) {
             continue;
         }
@@ -5041,6 +5069,7 @@ typedef struct v9x_d3d_i9xx_ps_entry {
     const V9X_PS11_PROGRAM *program;
     DWORD serial;
     DWORD cube;
+    DWORD volume;
     DWORD projected;
     DWORD unbound;
     DWORD fog;
@@ -5098,7 +5127,7 @@ static int v9x_d3d_i9xx_shader_unit(const V9X_R3D_TEXTURE *texture,
     const V9X_DD_SURFACE_LCL *surface =
         (const V9X_DD_SURFACE_LCL *)texture->object;
     const V9X_D3D_I9XX_CUBE *cube;
-    const V9X_D3D_I9XX_VOLUME *volume;
+    V9X_D3D_I9XX_VOLUME *volume;
     struct v9x_d3d_i9xx_cubetree tree;
     DWORD offset;
     DWORD address = 0ul;
@@ -5120,11 +5149,7 @@ static int v9x_d3d_i9xx_shader_unit(const V9X_R3D_TEXTURE *texture,
 
         /* The bind's checks on one slice, then the whole block against
          * the aperture here: its rows pass a map's 2,048. */
-        if (v9x_d3d_i9xx_layout_volume(volume->width, volume->height,
-                                       volume->depth, volume->levels,
-                                       v9x_d3d_i9xx_mip_stacked(),
-                                       volume->bytes, &slices) ==
-                V9X_FALSE ||
+        if (v9x_d3d_i9xx_volume_tree(volume, &slices) == V9X_FALSE ||
             v9x_d3d_i9xx_bind_map_at(offset, slices.pitch, volume->width,
                                      volume->height, volume->bytes, limit,
                                      &address) == V9X_FALSE) {
@@ -5143,9 +5168,9 @@ static int v9x_d3d_i9xx_shader_unit(const V9X_R3D_TEXTURE *texture,
         v9x_d3d_i9xx_filter(texture->mag_filter, &map->mag_linear, &mag_mip);
         v9x_d3d_i9xx_filter(texture->min_filter, &map->min_linear,
                             &mip_filter);
-        map->mip_filter = volume->levels > 1ul ? mip_filter
-                                               : V9X_I9XX_MIPFILTER_NONE;
-        map->max_lod = volume->levels - 1ul;
+        map->mip_filter = volume->sampled > 1ul ? mip_filter
+                                                : V9X_I9XX_MIPFILTER_NONE;
+        map->max_lod = volume->sampled - 1ul;
         v9x_d3d_i9xx_dx9_sampler(texture, V9X_I9XX_TEXCOORDMODE_CLAMP_EDGE,
                                  0ul, volume->depth, sampler);
         *is_volume = 1ul;
@@ -5207,6 +5232,7 @@ static const V9X_D3D_I9XX_PS_ENTRY *v9x_d3d_i9xx_ps_program(
         entry = &v9x_d3d_i9xx_ps_cache[n];
         if (entry->dwords != 0ul && entry->program == shader->program &&
             entry->serial == shader->serial && entry->cube == desc->cube &&
+            entry->volume == desc->volume &&
             entry->projected == desc->projected &&
             entry->unbound == desc->unbound && entry->fog == desc->fog) {
             return entry;
@@ -5226,6 +5252,7 @@ static const V9X_D3D_I9XX_PS_ENTRY *v9x_d3d_i9xx_ps_program(
     entry->program = shader->program;
     entry->serial = shader->serial;
     entry->cube = desc->cube;
+    entry->volume = desc->volume;
     entry->projected = desc->projected;
     entry->unbound = desc->unbound;
     entry->fog = desc->fog;
@@ -5482,6 +5509,7 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     DWORD fog_rgb[3];
     DWORD bound = 0ul;
     DWORD cubes = 0ul;
+    DWORD volumes = 0ul;
     DWORD sampled;
     DWORD stage;
 
@@ -5494,7 +5522,7 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     }
 
     /* Each stage the program samples: a texture bound and sampled (a
-     * cube if create_surface placed one there), or none, which reads
+     * cube or a volume if create_surface placed one there), or none, which reads
      * (0, 0, 0, 1) and has no sampler. */
     for (stage = 0ul; stage < V9X_I9XX_SHADER_STAGES; ++stage) {
         decl.maps[stage].bytes = 0ul;
@@ -5508,18 +5536,18 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
             shader->texture[stage].object == 0) {
             continue;
         }
-        /* This translator's lookups are a 2D map's or a cube's. */
         if (!v9x_d3d_i9xx_shader_unit(&shader->texture[stage], &maps[stage],
                                       &decl.maps[stage],
                                       &v9x_d3d_i9xx_samplers[stage],
-                                      &is_cube, &is_volume) ||
-            is_volume != 0ul) {
+                                      &is_cube, &is_volume)) {
             return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
         }
         bound |= 1ul << stage;
         cubes |= is_cube << stage;
+        volumes |= is_volume << stage;
     }
     desc.cube = cubes;
+    desc.volume = volumes;
     desc.projected = shader->env.projected;
     desc.unbound = sampled & ~bound;
     desc.fog = draw->fog_enable != 0ul ? 1ul : 0ul;
@@ -5537,7 +5565,7 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
                             v9x_d3d_i9xx_ps_constants);
     decl.units = entry->units;
     decl.cubes = cubes & entry->units;
-    decl.volumes = 0ul;
+    decl.volumes = volumes & entry->units;
     decl.sets = entry->sets;
     decl.constants = V9X_I9XX_PS11_CONST_REGS;
     return v9x_d3d_i9xx_shader_draw(draw, maps, &decl,

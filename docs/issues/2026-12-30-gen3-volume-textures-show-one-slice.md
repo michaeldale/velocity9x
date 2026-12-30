@@ -4,8 +4,8 @@ Date: 2026-12-30. Measured on the GMA 950 netbook (W9QI2BE2), Windows 98 SE,
 boot 547, driver 1.14.0 unreleased (`V9XHAL.DLL` CRC32 `ECDF87D4`), 640x480 at
 16 bits, dispbench 9006a01.
 
-Status: open. The first cause is measured, the second read at `04ff996f4`. No fix
-tried. Volumes on Gen3 are new since `018a09ee2`; no release has them.
+Status: open. The first cause is measured, the second read at `04ff996f4`. **A fix
+for both is on branch gen3-volumes, not run on the hardware.** Volumes on Gen3 are new since `018a09ee2`; no release has them.
 
 ## Measured
 
@@ -41,6 +41,27 @@ Volumes were claimed for pixel shaders 2.0, but the caps cannot say so, and
 One slice pitch serves only a layout whose slices are evenly apart. Gen3's puts the
 smaller levels' slices side by side, so those need a Lock copy, or LockBox refused.
 For the draw, `v9x_i9xx_ps20_build` already samples volumes for shaders.
+
+## The fix, not run
+
+- **The draw.** The core gave the stages' own program only a stage on a cube, so a
+  volume never reached it: the draws went to the fixed-function bind. It now gets a
+  volume stage too, on an engine that says it samples them there
+  (`V9X_D3D_DX9_VOLUME_STAGES`, Gen3 alone), and `v9x_i9xx_ps11_build` declares the
+  sampler VOLUME and reads three coordinates.
+- **LockBox.** `v9x_d3d_i9xx_create_volume` answers each level's slice pitch. A
+  volume made `D3DUSAGE_DYNAMIC` with several levels cannot have one for the lower
+  levels in the 945's layout, so there those levels are laid out evenly for the
+  program and the sampler is held to level 0: right slices, without mipmaps. The
+  915's layout is even at every level and keeps them.
+- Assumed: that the runtime says `DDSCAPS2_HINTDYNAMIC` when it creates such a
+  volume. Otherwise levels below the first still answer 0.
+
+Host tests: a volume under the stages' program against the model's sampler, the
+licence, and the layout a slice pitch reaches; they failed first. V9XD9 has two new
+rows, `Volume9Stage` and `Volume9Dynamic`, which say WRONG and do not fail the run,
+since no other engine was held to them. How the other engines draw a volume on a
+fixed-function stage was not looked at.
 
 ## To run it again
 

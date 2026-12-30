@@ -3788,14 +3788,18 @@ typedef void (WINAPI *d9_preload_fn)(D9_OBJECT *);
 
 #define D9_FMT_L16 81ul
 
+#define D9_USAGE_DYNAMIC_VOLUME 0x00000200ul
+
 /*
- * A managed volume of side x side x side and levels levels: A8R8G8B8,
+ * A volume of side x side x side and levels levels, managed or dynamic in
+ * the default pool (which LockBox fills in place): A8R8G8B8,
  * level n's slice k red k x 40h plus green n x 40h, or L16, slice k
  * k x 4040h, which is k x 40h in eight bits exactly. 0 when it cannot be
  * made or filled.
  */
-static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
-                                    UINT levels, DWORD d3d_format)
+static D9_OBJECT *d9_volume_texture_in(D9_OBJECT *device, UINT side,
+                                       UINT levels, DWORD d3d_format,
+                                       int dynamic)
 {
     D9_OBJECT *volume = 0;
     D9_LOCKED_BOX box;
@@ -3807,9 +3811,11 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
     UINT s;
 
     hr = ((d9_create_volume_fn)device->vtbl[DEV9_CREATE_VOLUME_TEXTURE])(
-        device, side, side, side, levels, 0ul, d3d_format,
-        D9_POOL_MANAGED, &volume, 0);
-    d9_hx("Volume9CreateHr", (DWORD)hr);
+        device, side, side, side, levels,
+        dynamic ? D9_USAGE_DYNAMIC_VOLUME : 0ul, d3d_format,
+        dynamic ? 0ul /* D3DPOOL_DEFAULT */ : D9_POOL_MANAGED, &volume, 0);
+    d9_hx(dynamic ? "Volume9DynamicCreateHr" : "Volume9CreateHr",
+          (DWORD)hr);
     if (hr != 0 || volume == 0) {
         return 0;
     }
@@ -3823,6 +3829,11 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
             d9_hx("Volume9LockHr", (DWORD)hr);
             d9_release(volume);
             return 0;
+        }
+        if (dynamic) {
+            d9_hx(level == 0u ? "Volume9DynamicSlicePitch0"
+                              : "Volume9DynamicSlicePitch1",
+                  (DWORD)box.slice_pitch);
         }
         for (z = 0u; z < s; ++z) {
             for (y = 0u; y < s; ++y) {
@@ -3846,14 +3857,21 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
     return volume;
 }
 
+static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
+                                    UINT levels, DWORD d3d_format)
+{
+    return d9_volume_texture_in(device, side, levels, d3d_format, 0);
+}
+
 /* A 64 x 64 quad whose third coordinate runs from 0 at the left to 1 at
  * the right, u from 0 to 16 (a texel a pixel of a 4-wide level 0,
  * wrapped, so the LOD is 0 and a bias picks the level; with u still the
  * LOD was w's alone, -4, and a bias of 1 read level 0), v 0.5, through
- * the shader (sampler 15); the slice centres x 8, 24, 40, 56 against
- * want[]. */
-static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
-                          const char *key, const DWORD *want)
+ * the shader (sampler 15), or stage 0 with none; the slice centres x 8,
+ * 24, 40, 56 against want[], a miss reported as `miss`. */
+static int d9_volume_draw(D9_OBJECT *device, D9_OBJECT *shader,
+                          const char *key, const DWORD *want,
+                          const char *miss)
 {
     static const UINT x[4] = { 8u, 24u, 40u, 56u };
     static const UINT y[4] = { 32u, 32u, 32u, 32u };
@@ -3895,8 +3913,51 @@ static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
         d9_hx(line, argb[i]);
         pass = d9_matches(argb[i], want[i]) && pass;
     }
-    d9_line(key, pass ? "PASS" : "FAIL");
+    d9_line(key, pass ? "PASS" : miss);
     return pass;
+}
+
+static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
+                          const char *key, const DWORD *want)
+{
+    return d9_volume_draw(device, shader, key, want, "FAIL");
+}
+
+/*
+ * The same volume on fixed-function stage 0, then a dynamic one of two
+ * levels filled by LockBox. The GMA 950 drew one slice for either
+ * (2026-12-30). Other engines were never held to this, so a miss is
+ * WRONG and does not fail the run.
+ */
+static void d9_volume9_stage(D9_OBJECT *device, D9_OBJECT *volume)
+{
+    static const DWORD slices[4] = {
+        0xff000000ul, 0xff400000ul, 0xff800000ul, 0xffc00000ul
+    };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    d9_set_texture_fn bind =
+        (d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE];
+    D9_OBJECT *dynamic;
+
+    set(device, 0ul, D9_SAMP_ADDRESSU, D9_TADDRESS_WRAP);
+    set(device, 0ul, D9_SAMP_ADDRESSV, D9_TADDRESS_CLAMP);
+    set(device, 0ul, 3ul /* D3DSAMP_ADDRESSW */, D9_TADDRESS_WRAP);
+    set(device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    bind(device, 0ul, volume);
+    (void)d9_volume_draw(device, 0, "Volume9Stage", slices, "WRONG");
+    dynamic = d9_volume_texture_in(device, 4u, 2u, D9_FMT_A8R8G8B8, 1);
+    if (dynamic == 0) {
+        d9_line("Volume9Dynamic", "SKIP-NOT-CREATED");
+    } else {
+        set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+        bind(device, 0ul, dynamic);
+        (void)d9_volume_draw(device, 0, "Volume9Dynamic", slices, "WRONG");
+        set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    }
+    bind(device, 0ul, 0);
+    d9_release(dynamic);
 }
 
 /*
@@ -3969,6 +4030,7 @@ static int d9_volume9(D9_OBJECT *device)
         pass = d9_volume_case(device, shader, "Volume9L16", greys) && pass;
     }
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    d9_volume9_stage(device, volume);
     d9_release(shader);
     d9_release(volume);
     d9_release(chain);

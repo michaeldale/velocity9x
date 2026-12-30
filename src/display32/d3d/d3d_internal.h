@@ -955,6 +955,10 @@ typedef struct v9x_d3d_engine_limits {
  * temporaries, 512 slots). PixelShaderVersion 3.0 is claimed only with
  * every bit of V9X_D3D_DX9_PS30_LIST, the PS 3.0 list drawn. */
 #define V9X_D3D_DX9_PS30    0x00000080ul
+/* VOLUME_STAGES: draw_shader samples a volume too, so a fixed-function
+ * stage on one is drawn by the stages' own program, as one on a cube is.
+ * Set where the fixed-function draw reads a volume as a flat map. */
+#define V9X_D3D_DX9_VOLUME_STAGES 0x00000100ul
 #define V9X_D3D_DX9_PS30_LIST \
     (V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER | \
      V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME | \

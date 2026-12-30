@@ -14746,6 +14746,25 @@ static int v9x_d3d_stage_is_cube(V9X_D3D_CONTEXT *context, DWORD handle)
     return entry != 0 && (entry->caps2 & V9X_DDSCAPS2_CUBEMAP) != 0ul;
 }
 
+/* Whether a fixed-function stage's texture is one only the stages' own
+ * program samples: a cube, or a volume on an engine that says so
+ * (V9X_D3D_DX9_VOLUME_STAGES). */
+static int v9x_d3d_stage_is_solid(const V9X_D3D_ENGINE_OPS *ops,
+                                  V9X_D3D_CONTEXT *context, DWORD handle)
+{
+    const V9X_D3D_SURFACE_HANDLE *entry;
+
+    if (v9x_d3d_stage_is_cube(context, handle)) {
+        return 1;
+    }
+    if (handle == 0ul ||
+        (ops->limits->dx9_features & V9X_D3D_DX9_VOLUME_STAGES) == 0ul) {
+        return 0;
+    }
+    entry = v9x_d3d_ddi7_surface(context, handle);
+    return entry != 0 && (entry->caps2 & V9X_DDSCAPS2_VOLUME) != 0ul;
+}
+
 /* The four stages' combine as the context keeps them, for
  * v9x_d3d_ps_fixed. */
 static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
@@ -14801,8 +14820,8 @@ static int v9x_d3d_stage0_one_unit(const V9X_D3D_ENGINE_OPS *ops,
 
 /*
  * The program for a DDI 8 context's stages as they stand, where the engine
- * runs shaders and the stages want one: a cube bound, or an op only the
- * program draws - DOTPRODUCT3, BUMPENVMAP (v9x_d3d_ps_fixed_needs). The
+ * runs shaders and the stages want one: a cube or volume bound, or an op
+ * only the program draws - DOTPRODUCT3, BUMPENVMAP (v9x_d3d_ps_fixed_needs). The
  * token count, 0 for stages the fixed-function path keeps. A draw and
  * ValidateTextureStageState both ask, the latter with `whole`: only a
  * program that is every stage the application set is one pass.
@@ -14866,12 +14885,13 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
          context->ddi8_ps_stage[1].texture != 0ul)) {
         return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
     }
-    if (!v9x_d3d_stage_is_cube(context, context->ddi8_ps_stage[0].texture) &&
-        !(two &&
-          v9x_d3d_stage_is_cube(context, context->ddi8_ps_stage[1].texture))) {
+    if (!v9x_d3d_stage_is_solid(ops, context,
+                                context->ddi8_ps_stage[0].texture) &&
+        !(two && v9x_d3d_stage_is_solid(ops, context,
+                                        context->ddi8_ps_stage[1].texture))) {
         return 0ul;
     }
-    /* A cube: stages 0 and 1 as UT2004's were measured, stage 2 not
+    /* A cube, or a volume: stages 0 and 1 as UT2004's were measured, stage 2 not
      * drawn; so not the whole setup when stage 2 does anything. */
     if (whole && two && stages[1].color_op != V9X_D3DTOP_DISABLE &&
         stages[2].color_op != V9X_D3DTOP_DISABLE) {

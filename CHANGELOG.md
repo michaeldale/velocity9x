@@ -97,7 +97,7 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
   New are all five blend operations, blending by a constant colour, depth
   bias, mip level bias, border and mirror-once textures, anisotropic filtering
-  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games are
+  up to 4x, and volume textures. DirectX 7 and 8 games are
   offered depth bias too, which some use to keep a layer from flickering into
   the surface under it.
   - Tested with our own test program on a GMA 950. Half-Life, Unreal

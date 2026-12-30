@@ -861,6 +861,8 @@ typedef struct v9x_ddhalinfo {
  * DDK names it.
  */
 #define V9X_DDSCAPS2_VOLUME               0x00200000ul
+/* D3DUSAGE_DYNAMIC: a video-memory texture the program may lock. */
+#define V9X_DDSCAPS2_HINTDYNAMIC          0x00000004ul
 #define V9X_DD_SURFACE_MORE_CAPS4         0x3cul
 #define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
 #define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
