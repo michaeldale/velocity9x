@@ -17,6 +17,8 @@ param(
     [int]$Seconds = 240,
     # The size Windows starts in, as 'width,height', for install.
     [ValidatePattern('^(\d+,\d+)?$')][string]$StartSize,
+    # More [Velocity9x] lines for install, as 'VelocityCore=1'.
+    [string[]]$Setting = @(),
     [string]$Agent = $env:V9X_AGENT_CTL
 )
 $ErrorActionPreference = 'Stop'
@@ -164,7 +166,8 @@ switch ($Step) {
         # The HAL writes no report with debug output off.
         $ini = Join-Path $work 'SYSTEM.INI'
         [IO.File]::WriteAllBytes($ini,
-            $latin.GetBytes($text.Insert($at + 14, "Direct3D=2`r`nDebugOutput=1`r`n")))
+            $latin.GetBytes($text.Insert($at + 14,
+                ((@('Direct3D=2', 'DebugOutput=1') + $Setting) -join "`r`n") + "`r`n")))
         if ($StartSize) { Set-StartSize $StartSize }
         Install-Set $Package $ini
         Get-Mode
