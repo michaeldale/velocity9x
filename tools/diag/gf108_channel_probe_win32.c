@@ -1,0 +1,1767 @@
+/*
+ * V9XGFCH.EXE: GF108 (GeForce GT 630) host channel and copy engine probe.
+ *
+ * Phase 3 of docs\plans\nvidia-gf108-gt630.md. Builds one channel with
+ * gf108_chan.c, writes it through BAR1 at video memory 96 MiB (GFCH.VXD's
+ * window) and runs, stopping at the first stage that fails:
+ *
+ *   pre      the state the BIOS and the display driver left;
+ *   window   does BAR1 + 96 MiB reach video memory 96 MiB? Written through
+ *            PRAMIN, the chip's own view, and read through BAR1, then the
+ *            other way round. Nothing is written through BAR1 before the
+ *            first half has passed;
+ *   table    BAR1 given a page table that maps all of it to where it already
+ *            pointed. The host unit turned out not to need it;
+ *   engine   copy engine 0 switched on, nouveau's microcode loaded into its
+ *            microcontroller and started;
+ *   fifo     the host unit reset and set up, no interrupt enabled;
+ *   channel  the structures written, the channel bound and started, the
+ *            runlist submitted;
+ *   host     a semaphore released by the host unit alone;
+ *   blits    fills and copies at 8, 16 and 32 bpp, overlap included, each
+ *            compared over the whole 64 KiB surface, not only the
+ *            rectangle;
+ *   speed    fills and copies of 64, 256 and 512 pixel squares, 32 bpp,
+ *            sent and waited for one at a time, by the card's own clock;
+ *   soak     10,000 submissions, alternating fills and copies;
+ *   stop     the channel stopped, the runlist emptied, the engine switched
+ *            off as the BIOS left it; then everything from the engine on
+ *            again from nothing, and stopped.
+ *
+ * /stop:pre, /stop:window, /stop:engine, /stop:host, /stop:blits and
+ * /stop:speed end the run after that stage, with everything taken down.
+ * /latetable leaves BAR1 without its table unless the host misses the first
+ * submission, which it no longer does.
+ * The host gives a new channel to engine 0, graphics, which is off here:
+ * /engine:none starts the channel as nouveau does, /bar0 keeps the host unit
+ * off engine 0, /freeze0 has the host leave engine 0 alone and /graph
+ * switches the graphics engine on, with nothing loaded into it.
+ * /map stops after the window stage and maps BAR1's page table word by word.
+ * /freestart starts the engine's processor at once, where nouveau has it
+ * wait for the host's first channel. /selftest runs it all against gf108_channel_model.c instead of a card, and
+ * /break:colour, /break:stray, /break:doorbell and /break:writes make the
+ * model wrong.
+ *
+ * Writes C:\V9XDIAG\V9XGFCH.INI, and V9XGFCH.LOG through the disk cache, so
+ * a hang leaves the step it happened in. Nothing here touches the display
+ * or enables an interrupt: the engine's page directory maps only the
+ * window, and the VxD refuses every other register.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stddef.h>
+
+#include "velocity9x/diagpaths.h"
+#include "gf108_channel_probe.h"
+
+#ifndef V9X_BUILD_ID
+#define V9X_BUILD_ID "local"
+#endif
+
+#define V9X_GFCH_PATH        V9X_DIAG_PATH("V9XGFCH.INI")
+#define V9X_GFCH_LOG         V9X_DIAG_PATH("V9XGFCH.LOG")
+#define V9X_GFCH_VXD         "\\\\.\\GFCH.VXD"
+#define V9X_GF108_ID         0x0f0010deul
+
+/* The test surfaces, 512 bytes by 128 lines, in the window's second page. */
+#define V9X_SURFACE_A        0x00200000ul
+#define V9X_SURFACE_B        0x00210000ul
+#define V9X_SCRATCH          0x00220000ul
+#define V9X_SURFACE_PITCH    512ul
+#define V9X_SURFACE_LINES    128ul
+#define V9X_SURFACE_WORDS    0x4000ul
+
+#define V9X_SEMAPHORE_WAIT   1000000ul
+/* One pushbuffer slot per ring entry. */
+#define V9X_PUSH_SLOT_BYTES  128ul
+
+#define V9X_SOAK_COUNT       10000ul
+#define V9X_SOAK_BATCH       80ul
+#define V9X_SOAK_CHECK       25ul
+
+typedef char v9x_gfch_header_matches[
+    offsetof(struct v9x_gfch_result, results) ==
+    sizeof(DWORD) * V9X_GFCH_HEADER ? 1 : -1];
+typedef char v9x_gfch_tables_fit[
+    V9X_GF108_BAR_WORDS <= V9X_SURFACE_WORDS ? 1 : -1];
+typedef char v9x_gfch_slot_fits[
+    V9X_GF108_PUSH_MAX_WORDS * 4ul <= V9X_PUSH_SLOT_BYTES &&
+    V9X_PUSH_SLOT_BYTES * V9X_GF108_GPFIFO_ENTRIES <= V9X_GF108_PUSH_BYTES ?
+    1 : -1];
+
+static DWORD v9x_inpd(WORD port);
+#pragma aux v9x_inpd = "in eax,dx" parm [dx] value [eax] modify exact [eax]
+static void v9x_outpd(WORD port, DWORD value);
+#pragma aux v9x_outpd = "out dx,eax" parm [dx] [eax] modify exact []
+
+/* The large buffers are allocated as the program starts: in the file they
+ * would be 400 KiB of zeros, sent over a slow link with every build. */
+static struct v9x_gfch_request *v9x_request_at;
+static struct v9x_gfch_result *v9x_result_at;
+#define v9x_request (*v9x_request_at)
+#define v9x_result (*v9x_result_at)
+static v9x_u32 *v9x_region;
+/* What each surface should hold, kept by the CPU. */
+static v9x_u32 *v9x_expect_a;
+static v9x_u32 *v9x_expect_b;
+static BYTE *v9x_held;
+
+static HANDLE v9x_device = INVALID_HANDLE_VALUE;
+static DWORD v9x_config;
+static DWORD v9x_selftest;
+static DWORD v9x_model_wrong;
+static DWORD v9x_channel_up;
+static DWORD v9x_put;
+static DWORD v9x_payload;
+static DWORD v9x_engine_up;
+static DWORD v9x_fifo_up;
+static DWORD v9x_free_start;
+static DWORD v9x_table_on;
+static DWORD v9x_table_late;
+/* What to try about the channel being given to the graphics engine. */
+static DWORD v9x_start_word = V9X_GF108_CHAN_START;
+static DWORD v9x_bar_graph;
+static DWORD v9x_freeze_graph;
+static DWORD v9x_graph_on;
+static DWORD v9x_graph_up;
+
+/* ---- Text, the INI and the log. ---- */
+
+static void v9x_hex(char *text, DWORD value, int digits)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    int index;
+
+    for (index = 0; index < digits; ++index) {
+        text[index] = hex[(value >> ((digits - 1 - index) * 4)) & 15ul];
+    }
+    text[digits] = '\0';
+}
+
+static void v9x_decimal(char *text, DWORD value)
+{
+    char digits[11];
+    int count = 0;
+    int at = 0;
+
+    do {
+        digits[count++] = (char)('0' + (int)(value % 10ul));
+        value /= 10ul;
+    } while (value != 0ul);
+    while (count != 0) {
+        text[at++] = digits[--count];
+    }
+    text[at] = '\0';
+}
+
+/* Written through and committed: what survives the machine stopping. */
+static void v9x_log(const char *what, const char *step)
+{
+    HANDLE file;
+    DWORD written;
+    char line[160];
+    char tick[12];
+
+    if (lstrlenA(what) + lstrlenA(step) + 16 > (int)sizeof(line)) {
+        return;
+    }
+    file = CreateFileA(V9X_GFCH_LOG, GENERIC_WRITE, 0, 0, OPEN_ALWAYS,
+                       FILE_FLAG_WRITE_THROUGH, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    v9x_decimal(tick, GetTickCount());
+    lstrcpyA(line, tick);
+    lstrcatA(line, " ");
+    lstrcatA(line, what);
+    lstrcatA(line, " ");
+    lstrcatA(line, step);
+    lstrcatA(line, "\r\n");
+    SetFilePointer(file, 0, 0, FILE_END);
+    WriteFile(file, line, (DWORD)lstrlenA(line), &written, 0);
+    FlushFileBuffers(file);
+    CloseHandle(file);
+}
+
+static void v9x_text(const char *section, const char *key, const char *value)
+{
+    char name[48];
+
+    WritePrivateProfileStringA(section, key, value, V9X_GFCH_PATH);
+    if (lstrlenA(section) + lstrlenA(key) + 2 > (int)sizeof(name)) {
+        return;
+    }
+    lstrcpyA(name, section);
+    lstrcatA(name, ".");
+    lstrcatA(name, key);
+    v9x_log(name, value);
+}
+
+static void v9x_key(const char *section, const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_hex(text, value, 8);
+    v9x_text(section, key, text);
+}
+
+static void v9x_number(const char *section, const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_decimal(text, value);
+    v9x_text(section, key, text);
+}
+
+static void v9x_end(const char *result, UINT code)
+{
+    v9x_text("Report", "Result", result);
+    WritePrivateProfileStringA(0, 0, 0, V9X_GFCH_PATH);
+    if (v9x_device != INVALID_HANDLE_VALUE) {
+        CloseHandle(v9x_device);
+    }
+    ExitProcess(code);
+}
+
+static int v9x_switch_given(const char *switch_text)
+{
+    const char *line = GetCommandLineA();
+    int length = lstrlenA(switch_text);
+
+    while (*line != '\0') {
+        if (CompareStringA(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, line,
+                           length, switch_text, length) == CSTR_EQUAL) {
+            return 1;
+        }
+        ++line;
+    }
+    return 0;
+}
+
+static DWORD v9x_config_read(DWORD device, DWORD offset)
+{
+    DWORD saved;
+    DWORD value;
+
+    saved = v9x_inpd(0x0cf8u);
+    v9x_outpd(0x0cf8u, device | (offset & 0xfcul));
+    value = v9x_inpd(0x0cfcu);
+    v9x_outpd(0x0cf8u, saved);
+    return value;
+}
+
+/* ---- The op list. ---- */
+
+static void v9x_begin(void)
+{
+    v9x_request.count = 0ul;
+    v9x_request.data_count = 0ul;
+}
+
+/* Returns the op's index, for reading its result after the run. */
+static DWORD v9x_op(DWORD op, DWORD a, DWORD b, DWORD c)
+{
+    DWORD at = v9x_request.count;
+
+    if (at >= V9X_GFCH_OP_MAX) {
+        v9x_end("TOO-MANY-OPS", 9u);
+    }
+    v9x_request.ops[at][0] = op;
+    v9x_request.ops[at][1] = a;
+    v9x_request.ops[at][2] = b;
+    v9x_request.ops[at][3] = c;
+    ++v9x_request.count;
+    return at;
+}
+
+static DWORD v9x_read(DWORD offset)
+{
+    return v9x_op(V9X_OP_MMIO_READ, offset, 0ul, 0ul);
+}
+
+static void v9x_write(DWORD offset, DWORD value)
+{
+    v9x_op(V9X_OP_MMIO_WRITE, offset, value, 0ul);
+}
+
+static DWORD v9x_wait(DWORD offset, DWORD mask, DWORD value)
+{
+    return v9x_op(V9X_OP_WAIT_MMIO, offset, mask, value);
+}
+
+static void v9x_vram_data(DWORD offset, const v9x_u32 *words, DWORD count)
+{
+    DWORD first = v9x_request.data_count;
+    DWORD index;
+
+    if (first + count > V9X_GFCH_DATA) {
+        v9x_end("TOO-MUCH-DATA", 9u);
+    }
+    for (index = 0ul; index < count; ++index) {
+        v9x_request.data[first + index] = words[index];
+    }
+    v9x_request.data_count = first + count;
+    v9x_op(V9X_OP_VRAM_DATA, offset, first, count);
+}
+
+static DWORD v9x_value(DWORD op)
+{
+    return v9x_result.results[op];
+}
+
+/* Runs the list. The step's name reaches the disk first. Returns 0 if the
+ * VxD refused an op; ends the program if the card is gone. */
+static int v9x_run(const char *stage)
+{
+    DWORD returned = 0ul;
+    BOOL ok;
+
+    if (v9x_selftest != 0ul) {
+        v9x_gfch_model_run(&v9x_request, &v9x_result, v9x_model_wrong);
+    } else {
+        ok = DeviceIoControl(v9x_device, V9X_GFCH_RUN, &v9x_request,
+                             sizeof(v9x_request), &v9x_result,
+                             sizeof(v9x_result), &returned, 0);
+        if (!ok || returned != sizeof(v9x_result) ||
+            v9x_result.magic != V9X_GFCH_MAGIC) {
+            v9x_text("Report", "Stage", stage);
+            v9x_end("DIOC-FAILED", 2u);
+        }
+        if (v9x_config_read(v9x_config, 0ul) != V9X_GF108_ID) {
+            v9x_text("Report", "Stage", stage);
+            v9x_end("CARD-LOST", 3u);
+        }
+    }
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text("Report", "Stage", stage);
+        v9x_key("Report", "Status", v9x_result.status);
+        v9x_number("Report", "RefusedAt", v9x_result.refused_at);
+        v9x_key("Report", "RefusedOp",
+                v9x_request.ops[v9x_result.refused_at][1]);
+        return 0;
+    }
+    return 1;
+}
+
+/* ---- The channel's state, and taking it down. ---- */
+
+static const struct {
+    DWORD offset;
+    const char *name;
+} v9x_state[] = {
+    { V9X_GF108_PMC_ENABLE, "Enable" },
+    { V9X_GF108_PBDMA_ENABLE, "HostUnits" },
+    { 0x000100ul, "Interrupts" },
+    { V9X_GF108_FIFO_INTR, "FifoIntr" },
+    { V9X_GF108_FIFO_CONTROL, "FifoControl" },
+    { V9X_GF108_FIFO_PBDMAS, "FifoUnits" },
+    { V9X_GF108_USERD_BASE, "UserdBase" },
+    { V9X_GF108_RL_ADDRESS, "RunlistAddress" },
+    { V9X_GF108_RL_COUNT, "RunlistCount" },
+    { V9X_GF108_RL_STATUS, "RunlistStatus" },
+    { 0x00252cul, "Fifo252C" },
+    { 0x00254cul, "SchedError" },
+    { 0x00256cul, "Fifo256C" },
+    { 0x00258cul, "Fifo258C" },
+    { 0x00259cul, "FaultUnits" },
+    { 0x0025a0ul, "HostUnitErrors" },
+    { V9X_GF108_FIFO_ASSIGN, "Assign0" },
+    { V9X_GF108_FIFO_ASSIGN + 16ul, "Assign4" },
+    { V9X_GF108_FIFO_2A04, "Fifo2A04" },
+    { 0x002278ul, "Fifo2278" },
+    { 0x002630ul, "RunlistBlock" },
+    { 0x0025a8ul, "EngineEvents0" },
+    { 0x002640ul, "Engine0Status" },
+    { 0x002634ul, "Preempt" },
+    /* Engine 4 is copy engine 0 (gf100_fifo_runl_ctor). */
+    { 0x002650ul, "CopyStatus" },
+    /* The faults of BAR1 (4), the host (7) and copy engine 0 (15h). */
+    { 0x002840ul, "FaultBar1Inst" },
+    { 0x002844ul, "FaultBar1Low" },
+    { 0x00284cul, "FaultBar1Type" },
+    { 0x002870ul, "FaultHostInst" },
+    { 0x002874ul, "FaultHostLow" },
+    { 0x00287cul, "FaultHostType" },
+    { 0x002950ul, "FaultCopyInst" },
+    { 0x002954ul, "FaultCopyLow" },
+    { 0x00295cul, "FaultCopyType" },
+    { 0x002a00ul, "RunlistIntr" },
+    { V9X_GF108_CHAN_INST(V9X_CHANNEL), "ChannelInst" },
+    { V9X_GF108_CHAN_CONTROL(V9X_CHANNEL), "ChannelControl" },
+    { V9X_GF108_MMU_CONTROL, "MmuControl" },
+    { 0x121c58ul, "RingErrors0" },
+    { 0x121c5cul, "RingErrors1" }
+};
+#define V9X_STATE_COUNT (sizeof(v9x_state) / sizeof(v9x_state[0]))
+
+/* Read only while their unit is on: a unit that is off answers with an error
+ * the card keeps. */
+static const DWORD v9x_host_state[] = {
+    0x048ul, 0x04cul, 0x054ul, 0x0c0ul, 0x0c4ul, 0x108ul, 0x120ul, 0x13cul
+};
+#define V9X_HOST_STATE_COUNT \
+    (sizeof(v9x_host_state) / sizeof(v9x_host_state[0]))
+static const DWORD v9x_copy_state[] = {
+    0x008ul, 0x018ul, 0x01cul, 0x040ul, 0x044ul, 0x048ul, 0x050ul, 0x054ul,
+    0x100ul, 0x108ul, 0x128ul, 0x12cul
+};
+#define V9X_COPY_STATE_COUNT \
+    (sizeof(v9x_copy_state) / sizeof(v9x_copy_state[0]))
+
+static DWORD v9x_host_units;
+
+static void v9x_report_state(const char *section)
+{
+    DWORD ops[V9X_STATE_COUNT];
+    DWORD host[V9X_PBDMA_MAX * V9X_HOST_STATE_COUNT];
+    DWORD copy[V9X_COPY_STATE_COUNT];
+    DWORD get;
+    DWORD put;
+    DWORD semaphore;
+    DWORD unit;
+    DWORD index;
+    char key[16];
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_STATE_COUNT; ++index) {
+        ops[index] = v9x_read(v9x_state[index].offset);
+    }
+    for (unit = 0ul; unit < V9X_PBDMA_MAX; ++unit) {
+        for (index = 0ul; index < V9X_HOST_STATE_COUNT; ++index) {
+            if ((v9x_host_units & (1ul << unit)) != 0ul) {
+                host[unit * V9X_HOST_STATE_COUNT + index] =
+                    v9x_read(V9X_PBDMA(unit) + v9x_host_state[index]);
+            }
+        }
+    }
+    for (index = 0ul; index < V9X_COPY_STATE_COUNT; ++index) {
+        if (v9x_engine_up != 0ul) {
+            copy[index] = v9x_read(V9X_CE + v9x_copy_state[index]);
+        }
+    }
+    get = v9x_op(V9X_OP_VRAM_READ, V9X_USERD_AT + V9X_GF108_USERD_GP_GET,
+                 0ul, 0ul);
+    put = v9x_op(V9X_OP_VRAM_READ, V9X_USERD_AT + V9X_GF108_USERD_GP_PUT,
+                 0ul, 0ul);
+    semaphore = v9x_op(V9X_OP_VRAM_READ, V9X_GF108_SEMAPHORE, 0ul, 0ul);
+    if (!v9x_run(section)) {
+        return;
+    }
+    for (index = 0ul; index < V9X_STATE_COUNT; ++index) {
+        v9x_key(section, v9x_state[index].name, v9x_value(ops[index]));
+    }
+    for (unit = 0ul; unit < V9X_PBDMA_MAX; ++unit) {
+        for (index = 0ul; index < V9X_HOST_STATE_COUNT; ++index) {
+            if ((v9x_host_units & (1ul << unit)) != 0ul) {
+                lstrcpyA(key, "Host");
+                v9x_hex(key + 4, V9X_PBDMA(unit) + v9x_host_state[index], 6);
+                v9x_key(section, key, v9x_value(
+                    host[unit * V9X_HOST_STATE_COUNT + index]));
+            }
+        }
+    }
+    for (index = 0ul; index < V9X_COPY_STATE_COUNT; ++index) {
+        if (v9x_engine_up != 0ul) {
+            lstrcpyA(key, "Copy");
+            v9x_hex(key + 4, v9x_copy_state[index], 3);
+            v9x_key(section, key, v9x_value(copy[index]));
+        }
+    }
+    v9x_key(section, "GpGet", v9x_value(get));
+    v9x_key(section, "GpPut", v9x_value(put));
+    v9x_key(section, "Semaphore", v9x_value(semaphore));
+}
+
+/* gf100_bar_bar1_wait: the BAR flush, twice, before BAR1 is used again. */
+static void v9x_table_settle(void)
+{
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+}
+
+/* gf100_chan_stop, the preempt, an empty runlist and the unbind; then the
+ * host unit and the engine as the BIOS left them. Each wait is a list of its
+ * own, because one that runs out ends its list. Returns 1 if both ended. */
+static int v9x_stop_channel(const char *section)
+{
+    DWORD wait;
+    int good = 1;
+
+    v9x_log("run", section);
+    if (v9x_channel_up != 0ul) {
+        v9x_channel_up = 0ul;
+        v9x_begin();
+        v9x_write(V9X_GF108_CHAN_CONTROL(V9X_CHANNEL), V9X_GF108_CHAN_STOP);
+        v9x_write(V9X_GF108_PREEMPT, V9X_CHANNEL);
+        wait = v9x_wait(V9X_GF108_PREEMPT, V9X_GF108_PREEMPT_PENDING, 0ul);
+        if (!v9x_run(section)) {
+            return 0;
+        }
+        v9x_key(section, "PreemptWait", v9x_value(wait));
+        if (v9x_value(wait) == V9X_OP_TIMEOUT) {
+            good = 0;
+        }
+        v9x_begin();
+        v9x_write(V9X_GF108_RL_COUNT, V9X_GF108_RL_COUNT_BASE);
+        wait = v9x_wait(V9X_GF108_RL_STATUS, V9X_GF108_RL_PENDING, 0ul);
+        if (!v9x_run(section)) {
+            return 0;
+        }
+        v9x_key(section, "EmptyWait", v9x_value(wait));
+        if (v9x_value(wait) == V9X_OP_TIMEOUT) {
+            good = 0;
+        }
+        v9x_begin();
+        v9x_write(V9X_GF108_CHAN_INST(V9X_CHANNEL), 0ul);
+        if (!v9x_run(section)) {
+            return 0;
+        }
+        v9x_report_state(section);
+    }
+    v9x_begin();
+    if (v9x_fifo_up != 0ul) {
+        v9x_write(V9X_GF108_FIFO_CONTROL, 0ul);
+        v9x_write(V9X_GF108_USERD_BASE, 0ul);
+        v9x_write(V9X_GF108_PBDMA_ENABLE, 0ul);
+        v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_FIFO, 0ul, 0ul);
+        v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_FIFO, V9X_GF108_PMC_FIFO, 0ul);
+    }
+    if (v9x_engine_up != 0ul) {
+        v9x_write(V9X_CE_ACCESS, 0ul);
+        v9x_write(V9X_CE_INTR_MASK, 0xfffffffful);
+        v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_COPY0, 0ul, 0ul);
+    }
+    if (v9x_graph_up != 0ul) {
+        v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_GRAPH, 0ul, 0ul);
+        v9x_graph_up = 0ul;
+    }
+    if (v9x_table_on != 0ul) {
+        v9x_op(V9X_OP_BAR1_TABLE, 0ul, 0ul, 0ul);
+        v9x_table_settle();
+    }
+    v9x_fifo_up = 0ul;
+    v9x_engine_up = 0ul;
+    v9x_table_on = 0ul;
+    v9x_host_units = 0ul;
+    if (!v9x_run(section)) {
+        return 0;
+    }
+    return good;
+}
+
+/* Every register of the host unit's that is not zero, for a channel that
+ * does not run and does not say why. */
+static void v9x_report_all(const char *section)
+{
+    static const DWORD ranges[][2] = {
+        { 0x002200ul, 0x002220ul }, { 0x002390ul, 0x00239cul },
+        { 0x0025a0ul, 0x0025c0ul }, { 0x002628ul, 0x002658ul },
+        { 0x002680ul, 0x0026a0ul }, { 0x0026c0ul, 0x0026c4ul },
+        { 0x002790ul, 0x002800ul }, { 0x002a00ul, 0x002a30ul },
+        { 0x003000ul, 0x003010ul }, { 0x040000ul, 0x040150ul }
+    };
+    DWORD ops[256];
+    DWORD count = 0ul;
+    DWORD range;
+    DWORD at;
+    char key[16];
+
+    v9x_begin();
+    for (range = 0ul; range < sizeof(ranges) / sizeof(ranges[0]); ++range) {
+        for (at = ranges[range][0]; at < ranges[range][1]; at += 4ul) {
+            ops[count++] = v9x_read(at);
+        }
+    }
+    if (!v9x_run(section)) {
+        return;
+    }
+    count = 0ul;
+    for (range = 0ul; range < sizeof(ranges) / sizeof(ranges[0]); ++range) {
+        for (at = ranges[range][0]; at < ranges[range][1]; at += 4ul) {
+            if (v9x_value(ops[count]) != 0ul) {
+                lstrcpyA(key, "R");
+                v9x_hex(key + 1, at, 6);
+                v9x_key(section, key, v9x_value(ops[count]));
+            }
+            ++count;
+        }
+    }
+}
+
+/* A failed stage: what the chip says, then the channel taken down. */
+static void v9x_fail(const char *result, UINT code)
+{
+    v9x_report_state("AtFailure");
+    if (v9x_fifo_up != 0ul) {
+        v9x_report_all("AllAtFailure");
+    }
+    v9x_stop_channel("StopAfterFailure");
+    v9x_end(result, code);
+}
+
+/* ---- The stages. ---- */
+
+static void v9x_stage_pre(void)
+{
+    DWORD intr;
+    DWORD table;
+
+    /* The VxD reports the BARs and the chip only on the run that maps the
+     * card, the first. */
+    v9x_begin();
+    intr = v9x_read(V9X_PMC_INTR_ENABLE);
+    table = v9x_read(0x001704ul);
+    if (!v9x_run("pre")) {
+        v9x_end("PRE-REFUSED", 4u);
+    }
+    v9x_key("Report", "Bar0", v9x_result.bar0);
+    v9x_key("Report", "Bar1", v9x_result.bar1);
+    v9x_key("Report", "Boot0", v9x_result.boot0);
+    v9x_key("Before", "InterruptEnable", v9x_value(intr));
+    v9x_key("Before", "Bar1Table", v9x_value(table));
+    v9x_report_state("Before");
+}
+
+/* The places tried: the ends of the structures, of the surfaces and of the
+ * window. */
+static const DWORD v9x_places[] = {
+    0ul, V9X_GF108_SEMAPHORE, 0x81000ul, 0xffffcul, V9X_SURFACE_A, V9X_SCRATCH,
+    V9X_WINDOW_BYTES - 4ul
+};
+#define V9X_PLACE_COUNT (sizeof(v9x_places) / sizeof(v9x_places[0]))
+
+/* One direction: written by one road and read by the other. The PRAMIN
+ * window is moved and put back in one list, so nothing runs between. */
+static DWORD v9x_window_way(int through_bar, DWORD pattern, DWORD old_window)
+{
+    DWORD ops[V9X_PLACE_COUNT];
+    DWORD restored;
+    DWORD index;
+    DWORD inside;
+    DWORD bad = 0ul;
+    char key[16];
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        inside = V9X_PRAMIN + (v9x_places[index] & 0xffffful);
+        v9x_write(V9X_PRAMIN_WINDOW,
+                  (V9X_WINDOW_VRAM + (v9x_places[index] & 0x300000ul)) >> 16);
+        if (through_bar) {
+            v9x_op(V9X_OP_VRAM_FILL, v9x_places[index], 1ul,
+                   pattern | v9x_places[index]);
+            v9x_op(V9X_OP_VRAM_READ, v9x_places[index], 0ul, 0ul);
+            ops[index] = v9x_read(inside);
+        } else {
+            v9x_write(inside, pattern | v9x_places[index]);
+            v9x_read(inside);
+            ops[index] = v9x_op(V9X_OP_VRAM_READ, v9x_places[index], 0ul,
+                                0ul);
+        }
+    }
+    v9x_write(V9X_PRAMIN_WINDOW, old_window);
+    restored = v9x_read(V9X_PRAMIN_WINDOW);
+    if (!v9x_run("window")) {
+        v9x_end("WINDOW-REFUSED", 6u);
+    }
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        lstrcpyA(key, through_bar ? "Inside" : "Direct");
+        v9x_hex(key + 6, v9x_places[index], 6);
+        v9x_key("Window", key, v9x_value(ops[index]));
+        if (v9x_value(ops[index]) != (pattern | v9x_places[index])) {
+            ++bad;
+        }
+    }
+    if (v9x_value(restored) != old_window) {
+        ++bad;
+    }
+    return bad;
+}
+
+static void v9x_stage_window(void)
+{
+    DWORD old_window;
+    DWORD first;
+    DWORD bad;
+
+    v9x_log("run", "window");
+    v9x_begin();
+    first = v9x_read(V9X_PRAMIN_WINDOW);
+    if (!v9x_run("window")) {
+        v9x_end("WINDOW-REFUSED", 6u);
+    }
+    old_window = v9x_value(first);
+    v9x_key("Window", "PraminWindow", old_window);
+    bad = v9x_window_way(0, 0x5a000000ul, old_window);
+    if (bad == 0ul) {
+        bad = v9x_window_way(1, 0xa5000000ul, old_window);
+    }
+    v9x_number("Window", "Bad", bad);
+    if (bad != 0ul) {
+        v9x_end("WINDOW-FAILED", 6u);
+    }
+}
+
+#define V9X_CE_TAG_WORDS     64ul
+
+/* A copy of a constant array where the op list can take it. */
+static void v9x_stream(DWORD port, const v9x_u32 *words, DWORD count)
+{
+    DWORD first = v9x_request.data_count;
+    DWORD index;
+
+    if (first + count > V9X_GFCH_DATA) {
+        v9x_end("TOO-MUCH-DATA", 9u);
+    }
+    for (index = 0ul; index < count; ++index) {
+        v9x_request.data[first + index] = words == 0 ? 0ul : words[index];
+    }
+    v9x_request.data_count = first + count;
+    v9x_op(V9X_OP_STREAM_WRITE, port, first, count);
+}
+
+/* The microcode routes its interrupts as its first act. */
+static void v9x_running_check(const char *section)
+{
+    DWORD wait;
+
+    v9x_begin();
+    wait = v9x_wait(V9X_CE_INTR_ROUTE, 0xfffffffful, V9X_CE_ROUTE_RUNNING);
+    if (!v9x_run(section)) {
+        v9x_fail("ENGINE-REFUSED", 5u);
+    }
+    wait = v9x_value(wait);
+    v9x_key(section, "StartWait", wait);
+    if (wait == V9X_OP_TIMEOUT) {
+        v9x_fail("ENGINE-NOT-RUNNING", 5u);
+    }
+}
+
+/* engine/falcon.c nvkm_falcon_init, for microcode with its own data. */
+static void v9x_stage_engine(const char *section)
+{
+    DWORD enable;
+    DWORD sizes;
+    DWORD version;
+    DWORD code_limit;
+    DWORD data_limit;
+    DWORD index;
+    DWORD bad_code = 0ul;
+    DWORD bad_data = 0ul;
+
+    v9x_log("run", section);
+    v9x_engine_up = 1ul;
+    v9x_begin();
+    v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_COPY0, 0ul, 0ul);
+    enable = v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_COPY0, V9X_GF108_PMC_COPY0,
+                    0ul);
+    v9x_op(V9X_OP_DELAY, 100ul, 0ul, 0ul);
+    sizes = v9x_read(V9X_CE_SIZES);
+    version = v9x_read(V9X_CE_VERSION);
+    if (!v9x_run(section)) {
+        v9x_fail("ENGINE-REFUSED", 5u);
+    }
+    v9x_key(section, "EnableNow", v9x_value(enable));
+    sizes = v9x_value(sizes);
+    version = v9x_value(version);
+    v9x_key(section, "Sizes", sizes);
+    v9x_key(section, "Version", version);
+    code_limit = (sizes & 0x1fful) << 8;
+    data_limit = (sizes & 0x3fe00ul) >> 1;
+    v9x_number(section, "CodeBytes", code_limit);
+    v9x_number(section, "DataBytes", data_limit);
+    /* The upload below is version 3's, for a processor that takes unsigned
+     * code. Anything else is not the engine nouveau describes. */
+    if ((sizes & 0xffff0000ul) == 0xbadf0000ul || (version & 0xful) < 3ul ||
+        (version & 0x30ul) != 0ul ||
+        code_limit < V9X_GF108_CE_CODE_WORDS * 4ul ||
+        data_limit < V9X_GF108_CE_DATA_WORDS * 4ul ||
+        data_limit > 0x4000ul) {
+        v9x_fail("ENGINE-UNEXPECTED", 5u);
+    }
+
+    v9x_begin();
+    v9x_write(V9X_CE_INTR_MASK, 0xfffffffful);
+    v9x_write(V9X_CE_CODE_AT, V9X_CE_STEP_WRITE);
+    for (index = 0ul; index < V9X_GF108_CE_CODE_WORDS;
+         index += V9X_CE_TAG_WORDS) {
+        v9x_write(V9X_CE_CODE_TAG, index / V9X_CE_TAG_WORDS);
+        v9x_stream(V9X_CE_CODE_PORT, v9x_gf108_ce_code + index,
+                   V9X_CE_TAG_WORDS);
+    }
+    v9x_write(V9X_CE_DATA_AT, V9X_CE_STEP_WRITE);
+    v9x_stream(V9X_CE_DATA_PORT, v9x_gf108_ce_data, V9X_GF108_CE_DATA_WORDS);
+    v9x_stream(V9X_CE_DATA_PORT, 0,
+               data_limit / 4ul - V9X_GF108_CE_DATA_WORDS);
+    v9x_write(V9X_CE_CODE_AT, V9X_CE_STEP_READ);
+    v9x_op(V9X_OP_STREAM_READ, V9X_CE_CODE_PORT, V9X_GF108_CE_CODE_WORDS,
+           0ul);
+    v9x_write(V9X_CE_DATA_AT, V9X_CE_STEP_READ);
+    v9x_op(V9X_OP_STREAM_READ, V9X_CE_DATA_PORT, V9X_GF108_CE_DATA_WORDS,
+           0ul);
+    if (!v9x_run(section)) {
+        v9x_fail("ENGINE-REFUSED", 5u);
+    }
+    for (index = 0ul; index < V9X_GF108_CE_CODE_WORDS; ++index) {
+        if (v9x_result.block[index] != v9x_gf108_ce_code[index]) {
+            ++bad_code;
+        }
+    }
+    for (index = 0ul; index < V9X_GF108_CE_DATA_WORDS; ++index) {
+        if (v9x_result.block[V9X_GF108_CE_CODE_WORDS + index] !=
+            v9x_gf108_ce_data[index]) {
+            ++bad_data;
+        }
+    }
+    v9x_number(section, "CodeReadBackBad", bad_code);
+    v9x_number(section, "DataReadBackBad", bad_data);
+    v9x_key(section, "CodeFirst", v9x_result.block[0]);
+    /* Code that did not arrive is not started. */
+    if (bad_code != 0ul || bad_data != 0ul) {
+        v9x_fail("ENGINE-LOAD-FAILED", 5u);
+    }
+
+    v9x_log("start", section);
+    v9x_begin();
+    v9x_write(V9X_CE_BLOCK, v9x_free_start != 0ul ? 0ul : 1ul);
+    v9x_write(V9X_CE_ENTRY, 0ul);
+    v9x_write(V9X_CE_START, 2ul);
+    v9x_write(V9X_CE_ACCESS, 3ul);
+    v9x_write(V9X_CE_NUMBER, 0ul);
+    if (!v9x_run(section)) {
+        v9x_fail("ENGINE-REFUSED", 5u);
+    }
+    v9x_report_state(section);
+    /* nouveau's start waits for the host's first channel: control then reads
+     * 12h, asked to start and halted, on M-WR8B90. */
+    if (v9x_free_start != 0ul) {
+        v9x_running_check(section);
+    }
+}
+
+/* nvkm_fifo_preinit's reset, gf100_fifo_runq_nr, gf100_fifo_init_pbdmas,
+ * gf100_runq_init and gf100_fifo_init, without the interrupt enables. */
+static void v9x_stage_fifo(const char *section)
+{
+    static const DWORD assignment[] = {
+        ~1ul, ~2ul, ~2ul, ~2ul, ~4ul, ~2ul
+    };
+    DWORD units;
+    DWORD other;
+    DWORD state[V9X_PBDMA_MAX];
+    DWORD unit;
+
+    v9x_log("run", section);
+    v9x_fifo_up = 1ul;
+    v9x_begin();
+    if (v9x_graph_on != 0ul) {
+        v9x_graph_up = 1ul;
+        v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_GRAPH, V9X_GF108_PMC_GRAPH, 0ul);
+    }
+    v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_FIFO, 0ul, 0ul);
+    v9x_op(V9X_OP_ENABLE, V9X_GF108_PMC_FIFO, V9X_GF108_PMC_FIFO, 0ul);
+    v9x_op(V9X_OP_DELAY, 100ul, 0ul, 0ul);
+    v9x_write(V9X_GF108_PBDMA_ENABLE, 0xfffffffful);
+    units = v9x_read(V9X_GF108_PBDMA_ENABLE);
+    other = v9x_read(V9X_GF108_FIFO_2A04);
+    if (!v9x_run(section)) {
+        v9x_fail("FIFO-REFUSED", 7u);
+    }
+    v9x_host_units = v9x_value(units);
+    v9x_key(section, "Units", v9x_host_units);
+    if (v9x_host_units == 0ul || v9x_host_units >= (1ul << V9X_PBDMA_MAX)) {
+        v9x_host_units = 0ul;
+        v9x_fail("FIFO-UNEXPECTED", 7u);
+    }
+
+    other = v9x_value(other);
+    v9x_begin();
+    v9x_write(V9X_GF108_PBDMA_ENABLE, v9x_host_units);
+    v9x_write(V9X_GF108_FIFO_PBDMAS, v9x_host_units);
+    if ((v9x_host_units & 7ul) == 7ul) {
+        for (unit = 0ul; unit < 6ul; ++unit) {
+            v9x_write(V9X_GF108_FIFO_ASSIGN + unit * 4ul, assignment[unit]);
+        }
+    }
+    if (v9x_bar_graph != 0ul) {
+        v9x_write(V9X_GF108_FIFO_ASSIGN, 0xfffffffful);
+    }
+    if (v9x_freeze_graph != 0ul) {
+        v9x_write(V9X_GF108_RL_BLOCK, 1ul);
+    }
+    v9x_write(V9X_GF108_FIFO_2A04, other | V9X_GF108_FIFO_2A04_VALUE);
+    for (unit = 0ul; unit < V9X_PBDMA_MAX; ++unit) {
+        state[unit] = 0ul;
+        if ((v9x_host_units & (1ul << unit)) != 0ul) {
+            state[unit] = v9x_read(V9X_PBDMA(unit) + V9X_PBDMA_13C);
+        }
+    }
+    if (!v9x_run(section)) {
+        v9x_fail("FIFO-REFUSED", 7u);
+    }
+    for (unit = 0ul; unit < V9X_PBDMA_MAX; ++unit) {
+        state[unit] = v9x_value(state[unit]);
+    }
+
+    v9x_begin();
+    for (unit = 0ul; unit < V9X_PBDMA_MAX; ++unit) {
+        if ((v9x_host_units & (1ul << unit)) != 0ul) {
+            v9x_write(V9X_PBDMA(unit) + V9X_PBDMA_13C,
+                      state[unit] & ~V9X_PBDMA_13C_CLEAR);
+            v9x_write(V9X_PBDMA(unit) + V9X_PBDMA_INTR, 0xfffffffful);
+        }
+    }
+    v9x_write(V9X_GF108_FIFO_CONTROL, 1ul);
+    v9x_write(V9X_GF108_USERD_BASE, V9X_GF108_USERD_BASE_ON |
+              ((V9X_WINDOW_VRAM + V9X_GF108_USERD) >> 12));
+    v9x_write(V9X_GF108_FIFO_INTR, 0xfffffffful);
+    if (!v9x_run(section)) {
+        v9x_fail("FIFO-REFUSED", 7u);
+    }
+    v9x_report_state(section);
+}
+
+/* The structures, the page table flush, the channel bound and started, and
+ * the runlist, in nouveau's order (nvkm_uchan_init). */
+static void v9x_stage_channel(const char *section)
+{
+    DWORD bar;
+    DWORD before;
+    DWORD flush;
+    DWORD submit;
+    DWORD index;
+    DWORD bad = 0ul;
+
+    v9x_log("run", section);
+    /* The engine reaches the window and nothing else. */
+    if (v9x_gf108_chan_build(V9X_WINDOW_VRAM, V9X_CHANNEL,
+                             v9x_region, V9X_GF108_STRUCT_WORDS) !=
+        V9X_STATUS_OK) {
+        v9x_fail("BUILD-FAILED", 7u);
+    }
+    v9x_begin();
+    v9x_op(V9X_OP_VRAM_FILL, V9X_GF108_USERD, V9X_GF108_USERD_BYTES / 4ul,
+           0ul);
+    v9x_op(V9X_OP_VRAM_FILL, V9X_GF108_SPT, V9X_GF108_TABLE_BYTES / 4ul,
+           0ul);
+    v9x_gf108_pages(V9X_WINDOW_VRAM, V9X_WINDOW_BYTES / V9X_GF108_PAGE_BYTES,
+                    v9x_expect_b);
+    v9x_vram_data(V9X_GF108_SPT + V9X_GF108_PTE_OFFSET(V9X_WINDOW_VRAM),
+                  v9x_expect_b, V9X_WINDOW_BYTES / V9X_GF108_PAGE_BYTES *
+                  2ul);
+    v9x_vram_data(0ul, v9x_region, V9X_GF108_STRUCT_WORDS);
+    v9x_op(V9X_OP_VRAM_BLOCK, 0ul, V9X_GF108_STRUCT_WORDS, 0ul);
+    if (!v9x_run(section)) {
+        v9x_fail("CHANNEL-REFUSED", 7u);
+    }
+    for (index = 0ul; index < V9X_GF108_STRUCT_WORDS; ++index) {
+        if (v9x_result.block[index] != v9x_region[index]) {
+            ++bad;
+        }
+    }
+    v9x_number(section, "ReadBackBad", bad);
+    if (bad != 0ul) {
+        v9x_fail("CHANNEL-FAILED", 7u);
+    }
+    v9x_put = 0ul;
+
+    v9x_begin();
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    bar = v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+    before = v9x_read(V9X_GF108_MMU_CONTROL);
+    v9x_write(V9X_GF108_MMU_FLUSH_PDB,
+              (V9X_WINDOW_VRAM + V9X_GF108_PGD) >> 8);
+    v9x_write(V9X_GF108_MMU_FLUSH_GO, V9X_GF108_MMU_FLUSH_ALL);
+    flush = v9x_wait(V9X_GF108_MMU_CONTROL, V9X_GF108_MMU_FLUSH_SENT,
+                     V9X_GF108_MMU_FLUSH_SENT);
+    if (!v9x_run(section)) {
+        v9x_fail("CHANNEL-REFUSED", 7u);
+    }
+    v9x_key(section, "BarFlushWait", v9x_value(bar));
+    v9x_key(section, "MmuBefore", v9x_value(before));
+    v9x_key(section, "TableFlushWait", v9x_value(flush));
+    if ((v9x_result.status & V9X_ST_TIMEOUT) != 0ul) {
+        v9x_fail("CHANNEL-FAILED", 7u);
+    }
+
+    v9x_channel_up = 1ul;
+    v9x_begin();
+    v9x_write(V9X_GF108_CHAN_INST(V9X_CHANNEL), V9X_GF108_CHAN_BOUND |
+              ((V9X_WINDOW_VRAM + V9X_GF108_INST) >> 12));
+    v9x_write(V9X_GF108_CHAN_CONTROL(V9X_CHANNEL), v9x_start_word);
+    v9x_write(V9X_GF108_RL_ADDRESS,
+              (V9X_WINDOW_VRAM + V9X_GF108_RUNLIST) >> 12);
+    v9x_write(V9X_GF108_RL_COUNT,
+              V9X_GF108_RL_COUNT_BASE | V9X_GF108_RUNLIST_COUNT);
+    submit = v9x_wait(V9X_GF108_RL_STATUS, V9X_GF108_RL_PENDING, 0ul);
+    /* The event for it, acknowledged (gf100_fifo_intr_runlist). */
+    v9x_write(V9X_GF108_RL_INTR, 0x10000000ul);
+    v9x_write(V9X_GF108_FIFO_INTR, 0x40000000ul);
+    if (!v9x_run(section)) {
+        v9x_fail("CHANNEL-REFUSED", 7u);
+    }
+    v9x_key(section, "SubmitWait", v9x_value(submit));
+    if (v9x_value(submit) == V9X_OP_TIMEOUT) {
+        v9x_fail("CHANNEL-FAILED", 7u);
+    }
+    v9x_report_state(section);
+}
+
+/* Queues words method words: pushbuffer, ring entry, GP_PUT, which the host
+ * sees by itself, and a wait for the payload. Returns the wait's op. */
+static DWORD v9x_kick(const v9x_u32 *push, DWORD words, DWORD payload)
+{
+    DWORD slot = V9X_GF108_PUSH + v9x_put * V9X_PUSH_SLOT_BYTES;
+    v9x_u32 entry[2];
+
+    v9x_vram_data(slot, push, words);
+    v9x_gf108_gp_entry(V9X_WINDOW_VRAM + slot, words, entry);
+    v9x_vram_data(V9X_GF108_GPFIFO + v9x_put * 8ul, entry, 2ul);
+    /* A read back, so the words are in memory before GP_PUT moves. */
+    v9x_op(V9X_OP_VRAM_READ, V9X_GF108_GPFIFO + v9x_put * 8ul, 0ul, 0ul);
+    v9x_put = (v9x_put + 1ul) % V9X_GF108_GPFIFO_ENTRIES;
+    v9x_op(V9X_OP_VRAM_FILL, V9X_USERD_AT + V9X_GF108_USERD_GP_PUT, 1ul,
+           v9x_put);
+    return v9x_op(V9X_OP_WAIT_VRAM, V9X_GF108_SEMAPHORE, payload,
+                  V9X_SEMAPHORE_WAIT);
+}
+
+/* BAR1's page table. First on, a look through it, and off again in one list,
+ * so a wrong table is gone before anything else touches BAR1; the desktop is
+ * written through BAR1 too. Only then on to stay. */
+static void v9x_table_build(const char *section)
+{
+    DWORD flush;
+    DWORD page;
+    DWORD pages = V9X_SURFACE_WORDS / 2ul;
+    DWORD total = V9X_GF108_BAR_SPAN_MAX / V9X_GF108_PAGE_BYTES;
+
+    /* Both page tables, a list for every 8,192 pages. */
+    for (page = 0ul; page < total; page += pages) {
+        v9x_gf108_pages(page * V9X_GF108_PAGE_BYTES, pages, v9x_expect_b);
+        v9x_begin();
+        v9x_vram_data(V9X_BAR_TABLES + V9X_GF108_BAR_SPT + page * 8ul,
+                      v9x_expect_b, V9X_SURFACE_WORDS);
+        if (!v9x_run(section)) {
+            v9x_fail("TABLE-REFUSED", 7u);
+        }
+    }
+    if (v9x_gf108_bar_build(V9X_WINDOW_VRAM + V9X_BAR_TABLES,
+                            V9X_GF108_BAR_SPAN_MAX, v9x_expect_b,
+                            V9X_GF108_BAR_WORDS) != V9X_STATUS_OK) {
+        v9x_fail("BUILD-FAILED", 7u);
+    }
+    v9x_begin();
+    v9x_vram_data(V9X_BAR_TABLES, v9x_expect_b, V9X_GF108_BAR_WORDS);
+    v9x_write(V9X_BAR_FLUSH, 1ul);
+    v9x_wait(V9X_BAR_FLUSH, 2ul, 0ul);
+    v9x_write(V9X_GF108_MMU_FLUSH_PDB,
+              (V9X_WINDOW_VRAM + V9X_BAR_TABLES + V9X_GF108_BAR_PGD) >> 8);
+    v9x_write(V9X_GF108_MMU_FLUSH_GO, V9X_GF108_MMU_FLUSH_BAR);
+    flush = v9x_wait(V9X_GF108_MMU_CONTROL, V9X_GF108_MMU_FLUSH_SENT,
+                     V9X_GF108_MMU_FLUSH_SENT);
+    if (!v9x_run(section) || v9x_value(flush) == V9X_OP_TIMEOUT) {
+        v9x_fail("TABLE-FAILED", 7u);
+    }
+}
+
+/* Every word of the window holding its own address, read through the table:
+ * where does each page of BAR1 really lead? Alone, by /map; no engine and no
+ * channel. The table is on only inside each list. */
+static void v9x_stage_map(void)
+{
+    DWORD at;
+    DWORD index;
+    DWORD got;
+    DWORD want;
+    DWORD bad;
+    DWORD pages = 0ul;
+    DWORD total = 0ul;
+    char key[16];
+
+    v9x_log("run", "map");
+    for (at = 0ul; at < V9X_WINDOW_BYTES; at += V9X_SURFACE_WORDS * 4ul) {
+        for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+            v9x_expect_a[index] = V9X_WINDOW_VRAM + at + index * 4ul;
+        }
+        v9x_begin();
+        v9x_vram_data(at, v9x_expect_a, V9X_SURFACE_WORDS);
+        if (!v9x_run("map")) {
+            v9x_end("MAP-REFUSED", 14u);
+        }
+    }
+    v9x_table_build("Map");
+    for (at = 0ul; at < V9X_WINDOW_BYTES; at += V9X_SURFACE_WORDS * 4ul) {
+        v9x_begin();
+        v9x_op(V9X_OP_BAR1_TABLE, 1ul, V9X_BAR_TABLES, 0ul);
+        v9x_table_settle();
+        v9x_op(V9X_OP_VRAM_BLOCK, at, V9X_SURFACE_WORDS, 0ul);
+        v9x_op(V9X_OP_BAR1_TABLE, 0ul, 0ul, 0ul);
+        v9x_table_settle();
+        if (!v9x_run("map")) {
+            v9x_end("MAP-REFUSED", 14u);
+        }
+        bad = 0ul;
+        for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+            got = v9x_result.block[index];
+            want = at + index * 4ul;
+            if (want >= V9X_BAR_TABLES &&
+                want < V9X_BAR_TABLES + V9X_GF108_BAR_SPT +
+                       2ul * V9X_GF108_TABLE_BYTES) {
+                continue;
+            }
+            want += V9X_WINDOW_VRAM;
+            if (got != want) {
+                /* The first wrong word of a page, and the last. */
+                if (bad == 0ul && pages < 24ul) {
+                    lstrcpyA(key, "At");
+                    v9x_hex(key + 2, at + index * 4ul, 6);
+                    v9x_key("Map", key, got);
+                }
+                ++bad;
+            }
+        }
+        if (bad != 0ul) {
+            if (pages < 24ul) {
+                lstrcpyA(key, "Bad");
+                v9x_hex(key + 3, at, 6);
+                v9x_number("Map", key, bad);
+            }
+            ++pages;
+            total += bad;
+        }
+    }
+    v9x_number("Map", "PagesWrong", pages);
+    v9x_number("Map", "WordsWrong", total);
+}
+
+static void v9x_table_start(const char *section)
+{
+    DWORD early[V9X_PLACE_COUNT];
+    DWORD seen[V9X_PLACE_COUNT];
+    DWORD plain[V9X_PLACE_COUNT];
+    DWORD early_bad = 0ul;
+    DWORD table;
+    DWORD after;
+    DWORD index;
+    DWORD bad = 0ul;
+    char key[16];
+
+    v9x_log("run table", section);
+    v9x_table_build(section);
+
+    v9x_begin();
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        plain[index] = v9x_op(V9X_OP_VRAM_READ, v9x_places[index], 0ul, 0ul);
+    }
+    table = v9x_op(V9X_OP_BAR1_TABLE, 1ul, V9X_BAR_TABLES, 0ul);
+    /* Without the flushes below the second read after the switch was wrong
+     * on M-WR8B90; what these read is reported and not judged. */
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        early[index] = v9x_op(V9X_OP_VRAM_READ, v9x_places[index], 0ul, 0ul);
+    }
+    v9x_table_settle();
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        seen[index] = v9x_op(V9X_OP_VRAM_READ, v9x_places[index], 0ul, 0ul);
+    }
+    after = v9x_op(V9X_OP_BAR1_TABLE, 0ul, 0ul, 0ul);
+    v9x_table_settle();
+    if (!v9x_run(section)) {
+        v9x_fail("TABLE-REFUSED", 7u);
+    }
+    v9x_key(section, "TableOn", v9x_value(table));
+    v9x_key(section, "TableOff", v9x_value(after));
+    for (index = 0ul; index < V9X_PLACE_COUNT; ++index) {
+        if (v9x_value(early[index]) != v9x_value(plain[index])) {
+            ++early_bad;
+        }
+        if (v9x_value(seen[index]) != v9x_value(plain[index])) {
+            ++bad;
+            lstrcpyA(key, "Table");
+            v9x_hex(key + 5, v9x_places[index], 6);
+            v9x_key(section, key, v9x_value(seen[index]));
+        }
+    }
+    v9x_number(section, "TableEarlyBad", early_bad);
+    v9x_number(section, "TableBad", bad);
+    if (bad != 0ul) {
+        v9x_fail("TABLE-FAILED", 7u);
+    }
+
+    v9x_table_on = 1ul;
+    v9x_begin();
+    v9x_op(V9X_OP_BAR1_TABLE, 1ul, V9X_BAR_TABLES, 0ul);
+    v9x_table_settle();
+    if (!v9x_run(section)) {
+        v9x_fail("TABLE-REFUSED", 7u);
+    }
+}
+
+static void v9x_stage_host(const char *section)
+{
+    v9x_u32 push[V9X_GF108_PUSH_MAX_WORDS];
+    DWORD wait;
+
+    v9x_log("run", section);
+    ++v9x_payload;
+    v9x_begin();
+    wait = v9x_kick(push, v9x_gf108_push_host_release(
+                        push, V9X_WINDOW_VRAM + V9X_GF108_SEMAPHORE,
+                        v9x_payload),
+                    v9x_payload);
+    if (!v9x_run(section)) {
+        v9x_fail("HOST-REFUSED", 8u);
+    }
+    wait = v9x_value(wait);
+    v9x_key(section, "Wait", wait);
+    if (wait == V9X_OP_TIMEOUT && v9x_table_on == 0ul) {
+        /* The same GP_PUT again, through the table. */
+        v9x_report_state("BeforeTable");
+        v9x_table_start(section);
+        v9x_begin();
+        v9x_op(V9X_OP_VRAM_FILL, V9X_USERD_AT + V9X_GF108_USERD_GP_PUT, 1ul,
+               v9x_put);
+        wait = v9x_op(V9X_OP_WAIT_VRAM, V9X_GF108_SEMAPHORE, v9x_payload,
+                      V9X_SEMAPHORE_WAIT);
+        if (!v9x_run(section)) {
+            v9x_fail("HOST-REFUSED", 8u);
+        }
+        wait = v9x_value(wait);
+        v9x_key(section, "TableWait", wait);
+    }
+    if (wait == V9X_OP_TIMEOUT) {
+        v9x_fail("HOST-FAILED", 8u);
+    }
+    v9x_report_state(section);
+}
+
+/* ---- Fills and copies against the CPU's own. ---- */
+
+static v9x_u32 v9x_seed = 0x2463534ul;
+
+static v9x_u32 v9x_random(void)
+{
+    v9x_seed ^= v9x_seed << 13;
+    v9x_seed ^= v9x_seed >> 17;
+    v9x_seed ^= v9x_seed << 5;
+    return v9x_seed;
+}
+
+static void v9x_expect_fill(v9x_u32 *surface, DWORD offset, DWORD bytes,
+                            DWORD lines, DWORD colour, DWORD size)
+{
+    BYTE *at = (BYTE *)surface + offset;
+    DWORD x;
+    DWORD y;
+
+    for (y = 0ul; y < lines; ++y) {
+        for (x = 0ul; x < bytes; ++x) {
+            at[x] = (BYTE)(colour >> ((x % size) * 8ul));
+        }
+        at += V9X_SURFACE_PITCH;
+    }
+}
+
+/* By way of a second buffer, so overlap cannot matter. */
+static void v9x_expect_copy(v9x_u32 *dest_surface, DWORD dest,
+                            const v9x_u32 *source_surface, DWORD source,
+                            DWORD bytes, DWORD lines)
+{
+    BYTE *held = v9x_held;
+    const BYTE *from = (const BYTE *)source_surface + source;
+    BYTE *to = (BYTE *)dest_surface + dest;
+    DWORD x;
+    DWORD y;
+
+    for (y = 0ul; y < lines; ++y) {
+        for (x = 0ul; x < bytes; ++x) {
+            held[y * V9X_SURFACE_PITCH + x] =
+                from[y * V9X_SURFACE_PITCH + x];
+        }
+    }
+    for (y = 0ul; y < lines; ++y) {
+        for (x = 0ul; x < bytes; ++x) {
+            to[y * V9X_SURFACE_PITCH + x] =
+                held[y * V9X_SURFACE_PITCH + x];
+        }
+    }
+}
+
+/* Reads a surface back and compares every word of it. Returns how many
+ * words differ; the first goes in the INI. */
+static DWORD v9x_compare(const char *section, const char *name,
+                         DWORD offset, const v9x_u32 *expect)
+{
+    DWORD index;
+    DWORD bad = 0ul;
+    char key[32];
+
+    v9x_begin();
+    v9x_op(V9X_OP_VRAM_BLOCK, offset, V9X_SURFACE_WORDS, 0ul);
+    if (!v9x_run(section)) {
+        v9x_fail("COMPARE-REFUSED", 10u);
+    }
+    for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+        if (v9x_result.block[index] != expect[index]) {
+            if (bad == 0ul) {
+                lstrcpyA(key, name);
+                lstrcatA(key, "At");
+                v9x_key(section, key, index * 4ul);
+                lstrcpyA(key, name);
+                lstrcatA(key, "Got");
+                v9x_key(section, key, v9x_result.block[index]);
+                lstrcpyA(key, name);
+                lstrcatA(key, "Want");
+                v9x_key(section, key, expect[index]);
+            }
+            ++bad;
+        }
+    }
+    lstrcpyA(key, name);
+    lstrcatA(key, "Bad");
+    v9x_number(section, key, bad);
+    return bad;
+}
+
+struct v9x_blit_case {
+    const char *name;
+    DWORD copy;
+    DWORD size;      /* bytes per pixel */
+    DWORD sx;
+    DWORD sy;
+    DWORD dx;
+    DWORD dy;
+    DWORD width;
+    DWORD height;
+};
+
+static const struct v9x_blit_case v9x_cases[] = {
+    { "Fill32", 0ul, 4ul, 0ul, 0ul, 8ul, 4ul, 64ul, 64ul },
+    { "Fill32All", 0ul, 4ul, 0ul, 0ul, 0ul, 0ul, 128ul, 128ul },
+    { "Fill16", 0ul, 2ul, 0ul, 0ul, 3ul, 7ul, 101ul, 60ul },
+    { "Fill8", 0ul, 1ul, 0ul, 0ul, 13ul, 5ul, 77ul, 50ul },
+    { "Fill8One", 0ul, 1ul, 0ul, 0ul, 511ul, 127ul, 1ul, 1ul },
+    { "Copy32", 1ul, 4ul, 0ul, 0ul, 70ul, 60ul, 40ul, 30ul },
+    { "Copy16", 1ul, 2ul, 5ul, 80ul, 9ul, 1ul, 99ul, 41ul },
+    { "Copy8", 1ul, 1ul, 3ul, 1ul, 201ul, 70ul, 61ul, 40ul },
+    { "Down32", 1ul, 4ul, 4ul, 4ul, 4ul, 10ul, 60ul, 60ul },
+    { "Up32", 1ul, 4ul, 4ul, 10ul, 4ul, 4ul, 60ul, 60ul },
+    { "Right32", 1ul, 4ul, 4ul, 4ul, 9ul, 4ul, 60ul, 60ul },
+    { "Left32", 1ul, 4ul, 9ul, 4ul, 4ul, 4ul, 60ul, 60ul },
+    { "Across8", 1ul, 1ul, 5ul, 5ul, 8ul, 9ul, 200ul, 90ul }
+};
+#define V9X_CASE_COUNT (sizeof(v9x_cases) / sizeof(v9x_cases[0]))
+
+/* One case's words. An overlapping copy goes by way of the scratch
+ * surface, both halves in one submission. */
+static DWORD v9x_case_words(v9x_u32 *push, const struct v9x_blit_case *test,
+                            DWORD colour, DWORD payload)
+{
+    struct v9x_gf108_blt blt;
+    DWORD semaphore = V9X_WINDOW_VRAM + V9X_GF108_SEMAPHORE;
+    DWORD surface = V9X_WINDOW_VRAM + V9X_SURFACE_A;
+    DWORD dest;
+    DWORD words;
+
+    blt.source_pitch = V9X_SURFACE_PITCH;
+    blt.dest_pitch = V9X_SURFACE_PITCH;
+    blt.width = test->width;
+    blt.height = test->height;
+    blt.bytes_per_pixel = test->size;
+    blt.colour = colour;
+    blt.source = surface + test->sy * V9X_SURFACE_PITCH +
+                 test->sx * test->size;
+    dest = surface + test->dy * V9X_SURFACE_PITCH + test->dx * test->size;
+    blt.dest = dest;
+    if (test->copy == 0ul) {
+        return v9x_gf108_push_fill(push, &blt, semaphore, payload);
+    }
+    if (v9x_gf108_blt_overlaps(&blt) == V9X_FALSE) {
+        return v9x_gf108_push_copy(push, &blt, semaphore, payload);
+    }
+    blt.dest = V9X_WINDOW_VRAM + V9X_SCRATCH;
+    words = v9x_gf108_push_copy(push, &blt, 0ul, 0ul);
+    blt.source = blt.dest;
+    blt.dest = dest;
+    return words + v9x_gf108_push_copy(push + words, &blt, semaphore,
+                                       payload);
+}
+
+static void v9x_stage_blits(const char *section)
+{
+    v9x_u32 push[V9X_GF108_PUSH_MAX_WORDS];
+    const struct v9x_blit_case *test;
+    DWORD wait;
+    DWORD words;
+    DWORD colour;
+    DWORD number;
+    DWORD index;
+    DWORD failed = 0ul;
+    DWORD dest;
+
+    for (number = 0ul; number < V9X_CASE_COUNT; ++number) {
+        test = &v9x_cases[number];
+        v9x_log(section, test->name);
+        for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+            v9x_expect_a[index] = v9x_random();
+        }
+        colour = v9x_random();
+        ++v9x_payload;
+        v9x_begin();
+        v9x_vram_data(V9X_SURFACE_A, v9x_expect_a, V9X_SURFACE_WORDS);
+        /* The class is bound in the first submission and stays bound. */
+        words = number == 0ul ? v9x_gf108_push_bind(push) : 0ul;
+        words += v9x_case_words(push + words, test, colour, v9x_payload);
+        wait = v9x_kick(push, words, v9x_payload);
+        if (!v9x_run(section)) {
+            v9x_fail("BLIT-REFUSED", 10u);
+        }
+        if (v9x_value(wait) == V9X_OP_TIMEOUT) {
+            v9x_text(section, "TimedOut", test->name);
+            v9x_fail("BLIT-TIMEOUT", 10u);
+        }
+        if (number == 0ul) {
+            v9x_running_check(section);
+            v9x_report_state("AfterFirstBlit");
+        }
+        dest = test->dy * V9X_SURFACE_PITCH + test->dx * test->size;
+        if (test->copy == 0ul) {
+            v9x_expect_fill(v9x_expect_a, dest, test->width * test->size,
+                            test->height, colour, test->size);
+        } else {
+            v9x_expect_copy(v9x_expect_a, dest, v9x_expect_a,
+                            test->sy * V9X_SURFACE_PITCH +
+                            test->sx * test->size,
+                            test->width * test->size, test->height);
+        }
+        if (v9x_compare(section, test->name, V9X_SURFACE_A, v9x_expect_a) !=
+            0ul) {
+            ++failed;
+        }
+    }
+    v9x_number(section, "Cases", V9X_CASE_COUNT);
+    v9x_number(section, "Failed", failed);
+    if (failed != 0ul) {
+        v9x_fail("BLITS-FAILED", 10u);
+    }
+}
+
+/* The speed surfaces: 512 x 512 at 32 bpp, 1 MiB each, over the test ones,
+ * and the last 64 KiB of each, the part compared. */
+#define V9X_SPEED_A          0x00200000ul
+#define V9X_SPEED_B          0x00300000ul
+#define V9X_SPEED_PITCH      2048ul
+#define V9X_SPEED_TAIL       0x000f0000ul
+#define V9X_SPEED_MAX        32ul
+/* PTIMER's low half, nanoseconds. */
+#define V9X_PTIMER           0x009400ul
+
+static void v9x_stage_speed(void)
+{
+    static const DWORD sides[] = { 64ul, 256ul, 512ul };
+    static const DWORD counts[] = { V9X_SPEED_MAX, V9X_SPEED_MAX, 8ul };
+    v9x_u32 push[V9X_GF108_PUSH_MAX_WORDS];
+    struct v9x_gf108_blt blt;
+    DWORD waits[V9X_SPEED_MAX];
+    DWORD start;
+    DWORD stop;
+    DWORD words;
+    DWORD copy;
+    DWORD size;
+    DWORD index;
+    DWORD bad = 0ul;
+    char key[24];
+
+    v9x_log("run", "speed");
+    blt.source = V9X_WINDOW_VRAM + V9X_SPEED_A;
+    blt.source_pitch = V9X_SPEED_PITCH;
+    blt.dest_pitch = V9X_SPEED_PITCH;
+    blt.bytes_per_pixel = 4ul;
+    blt.colour = v9x_random();
+    for (copy = 0ul; copy < 2ul; ++copy) {
+        /* Fills write A, then copies take it, with a random tail, to B. */
+        blt.dest = V9X_WINDOW_VRAM +
+                   (copy == 0ul ? V9X_SPEED_A : V9X_SPEED_B);
+        if (copy != 0ul) {
+            for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+                v9x_expect_a[index] = v9x_random();
+            }
+            v9x_begin();
+            v9x_vram_data(V9X_SPEED_A + V9X_SPEED_TAIL, v9x_expect_a,
+                          V9X_SURFACE_WORDS);
+            if (!v9x_run("speed")) {
+                v9x_fail("SPEED-REFUSED", 13u);
+            }
+        }
+        for (size = 0ul; size < 3ul; ++size) {
+            blt.width = sides[size];
+            blt.height = sides[size];
+            v9x_begin();
+            start = v9x_read(V9X_PTIMER);
+            for (index = 0ul; index < counts[size]; ++index) {
+                ++v9x_payload;
+                words = copy == 0ul ?
+                    v9x_gf108_push_fill(push, &blt, V9X_WINDOW_VRAM +
+                                        V9X_GF108_SEMAPHORE, v9x_payload) :
+                    v9x_gf108_push_copy(push, &blt, V9X_WINDOW_VRAM +
+                                        V9X_GF108_SEMAPHORE, v9x_payload);
+                waits[index] = v9x_kick(push, words, v9x_payload);
+            }
+            stop = v9x_read(V9X_PTIMER);
+            if (!v9x_run("speed")) {
+                v9x_fail("SPEED-REFUSED", 13u);
+            }
+            for (index = 0ul; index < counts[size]; ++index) {
+                if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
+                    v9x_fail("SPEED-TIMEOUT", 13u);
+                }
+            }
+            lstrcpyA(key, copy == 0ul ? "Fill" : "Copy");
+            v9x_decimal(key + 4, sides[size]);
+            lstrcatA(key, "Ns");
+            v9x_number("Speed", key, (v9x_value(stop) - v9x_value(start)) /
+                       counts[size]);
+        }
+        if (copy == 0ul) {
+            for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+                v9x_expect_a[index] = blt.colour;
+            }
+        }
+        bad += v9x_compare("Speed", copy == 0ul ? "Fill" : "Copy",
+                           (blt.dest - V9X_WINDOW_VRAM) + V9X_SPEED_TAIL,
+                           v9x_expect_a);
+    }
+    if (bad != 0ul) {
+        v9x_fail("SPEED-FAILED", 13u);
+    }
+}
+
+/* Even submissions fill 16x16 pixels of surface A, odd ones copy the last
+ * filled block to surface B. */
+static void v9x_stage_soak(void)
+{
+    v9x_u32 push[V9X_GF108_PUSH_MAX_WORDS];
+    struct v9x_gf108_blt blt;
+    LARGE_INTEGER start;
+    LARGE_INTEGER stop;
+    LARGE_INTEGER rate;
+    DWORD waits[V9X_SOAK_BATCH];
+    DWORD number = 0ul;
+    DWORD batch = 0ul;
+    DWORD ticks = 0ul;
+    DWORD offset = 0ul;
+    DWORD words;
+    DWORD index;
+    DWORD bad = 0ul;
+
+    v9x_log("run", "soak");
+    for (index = 0ul; index < V9X_SURFACE_WORDS; ++index) {
+        v9x_expect_a[index] = 0ul;
+        v9x_expect_b[index] = 0ul;
+    }
+    v9x_begin();
+    v9x_op(V9X_OP_VRAM_FILL, V9X_SURFACE_A, V9X_SURFACE_WORDS, 0ul);
+    v9x_op(V9X_OP_VRAM_FILL, V9X_SURFACE_B, V9X_SURFACE_WORDS, 0ul);
+    if (!v9x_run("soak")) {
+        v9x_fail("SOAK-REFUSED", 11u);
+    }
+    blt.source_pitch = V9X_SURFACE_PITCH;
+    blt.dest_pitch = V9X_SURFACE_PITCH;
+    blt.width = 16ul;
+    blt.height = 16ul;
+    blt.bytes_per_pixel = 4ul;
+    while (number < V9X_SOAK_COUNT) {
+        v9x_begin();
+        for (index = 0ul; index < V9X_SOAK_BATCH; ++index) {
+            ++v9x_payload;
+            if ((number & 1ul) == 0ul) {
+                offset = ((number * 5ul) % 112ul) * V9X_SURFACE_PITCH +
+                         ((number * 7ul) % 112ul) * 4ul;
+                blt.colour = v9x_random();
+                blt.dest = V9X_WINDOW_VRAM + V9X_SURFACE_A + offset;
+                words = v9x_gf108_push_fill(push, &blt, V9X_WINDOW_VRAM +
+                                            V9X_GF108_SEMAPHORE,
+                                            v9x_payload);
+                v9x_expect_fill(v9x_expect_a, offset, 64ul, 16ul,
+                                blt.colour, 4ul);
+            } else {
+                blt.source = V9X_WINDOW_VRAM + V9X_SURFACE_A + offset;
+                blt.dest = V9X_WINDOW_VRAM + V9X_SURFACE_B + offset;
+                words = v9x_gf108_push_copy(push, &blt, V9X_WINDOW_VRAM +
+                                            V9X_GF108_SEMAPHORE,
+                                            v9x_payload);
+                v9x_expect_copy(v9x_expect_b, offset, v9x_expect_a, offset,
+                                64ul, 16ul);
+            }
+            waits[index] = v9x_kick(push, words, v9x_payload);
+            ++number;
+        }
+        QueryPerformanceCounter(&start);
+        if (!v9x_run("soak")) {
+            v9x_fail("SOAK-REFUSED", 11u);
+        }
+        QueryPerformanceCounter(&stop);
+        ticks += stop.LowPart - start.LowPart;
+        for (index = 0ul; index < V9X_SOAK_BATCH; ++index) {
+            if (v9x_value(waits[index]) == V9X_OP_TIMEOUT) {
+                v9x_number("Soak", "TimedOutAt",
+                           number - V9X_SOAK_BATCH + index);
+                v9x_fail("SOAK-TIMEOUT", 11u);
+            }
+        }
+        ++batch;
+        if (batch % V9X_SOAK_CHECK == 0ul || number >= V9X_SOAK_COUNT) {
+            v9x_number("Soak", "Done", number);
+            bad += v9x_compare("Soak", "A", V9X_SURFACE_A, v9x_expect_a);
+            bad += v9x_compare("Soak", "B", V9X_SURFACE_B, v9x_expect_b);
+        }
+    }
+    QueryPerformanceFrequency(&rate);
+    v9x_number("Soak", "Ticks", ticks);
+    v9x_number("Soak", "TicksPerSecond", rate.LowPart);
+    v9x_number("Soak", "BadWords", bad);
+    v9x_report_state("AfterSoak");
+    if (bad != 0ul) {
+        v9x_fail("SOAK-FAILED", 11u);
+    }
+}
+
+static void v9x_stop_or_fail(const char *section)
+{
+    if (!v9x_stop_channel(section)) {
+        v9x_end("STOP-FAILED", 12u);
+    }
+}
+
+static void *v9x_buffer(DWORD bytes)
+{
+    void *at = VirtualAlloc(0, bytes, MEM_COMMIT, PAGE_READWRITE);
+
+    if (at == 0) {
+        v9x_text("Report", "Result", "NO-MEMORY");
+        ExitProcess(9u);
+    }
+    return at;
+}
+
+static void v9x_open(void)
+{
+    DWORD bus;
+    DWORD slot;
+    DWORD address;
+
+    for (bus = 0ul; bus < 16ul && v9x_config == 0ul; ++bus) {
+        for (slot = 0ul; slot < 32ul; ++slot) {
+            address = 0x80000000ul | (bus << 16) | (slot << 11);
+            if (v9x_config_read(address, 0ul) == V9X_GF108_ID) {
+                v9x_config = address;
+                break;
+            }
+        }
+    }
+    if (v9x_config == 0ul) {
+        v9x_end("NO-GF108", 1u);
+    }
+    v9x_key("Report", "Config", v9x_config);
+    v9x_device = CreateFileA(V9X_GFCH_VXD, 0, 0, 0, CREATE_NEW,
+                             FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (v9x_device == INVALID_HANDLE_VALUE) {
+        v9x_key("Report", "LoadError", GetLastError());
+        v9x_end("VXD-LOAD-FAILED", 2u);
+    }
+}
+
+void __stdcall V9xGf108ChannelEntry(void)
+{
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    DeleteFileA(V9X_GFCH_PATH);
+    DeleteFileA(V9X_GFCH_LOG);
+    v9x_text("Report", "Tool", "V9XGFCH");
+    v9x_text("Report", "Build", V9X_BUILD_ID);
+    v9x_request_at = (struct v9x_gfch_request *)
+        v9x_buffer(sizeof(struct v9x_gfch_request));
+    v9x_result_at = (struct v9x_gfch_result *)
+        v9x_buffer(sizeof(struct v9x_gfch_result));
+    v9x_region = (v9x_u32 *)v9x_buffer(V9X_GF108_STRUCT_BYTES);
+    v9x_expect_a = (v9x_u32 *)v9x_buffer(V9X_SURFACE_WORDS * 4ul);
+    v9x_expect_b = (v9x_u32 *)v9x_buffer(V9X_SURFACE_WORDS * 4ul);
+    v9x_held = (BYTE *)v9x_buffer(V9X_SURFACE_WORDS * 4ul);
+    v9x_selftest = v9x_switch_given("/selftest") ? 1ul : 0ul;
+    if (v9x_switch_given("/break:colour")) {
+        v9x_model_wrong = V9X_MODEL_COLOUR;
+    } else if (v9x_switch_given("/break:doorbell")) {
+        v9x_model_wrong = V9X_MODEL_DOORBELL;
+    } else if (v9x_switch_given("/break:writes")) {
+        v9x_model_wrong = V9X_MODEL_WRITES;
+    } else if (v9x_switch_given("/break:stray")) {
+        v9x_model_wrong = V9X_MODEL_STRAY;
+    }
+    v9x_free_start = v9x_switch_given("/freestart") ? 1ul : 0ul;
+    v9x_number("Report", "FreeStart", v9x_free_start);
+    if (v9x_switch_given("/engine:none")) {
+        v9x_start_word = V9X_GF108_CHAN_START_NONE;
+    }
+    v9x_bar_graph = v9x_switch_given("/bar0") ? 1ul : 0ul;
+    v9x_freeze_graph = v9x_switch_given("/freeze0") ? 1ul : 0ul;
+    v9x_graph_on = v9x_switch_given("/graph") ? 1ul : 0ul;
+    v9x_key("Report", "StartWord", v9x_start_word);
+    v9x_number("Report", "BarGraph", v9x_bar_graph);
+    v9x_number("Report", "FreezeGraph", v9x_freeze_graph);
+    v9x_number("Report", "GraphOn", v9x_graph_on);
+    v9x_table_late = v9x_switch_given("/latetable") ? 1ul : 0ul;
+    v9x_text("Report", "Card", v9x_selftest != 0ul ? "model" : "GF108");
+    if (v9x_selftest == 0ul) {
+        v9x_open();
+    }
+
+    v9x_stage_pre();
+    if (v9x_switch_given("/stop:pre")) {
+        v9x_end("STOPPED-AFTER-PRE", 0u);
+    }
+    v9x_stage_window();
+    if (v9x_switch_given("/stop:window")) {
+        v9x_end("STOPPED-AFTER-WINDOW", 0u);
+    }
+    if (v9x_switch_given("/map")) {
+        v9x_stage_map();
+        v9x_end("MAP-DONE", 0u);
+    }
+    if (v9x_table_late == 0ul) {
+        v9x_table_start("Table");
+    }
+    v9x_stage_engine("Engine");
+    if (v9x_switch_given("/stop:engine")) {
+        v9x_stop_or_fail("Stop");
+        v9x_end("STOPPED-AFTER-ENGINE", 0u);
+    }
+    v9x_stage_fifo("Fifo");
+    v9x_stage_channel("Channel");
+    v9x_stage_host("Host");
+    if (v9x_switch_given("/stop:host")) {
+        v9x_stop_or_fail("Stop");
+        v9x_end("STOPPED-AFTER-HOST", 0u);
+    }
+    v9x_stage_blits("Blits");
+    if (v9x_switch_given("/stop:blits")) {
+        v9x_stop_or_fail("Stop");
+        v9x_end("STOPPED-AFTER-BLITS", 0u);
+    }
+    v9x_stage_speed();
+    if (v9x_switch_given("/stop:speed")) {
+        v9x_stop_or_fail("Stop");
+        v9x_end("STOPPED-AFTER-SPEED", 0u);
+    }
+    v9x_stage_soak();
+    v9x_stop_or_fail("Stop");
+    /* From nothing again: a driver restarts its channel on every mode
+     * change and Windows restart. */
+    v9x_table_start("Table2");
+    v9x_stage_engine("Engine2");
+    v9x_stage_fifo("Fifo2");
+    v9x_stage_channel("Channel2");
+    v9x_stage_host("Host2");
+    v9x_stage_blits("Blits2");
+    v9x_stop_or_fail("Stop2");
+    v9x_end("COMPLETE", 0u);
+}

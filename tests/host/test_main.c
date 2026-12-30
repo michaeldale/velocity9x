@@ -524,6 +524,10 @@ unsigned int v9x_run_nv50_chan_tests(void);
  * and copy engine words against nouveau's and NVIDIA's encodings. */
 unsigned int v9x_run_ga102_chan_tests(void);
 
+/* tests\host\test_gf108_chan.c: the GT 630's channel, page directory and
+ * copy engine words against nouveau's encodings. */
+unsigned int v9x_run_gf108_chan_tests(void);
+
 /* The RTX 3080 3D host step: instruction words and schedules, shader
  * headers, state and draw words, and the owner-supplied file check. */
 unsigned int v9x_run_ga102_shader_tests(void);
@@ -1948,6 +1952,7 @@ int main(int argc, char **argv)
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
     failures += v9x_run_ga102_chan_tests();
+    failures += v9x_run_gf108_chan_tests();
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_d3d_tests();
