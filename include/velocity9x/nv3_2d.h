@@ -15,6 +15,7 @@
 #ifndef VELOCITY9X_NV3_2D_H
 #define VELOCITY9X_NV3_2D_H
 
+#include "velocity9x/leaf16.h"
 #include "velocity9x/status.h"
 
 /* BAR0 registers (riva_tbl.h word index x 4 plus the unit's base). */
@@ -185,17 +186,21 @@ struct v9x_nv3_crtc_start {
     v9x_u8 cr19;
 };
 
-v9x_status v9x_nv3_build_setup(v9x_u32 bytes_per_pixel, v9x_u32 width,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_setup(v9x_u32 bytes_per_pixel,
+                               v9x_u32 width,
                                v9x_u32 height, v9x_u32 pitch_bytes,
                                struct v9x_nv3_setup *setup);
-v9x_u32 v9x_nv3_pfb_config(v9x_u32 bytes_per_pixel, v9x_u32 width);
-v9x_u32 v9x_nv3_ramin_vram_offset(v9x_u32 vram_top, v9x_u32 ramin_offset);
-v9x_status v9x_nv3_build_fill(const struct v9x_nv3_fill *fill,
+v9x_u32 V9X_LEAF_FAR v9x_nv3_pfb_config(v9x_u32 bytes_per_pixel,
+                                        v9x_u32 width);
+v9x_u32 V9X_LEAF_FAR v9x_nv3_ramin_vram_offset(v9x_u32 vram_top,
+                                              v9x_u32 ramin_offset);
+v9x_status V9X_LEAF_FAR v9x_nv3_build_fill(const struct v9x_nv3_fill *fill,
                               struct v9x_nv3_op *op);
-v9x_status v9x_nv3_build_copy(const struct v9x_nv3_copy *copy,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_copy(const struct v9x_nv3_copy *copy,
                               struct v9x_nv3_op *op);
-v9x_u16 v9x_nv3_depth_drawn(v9x_u32 bytes_per_pixel);
-v9x_status v9x_nv3_build_crtc_start(v9x_u32 byte_offset, v9x_u32 vram_bytes,
+v9x_u16 V9X_LEAF_FAR v9x_nv3_depth_drawn(v9x_u32 bytes_per_pixel);
+v9x_status V9X_LEAF_FAR v9x_nv3_build_crtc_start(v9x_u32 byte_offset,
+                                    v9x_u32 vram_bytes,
                                     v9x_u8 cr19,
                                     struct v9x_nv3_crtc_start *start);
 
