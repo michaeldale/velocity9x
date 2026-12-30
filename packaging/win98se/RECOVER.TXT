@@ -53,7 +53,7 @@ can be told not to:
 3. Restart. V9XBOOT.INI then reads MtrrWrite=off-marker. Delete
    C:\V9XDIAG\NOWC.TXT to turn write-combining back on.
 
-IF A 4K MONITOR STAYS DARK ON A RADEON HD 5000 TO HD 7000 CARD
+IF A 4K OR 2560X1440 MONITOR STAYS DARK ON A RADEON HD 5000 TO HD 7000
 
 From 1.14.0 the driver adds 1600x1200 and 1920x1080 for such a monitor on
 some Intel boards. It takes effect at the second start and changes the
@@ -66,8 +66,8 @@ from then on:
       EDIT C:\WINDOWS\SYSTEM.INI
    and delete the lines that start with VbiosTimingLimit= and
    VbiosTimingDtd= under [Velocity9x]. Save and leave EDIT.
-3. Restart. The picture is back for this start only: the driver writes the
-   lines again. So install Velocity9x 1.13.1 now, before you restart again,
+3. Switch the PC off and on. The picture is back for this start only: the
+   driver writes the lines again. So install Velocity9x 1.13.1 now, before you restart again,
    and please report it.
 
 After a failed LIVE mode switch (garbled desktop without a crash), a plain
