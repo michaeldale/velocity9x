@@ -2,8 +2,8 @@
 
 Date: 2026-12-29. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open. The slow dragging is explained and reproduced on the t630 (see
-2026-12-30 below), and so are the glitches; the pointer's flicker is not.
+Status: open for the pointer's flicker only. The slow dragging and the glitches are
+fixed in `02b9fd2e5`, confirmed by the owner.
 
 ## Reported
 
@@ -92,3 +92,19 @@ On the t630 with the CPU copy fixed, `49a837795`, an odd move takes 32 to 34 ms,
 against 257 to 325 before, with no pixel wrong.
 
 Files: [`../probe/settlers-iv-drag-2026-12-30/`](../probe/settlers-iv-drag-2026-12-30/).
+
+## 2026-12-30, on `02b9fd2e5`
+
+`scroll.c` on M-VEYK4N, boot 371: an odd move takes 5.6 to 9.8 ms, against 520 to
+685 on `930bc2df4`, every pixel right. An even one stays at 0.05 ms.
+
+The owner: "Yes it's fast and smooth", "Everything else works now without
+problems".
+
+**The pointer still flickers.** "When looking at the mousepointer it changes for a
+frame to a black or white square then back. Most times it flickers to
+invisible." A pointer erased and drawn again on the visible page could explain
+that it vanishes. It does not explain the square, which looks like the pointer's
+picture without its transparent colour, or before it is ready. Neither is
+measured. Next: how the game draws it, from its program file and a log of its
+blits near the pointer.

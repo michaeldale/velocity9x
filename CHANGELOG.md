@@ -137,8 +137,9 @@ build identifier so exact guest-tested binaries remain traceable.
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
 - **All packages: scrolling by an odd number of pixels is faster.** Where the
   processor does the copy, it moved single bytes unless both ends lined up. It now
-  moves whole blocks. On an HP t630 one such move of a 780x380 picture went from
-  about 310 to 32 ms. Settlers IV's map, dragged with the mouse, is what showed it
+  moves whole blocks. One such move of a 780x380 picture went from about 310 to
+  32 ms on an HP t630, and from 681 to about 6 on a Ryzen. Its owner calls dragging
+  Settlers IV's map "fast and smooth" now
   ([issue](docs/issues/2026-12-29-cezanne-settlers-iv-with-the-mouse.md)).
 - **`ati` package, Radeon HD 5000 and later: a picture moved down over itself is
   no longer torn into repeated strips.** It happened when the picture was as wide

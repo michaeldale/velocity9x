@@ -4,7 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-30 Radeon HD 5000 to HD 7000, GCN and Cezanne: a full-width picture moved down over itself came out as one strip repeated, because it went to the card as a single copy; Settlers IV's map on M-VEYK4N, reproduced on the t630; fixed in the source, not run on a card yet](2026-12-30-radeon-full-width-copy-down-repeats.md)
+- [2026-12-29 Cezanne (M-VEYK4N): Settlers IV's mouse pointer flickers, for a frame gone or a black or white square; cause unknown. Its slow map dragging (a CPU copy in single bytes for odd moves, 681 to about 6 ms) and its glitches are fixed in `02b9fd2e5`, confirmed by the owner](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)
 - [2026-12-30 CPU rasterizer: a triangle spanning more than 32 texture repeats has its pattern shrunk; seen in V9XDDP on the i5-4570, in no game](2026-12-30-cpu-rasterizer-32-repeats-a-triangle.md)
 - [2026-12-30 Software Direct3D: a dotted line one pixel wide along a corner of Ballance's sky, clean on the HD 4600; cause unknown](2026-12-30-software-d3d-line-along-sky-corner.md)
 - [2026-12-30 CPU rasterizer: a flat surface cut into other triangles gets another depth, so a second pass misses 3 to 32 % of its pixels; in a host program, seen in no game](2026-12-30-cpu-rasterizer-depth-depends-on-the-cut.md)
@@ -15,7 +15,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 - [2026-12-29 GMA 950: AlphaCmpCaps is 0, though the alpha test works in DirectX 7 and 8; DirectX 9's ValidateDevice fails for every alpha-tested draw, likely for that; not fixed](2026-12-29-gen3-claims-no-alpha-compare.md)
 - [2026-12-29 GMA 950, and by reading every card with pixel shaders: DOTPRODUCT3 as a colour operation does not write its sum to the alpha, as Direct3D's does; answers decision 5 of 2026-12-11; not fixed](2026-12-29-dot3-does-not-reach-alpha.md)
 - [2026-12-29 GMA 950: OpenGL drawing to GL_FRONT shows nothing at 1024x576x32, its surface refused for want of video memory; not fixed](2026-12-29-gen3-gl-front-buffer-out-of-memory.md)
-- [2026-12-29 Cezanne (M-VEYK4N): Settlers IV is slow while the map is dragged with the mouse, its pointer flickers, and glitches show (their own record, 2026-12-30); the slowness is the CPU's plain copy going by the byte for a move of an odd number of pixels, which the card declines when it overlaps, 0.13 against about 300 ms on the t630; CPU copy fixed, 32 ms there; the card's odd copy and the pointer open](2026-12-29-cezanne-settlers-iv-with-the-mouse.md)
 - [2026-12-29 HD 5450: no Direct3D 7 device on a 32-bit target in a 16-bit mode (V9XD32 /bpp16 row T26, new on main); plain main fails it too, and so does the GCN t630; cause unknown](2026-12-29-hd5450-no-32-bit-device-in-a-16-bit-mode.md)
 - [2026-12-29 Every card with pixel shaders: a surface drawn in two passes, one of them through a shader, could be cut a step of depth apart and show dots; found as white dots on a wall in Max Payne on the RTX 3080 (M-Y594FB); fixed and seen right there, no other card has run it](2026-12-29-two-passes-cut-apart.md)
 - [2026-12-29 Every card with pixel shaders: draws through a shader were never culled, so walls seen from inside were drawn; found as the covered archers of 3DMark 2001 SE's Dragothic on the RTX 3080 (M-Y594FB); fixed, run there, on the GMA 950 and on the GCN t630, the HD 4600 owed](2026-12-29-rtx3080-dragothic-archers-covered.md)
@@ -240,6 +239,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 Radeon HD 5000 to HD 7000, GCN and Cezanne: a full-width picture moved down over itself came out as one strip repeated, because it went to the card as a single copy; Settlers IV's map on M-VEYK4N; fixed in `02b9fd2e5`, measured on the t630 and M-VEYK4N, confirmed by the owner; no HD 5000 to HD 7000 card has run it](2026-12-30-radeon-full-width-copy-down-repeats.md)
 - [2026-12-30 Half-Life in Direct3D used Microsoft's software renderer on the vbe package; it wants perspective textures, claimed and drawn since the same day](2026-12-30-half-life-passes-over-software-d3d.md)
 - [2026-12-29 Software Direct3D claimed specular highlights and drew none on DrawPrimitive; fixed 2026-12-30, V9XDDP's two checks read 1 on the i5-4570's vbe package, no game run](2026-12-29-software-d3d-claims-specular-and-drops-it.md)
 - [2026-12-29 Every family: colour-keyed blits were done by the CPU reading video memory one byte at a time, and did not wait for a pending flip; Moorfrosch XXL on the Cezanne (M-VEYK4N) from under 4 to 35 flips a second and no flicker, confirmed by the owner; fixed in `930bc2df4`, run on the t630 and the Cezanne only](2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)
