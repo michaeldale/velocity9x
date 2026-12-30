@@ -391,18 +391,13 @@ static int v9x_d3d_ga102_address(v9x_u32 address, v9x_u32 *wrap)
     return 0;
 }
 
-static v9x_u32 v9x_d3d_ga102_bytes_per_texel(v9x_u32 format)
-{
-    return format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
-           format == V9X_GA102_D3D_TEX_X8R8G8B8 ||
-           format == V9X_GA102_D3D_TEX_Q8W8V8U8 ? 4ul : 2ul;
-}
-
 static int v9x_d3d_ga102_format_alpha(v9x_u32 format)
 {
     return format == V9X_GA102_D3D_TEX_A8R8G8B8 ||
            format == V9X_GA102_D3D_TEX_A1R5G5B5 ||
-           format == V9X_GA102_D3D_TEX_A4R4G4B4;
+           format == V9X_GA102_D3D_TEX_A4R4G4B4 ||
+           format == V9X_GA102_D3D_TEX_A16B16G16R16F ||
+           format == V9X_GA102_D3D_TEX_A32B32G32R32F;
 }
 
 /* A signed bump format, which no fixed-function combine reads. */
@@ -477,7 +472,7 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         if (dxt || texture->cube != 0ul || texture->depth != 0ul ||
             (texture->pitch % V9X_D3D_GA102_PITCH_ALIGN) != 0ul ||
             texture->pitch < texture->width *
-                v9x_d3d_ga102_bytes_per_texel(texture->format) ||
+                v9x_ga102_d3d_texel_bytes(texture->format) ||
             (texture->address % V9X_D3D_GA102_SURFACE_ALIGN) != 0ul) {
             return V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE;
         }
@@ -690,6 +685,19 @@ static v9x_u32 v9x_d3d_ga102_map_units(const V9X_R3D_DRAW *draw,
     return V9X_D3D_GA102_REFUSE_NONE;
 }
 
+v9x_u32 v9x_d3d_ga102_target_format(v9x_u32 format)
+{
+    if (format >= V9X_R3D_FORMAT_R16F &&
+        format <= V9X_R3D_FORMAT_A32B32G32R32F) {
+        return V9X_GA102_D3D_TEX_R16F + (format - V9X_R3D_FORMAT_R16F);
+    }
+    if (format == V9X_R3D_FORMAT_RGB565) {
+        return V9X_GA102_D3D_TEX_R5G6B5;
+    }
+    return format == V9X_R3D_FORMAT_XRGB8888 ? V9X_GA102_D3D_TEX_A8R8G8B8 :
+                                               V9X_GA102_D3D_TEX_NONE;
+}
+
 v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
                                const V9X_D3D_GA102_TEXTURE *texture,
                                const V9X_D3D_GA102_VIEW *view,
@@ -714,22 +722,18 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
         return V9X_D3D_GA102_REFUSE_EXPLICIT;
     }
 
-    if (draw->target.format == V9X_R3D_FORMAT_RGB565) {
-        state->target_bytes = 2ul;
-    } else if (draw->target.format == V9X_R3D_FORMAT_XRGB8888) {
-        state->target_bytes = 4ul;
-    } else {
-        return V9X_D3D_GA102_REFUSE_TARGET;
-    }
-    if (draw->target.width == 0ul || draw->target.height == 0ul) {
+    state->target_format = v9x_d3d_ga102_target_format(draw->target.format);
+    if (state->target_format == V9X_GA102_D3D_TEX_NONE ||
+        draw->target.width == 0ul || draw->target.height == 0ul) {
         return V9X_D3D_GA102_REFUSE_TARGET;
     }
     state->scissor.x1 = draw->target.width;
     state->scissor.y1 = draw->target.height;
     /* Alpha is written where the application asked for a target that keeps
-     * it (A8R8G8B8); the top byte of an X8R8G8B8 pixel is not its own to
-     * have drawn. */
-    alpha = state->target_bytes == 4ul && draw->target_alpha != 0ul ?
+     * it (A8R8G8B8, or a float one with all four); the top byte of an
+     * X8R8G8B8 pixel is not its own to have drawn. */
+    alpha = state->target_format != V9X_GA102_D3D_TEX_R5G6B5 &&
+            draw->target_alpha != 0ul ?
             V9X_GA102_D3D_MASK_ALPHA : 0ul;
     state->color_mask = V9X_GA102_D3D_MASK_RGB | alpha;
 

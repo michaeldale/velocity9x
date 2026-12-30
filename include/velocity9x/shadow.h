@@ -177,6 +177,28 @@ void v9x_shadow_cursor_rect(v9x_s16 x, v9x_s16 y,
 #define V9X_SHADOW_CURSOR_BLOCK_LEFT   8
 #define V9X_SHADOW_CURSOR_BLOCK_TOP    1
 
+/*
+ * The lift of a pointer over a page that a program may have redrawn since
+ * the DIB Engine drew it there. The lift puts back what was under the
+ * pointer when it was drawn, 48 x 34 pixels of an older picture. So before
+ * it each row of the block in the frame buffer is compared with the shadow,
+ * which still holds what was last copied out: v9x_shadow_lift_mark sets a
+ * bit of `changed` for each pixel that differs, which the program has
+ * written since. After it v9x_shadow_lift_keep takes those from the frame
+ * buffer; the others are the DIB Engine's, right because nothing wrote them.
+ * `pixels` at most V9X_SHADOW_CURSOR_BLOCK_WIDTH, `bytes_per_pixel` 1 to 4.
+ * Both return whether any pixel is marked.
+ */
+#define V9X_SHADOW_LIFT_MARK_BYTES 6
+#define V9X_SHADOW_LIFT_ROW_BYTES  192
+
+v9x_u16 v9x_shadow_lift_mark(const v9x_u8 *page, const v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             v9x_u8 *changed);
+v9x_u16 v9x_shadow_lift_keep(const v9x_u8 *page, v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             const v9x_u8 *changed);
+
 void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
                              v9x_u16 width, v9x_u16 height,
                              struct v9x_shadow_rect *block);

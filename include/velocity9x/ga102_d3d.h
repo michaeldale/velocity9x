@@ -85,8 +85,20 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 #define V9X_GA102_D3D_TEX_Q8W8V8U8   9ul
 #define V9X_GA102_D3D_TEX_V8U8       10ul
 #define V9X_GA102_D3D_TEX_L16        11ul
+/* Direct3D 9's floats in D3DFORMAT's order: R16F, G16R16F,
+ * A16B16G16R16F, R32F, G32R32F, A32B32G32R32F. A channel a format has
+ * not reads one. */
+#define V9X_GA102_D3D_TEX_R16F       12ul
+#define V9X_GA102_D3D_TEX_A16B16G16R16F 14ul
+#define V9X_GA102_D3D_TEX_A32B32G32R32F 17ul
+#define V9X_GA102_D3D_TEX_IS_FLOAT(format) \
+    ((format) >= V9X_GA102_D3D_TEX_R16F && \
+     (format) <= V9X_GA102_D3D_TEX_A32B32G32R32F)
 #define V9X_GA102_D3D_TEX_IS_DXT(format) \
     ((format) >= V9X_GA102_D3D_TEX_DXT1 && (format) <= V9X_GA102_D3D_TEX_DXT5)
+
+/* A texel's bytes; 0 for DXT, which has none, and for no format. */
+v9x_u32 v9x_ga102_d3d_texel_bytes(v9x_u32 format);
 
 struct v9x_ga102_d3d_texture {
     v9x_u32 format;
@@ -263,7 +275,8 @@ struct v9x_ga102_d3d_stencil {
  * them. */
 struct v9x_ga102_d3d_state {
     struct v9x_ga102_d3d_surface target;
-    v9x_u32 target_bytes;    /* 2 for R5G6B5, 4 for A8R8G8B8 */
+    /* V9X_GA102_D3D_TEX_R5G6B5, _A8R8G8B8 or a float one. */
+    v9x_u32 target_format;
     v9x_u32 has_zeta;
     struct v9x_ga102_d3d_surface zeta;
     v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */
@@ -336,19 +349,30 @@ v9x_status v9x_ga102_d3d_push_clear_zeta(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *zeta,
     v9x_u32 bytes, const struct v9x_ga102_rect *rect, v9x_u32 parts,
     v9x_u32 z, v9x_u32 stencil);
-/* Sets every channel of a rectangle of a tiled target, of bytes 2 or 4 a
- * pixel, to rgba, floats' bits. */
+/* Sets every channel of a rectangle of a tiled target, of a state's
+ * target_format, to rgba, floats' bits. */
 v9x_status v9x_ga102_d3d_push_clear_colour(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *target,
-    v9x_u32 bytes, const struct v9x_ga102_rect *rect, const v9x_u32 *rgba);
+    v9x_u32 format, const struct v9x_ga102_rect *rect, const v9x_u32 *rgba);
 /* Copies the top left width by height, once everything before is drawn.
  * Pixels of bytes 2 or 4 become ones of dest_bytes, the same or wider: 2 to
- * 4 is 5:6:5 to 8:8:8:8. Either side may be tiled. */
+ * 4 is 5:6:5 to 8:8:8:8. Pixels of 8 or 16 are copied as they are. Either
+ * side may be tiled. */
 v9x_status v9x_ga102_d3d_push_copy(struct v9x_ga102_push *push,
                                    const struct v9x_ga102_d3d_surface *source,
                                    const struct v9x_ga102_d3d_surface *dest,
                                    v9x_u32 bytes, v9x_u32 dest_bytes,
                                    v9x_u32 width, v9x_u32 height);
+/*
+ * Which of count slots a target that takes need of them in a row should
+ * have: the first of the row whose latest use is longest ago, free ones
+ * before all. spans[i] is how many slots the owner of slot i covers from
+ * there, 0 for a free one or one covered by another; stamps[i] when it was
+ * last used. Every owner the row touches has to go. count when none fits.
+ */
+v9x_u32 v9x_ga102_d3d_slots_pick(const v9x_u32 *stamps,
+                                 const v9x_u32 *spans, v9x_u32 count,
+                                 v9x_u32 need);
 /* Holds the 3D class until everything before is done. */
 void v9x_ga102_d3d_push_wait(struct v9x_ga102_push *push);
 

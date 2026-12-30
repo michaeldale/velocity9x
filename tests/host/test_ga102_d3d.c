@@ -601,6 +601,16 @@ static void test_tables(void)
         0x54e24908ul, 0x04010000ul, 0x00400000ul, 0x0007000cul,
         0xe380003ful, 0x8000001ful, 0x03000000ul, 0ul
     };
+    /* R16F to A32B32G32R32F: clc797tex.h's sizes, all four types 7, and
+     * one for a channel the format has not. */
+    static const v9x_u32 floats[6] = {
+        0x7fd7ff9bul, 0x7ed7ff8cul, 0x58d7ff83ul,
+        0x7fd7ff8ful, 0x7ed7ff84ul, 0x58d7ff81ul
+    };
+    static const v9x_u32 float_bytes[6] = {
+        2ul, 4ul, 8ul, 4ul, 8ul, 16ul
+    };
+    v9x_u32 index;
     struct v9x_ga102_d3d_texture texture;
     struct v9x_ga102_d3d_sampler sampler;
     v9x_u32 header[8];
@@ -637,6 +647,13 @@ static void test_tables(void)
     texture.format = V9X_GA102_D3D_TEX_L16;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x7492491bul);
+    for (index = 0ul; index < 6ul; ++index) {
+        texture.format = V9X_GA102_D3D_TEX_R16F + index;
+        CHECK(v9x_ga102_d3d_header(header, &texture) &&
+              header[0] == floats[index]);
+        CHECK(v9x_ga102_d3d_texel_bytes(texture.format) ==
+              float_bytes[index]);
+    }
     /* DXT only tiled. */
     texture.format = V9X_GA102_D3D_TEX_DXT5;
     CHECK(!v9x_ga102_d3d_header(header, &texture));
@@ -812,7 +829,7 @@ static void base_state(struct v9x_ga102_d3d_state *state)
     state->target.height = 480ul;
     state->target.tiled = 1ul;
     state->target.block = 4ul;
-    state->target_bytes = 2ul;
+    state->target_format = V9X_GA102_D3D_TEX_R5G6B5;
     state->color_mask = V9X_GA102_D3D_MASK_RGB;
     state->scissor.x1 = 640ul;
     state->scissor.y1 = 480ul;
@@ -886,7 +903,7 @@ static void test_draw(void)
 
     /* Everything on. */
     state.target.pitch = 2560ul;
-    state.target_bytes = 4ul;
+    state.target_format = V9X_GA102_D3D_TEX_A8R8G8B8;
     state.has_zeta = 1ul;
     state.zeta = state.target;
     state.zeta.address = 0x18000000ul;
@@ -1125,7 +1142,8 @@ static void test_clear_colour(void)
     rect.x1 = 110ul;
     rect.y1 = 70ul;
     v9x_ga102_push_init(&push, buffer, 96ul);
-    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 2ul, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target,
+                                          V9X_GA102_D3D_TEX_R5G6B5, &rect,
                                           rgba) == V9X_STATUS_OK);
     CHECK(once(&push, 0ul, 0x0ff4ul) == 0x02800000ul);
     CHECK(once(&push, 0ul, 0x0804ul) == 0x10000000ul);
@@ -1142,23 +1160,150 @@ static void test_clear_colour(void)
     CHECK(value_of(&push, 0ul, 0x10f8ul, &times) == 0ul && times == 2ul);
     state.target.pitch = 2560ul;
     v9x_ga102_push_init(&push, buffer, 96ul);
-    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target,
+                                          V9X_GA102_D3D_TEX_A8R8G8B8, &rect,
                                           rgba) == V9X_STATUS_OK);
     CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
     CHECK(once(&push, 0ul, 0x0810ul) == 0xcful);
     rect.y1 = 481ul;
-    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target,
+                                          V9X_GA102_D3D_TEX_A8R8G8B8, &rect,
                                           rgba) ==
           V9X_STATUS_INVALID_ARGUMENT);
     rect.y1 = 20ul;
-    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target,
+                                          V9X_GA102_D3D_TEX_A8R8G8B8, &rect,
                                           rgba) ==
           V9X_STATUS_INVALID_ARGUMENT);
     rect.y1 = 70ul;
     state.target.tiled = 0ul;
-    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target, 4ul, &rect,
+    CHECK(v9x_ga102_d3d_push_clear_colour(&push, &state.target,
+                                          V9X_GA102_D3D_TEX_A8R8G8B8, &rect,
                                           rgba) ==
           V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* A float target's format, its width still in pixels, in a clear and in a
+ * draw's state alike; and no other of the texture formats as a target. */
+static void test_float_target(void)
+{
+    static const v9x_u32 formats[6] = {
+        0xf2ul, 0xdeul, 0xcaul, 0xe5ul, 0xcbul, 0xc0ul
+    };
+    static const v9x_u32 bytes[6] = { 2ul, 4ul, 8ul, 4ul, 8ul, 16ul };
+    static const v9x_u32 rgba[4] = {
+        0x3f800000ul, 0x3f000000ul, 0ul, 0x3e800000ul
+    };
+    static v9x_u32 buffer[96];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_d3d_state state;
+    struct v9x_ga102_rect rect;
+    v9x_u32 index;
+
+    base_state(&state);
+    rect.x0 = 0ul;
+    rect.y0 = 0ul;
+    rect.x1 = 640ul;
+    rect.y1 = 480ul;
+    for (index = 0ul; index < 6ul; ++index) {
+        state.target.pitch = 640ul * bytes[index];
+        v9x_ga102_push_init(&push, buffer, 96ul);
+        CHECK(v9x_ga102_d3d_push_clear_colour(
+                  &push, &state.target, V9X_GA102_D3D_TEX_R16F + index, &rect,
+                  rgba) == V9X_STATUS_OK);
+        CHECK(once(&push, 0ul, 0x0808ul) == 640ul);
+        CHECK(once(&push, 0ul, 0x0810ul) == formats[index]);
+        /* A layer in words, 480 lines in four blocks of 128. */
+        CHECK(once(&push, 0ul, 0x081cul) ==
+              state.target.pitch / 4ul * 512ul);
+        state.target.pitch -= 64ul;
+        CHECK(v9x_ga102_d3d_push_clear_colour(
+                  &push, &state.target, V9X_GA102_D3D_TEX_R16F + index, &rect,
+                  rgba) == V9X_STATUS_INVALID_ARGUMENT);
+    }
+    state.target.pitch = 640ul * 16ul;
+    CHECK(v9x_ga102_d3d_push_clear_colour(
+              &push, &state.target, V9X_GA102_D3D_TEX_L16, &rect, rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_ga102_d3d_push_clear_colour(
+              &push, &state.target, V9X_GA102_D3D_TEX_DXT5, &rect, rgba) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* Eight and sixteen bytes a pixel are copied as pixels of four, so that no
+ * float is converted on the way. */
+static void test_wide_copy(void)
+{
+    static v9x_u32 buffer[128];
+    struct v9x_ga102_push push;
+    struct v9x_ga102_d3d_state state;
+    struct v9x_ga102_d3d_surface linear;
+    v9x_u32 bytes;
+
+    base_state(&state);
+    memset(&linear, 0, sizeof linear);
+    linear.address = 0x04020000ul;
+    linear.width = 640ul;
+    linear.height = 480ul;
+    for (bytes = 8ul; bytes <= 16ul; bytes <<= 1) {
+        linear.pitch = 640ul * bytes;
+        state.target.pitch = linear.pitch;
+        v9x_ga102_push_init(&push, buffer, 128ul);
+        CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, bytes,
+                                      bytes, 600ul, 480ul) == V9X_STATUS_OK);
+        CHECK(once(&push, 3ul, 0x0230ul) == 0xcful);
+        CHECK(once(&push, 3ul, 0x0200ul) == 0xcful);
+        CHECK(once(&push, 3ul, 0x0244ul) == 640ul * bytes);
+        CHECK(once(&push, 3ul, 0x0248ul) == 160ul * bytes);
+        CHECK(once(&push, 3ul, 0x0214ul) == 640ul * bytes);
+        CHECK(once(&push, 3ul, 0x0218ul) == 160ul * bytes);
+        CHECK(once(&push, 3ul, 0x08b8ul) == 150ul * bytes);
+        CHECK(once(&push, 3ul, 0x08bcul) == 480ul);
+        /* What the caller passed is its own still. */
+        CHECK(linear.width == 640ul && state.target.width == 640ul);
+        CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, bytes,
+                                      4ul, 600ul, 480ul) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        CHECK(v9x_ga102_d3d_push_copy(&push, &linear, &state.target, bytes,
+                                      bytes, 641ul, 480ul) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+    }
+}
+
+/* Slots for a target: a free one, else the longest unused; as many in a row
+ * as it needs, a wide owner counting for all it covers. */
+static void test_slots(void)
+{
+    v9x_u32 stamps[8];
+    v9x_u32 spans[8];
+    v9x_u32 index;
+
+    for (index = 0ul; index < 8ul; ++index) {
+        stamps[index] = 100ul + index;
+        spans[index] = 0ul;
+    }
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 1ul) == 0ul);
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 4ul) == 0ul);
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 9ul) == 8ul);
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 0ul) == 8ul);
+    spans[0] = 1ul;
+    spans[1] = 1ul;
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 1ul) == 2ul);
+    /* Slot 2 a wide one's, to 5. */
+    spans[2] = 4ul;
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 1ul) == 6ul);
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 2ul) == 6ul);
+    /* Three: slots 0 to 2 cost the wide one's 102, 5 to 7 the same. */
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 3ul) == 0ul);
+    stamps[1] = 500ul;
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 3ul) == 2ul);
+    /* All taken: the longest unused. */
+    spans[6] = 1ul;
+    spans[7] = 1ul;
+    stamps[7] = 50ul;
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 1ul) == 7ul);
+    stamps[2] = 40ul;
+    CHECK(v9x_ga102_d3d_slots_pick(stamps, spans, 8ul, 1ul) == 2ul);
 }
 
 static void test_clear_copy(void)
@@ -1385,6 +1530,9 @@ unsigned int v9x_run_ga102_d3d_tests(void)
     test_tables();
     test_draw();
     test_clear_colour();
+    test_float_target();
+    test_wide_copy();
+    test_slots();
     test_clear_copy();
     return failures;
 }

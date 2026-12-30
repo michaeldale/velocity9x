@@ -1499,7 +1499,7 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * flipped back to GDI's surface, and only once the page is drawn: the
  * caller has drained the engine.
  *
- * The pixels under it are kept (v9x_flip_cursor_kept) and put back when the
+ * The pixels under it are kept (flip_cursor_under) and put back when the
  * page leaves the screen: at the next flip, before the next page is drawn
  * into, and at FlipToGDISurface. Until 2026-12-09 nothing was put back, on
  * the reasoning that a program that flips redraws its whole page. FS98
@@ -1516,25 +1516,33 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * serial). A mouse move that lands during the draw can leave this one
  * frame's cursor part at the old position; the next flip draws it whole.
  */
-/* What the cursor last drawn into a flipped page covered; held while that
- * page is on screen. Shared by every process, as all HAL statics are; only
- * the process holding exclusive mode flips. */
-static struct v9x_flip_cursor_under v9x_flip_cursor_kept;
+/*
+ * What the cursor last drawn into a flipped page covered is held while that
+ * page is on screen, in the shared block (V9X_DD_SHARED.flip_cursor_under):
+ * the 16-bit side puts it back first when GDI's pointer moves in the page
+ * meanwhile. Only the process holding exclusive mode flips.
+ */
+static int v9x_flip_cursor_is_kept(void)
+{
+    return v9x_hal != 0 && *(const volatile v9x_u32 *)
+                               &v9x_hal->flip_cursor_under.saved != 0ul;
+}
 
 /* Put back what the last drawn cursor covered. A mode change since leaves
  * the geometry different, and nothing is written. */
 static void v9x_flip_cursor_put_back(void)
 {
-    if (v9x_flip_cursor_kept.saved == 0ul) {
+    if (!v9x_flip_cursor_is_kept()) {
         return;
     }
-    if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul) {
-        v9x_flip_cursor_kept.saved = 0ul;
+    if (v9x_hal->fb.linear_base == 0ul) {
+        v9x_hal->flip_cursor_under.saved = 0ul;
         return;
     }
     (void)v9x_flip_cursor_restore(
-        &v9x_flip_cursor_kept,
-        (v9x_u8 *)(v9x_hal->fb.linear_base + v9x_flip_cursor_kept.offset),
+        &v9x_hal->flip_cursor_under,
+        (v9x_u8 *)(v9x_hal->fb.linear_base +
+                   v9x_hal->flip_cursor_under.offset),
         v9x_hal->fb.pitch, v9x_hal->fb.bits_per_pixel / 8ul,
         v9x_hal->fb.width, v9x_hal->fb.height);
 }
@@ -1542,7 +1550,9 @@ static void v9x_flip_cursor_put_back(void)
 /* Forget it without writing: the page is gone or no longer the program's. */
 static void v9x_flip_cursor_drop(void)
 {
-    v9x_flip_cursor_kept.saved = 0ul;
+    if (v9x_hal != 0) {
+        v9x_hal->flip_cursor_under.saved = 0ul;
+    }
 }
 
 static void v9x_flip_cursor_into(DWORD offset)
@@ -1562,16 +1572,17 @@ static void v9x_flip_cursor_into(DWORD offset)
         return;
     }
     /*
-     * GDI's page, at offset 0, is drawn without keeping anything: the DIB
-     * Engine saves and puts back the cursor's rectangle there itself,
-     * through the screen shadow, on every mouse move, and while a process
-     * holds exclusive mode it reads that rectangle back from the frame
-     * buffer first (shadow16.c). A restore of ours there put back pixels
-     * from under the DIB Engine's own save: V9XCURSQ's still flip case
-     * found three arrows in that page with it and none without
-     * (M-P2BQPT, 2026-12-09).
+     * GDI's page, at offset 0, has the DIB Engine's own cursor too, which it
+     * puts back on every move. Behind the screen shadow the 16-bit side
+     * takes this one out first (v9x_shadow_lift_hal, shadow16.c), or it
+     * would take it for the program's picture. Without a shadow the DIB
+     * Engine works in the page itself and knows nothing of this one, so
+     * there nothing is kept: a restore of ours put back pixels from under
+     * its save, and V9XCURSQ's still flip case found three arrows in that
+     * page (M-P2BQPT, 2026-12-09).
      */
-    if (offset == 0ul) {
+    if (offset == 0ul &&
+        (v9x_hal->shadow_linear == 0ul || v9x_convert_active())) {
         (void)v9x_flip_cursor_draw(cursor,
                                    (v9x_u8 *)v9x_hal->fb.linear_base,
                                    v9x_hal->fb.pitch,
@@ -1579,9 +1590,9 @@ static void v9x_flip_cursor_into(DWORD offset)
                                    v9x_hal->fb.width, v9x_hal->fb.height);
         return;
     }
-    v9x_flip_cursor_kept.offset = offset;
+    v9x_hal->flip_cursor_under.offset = offset;
     (void)v9x_flip_cursor_draw_saving(
-        cursor, &v9x_flip_cursor_kept,
+        cursor, &v9x_hal->flip_cursor_under,
         (v9x_u8 *)(v9x_hal->fb.linear_base + offset), v9x_hal->fb.pitch,
         v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
         v9x_hal->fb.height);
@@ -1779,7 +1790,7 @@ static int v9x_engine_shows(DWORD offset)
 {
     return v9x_convert_active() && !v9x_can_set_display_start() &&
            v9x_present_exclusive && !v9x_present_gdi_flipped &&
-           v9x_flip_cursor_kept.saved == 0ul &&
+           !v9x_flip_cursor_is_kept() &&
            v9x_hal->flip_cursor.shown == 0u &&
            v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul &&
            v9x_d3d_ga102_can_show(offset);
@@ -2227,10 +2238,10 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     if (data != 0) {
         /* The page holding the cursor goes: a later surface there is not
          * the one whose pixels are kept. */
-        if (v9x_flip_cursor_kept.saved != 0ul &&
+        if (v9x_flip_cursor_is_kept() &&
             v9x_surface_offset((const V9X_DD_SURFACE_LCL *)
                                    data->lpDDSurface) ==
-                v9x_flip_cursor_kept.offset) {
+                v9x_hal->flip_cursor_under.offset) {
             v9x_flip_cursor_drop();
         }
         v9x_d3d_color_key_forget(
