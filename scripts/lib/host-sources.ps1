@@ -115,6 +115,7 @@ function Get-V9xHostSourceNames {
         'src\common\panel_profile.c',
         'src\chipsets\intel\gm45_panel.c',
         'src\chipsets\intel\hsw\hsw_panel.c',
+        'src\chipsets\intel\hsw\hsw_gamma.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.
         'src\chipsets\intel\g4_3d.c',
         'src\chipsets\intel\g4_eu.c',

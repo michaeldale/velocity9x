@@ -1342,6 +1342,12 @@ static void v9x_gamma_after_palette(void)
  */
 static WORD v9x_program_gamma(void)
 {
+#ifdef V9X_GAMMA_OWN_WINDOW
+    /* The engine hook is not asked for the window here: on Haswell it opens
+     * the engine again, and a game calls this in the middle of its drawing.
+     * The family's hook has a window of its own, bound at Enable. */
+    return v9x_hw16.load_gamma(0, 0ul, &v9x_gamma_table[0][0]);
+#else
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
     DWORD control_base = 0ul;
     DWORD aperture_bytes = 0ul;
@@ -1374,6 +1380,7 @@ static WORD v9x_program_gamma(void)
         (volatile unsigned char FAR *)((DWORD)selector << 16),
         aperture_bytes > 0x10000ul ? 0x10000ul : aperture_bytes,
         &v9x_gamma_table[0][0]);
+#endif
 }
 
 /*
