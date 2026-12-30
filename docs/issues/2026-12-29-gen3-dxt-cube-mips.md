@@ -22,3 +22,28 @@ out wrong or read wrong.
 
 Evidence: [1.13.1](../probe/1.13.1-release-checks-2026-12-29/gma950/) (the
 `after-probes` report) and [1.13.0](../probe/1.13.1-ab-2026-12-29/gma950-1130/).
+
+## 2026-12-30: seen by dispbench, and causes by reading
+
+dispbench 9006a01 on the same netbook, driver 1.14.0 unreleased (CRC32 `ECDF87D4`),
+DirectX 9 at 16 bits, run `20261230-145557` of its
+`docs/results/w9qi2be2-gma950-v9x`:
+
+- **Every face and level of a DXT cube is wrong,** not only the small ones: 48 of 48
+  cases in DXT1, DXT3 and DXT5. The mask above says so too: `1F3F` is all five levels
+  and all six faces.
+- **Flat DXT chains are wrong as well.** Every level but the first is drawn as the
+  first, 41 cases. This record says they pass, but the 1.13.1 report it cites has
+  `T19DxtMips1Ps64x64=0007007E`: seven levels, the last six wrong.
+
+Causes, by reading at `04ff996f4`:
+
+- Flat: `v9x_d3d_i9xx_bind_texture` samples DXT at "level 0 alone", known and written
+  down in the [decision](../decisions/2026-12-07-gen3-dxt.md); trees for DXT were left
+  for a later step. The caps claim mipmaps for every format, so a program is not told.
+- Cubes: `create_surface` sends DXT to `v9x_d3d_i9xx_create_dxt` before it looks for a
+  cube. So a DXT cube is never entered among the placed cubes, `v9x_d3d_i9xx_shader_unit`
+  does not find it, and it is bound as a flat map of the +X face.
+
+Unlike the flat chains, which are only sharper and shimmer, a DXT cube is a wrong
+picture.
