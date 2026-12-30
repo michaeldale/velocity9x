@@ -27,10 +27,11 @@ build identifier so exact guest-tested binaries remain traceable.
     2001 SE went from 7744 to 25827, 3DMark 2000 from 13963 to 26282 and
     3DMark 99 from 24442 to 43560. 3DMark03's game tests now run, at 3369. The
     HD 4600's scores did not change.
-  - The HD 2500 and the laptop HD 4000 (`8086:0166`) take the same path, and
-    no run on either is reported. No game's picture has been compared on an
-    HD 4000 for flicker, which the HD 4600 showed at high thread counts before
-    its fix.
+  - The HD 2500 takes the same path and passes the project's tests on one owner's
+    PC but for two float copies, which fail on the HD 4600 too; no game was run on
+    it. The laptop HD 4000 (`8086:0166`) has not run it. No game's picture has been
+    compared on an HD 4000 for flicker, which the HD 4600 showed at high thread
+    counts before its fix.
 - **`nvidia` package, GeForce RTX 3080: what follows needs twelve firmware files
   from NVIDIA**, as Direct3D on this card has since 1.13.0. We don't ship them. The
   [README](README.md#geforce-rtx-3080-nvidias-firmware-files) lists them, where to

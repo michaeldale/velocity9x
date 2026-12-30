@@ -1,0 +1,19 @@
+{
+    "Name":  "hd5450",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  226,
+    "BootAfter":  227,
+    "Installed":  9,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.21.0",
+    "Boot":  226,
+    "Desktop":  true,
+    "AnswerSeconds":  0,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:68F9",
+    "AdapterMismatch":  false
+}

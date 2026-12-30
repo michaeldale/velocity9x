@@ -1,0 +1,19 @@
+{
+    "Name":  "voodoo5",
+    "Family":  "3dfx",
+    "Baseline":  false,
+    "BootBefore":  38,
+    "BootAfter":  39,
+    "Installed":  7,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.21.0",
+    "Boot":  38,
+    "Desktop":  false,
+    "AnswerSeconds":  5,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "121A:0009",
+    "AdapterMismatch":  false
+}
