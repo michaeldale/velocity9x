@@ -3382,7 +3382,7 @@ void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            const V9X_SM_STAGES *stages,
                            const v9x_s32 (*ints)[4], const v9x_u32 *bools,
-                           v9x_u32 *table)
+                           v9x_u32 rows, v9x_u32 *table)
 {
     v9x_u32 consts = program->major == 3ul ? V9X_TS_PS30_CONSTS
                                            : V9X_TS_PS20_CONSTS;
@@ -3390,6 +3390,9 @@ void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
     v9x_u32 k;
     v9x_u32 i;
 
+    if (consts > rows) {
+        consts = rows;
+    }
     for (k = 0ul; k < consts; ++k) {
         at = (V9X_TS_PS20_CONST + k) * 4ul;
         for (i = 0ul; i < 4ul; ++i) {
@@ -3407,17 +3410,17 @@ void v9x_ts_ps20_constants(const V9X_SM_PROGRAM *program,
             }
         }
     }
-    if (program->major == 3ul) {
+    if (program->major == 3ul && rows > V9X_TS_PS30_INTS) {
         v9x_ts20_flags(program, ints, bools, table);
     }
     if (program->major != 1ul) {
         return;
     }
-    for (k = 0ul; k < V9X_TS_PS20_CONSTS1X * 4ul; ++k) {
+    for (k = 0ul; k < V9X_TS_PS20_CONSTS1X * 4ul && k < consts * 4ul; ++k) {
         table[V9X_TS_PS20_CONST * 4ul + k] =
             v9x_ts20_held(table[V9X_TS_PS20_CONST * 4ul + k]);
     }
-    for (k = 0ul; k < V9X_TS_PS20_STAGES; ++k) {
+    for (k = 0ul; rows > V9X_TS_PS20_BUMP && k < V9X_TS_PS20_STAGES; ++k) {
         for (i = 0ul; i < 4ul; ++i) {
             table[(V9X_TS_PS20_BUMP + k) * 4ul + i] =
                 stages != 0 ? v9x_ts20_float_bits(stages->bump[k][i]) : 0ul;

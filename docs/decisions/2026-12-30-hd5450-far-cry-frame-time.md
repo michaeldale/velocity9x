@@ -8,7 +8,8 @@ the game's own setting. Driver: main `be02f7d77`. Evidence:
 
 The first four changes it asks for and a larger ring were made the same day:
 28.7 frames a second for 15.8 ([three](#the-first-three-made),
-[two](#a-larger-ring-and-only-what-changed)).
+[two](#a-larger-ring-and-only-what-changed)). Less work for the processor
+[after that](#less-work-for-the-processor) gives 31.2.
 
 ## Measured
 
@@ -200,6 +201,42 @@ before clears and flips. The arena's turn cost 0.3 ms when the card was idle mos
 of the frame; it may cost more now that it is not.
 
 Not looked at: a fight, indoors, the jungle further in.
+
+## Less work for the processor
+
+Four changes, one build (boot 226), the pointer's work in it as before:
+
+- **Textures by handle.** The table looked for a handle from the slot of its own
+  number. The game has two DirectDraw objects, each numbering from 1, so the
+  second's lay behind all of the first's and every lookup walked them, some 80
+  slots going by where the samples fell. The slot is now a hash of both. A host
+  test with two objects of 2,500 handles failed before. This table is every
+  card's.
+- **The state filter** compares a register with the card's as it is set, and
+  looks at the draw only at what differed or what the last draw left. It puts
+  the same dwords as before in the host test's 4,000 draws.
+- **Pixel shader constants** are laid out for the rows the program reads.
+- **Copies** use the string move and fill the last 64 bytes of each piece with
+  zeros, so that no line goes over the bus in parts.
+
+| Milliseconds a frame, 1024x768 | Start, before | Start, after | Shore, before | Shore, after |
+|---|---|---|---|---|
+| Whole frame | 34.7 | 32.1 | 38.6 | 34.0 |
+| Frames a second | 28.8 | 31.2 | 25.9 | 29.4 |
+| Register reads | 5.6 | 8.6 | 7.3 | 9.2 |
+| Copies to the card | 6.1 | 5.8 | 7.4 | 6.8 |
+| State gathered and compared | 4.2 | 3.1 | 4.6 | 3.5 |
+| Textures found by handle | 3.3 | 0.2 | 2.5 | 0.2 |
+| Constants laid out | 1.6 | 0.7 | 1.7 | 0.7 |
+
+Without the reads the processor's part went from 29.1 to 23.5 ms at the start and
+from 31.3 to 24.8 on the shore. Some 2 to 3 ms of it came back as reads: the
+processor is ahead of the card more often and waits. The copies gained little,
+so the lines sent in parts were not most of their cost.
+
+The start and the shore look right. V9XD9 191, `/hwvs` 86 and `/lost` 4 pass, none
+failing; V9XD32 as before. 3DMark03 was not run again, and no other card has run
+the new handle slots.
 
 ## On an HD 7570
 

@@ -13,10 +13,13 @@
  * compiles it and tests\host\test_d3d_handles.c holds it. d3d_core.c owns
  * the tables, one per process, and applies the answers.
  *
- * Open addressing from handle mod V9X_D3D_SURFACE_HANDLES, a slot ever used
- * keeping the probe going after it is freed, so a lookup stops at the first
- * slot never used. The runtime numbers handles from 1 upward per local
- * object, so most land in their own slot.
+ * Open addressing from V9X_D3D_HANDLE_HOME, a slot ever used keeping the
+ * probe going after it is freed, so a lookup stops at the first slot never
+ * used. The runtime numbers handles from 1 upward per local object. The
+ * handle itself was the home, which is its own slot for a program with one
+ * local object; a second one's then lay behind all of the first's, and each
+ * lookup walked them (Far Cry on an HD 5450: some 80 slots, 2.5 to 3.3 ms a
+ * frame). The home scatters both.
  */
 #ifndef VELOCITY9X_D3D_HANDLES_H
 #define VELOCITY9X_D3D_HANDLES_H
@@ -31,6 +34,14 @@
  * 36 bytes an entry, in each process's VirtualAlloc'd block; held
  * copies cost per live entry, not per slot. */
 #define V9X_D3D_SURFACE_HANDLES 16384u
+
+/* The slot (local, handle) is looked for from: the top 14 bits of a product
+ * with 2^32 over the golden ratio, which sets consecutive handles far apart;
+ * the local object, aligned to 16, moves the whole run. */
+#define V9X_D3D_HANDLE_HOME(local, handle) \
+    ((unsigned int)(((((v9x_u32)(handle) + \
+                       ((v9x_u32)(unsigned long)(local) >> 4) * 40503ul) * \
+                      2654435761ul) & 0xfffffffful) >> 18))
 
 typedef struct v9x_d3d_surface_handle {
     v9x_u32 handle;         /* 0: free                               */
