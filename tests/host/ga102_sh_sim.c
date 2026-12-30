@@ -74,6 +74,7 @@ static int decode(const v9x_u32 *w, struct insn *insn)
     insn->pred_write = PREDS;
     switch (op) {
     case 0x002ul: /* mov */
+    case 0x105ul: /* f2i */
     case 0x107ul: /* frnd */
     case 0x108ul: /* mufu */
         insn->variable = op != 0x002ul;
@@ -128,6 +129,11 @@ static int decode(const v9x_u32 *w, struct insn *insn)
         insn->variable = 1;
         span_set(&insn->writes[0], field(w, 16u, 8u),
                  field(w, 74u, 2u) + 1ul);
+        return 1;
+    case 0x182ul: /* ldc, eight bytes */
+        insn->variable = 1;
+        span_set(&insn->writes[0], field(w, 16u, 8u), 2ul);
+        span_set(&insn->reads[0], field(w, 24u, 8u), 1ul);
         return 1;
     case 0x122ul: /* ast */
         insn->variable = 1;
@@ -507,6 +513,53 @@ static int fetch(struct ga102_sim *sim, const v9x_u32 *w,
     return 1;
 }
 
+/* ald and ast: attributes to registers and back. */
+static int attribute(struct ga102_sim *sim, const v9x_u32 *w)
+{
+    v9x_u32 at = field(w, 40u, 10u);
+    v9x_u32 count = field(w, 74u, 2u) + 1ul;
+    v9x_u32 gives = field(w, 0u, 9u) == 0x122ul;
+    v9x_u32 reg = gives ? field(w, 32u, 8u) : field(w, 16u, 8u);
+    v9x_u32 n;
+
+    if ((at & 3ul) != 0ul || at / 4ul + count > 256ul ||
+        (count > 2ul ? reg & 3ul : count == 2ul ? reg & 1ul : 0ul) != 0ul ||
+        reg == 255ul) {
+        return stop(sim, "an attribute out of line");
+    }
+    for (n = 0ul; n < count; ++n) {
+        if (gives) {
+            sim->out[at / 4ul + n] = sim->reg[reg + n];
+            sim->out_written[at / 4ul + n] = 1ul;
+        } else {
+            sim->reg[reg + n] = sim->in[at / 4ul + n];
+            sim->in_read[at / 4ul + n] = 1ul;
+        }
+    }
+    return 1;
+}
+
+/* ldc of eight bytes, as the card stops at sixteen: the register and the
+ * offset added, and zero past either end of the buffer. */
+static int constants(struct ga102_sim *sim, const v9x_u32 *w)
+{
+    v9x_u32 reg = field(w, 24u, 8u);
+    v9x_u32 to = field(w, 16u, 8u);
+    v9x_u32 at = field(w, 38u, 16u) + (reg == 255ul ? 0ul : sim->reg[reg]);
+    v9x_u32 n;
+
+    if (field(w, 9u, 3u) != 5ul || field(w, 73u, 3u) != 5ul ||
+        field(w, 78u, 2u) != 0ul || field(w, 54u, 5u) != 0ul ||
+        (to & 1ul) != 0ul || (at & 7ul) != 0ul) {
+        return stop(sim, "a load the model does not have");
+    }
+    for (n = 0ul; n < 2ul; ++n) {
+        sim->reg[to + n] = at / 4ul + n < sim->c_words ?
+                           sim->c[at / 4ul + n] : 0ul;
+    }
+    return 1;
+}
+
 /* One instruction whose guard holds. */
 static int step(struct ga102_sim *sim, const v9x_u32 *w,
                 ga102_sim_texel_fn texel)
@@ -534,6 +587,11 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     case 0x15bul: /* kill */
         sim->killed = 1;
         return 1;
+    case 0x121ul: /* ald */
+    case 0x122ul: /* ast */
+        return attribute(sim, w);
+    case 0x182ul: /* ldc */
+        return constants(sim, w);
     default:
         break;
     }
@@ -574,6 +632,13 @@ static int step(struct ga102_sim *sim, const v9x_u32 *w,
     case 0x023ul: /* ffma */
         write_float(sim, w, form == 2ul || form == 3ul ? a * c + b :
                                                          a * b + c);
+        return 1;
+    case 0x105ul: /* f2i: f32 to s32, towards zero */
+        if (field(w, 75u, 2u) != 2ul || field(w, 84u, 2u) != 2ul ||
+            field(w, 78u, 2u) != 3ul || field(w, 72u, 1u) != 1ul) {
+            return stop(sim, "a conversion the model does not have");
+        }
+        write_reg(sim, w, (v9x_u32)(v9x_s32)b);
         return 1;
     case 0x107ul: /* frnd: f32 to f32, downwards */
         if (field(w, 75u, 2u) != 2ul || field(w, 84u, 2u) != 2ul ||

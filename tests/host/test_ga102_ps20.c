@@ -49,6 +49,8 @@ static struct v9x_ga102_ps20_samplers sampled_needs;
 /* The ways the program gives a level: 1 its own texld, 2 texldl, 4 texldd. */
 static v9x_u32 sampled_ways;
 static const char *sampler_wrong;
+/* The case drawn flat. */
+static v9x_u32 sampled_flat;
 
 static v9x_u32 as_bits(float value)
 {
@@ -161,7 +163,10 @@ static const char *header_wrong(const struct ga102_sim *sim, int kills,
     for (at = 0x80ul / 4ul; at < 0x130ul / 4ul; ++at) {
         code = (program_words[6ul + (at - 0x20ul) / 16ul] >>
                 (((at - 0x20ul) % 16ul) * 2ul)) & 3ul;
-        if (code != sim->in_read[at] * 2ul) {
+        /* Read plainly 1 and flat 2; named perspective 2 and flat 1. */
+        if (code != (sim->in_read[at] != 0ul ? 3ul - sim->in_read[at]
+                                             : 0ul) ||
+            (code == 1ul && (sampled_flat == 0ul || at >= 0xa0ul / 4ul))) {
             return "the header names other varyings";
         }
     }
@@ -221,7 +226,9 @@ static void load_lane(struct ga102_sim *sim, const V9X_SM_PROGRAM *program,
     for (a = 0ul; a < V9X_GA102_PS20_INPUTS; ++a) {
         for (c = 0ul; c < 4ul; ++c) {
             sim->in[V9X_GA102_ATTR_GENERIC(a) / 4ul + c] = as_bits(
-                input_of(program, quad, with, lane, a, c) * WEIGHT);
+                input_of(program, quad, with, lane, a, c) *
+                (sampled_flat != 0ul && a < V9X_GA102_PS20_IN_TEXTURE
+                     ? 1.0f : WEIGHT));
         }
     }
 }
@@ -299,6 +306,8 @@ unsigned int v9x_ga102_check_ps20(const char *name,
     desc.projected = constants->stages != 0 ? constants->stages->projected
                                             : 0ul;
     desc.max1x = as_bits(constants->ps1x_max);
+    sampled_flat = programs & 1ul;
+    desc.flat = sampled_flat;
     status = v9x_ga102_ps20_build(program_words, PROGRAM_WORDS, program,
                                   &desc, &built);
     if (!taken(program)) {
@@ -608,6 +617,33 @@ static void longest30(v9x_u32 op, v9x_status want)
                           built.words - V9X_GA102_SPH_WORDS) == 0ul);
 }
 
+/* sincos of a constant, whose move to a register once came between an
+ * immediate and the instruction it was for: the program was refused. */
+static void constant_angle(void)
+{
+    static const struct v9x_ga102_ps20_desc desc = { 0ul, 0ul, 0ul, 0ul,
+                                                     0ul };
+    struct v9x_ga102_program built;
+    V9X_SM_PROGRAM program;
+
+    declare(0ul, 2ul);
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_CONST, 0ul, XYZW));
+    put(OP(V9X_SM_OP_SINCOS, 4ul));
+    put(DST(V9X_SM_FILE_TEMP, 0ul, 3ul));
+    put(SRC(V9X_SM_FILE_CONST, 1ul, 0ul));
+    put(SRC(V9X_SM_FILE_CONST, 2ul, XYZW));
+    put(SRC(V9X_SM_FILE_CONST, 3ul, XYZW));
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+    put(END);
+    CHECK(parse(&program));
+    CHECK(v9x_ga102_ps20_build(program_words, PROGRAM_WORDS, &program, &desc,
+                               &built) == V9X_STATUS_OK);
+}
+
 /* An undeclared sampler, and a register a program may not name. */
 static void refusals(void)
 {
@@ -689,6 +725,7 @@ static void refusals30(void)
 unsigned int v9x_run_ga102_ps20_tests(void)
 {
     failures = 0u;
+    constant_angle();
     longest();
     samplers();
     constants30();

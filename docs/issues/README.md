@@ -249,6 +249,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 RTX 3080 (M-Y594FB): Portal stopped on its blurred loading screen; it had crashed inside Microsoft's own processor vertex code, on a stream with no buffer; gone with vertices on the chip, boot 98; a card without that may show the same](2026-12-30-rtx3080-portal-crashes-in-the-runtimes-vertices.md)
 - [2026-12-30 Radeon HD 5000 to HD 7000, GCN and Cezanne: a full-width picture moved down over itself came out as one strip repeated, because it went to the card as a single copy; Settlers IV's map on M-VEYK4N; fixed in `02b9fd2e5`, measured on the t630 and M-VEYK4N, confirmed by the owner; no HD 5000 to HD 7000 card has run it](2026-12-30-radeon-full-width-copy-down-repeats.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): faint wedges in 3DMark03's fill-rate tests; surfaces lying on the far plane lost slivers to our own cut when a corner was a rounding step past it; fixed for every card with DirectX 8 or pixel shaders 3.0, seen right on the RTX 3080 only](2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): frames of Half-Life 2's opening film drawn light where dark are the game's own flash effect, and its purple squares five materials this copy lacks; nothing to fix](2026-12-30-rtx3080-half-life-2-film-frames.md)

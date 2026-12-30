@@ -121,12 +121,18 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
   3.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there but
-  slowly, 19 to 28 frames a second through its opening at 1920x1080; F.E.A.R.
-  draws without glitches by its owner's account, slowly too. No game known to
+  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there, and
+  F.E.A.R. draws without glitches by its owner's account, slowly when it was
+  tried, before the next entry's change. No game known to
   use 3.0 shaders has been run
   ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
   [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9 games have their vertices
+  worked out by the card.** Vertex shaders up to 2.0 and fixed-function
+  transform and lighting. Half-Life 2's opening goes from between 19 and 28
+  frames a second to a steady 29 at 1920x1080. Portal, which crashed before its
+  menu, starts. DirectX 7 and 8 games are as before
+  ([record](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md)).
 - **`nvidia` package, GeForce RTX 3080: float textures and render targets**
   in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
   range. The project's own tests pass on the card; no game that uses them has

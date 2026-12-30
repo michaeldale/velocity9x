@@ -67,6 +67,7 @@ struct v9x_ga102_ps20_desc {
     v9x_u32 cube;
     v9x_u32 projected;
     v9x_u32 max1x;
+    v9x_u32 flat;           /* v0 and v1 a triangle's first corner's      */
 };
 
 /* The samplers a program looks up; of those, the ones whose lookup wants a

@@ -14,7 +14,7 @@
  * to; a branch must go to a label. */
 v9x_u32 ga102_sh_hazard(const v9x_u32 *words, v9x_u32 count);
 
-#define GA102_SIM_CONSTANTS 1024ul
+#define GA102_SIM_CONSTANTS 1056ul
 
 /* A lookup: the handle's word index in constant buffer 0, the shape
  * (V9X_GA102_SH_TEX_*) and its coordinates, two or three, then the bias or
@@ -33,6 +33,11 @@ struct ga102_sim {
     v9x_u32 in[256];         /* varyings, by byte address / 4 */
     v9x_u32 in_read[256];    /* 1 where the program read one, 2 flat */
     v9x_u32 c[GA102_SIM_CONSTANTS];
+    /* A vertex program's: the constant buffer's size, past which an indexed
+     * read gives zero, and what it writes, by byte address / 4. */
+    v9x_u32 c_words;
+    v9x_u32 out[256];
+    v9x_u32 out_written[256];
     int killed;
     const char *error;
     v9x_u32 error_at;

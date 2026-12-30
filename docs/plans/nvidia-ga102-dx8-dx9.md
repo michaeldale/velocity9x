@@ -1,10 +1,10 @@
 # NVIDIA GeForce RTX 3080 (GA102): DirectX 8 and 9, to the HD 4600's level
 
-Date: 2026-12-29. Status: slices 1 to 7 run on the card: V9XD32 and V9XD9
-pass, the second with pixel shader 3.0 claimed, and 3DMark 2001 SE runs whole,
-Nature included. Half-Life 2 runs at 19 to 28 frames a second, held back by
-[waits for the card](../issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)
-and not by vertices. Slice 8, vertices on the chip, is left.
+Date: 2026-12-29. Status: slices 1 to 7, and 8 for DirectX 9, run on the
+card: V9XD32 and V9XD9 pass, the second with pixel shader 3.0 claimed, and
+3DMark 2001 SE runs whole, Nature included. Half-Life 2's opening holds 29
+frames a second at 1920x1080. DirectX 7 and 8 devices still have their vertices
+on the processor: the rest of slice 8, not started.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)
@@ -35,7 +35,8 @@ stencil, DXT, mipmaps from the texture pool. The HD 4600's column is
 | Volume textures | yes | yes, boot 69 | 5 |
 | Pixel shaders 3.0 | yes | yes, boot 92 | 6 |
 | Float textures and targets | yes | yes, boot 96 | 7 |
-| Indexed draws, vertex shaders and T&L on the chip | yes | on the CPU | 8 |
+| Vertex shaders 2.0, T&L and indexed draws on the chip, DirectX 9 | yes | yes, boot 98 | 8 |
+| The same for DirectX 7 and 8 | yes | on the CPU | 8 |
 
 ## What carries over
 
@@ -102,7 +103,12 @@ decides.
    targets larger than a slot take several. V9XD9 passes on the first run.
    No game that uses them has been run.
 8. **Vertices on the chip.** Indexed draws from the pool, then vertex shaders
-   and T&L.
+   and T&L. **DirectX 9 done 2026-12-30, boot 98**
+   ([record](../decisions/2026-12-30-ga102-vertices-on-the-chip.md)): shaders
+   1.1 and 2.0 and the fixed function, pixel for pixel the runtime's own.
+   Portal, which
+   [crashed in the runtime's vertices](../issues/2026-12-30-rtx3080-portal-crashes-in-the-runtimes-vertices.md),
+   starts. Not done: DirectX 7 and 8, and buffers that stay on the card.
 
 ## Not known
 
