@@ -3,7 +3,7 @@
 Date: 2026-12-29. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
 Status: open. The slow dragging is explained and reproduced on the t630 (see
-2026-12-30 below); the pointer's flicker and the glitches are not.
+2026-12-30 below), and so are the glitches; the pointer's flicker is not.
 
 ## Reported
 
@@ -85,7 +85,10 @@ does (`v9x_blt_row_copy`). Every family has it.
 spare video memory would keep each from overlapping. It would be far faster
 than any CPU copy, and needs measuring on each engine that has the planner.
 
-The owner also reports "many graphical glitches" while dragging, not described
-yet.
+**The glitches** are another fault, of the card's copy:
+[a full-width picture moved down repeats one strip](2026-12-30-radeon-full-width-copy-down-repeats.md).
+
+On the t630 with the CPU copy fixed, `49a837795`, an odd move takes 32 to 34 ms,
+against 257 to 325 before, with no pixel wrong.
 
 Files: [`../probe/settlers-iv-drag-2026-12-30/`](../probe/settlers-iv-drag-2026-12-30/).
