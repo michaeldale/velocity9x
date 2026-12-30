@@ -732,11 +732,16 @@ static unsigned long v9x_test_engine_values[V9X_TEST_ENGINE_WRITES];
 static unsigned int v9x_test_engine_count = 0u;
 /* CRTC_CONTROL and GRPH_ENABLE of the DCE rows' first controller. */
 static unsigned long v9x_test_dce_live = 0x10410311ul;
+/* GRPH_CONTROL there: the t630 at 16 bpp. */
+static unsigned long v9x_test_dce_plane = 0x0a108109ul;
 
 unsigned long V9xEngineRead(unsigned short offset)
 {
     if (offset == 0x6800u || offset == 0x6e70u) {
         return v9x_test_dce_live;
+    }
+    if (offset == 0x6804u) {
+        return v9x_test_dce_plane;
     }
     return offset == 0x6108u ? V9X_TEST_LUT_SEL_READ : 0ul;
 }
@@ -756,6 +761,13 @@ static unsigned int v9x_test_avivo_refused = 0u;
 volatile unsigned char *v9x_avivo_register_window(void)
 {
     return v9x_test_avivo_refused ? 0 : v9x_test_avivo_registers;
+}
+
+/* dce_window16.c's window, for the 256-colour rows a BIOS does not have. */
+static unsigned int v9x_test_dce_refused = 0u;
+unsigned short v9x_dce_register_window(const V9X_HW16_DEVICE *device)
+{
+    return v9x_test_dce_refused == 0u && device != 0 ? 1u : 0u;
 }
 
 /* cezanne_audio16.c's dispatch, which ati_hw16.c's table names, and the
@@ -1350,6 +1362,69 @@ static void test_avivo_palette_writes_lut_a(void)
     v9x_test_active_device = 0;
 }
 
+/*
+ * A palette on a card whose 256-colour rows are carried: the plane goes from
+ * 16 bpp to 8 bpp indexed under its update lock, its other bits kept, and
+ * the entries into the controller's table. The next palette finds the plane
+ * there. A card with 256 colours of its own is left to the VGA ports.
+ */
+static void test_carried_palette(void)
+{
+    static unsigned char table[256][4];
+    V9X_HW16_MODE modes[4];
+    struct v9x_mode_masks masks[4];
+    unsigned char publication[4];
+    unsigned int index;
+
+    for (index = 0u; index < 256u; ++index) {
+        table[index][0] = 0x80u;
+        table[index][1] = (unsigned char)(255u - index);
+        table[index][2] = (unsigned char)index;
+        table[index][3] = 0xeeu;
+    }
+    v9x_test_active_device = &v9x_vi_carrizo_device;
+    v9x_test_engine_count = 0u;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
+    HCHECK("ati", v9x_test_engine_count == 0u);
+
+    memset(modes, 0, sizeof(modes));
+    modes[0].width = 640u;
+    modes[0].height = 480u;
+    modes[0].bits_per_pixel = 16u;
+    modes[0].pitch = 1280u;
+    modes[0].vbe_mode = 0x0111u;
+    publication[0] = V9X_MODE_PUB_PUBLISHED;
+    HCHECK("ati", v9x_ati_carried_rows(&v9x_r600_rv630_device, modes, masks,
+                                       publication, 1u, 4u) == 1u);
+    HCHECK("ati", v9x_ati_carried_rows(&v9x_vi_carrizo_device, modes, masks,
+                                       publication, 1u, 4u) == 2u);
+
+    v9x_test_dce_refused = 1u;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
+    HCHECK("ati", v9x_test_engine_count == 0u);
+    v9x_test_dce_refused = 0u;
+
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 269u);
+    HCHECK("ati", v9x_test_engine_offsets[0] == 0x6844u &&
+                      v9x_test_engine_values[0] == 0x00010000ul);
+    HCHECK("ati", v9x_test_engine_offsets[1] == 0x6804u &&
+                      v9x_test_engine_values[1] == 0x0a108008ul);
+    HCHECK("ati", v9x_test_engine_offsets[2] == 0x6844u &&
+                      v9x_test_engine_values[2] == 0ul);
+    HCHECK("ati", v9x_test_engine_offsets[13] == 0x69f0u &&
+                      v9x_test_engine_values[13] == 0x000ffe02ul);
+
+    v9x_test_dce_plane = 0x0a108008ul;
+    v9x_test_engine_count = 0u;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 255u, 1u) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 11u);
+    HCHECK("ati", v9x_test_engine_offsets[9] == 0x69e4u &&
+                      v9x_test_engine_values[9] == 255ul);
+    HCHECK("ati", v9x_test_engine_values[10] == 0x3ff00202ul);
+    v9x_test_active_device = 0;
+}
+
 unsigned int v9x_run_hw16_mode_tests(void)
 {
     hw16_failures = 0u;
@@ -1359,6 +1434,7 @@ unsigned int v9x_run_hw16_mode_tests(void)
     test_avivo_gamma_writes_lut_a();
     test_dce_gamma_writes_the_first_controllers_table();
     test_avivo_palette_writes_lut_a();
+    test_carried_palette();
     test_mode_tables_match_manifests();
     test_device_lists_cover_every_manifest_id();
     test_mode_pitches_are_packed();

@@ -90,7 +90,14 @@ static unsigned short v9x_rs880_active(unsigned long blank)
     return start > end ? (unsigned short)(start - end) : 0u;
 }
 
-/* The family's panel_rows hook (hw16.h): the HD 4200 only. */
+/* ati_gamma16.c: 256-colour rows for a card whose BIOS has none. */
+extern unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
+    const V9X_HW16_DEVICE *device, V9X_HW16_MODE *table,
+    struct v9x_mode_masks *masks, unsigned char *publication,
+    unsigned short count, unsigned short capacity);
+
+/* The family's panel_rows hook (hw16.h): the HD 4200's panel here, and the
+ * carried 256-colour rows of the newer Radeons in ati_gamma16.c. */
 v9x_u16 V9X_LEAF_FAR v9x_ati_panel_rows(const V9X_HW16_DEVICE *device,
                                         V9X_HW16_MODE *table,
                                         struct v9x_mode_masks *masks,
@@ -101,7 +108,8 @@ v9x_u16 V9X_LEAF_FAR v9x_ati_panel_rows(const V9X_HW16_DEVICE *device,
 
     if (device == 0 || device->vendor_id != V9X_RS880_VENDOR ||
         device->device_id != V9X_RS880_DEVICE) {
-        return count;
+        return v9x_ati_carried_rows(device, table, masks, publication, count,
+                                    capacity);
     }
     selector = V9xRomSelector();
     if (selector == 0u) {

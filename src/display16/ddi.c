@@ -929,6 +929,10 @@ static void v9x_apply_mode(const V9X_HW16_MODE *mode)
 
     v9x_selected_mode = mode;
     v9x_active_vbe_mode = mode->vbe_mode;
+#ifdef V9X_HW16_PANEL_ROWS
+    /* A carried 256-colour row (vbe_modes.h): the carrier's own number. */
+    v9x_active_vbe_mode &= (WORD)~V9X_MODE_CARRIED_8BPP;
+#endif
     /*
      * A 5:5:5 desktop is the same row programmed through its 15 bpp
      * sibling. The row keeps saying 16 bits, because that is what Windows
@@ -1050,6 +1054,15 @@ WORD v9x_selected_mode_geometry(WORD FAR *width, WORD FAR *height,
     *height = mode->height;
     *bpp = mode->bits_per_pixel;
     *pitch = mode->pitch;
+#ifdef V9X_HW16_PANEL_ROWS
+    /* The hardware sequence sets and checks the 16 bpp mode that carries a
+     * 256-colour row; the plane turns to 8 bpp with the first palette
+     * (hw16.h load_palette). */
+    if ((mode->vbe_mode & V9X_MODE_CARRIED_8BPP) != 0u) {
+        *bpp = 16u;
+        *pitch <<= 1;
+    }
+#endif
     return 1u;
 }
 
