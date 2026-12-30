@@ -2,7 +2,9 @@
 
 Date: 2026-11-16
 
-Status: open. Seen in one OBS recording; cause not established.
+Status: likely cause fixed in source 2026-12-30, not run on a card: the sampler cache was
+never flushed ([record](2026-12-30-nv50-stale-sampler-stretches-textures.md)). Seen in one
+OBS recording.
 
 Machine: W9QI0DAD (10.0.1.172), ASUS GeForce 210, GT218, `nvidia`
 family, OpenGL ICD; build as in

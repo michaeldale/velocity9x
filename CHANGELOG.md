@@ -6,6 +6,11 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: textures should no
+  longer stretch into stripes** in Quake III. The card could keep an earlier texture's
+  wrap setting. Not run on a card yet
+  ([record](docs/issues/2026-12-30-nv50-stale-sampler-stretches-textures.md)).
+
 ## 1.14.0 - 2026-12-30
 
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9

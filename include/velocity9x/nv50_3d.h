@@ -49,6 +49,7 @@
 #define V9X_8597_VTX_ATTR_2I8        0x06a0ul
 #define V9X_8597_RT_ARRAY_MODE       0x1224ul
 #define V9X_8597_RT_HORIZ0           0x1240ul
+#define V9X_8597_TSC_FLUSH           0x1330ul
 #define V9X_8597_TIC_FLUSH           0x1334ul
 #define V9X_8597_BLEND_ENABLE0       0x1360ul
 #define V9X_8597_FP_START_ID         0x1414ul
