@@ -2,7 +2,8 @@
 
 Date: 2026-12-29. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open. Reported by the owner, not reproduced; nothing measured says why.
+Status: open. The slow dragging is explained and reproduced on the t630 (see
+2026-12-30 below); the pointer's flicker and the glitches are not.
 
 ## Reported
 
@@ -44,3 +45,47 @@ the wait for a pending flip does not cover that page.
   [Media Player](2026-12-20-cezanne-pointer-trails-during-video.md).
 
 Snapshots: [`../probe/cezanne-moorfrosch-2026-12-29/`](../probe/cezanne-moorfrosch-2026-12-29/).
+
+## 2026-12-30: the slow dragging is a copy in single bytes
+
+The owner, more exactly: it is slow in software and in hardware mode alike,
+only while the map is dragged with the mouse, and the black map came once.
+
+V9XPROF on M-VEYK4N, `930bc2df4`, 832,607 samples, 15 minutes with much
+dragging. V9XHAL.DLL has 71.4%:
+
+| Share of all samples | Where |
+|---|---|
+| 40.8% | `v9x_copy_row`, its two byte loops |
+| 14.0% | the keyed copy's streaming load |
+| 10.1% | a register read, by its place the wait for a flip |
+
+`v9x_copy_row` moves DWORDs only where both ends lie on one. At 16 bpp a
+picture moved sideways by an odd number of pixels never has that, and the whole
+row went by the byte.
+
+**The card would do it, but declines.** `scroll.c` moves 780x380 pixels at
+16 bpp inside one surface, on the t630 with `930bc2df4`; every pixel right:
+
+| Moved by | Time for one |
+|---|---|
+| 2 or -2 across; 1 or -1 down | 0.13 ms |
+| 1 or -1 across | 311 to 325 ms |
+| 3, 5 and -7, -2 | 257 to 265 ms |
+
+`v9x_eg_dma_plan_copy` takes an overlapping copy only by the DWORD: "only the
+dword copy was measured overlapping". So an odd move that overlaps goes to the
+CPU. Keys that scroll in even steps would stay on the card; that the game's do
+is not checked.
+
+**The CPU's copy** now reads whole blocks whatever the ends, as the keyed one
+does (`v9x_blt_row_copy`). Every family has it.
+
+**Not done:** the odd overlapping copy on the card. Two byte copies through
+spare video memory would keep each from overlapping. It would be far faster
+than any CPU copy, and needs measuring on each engine that has the planner.
+
+The owner also reports "many graphical glitches" while dragging, not described
+yet.
+
+Files: [`../probe/settlers-iv-drag-2026-12-30/`](../probe/settlers-iv-drag-2026-12-30/).
