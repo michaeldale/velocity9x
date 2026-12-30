@@ -1057,6 +1057,11 @@ int v9x_eg_cp_drain(int wait);
 int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
+/* For the shadow of a stream about to be built for submit_open (eg_3d.h):
+ * what the card holds, or null on Trinity, whose state is its own. One
+ * attached and not submitted makes the next start from nothing, and so do
+ * a submission without it and every drain. */
+struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);
 int v9x_eg_cp_vertex_space(DWORD bytes, volatile DWORD **linear, DWORD *gpu);
 /* Slot which of the translated pixel shaders (eg_3d.h,
  * V9X_EG_WINDOW_PROGRAMS), to be written: everything queued is drained

@@ -9136,6 +9136,10 @@ done:
  * PsMany: 320 pixel shaders alive at once, more than the 256 the driver
  * once held, each a constant colour over its own cell. PsManyWrong is how
  * many cells do not have theirs; PsManyFirstWrong the first.
+ * ConstRun: the same cells with nothing read between them, one vs_1_1 and one
+ * ps_2_0 whose constants alone change, c0 the cell's place and c0 its colour.
+ * Each draw covers all that is right of and below its cell too, so that it
+ * is still being drawn when the next one's constants are set.
  */
 #define D9_FVF_XYZ_NORMAL_TEX2 0x212ul
 #define D9_TS_TEXTURE0         16ul
@@ -9238,6 +9242,104 @@ static void d9_hwvs_many_ps(D9_OBJECT *device, const char *prefix)
     for (n = 0u; n < D9_MANY_SHADERS; ++n) {
         d9_release(shader[n]);
     }
+}
+
+static void d9_hwvs_const_run(D9_OBJECT *device, const char *prefix)
+{
+    /* dcl_position v0; add oPos, v0, c0. */
+    static const DWORD vs11[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x00000002ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e40000ul,
+        0x0000fffful
+    };
+    /* mov oC0, c0. */
+    static const DWORD ps20[] = {
+        0xffff0200ul,
+        0x02000001ul, 0x800f0800ul, 0xa0e40000ul,
+        0x0000fffful
+    };
+    /* From a cell's top left corner past the target's far one, clip space,
+     * clockwise: the draws after it go over what is not its own cell. */
+    static const float cell[6][3] = {
+        { 0.0f, 0.0f, 0.5f }, { 2.0f, 0.0f, 0.5f },
+        { 0.0f, -2.0f, 0.5f }, { 2.0f, 0.0f, 0.5f },
+        { 2.0f, -2.0f, 0.5f }, { 0.0f, -2.0f, 0.5f }
+    };
+    static UINT xs[D9_MANY_SHADERS];
+    static UINT ys[D9_MANY_SHADERS];
+    static DWORD argb[D9_MANY_SHADERS];
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    float place[4];
+    float colour[4];
+    char key[40];
+    UINT wrong = 0u;
+    UINT first = D9_MANY_SHADERS;
+    UINT n;
+
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs11, &vs);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps20, &ps);
+    wsprintfA(key, "%sConstRun", prefix);
+    if (vs == 0 || ps == 0) {
+        d9_line(key, "NO-SHADER");
+        d9_release(vs);
+        d9_release(ps);
+        return;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device, D9_FVF_XYZ);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0xff808080ul, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+        UINT left = (n % D9_MANY_COLUMNS) * D9_MANY_CELL;
+        UINT top = (n / D9_MANY_COLUMNS) * D9_MANY_CELL;
+
+        xs[n] = left + D9_MANY_CELL / 2u;
+        ys[n] = top + D9_MANY_CELL / 2u;
+        place[0] = (float)left / 512.0f - 1.0f;
+        place[1] = 1.0f - (float)top / 384.0f;
+        place[2] = 0.0f;
+        place[3] = 0.0f;
+        colour[0] = (n & 1u) != 0u ? 1.0f : 0.0f;
+        colour[1] = (n & 2u) != 0u ? 1.0f : 0.0f;
+        colour[2] = (n & 4u) != 0u ? 1.0f : 0.0f;
+        colour[3] = 1.0f;
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+            device, 0u, place, 1u);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 0u, colour, 1u);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, cell, sizeof(cell[0]));
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    if (d9_read(device, key, D9_MANY_SHADERS, xs, ys, argb)) {
+        for (n = 0u; n < D9_MANY_SHADERS; ++n) {
+            DWORD want = 0xff000000ul |
+                         ((n & 1u) != 0u ? 0x00ff0000ul : 0ul) |
+                         ((n & 2u) != 0u ? 0x0000ff00ul : 0ul) |
+                         ((n & 4u) != 0u ? 0x000000fful : 0ul);
+
+            if (!d9_matches(argb[n], want)) {
+                first = wrong == 0u ? n : first;
+                ++wrong;
+            }
+        }
+        wsprintfA(key, "%sConstRunWrong", prefix);
+        d9_hx(key, wrong);
+        wsprintfA(key, "%sConstRunFirstWrong", prefix);
+        d9_hx(key, first);
+        wsprintfA(key, "%sConstRun", prefix);
+        d9_line(key, wrong == 0u ? "PASS" : "FAIL");
+    }
+    d9_release(vs);
+    d9_release(ps);
 }
 
 static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
@@ -9382,6 +9484,7 @@ static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
     }
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, 0);
     d9_hwvs_many_ps(device, prefix);
+    d9_hwvs_const_run(device, prefix);
     d9_release(texture);
     d9_release(device);
 }

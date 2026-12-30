@@ -636,6 +636,180 @@ void v9x_eg_pm4_begin(struct v9x_eg_pm4 *stream, v9x_u32 *buffer,
     stream->count = 0ul;
     stream->capacity = capacity;
     stream->overflow = 0ul;
+    stream->shadow = 0;
+}
+
+void v9x_eg_pm4_shadow_forget(struct v9x_eg_pm4_shadow *shadow)
+{
+    shadow->known = 0ul;
+}
+
+/* A new draw's registers are gathered from here. */
+static void v9x_eg_shadow_next(struct v9x_eg_pm4_shadow *shadow)
+{
+    v9x_u32 word;
+
+    ++shadow->draw;
+    for (word = 0ul; word < V9X_EG_SHADOW_WORDS; ++word) {
+        shadow->dirty[word] = 0ul;
+    }
+}
+
+/* The default context, SET_CONTEXT_REG packets, as registers' values. */
+static void v9x_eg_shadow_defaults(struct v9x_eg_pm4_shadow *shadow,
+                                   const v9x_u32 *context, v9x_u32 dwords)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 count;
+    v9x_u32 reg;
+
+    while (at + 1ul < dwords) {
+        count = (context[at] >> 16) & V9X_EG_PACKET3_BODY_MAX;
+        reg = context[at + 1ul];
+        at += 2ul;
+        for (; count != 0ul && at < dwords; --count, ++at, ++reg) {
+            if (reg < V9X_EG_SHADOW_REGS) {
+                shadow->has_default[reg] = 1ul;
+                shadow->value[reg] = context[at];
+            }
+        }
+    }
+    shadow->defaults = 1ul;
+}
+
+/* After a clear and the default context: the card holds that, and nothing
+ * else is known of it. */
+static void v9x_eg_shadow_cleared(struct v9x_eg_pm4_shadow *shadow,
+                                  const v9x_u32 *context, v9x_u32 dwords)
+{
+    v9x_u32 reg;
+
+    if (shadow->defaults == 0ul) {
+        v9x_eg_shadow_defaults(shadow, context, dwords);
+    }
+    /* 0 is every stamp's value at first: never an epoch. */
+    if (++shadow->epoch == 0ul) {
+        shadow->epoch = 1ul;
+    }
+    for (reg = 0ul; reg < V9X_EG_SHADOW_REGS; ++reg) {
+        if (shadow->has_default[reg] != 0ul) {
+            shadow->have_stamp[reg] = shadow->epoch;
+            shadow->have[reg] = shadow->value[reg];
+        }
+    }
+    v9x_eg_shadow_next(shadow);
+    for (reg = 0ul; reg < V9X_EG_SHADOW_WORDS; ++reg) {
+        shadow->before[reg] = 0ul;
+    }
+    shadow->known = 1ul;
+}
+
+static void v9x_eg_shadow_want(struct v9x_eg_pm4_shadow *shadow, v9x_u32 reg,
+                               const v9x_u32 *values, v9x_u32 count)
+{
+    for (; count != 0ul; --count, ++reg, ++values) {
+        shadow->want_stamp[reg] = shadow->draw;
+        shadow->want[reg] = *values;
+        shadow->dirty[reg >> 8] |= 1ul << ((reg >> 3) & 31ul);
+    }
+}
+
+/* The registers that differ into the stream, neighbours in one packet. */
+static void v9x_eg_shadow_commit(struct v9x_eg_pm4 *stream)
+{
+    struct v9x_eg_pm4_shadow *shadow = stream->shadow;
+    v9x_u32 end = 0xfffffffful;     /* the register a packet goes on with */
+    v9x_u32 at = 0ul;               /* its header */
+    v9x_u32 word;
+    v9x_u32 bits;
+    v9x_u32 block;
+    v9x_u32 reg;
+    v9x_u32 value;
+    v9x_u32 n;
+
+    for (word = 0ul; word < V9X_EG_SHADOW_WORDS; ++word) {
+        bits = shadow->dirty[word] | shadow->before[word];
+        for (block = 0ul; bits != 0ul; ++block, bits >>= 1) {
+            if ((bits & 1ul) == 0ul) {
+                continue;
+            }
+            reg = (word * 32ul + block) * 8ul;
+            for (n = 0ul; n < 8ul; ++n, ++reg) {
+                if (shadow->want_stamp[reg] == shadow->draw) {
+                    value = shadow->want[reg];
+                } else if (shadow->has_default[reg] != 0ul) {
+                    value = shadow->value[reg];
+                } else {
+                    continue;
+                }
+                if (shadow->have_stamp[reg] == shadow->epoch &&
+                    shadow->have[reg] == value) {
+                    continue;
+                }
+                shadow->have_stamp[reg] = shadow->epoch;
+                shadow->have[reg] = value;
+                if (reg != end) {
+                    at = stream->count;
+                    v9x_eg_pm4_put(stream, 0ul);
+                    v9x_eg_pm4_put(stream, reg);
+                }
+                v9x_eg_pm4_put(stream, value);
+                if (stream->overflow != 0ul) {
+                    return;
+                }
+                stream->dwords[at] = v9x_eg_packet3(
+                    V9X_EG_P3_SET_CONTEXT_REG, stream->count - at - 1ul);
+                end = reg + 1ul;
+            }
+        }
+        shadow->before[word] = shadow->dirty[word];
+    }
+}
+
+/* The packet from at, of count values at words after its two, taken back
+ * when the card holds them; kept in the shadow otherwise. */
+static void v9x_eg_shadow_slot(struct v9x_eg_pm4 *stream, v9x_u32 at,
+                               v9x_u32 *stamp, v9x_u32 *held, v9x_u32 count)
+{
+    const v9x_u32 *words = stream->dwords + at + 2ul;
+    v9x_u32 same = *stamp == stream->shadow->epoch ? 1ul : 0ul;
+    v9x_u32 n;
+
+    if (stream->overflow != 0ul) {
+        return;
+    }
+    for (n = 0ul; n < count; ++n) {
+        if (held[n] != words[n]) {
+            held[n] = words[n];
+            same = 0ul;
+        }
+    }
+    *stamp = stream->shadow->epoch;
+    if (same != 0ul) {
+        stream->count = at;
+    }
+}
+
+static void v9x_eg_shadow_resource(struct v9x_eg_pm4 *stream, v9x_u32 at,
+                                   v9x_u32 n)
+{
+    if (stream->shadow != 0 && n < V9X_EG_SHADOW_SLOTS) {
+        v9x_eg_shadow_slot(stream, at, &stream->shadow->resource_stamp[n],
+                           &stream->shadow->resource[
+                               n * V9X_EG_SHADOW_RESOURCE],
+                           V9X_EG_SHADOW_RESOURCE);
+    }
+}
+
+static void v9x_eg_shadow_sampler(struct v9x_eg_pm4 *stream, v9x_u32 at,
+                                  v9x_u32 n)
+{
+    if (stream->shadow != 0 && n < V9X_EG_SHADOW_SLOTS) {
+        v9x_eg_shadow_slot(stream, at, &stream->shadow->sampler_stamp[n],
+                           &stream->shadow->sampler[
+                               n * V9X_EG_SHADOW_SAMPLER],
+                           V9X_EG_SHADOW_SAMPLER);
+    }
 }
 
 void v9x_eg_pm4_put(struct v9x_eg_pm4 *stream, v9x_u32 value)
@@ -657,6 +831,11 @@ static void v9x_eg_pm4_set_range(struct v9x_eg_pm4 *stream, v9x_u32 op,
         offset < start || (offset & 3ul) != 0ul ||
         offset + count * 4ul > end) {
         stream->overflow = 1ul;
+        return;
+    }
+    if (stream->shadow != 0 && op == V9X_EG_P3_SET_CONTEXT_REG) {
+        v9x_eg_shadow_want(stream->shadow, (offset - start) >> 2, values,
+                           count);
         return;
     }
     v9x_eg_pm4_put(stream, v9x_eg_packet3(op, count + 1ul));
@@ -798,6 +977,12 @@ void v9x_eg_3d_default_state(struct v9x_eg_pm4 *stream, v9x_u32 chip)
 {
     v9x_u32 sq[11];
 
+    /* The card holds this already but for what the last draw set, which
+     * the next one's commit puts back (eg_3d.h). */
+    if (stream->shadow != 0 && stream->shadow->known != 0ul) {
+        v9x_eg_shadow_next(stream->shadow);
+        return;
+    }
     v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_CLEAR_STATE, 1ul));
     v9x_eg_pm4_put(stream, 0ul);
     v9x_eg_pm4_set_config1(stream, V9X_EG_SQ_DYN_GPR_FLUSH, 0ul);
@@ -834,6 +1019,10 @@ void v9x_eg_3d_default_state(struct v9x_eg_pm4 *stream, v9x_u32 chip)
     v9x_eg_pm4_set_config(stream, V9X_EG_SQ_CONFIG, sq, 11ul);
     v9x_eg_3d_default_state_tail(stream, v9x_eg_default_context,
                                  EG_DEFAULT_CONTEXT_DWORDS);
+    if (stream->shadow != 0) {
+        v9x_eg_shadow_cleared(stream->shadow, v9x_eg_default_context,
+                              EG_DEFAULT_CONTEXT_DWORDS);
+    }
 }
 
 void v9x_eg_3d_default_state_tail(struct v9x_eg_pm4 *stream,
@@ -1327,6 +1516,7 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
     v9x_u32 tl;
     v9x_u32 br;
     v9x_u32 slices;
+    v9x_u32 packet;
 
     if (state == 0 || stream == 0 || !v9x_eg_3d_state_valid(state)) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1387,6 +1577,7 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
     if (state->has_texture != 0ul) {
         v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_TC_ACTION, EG_SYNC_ALL,
                                 0ul, 0ul);
+        packet = stream->count;
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE, 9ul));
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, EG_TEX_DIM_2D |
@@ -1424,9 +1615,11 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
         v9x_eg_pm4_put(stream, state->texture_levels - 1ul);
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, state->texture_format | EG_TEX_VALID_TEXTURE);
+        v9x_eg_shadow_resource(stream, packet, 0ul);
         /* The sampler, its mip filter and its LOD range: MIN_LOD 0 and
          * MAX_LOD the last level, 4.8 fixed point (with 4.6 the sampler
          * read a quarter of the LOD, V9XEG3D /d3dmip, boot 23). */
+        packet = stream->count;
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_SAMPLER, 4ul));
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, state->sampler_word0 |
@@ -1436,6 +1629,7 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
         v9x_eg_pm4_put(stream, ((state->texture_levels - 1ul) *
                                 EG_LOD_ONE) << EG_SAMPLER_MAX_LOD_SHIFT);
         v9x_eg_pm4_put(stream, state->lod_bias & EG_SAMPLER_LOD_BIAS_MASK);
+        v9x_eg_shadow_sampler(stream, packet, 0ul);
         v9x_eg_3d_border(stream, 0ul, state->sampler_word0, state->border);
     }
 
@@ -1634,6 +1828,31 @@ static int v9x_eg_3d_ps11_valid(const struct v9x_eg_3d_ps11 *ps11)
     return 1;
 }
 
+/*
+ * A shader stage's constant buffer 0: its size and its address, always the
+ * two of them and always here, ahead of the sync that drops the constant
+ * cache, whatever a shadow knows. Filtered as the other registers are, so
+ * that the size is left out when it is the last draw's and both come after
+ * that sync, the HD 5450 drew Far Cry with other constants: hills gone, the
+ * gun white. Of seven groups of registers put whether known or not, this one
+ * alone cured it. Why is not known; V9XD9's ConstRun does not show it (docs\
+ * decisions\2026-12-30-hd5450-far-cry-frame-time.md).
+ */
+static void v9x_eg_3d_constants(struct v9x_eg_pm4 *stream, v9x_u32 size_reg,
+                                v9x_u32 address_reg, v9x_u32 bytes,
+                                v9x_u32 gpu_high, v9x_u32 gpu)
+{
+    struct v9x_eg_pm4_shadow *shadow = stream->shadow;
+
+    stream->shadow = 0;
+    v9x_eg_pm4_set_context1(stream, size_reg,
+                            (bytes + V9X_EG_CONSTANTS_ALIGN - 1ul) /
+                            V9X_EG_CONSTANTS_ALIGN);
+    v9x_eg_pm4_set_context1(stream, address_reg,
+                            v9x_eg_3d_base256(gpu_high, gpu));
+    stream->shadow = shadow;
+}
+
 v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                 const struct v9x_eg_3d_ps11 *ps11,
                                 struct v9x_eg_pm4 *stream)
@@ -1641,6 +1860,7 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
     const struct v9x_eg_3d_texture *texture;
     v9x_u32 id[EG_PS11_IDS];
     v9x_u32 values[4];
+    v9x_u32 packet;
     v9x_u32 n;
 
     if (state == 0 || ps11 == 0 || stream == 0 ||
@@ -1712,13 +1932,9 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
     }
 
     /* The table, then the shader caches, which hold constants too. */
-    v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_PS_0,
-                            (ps11->constants_bytes +
-                             V9X_EG_CONSTANTS_ALIGN - 1ul) /
-                            V9X_EG_CONSTANTS_ALIGN);
-    v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_CACHE_PS_0,
-                            v9x_eg_3d_base256(state->gpu_high,
-                                              ps11->constants_gpu));
+    v9x_eg_3d_constants(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_PS_0,
+                        EG_SQ_ALU_CONST_CACHE_PS_0, ps11->constants_bytes,
+                        state->gpu_high, ps11->constants_gpu);
     v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_SH_ACTION |
                                     V9X_EG_SYNC_TC_ACTION,
                             EG_SYNC_ALL, 0ul, 0ul);
@@ -1728,6 +1944,7 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
             continue;
         }
         texture = &ps11->texture[n];
+        packet = stream->count;
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_RESOURCE,
                                               EG_RESOURCE_DWORDS + 1ul));
         v9x_eg_pm4_put(stream, n * EG_RESOURCE_DWORDS);
@@ -1768,6 +1985,8 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                 EG_TEX_LAST_ARRAY_SHIFT : 0ul));
         v9x_eg_pm4_put(stream, 0ul);
         v9x_eg_pm4_put(stream, texture->format | EG_TEX_VALID_TEXTURE);
+        v9x_eg_shadow_resource(stream, packet, n);
+        packet = stream->count;
         v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_SET_SAMPLER,
                                               EG_SAMPLER_DWORDS + 1ul));
         v9x_eg_pm4_put(stream, n * EG_SAMPLER_DWORDS);
@@ -1778,6 +1997,7 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
         v9x_eg_pm4_put(stream, ((texture->levels - 1ul) * EG_LOD_ONE) <<
                                EG_SAMPLER_MAX_LOD_SHIFT);
         v9x_eg_pm4_put(stream, texture->lod_bias & EG_SAMPLER_LOD_BIAS_MASK);
+        v9x_eg_shadow_sampler(stream, packet, n);
         v9x_eg_3d_border(stream, n, texture->sampler_word0, texture->border);
     }
     return stream->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY
@@ -1845,13 +2065,10 @@ v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
         }
     }
     if (vertex->constants_bytes != 0ul) {
-        v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_VS_0,
-                                (vertex->constants_bytes +
-                                 V9X_EG_CONSTANTS_ALIGN - 1ul) /
-                                V9X_EG_CONSTANTS_ALIGN);
-        v9x_eg_pm4_set_context1(stream, EG_SQ_ALU_CONST_CACHE_VS_0,
-                                v9x_eg_3d_base256(state->gpu_high,
-                                                  vertex->constants_gpu));
+        v9x_eg_3d_constants(stream, EG_SQ_ALU_CONST_BUFFER_SIZE_VS_0,
+                            EG_SQ_ALU_CONST_CACHE_VS_0,
+                            vertex->constants_bytes, state->gpu_high,
+                            vertex->constants_gpu);
     }
     v9x_eg_pm4_surface_sync(stream, V9X_EG_SYNC_SH_ACTION |
                                     V9X_EG_SYNC_TC_ACTION |
@@ -1893,6 +2110,9 @@ void v9x_eg_3d_draw_vertex(struct v9x_eg_pm4 *stream,
                            const struct v9x_eg_3d_vertex *vertex,
                            v9x_u32 gpu_high)
 {
+    if (stream->shadow != 0) {
+        v9x_eg_shadow_commit(stream);
+    }
     v9x_eg_pm4_set_config1(stream, V9X_EG_VGT_PRIMITIVE_TYPE,
                            vertex->primitive);
     v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_INDEX_TYPE, 1ul));
@@ -1914,6 +2134,9 @@ void v9x_eg_3d_draw_vertex(struct v9x_eg_pm4 *stream,
 
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count)
 {
+    if (stream->shadow != 0) {
+        v9x_eg_shadow_commit(stream);
+    }
     v9x_eg_pm4_set_config1(stream, V9X_EG_VGT_PRIMITIVE_TYPE,
                            EG_DI_PT_TRILIST);
     v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_INDEX_TYPE, 1ul));

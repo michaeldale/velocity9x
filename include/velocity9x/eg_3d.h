@@ -63,10 +63,11 @@
 #define V9X_EG_CP_DEBUG_VALUE       0x18000000ul
 #define V9X_EG_RB_CNTL_LOADING      0x08000f03ul
 #define V9X_EG_GUI_ACTIVE           0x80000000ul
-/* RB_BUFSZ 11 (2^11 quadwords, 16 KiB) and RB_BLKSZ 9, the probe's. */
-#define V9X_EG_CP_RING_BYTES        0x4000ul
+/* RB_BUFSZ 15 (2^15 quadwords, 256 KiB) and RB_BLKSZ 9, the probe's. It
+ * was 16 KiB, about six DirectX 9 draws, and the CPU waited for room. */
+#define V9X_EG_CP_RING_BYTES        0x40000ul
 #define V9X_EG_CP_RING_DWORDS       (V9X_EG_CP_RING_BYTES / 4ul)
-#define V9X_EG_CP_RB_CNTL_VALUE     ((9ul << 8) | 11ul)
+#define V9X_EG_CP_RB_CNTL_VALUE     ((9ul << 8) | 15ul)
 /* The CP fetches the ring in 16-dword blocks; each submission is padded
  * to one with type-2 packets, as Linux's ring commit pads. */
 #define V9X_EG_CP_ALIGN_DWORDS      16ul
@@ -76,14 +77,15 @@
 /*
  * The driver's VRAM window at BAR0 + 240 MiB, which the mini-VDD maps
  * (V9X_EG_RING_BYTES in loader.asm): the DMA ring and its fence in the
- * first 64 KiB (eg_dma.h), then the CP's ring, its write-back slots and
- * the shaders, and the vertex arena in the top half. The probes' scratch
- * window at + 1 MiB lies between, unused here, and below it the HAL's
+ * first 64 KiB (eg_dma.h), then the CP's write-back slots and the shaders,
+ * and the vertex arena in the top half. The CP's ring is at + 1 MiB, where
+ * the probes have their scratch window, and below it are the HAL's
  * translated pixel shaders (d3d_eg.c), each in a slot of 4 KiB: the largest
- * a 1.1 program was found to need is 844 dwords.
+ * a 1.1 program was found to need is 844 dwords. The 16 KiB at 10000h, the
+ * ring's until it grew, are free.
  */
 #define V9X_EG_WINDOW_BYTES         0x00400000ul
-#define V9X_EG_WINDOW_CP_RING       0x00010000ul
+#define V9X_EG_WINDOW_CP_RING       0x00100000ul
 #define V9X_EG_WINDOW_CP_WRITEBACK  0x00014000ul
 #define V9X_EG_WINDOW_SHADERS       0x00015000ul
 #define V9X_EG_WINDOW_SHADER_BYTES  0x00000100ul
@@ -209,7 +211,54 @@ struct v9x_eg_pm4 {
     v9x_u32 count;
     v9x_u32 capacity;
     v9x_u32 overflow;
+    /* Null after v9x_eg_pm4_begin, and every packet is put. Not null: a
+     * draw's stream, begun by v9x_eg_3d_default_state and ended by one of
+     * the draws, states only what differs from what the card holds; it must
+     * then reach the card, or the shadow be forgotten. */
+    struct v9x_eg_pm4_shadow *shadow;
 };
+
+/*
+ * What the card's context registers, pixel shader resources and samplers
+ * hold after the streams sent so far, each known when its stamp is epoch.
+ *
+ * A draw's stream used to clear the state, send the default context, some
+ * 230 dwords, and then set its own over it. Its registers' last values are
+ * what counts, so with a shadow they are gathered in want, and the draw
+ * puts those that differ. A register the default context has and this draw
+ * does not set goes back to the default, as the clear had it. One the
+ * default context has not is left: the draws that read it set it.
+ *
+ * dirty and before are the registers this draw and the last one set, a bit
+ * for each eight: none but those can differ. All zeros is a forgotten one.
+ */
+#define V9X_EG_SHADOW_REGS      1024ul
+#define V9X_EG_SHADOW_WORDS     4ul     /* of 32 bits, 8 registers a bit */
+#define V9X_EG_SHADOW_SLOTS     16ul
+#define V9X_EG_SHADOW_RESOURCE  8ul
+#define V9X_EG_SHADOW_SAMPLER   3ul
+
+struct v9x_eg_pm4_shadow {
+    v9x_u32 known;
+    v9x_u32 epoch;
+    v9x_u32 draw;
+    v9x_u32 have_stamp[V9X_EG_SHADOW_REGS];
+    v9x_u32 have[V9X_EG_SHADOW_REGS];
+    v9x_u32 want_stamp[V9X_EG_SHADOW_REGS];     /* draw */
+    v9x_u32 want[V9X_EG_SHADOW_REGS];
+    v9x_u32 dirty[V9X_EG_SHADOW_WORDS];
+    v9x_u32 before[V9X_EG_SHADOW_WORDS];
+    v9x_u32 defaults;                           /* the two below are made */
+    v9x_u32 has_default[V9X_EG_SHADOW_REGS];
+    v9x_u32 value[V9X_EG_SHADOW_REGS];
+    v9x_u32 resource_stamp[V9X_EG_SHADOW_SLOTS];
+    v9x_u32 resource[V9X_EG_SHADOW_SLOTS * V9X_EG_SHADOW_RESOURCE];
+    v9x_u32 sampler_stamp[V9X_EG_SHADOW_SLOTS];
+    v9x_u32 sampler[V9X_EG_SHADOW_SLOTS * V9X_EG_SHADOW_SAMPLER];
+};
+
+/* The next stream states everything again. */
+void v9x_eg_pm4_shadow_forget(struct v9x_eg_pm4_shadow *shadow);
 
 void v9x_eg_pm4_begin(struct v9x_eg_pm4 *stream, v9x_u32 *buffer,
                       v9x_u32 capacity);

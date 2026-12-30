@@ -154,10 +154,10 @@ build identifier so exact guest-tested binaries remain traceable.
   stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
   filtering. DirectX 9 programs also get hardware transform and lighting and
   vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
-  DirectX 9 tests pass, 3DMark03 gives 1,723 and AquaMark 3 11,274; with the
+  DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
   processor working out the vertices they gave 553 and 2,395. 3DMark03's
   processor score fell from 191 to 125. The Far Cry demo's level opens at
-  about 25 frames a second; nothing has run on another card of the group
+  about 29 frames a second; nothing has run on another card of the group
   ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
   [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
