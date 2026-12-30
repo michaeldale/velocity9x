@@ -71,6 +71,28 @@ On the t630, `dd256.c` through DirectDraw. Before, all six sizes were refused
 Not run: a DOS box in and out of a 256-colour mode, and any other Radeon without 8 bpp modes.
 Nobody has looked at the t630's monitor.
 
+## The Cezanne: a way by the headers, not yet run
+
+DCN 2.1 has no indexed plane format (`navi10_enum.h`), so the t630's way is closed. What
+Linux v6.12's headers and code offer instead, written down in
+[dcn21_palette.h](../../include/velocity9x/dcn21_palette.h):
+
+- **An 8-bit grey plane** (`MONO_8`). The byte should arrive in red, green and blue alike. Linux
+  never uses it, so whether the chip shows it is the first question.
+- **The degamma table as a palette.** It has a table a channel, and its regions can be laid
+  out as 256 entries, one a value, with nothing interpolated.
+- **The scaler must repeat pixels.** On M-VEYK4N the video BIOS stretches every mode to
+  2560x1440 (measured, boot 239), before that table: mixed values would come out as other
+  colours. Its two taps can be given the weights 1 and 0. The picture will have hard,
+  uneven pixels where it is soft today.
+
+The arithmetic is host tested against that reading. Nothing calls it yet.
+[`dcnpal.c`](../probe/cezanne-256-colours-2026-12-31/dcnpal.c) tries the links one by one by hand
+and compares the controller's own picture sums: repeated pixels, the colour block, the table with
+true colour, then bytes. It has not run on the Cezanne; on the t630 it refuses, as it should.
+
+If the chip shows no grey plane, what is left is a converted copy of each frame by the CPU.
+
 ## Still open: the small sizes
 
 - **640x400** is refused: the BIOS has no 16 bpp mode of that size.
