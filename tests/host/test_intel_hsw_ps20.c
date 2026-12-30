@@ -1276,6 +1276,20 @@ static const v9x_u32 ps30_r12[] = {
     INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 12, XYZW, 0),
     END
 };
+/* A shader marked 2.0 with more than r0-r11 (docs\issues\2026-12-30-portal-
+ * pixel-shaders-refused.md); a channel read unwritten, r14.w, is 0. */
+static const v9x_u32 ps20_r12[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    DEF(0, F0_5, F2, FM1, F0_25),
+    INS(2, 3), DST(R, 12, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 0, XYZW, 0),
+    INS(5, 3), DST(R, 31, 15, 0), SRC(R, 12, YXWZ, 0), SRC(T, 1, XYZW, 0),
+    INS(1, 2), DST(R, 14, 7, 0), SRC(R, 31, ZWXY, 0),
+    INS(4, 4), DST(R, 2, 15, 0), SRC(R, 14, XYZW, 0), SRC(C, 0, XYZW, 0),
+        SRC(R, 12, XYZW, NEG),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 2, XYZW, 0),
+    END
+};
 static const v9x_u32 ps30_c32[] = {
     VER30,
     DCL_IN(U_COLOR, 0, 0),
@@ -2148,6 +2162,7 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("ivb ps_2_0 arithmetic, no texkill", ps_arith);
     v9x_intel_hsw_ps20_set_ivb(0);
 
+    CHECK_PS("hsw ps_2_0 with r12 to r31", ps20_r12);
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_0 (hsw_ps11.c's)", ps10_mov);
 

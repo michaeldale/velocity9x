@@ -493,6 +493,12 @@ function Get-V9xHostSourceNames {
         'src\display32\d3d\d3d_vp.c',
         'src\display32\d3d\d3d_cut.c',
         'tests\host\test_d3d_cut.c',
+        # DirectX 9's vertex shader functions as kept for pairing.
+        'src\display32\d3d\d3d_vs9_funcs.c',
+        'tests\host\test_d3d_vs9_funcs.c',
+        # StretchRect's linear filter.
+        'src\display32\d3d\d3d_stretch.c',
+        'tests\host\test_d3d_stretch.c',
         'tests\host\test_d3d_vp.c',
         # The resident buffer pool: blocks, renames, stamps.
         'src\display32\d3d\d3d_vbpool.c',

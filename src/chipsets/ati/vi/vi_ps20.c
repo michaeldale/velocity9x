@@ -130,7 +130,9 @@
 #define V9X_VI_PS20_CONST_WINDOWS 22ul
 #define V9X_VI_PS20_CONST_LEAST   5ul
 
-/* ps_2_0's temporaries, colours and texture coordinates (um\d3dhal.h). */
+/* ps_2_0's temporaries, colours and texture coordinates (um\d3dhal.h). A
+ * shader marked 2.0 may name up to r31 all the same (d3d_shader9.c,
+ * v9x_sm_limit); those past r11 lie where 3.0's do. */
 #define V9X_VI_PS20_TEMPS      12ul
 #define V9X_VI_PS20_COLORS     2ul
 #define V9X_VI_PS20_TEXCOORDS  8ul
@@ -652,8 +654,7 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
 
     switch (reg->file) {
     case V9X_SM_FILE_TEMP:
-        if (index < (gen->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
-                                     : V9X_VI_PS20_TEMPS)) {
+        if (index < V9X_VI_PS20_TEMPS30) {
             return V9X_VI_VGPR(v9x_vi_ps20_temp_vgpr(index) + ch);
         }
         break;
@@ -1987,7 +1988,7 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
                             v9x_u32 rows)
 {
     v9x_u32 temps = scan->ps14 != 0ul ? V9X_VI_PS20_TEMPS14
-                                      : V9X_VI_PS20_TEMPS;
+                                      : V9X_VI_PS20_TEMPS30;
     v9x_u32 constants = scan->ps14 != 0ul || scan->legacy != 0ul
                             ? V9X_VI_PS20_CONSTS14
                             : V9X_VI_PS20_CONSTANTS;
@@ -2049,8 +2050,7 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
                    index < V9X_VI_PS20_CONSTANTS30) {
             scan->high = 1ul;   /* c32-c223: windows, from HIGH */
         } else if (reg->file == V9X_SM_FILE_TEMP &&
-                   index < (scan->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
-                                             : temps)) {
+                   index < temps) {
             if (index >= scan->temps_top) {
                 scan->temps_top = index + 1ul;
             }
@@ -2870,8 +2870,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         if (dst->file == V9X_SM_FILE_DEPTHOUT && dst->index == 0u) {
             scan->depth = 1ul;
         } else if (dst->file == V9X_SM_FILE_TEMP &&
-                   dst->index < (scan->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
-                                                  : V9X_VI_PS20_TEMPS)) {
+                   dst->index < V9X_VI_PS20_TEMPS30) {
             if ((v9x_u32)dst->index >= scan->temps_top) {
                 scan->temps_top = (v9x_u32)dst->index + 1ul;
             }

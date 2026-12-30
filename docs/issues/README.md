@@ -258,6 +258,9 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-30 RTX 3080 (M-Y594FB): models missing in Portal and Episode Two; pixel shaders marked 2.0 with r12 and up, with oC1 to oC3, or past the 1,024th were refused; fixed for every card, the HD 4600 still refuses 66 of Portal's](2026-12-30-portal-pixel-shaders-refused.md)
+- [2026-12-30 Episode Two black but for its HUD: the runtime refused each copy of the screen, no StretchRect filter being claimed; fixed in the shared core, measured on the RTX 3080, HD 4600 and t630](2026-12-30-stretchrect-filter-refused.md)
+- [2026-12-30 HD 4600: vertex shaders past the first 49,152 DWORDs were not kept; fixed, no game run](2026-12-30-vertex-shaders-past-the-pool.md)
 - [2026-12-30 A locked rectangle of a float, L16 or DXT texture was at a wrong address, on every card that offers them: Portal's lightmaps never reached the texture; fixed in the shared core, measured on the RTX 3080, HD 4600 and t630; the card stopping once before it is not explained](2026-12-30-float-texture-lock-address.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): Portal in DirectX 9 mode was far too bright; no engine converted sRGB; fixed on this card, the others with DirectX 9 still lack it](2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): Portal stopped on its blurred loading screen; it had crashed inside Microsoft's own processor vertex code, on a stream with no buffer; gone with vertices on the chip, boot 98; a card without that may show the same](2026-12-30-rtx3080-portal-crashes-in-the-runtimes-vertices.md)

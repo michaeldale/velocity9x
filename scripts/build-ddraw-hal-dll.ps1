@@ -443,6 +443,10 @@ $sources = @(
     "src\display32\d3d\d3d_vp.c",
     # The depth cut for draws read in place; tests\host\test_d3d_cut.c.
     "src\display32\d3d\d3d_cut.c",
+    # DirectX 9's vertex shader functions; tests\host\test_d3d_vs9_funcs.c.
+    "src\display32\d3d\d3d_vs9_funcs.c",
+    # StretchRect's linear filter; tests\host\test_d3d_stretch.c.
+    "src\display32\d3d\d3d_stretch.c",
     "src\display32\d3d\d3d_ffvs.c",
     "src\display32\d3d\d3d_vs11_sm.c",
     # Resident vertex and index buffers: the pool (pure, host-tested in

@@ -2043,8 +2043,7 @@ static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
     }
     switch (src->file) {
     case V9X_SM_FILE_TEMP:
-        return src->index < (g->ps30 ? V9X_HSW_PS30_TEMPS
-                                     : V9X_HSW_PS20_TEMPS);
+        return src->index < V9X_HSW_PS30_TEMPS;
     case V9X_SM_FILE_INPUT:
         return src->index < V9X_HSW_PS20_COLOURS;
     case V9X_SM_FILE_TEXTURE:
@@ -2529,8 +2528,7 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
              !(g->ps30 && v9x_hsw_ps20_p0_ok(&inst->pred))) ||
             inst->dst.shift != 0u ||
             !((inst->dst.file == V9X_SM_FILE_TEMP &&
-               inst->dst.index < (g->ps30 ? V9X_HSW_PS30_TEMPS
-                                         : V9X_HSW_PS20_TEMPS)) ||
+               inst->dst.index < V9X_HSW_PS30_TEMPS) ||
               (inst->dst.file == V9X_SM_FILE_COLOROUT &&
                inst->dst.index == 0u) ||
               (inst->dst.file == V9X_SM_FILE_DEPTHOUT &&
@@ -3439,6 +3437,32 @@ static int v9x_hsw_ps20_reads_temp(const V9X_SM_INST *inst, v9x_u32 t)
             (inst->flags & V9X_SM_INST_PREDICATED) != 0u);
 }
 
+/* Whether a program names a temporary that has no block of its own number:
+ * a 2.0 one may, under caps that offer 32 (d3d_shader9.c, v9x_sm_limit). One
+ * that is only read is 0, and has a block by live range too. */
+static int v9x_hsw_ps20_past_blocks(const V9X_SM_PROGRAM *program)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+            inst->dst.file == V9X_SM_FILE_TEMP &&
+            inst->dst.index >= V9X_HSW_PS20_TEMPS) {
+            return 1;
+        }
+        for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+            if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+                inst->src[k].index >= V9X_HSW_PS20_TEMPS) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Whether inst writes temporary t. */
 static int v9x_hsw_ps20_writes_temp(const V9X_SM_INST *inst, v9x_u32 t)
 {
@@ -3667,6 +3691,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
      * one at a time under the Win16 lock. Cleared below. */
     static V9X_HSW_PS20_GEN g;
     v9x_u32 touched = 0ul;
+    int ranges;
     int kills = 0;
     int depth = 0;
     v9x_u32 i;
@@ -3693,10 +3718,12 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     }
 
     /* H5e: the constants' push slots, and the temporaries' registers (by
-     * live range at 3.0). Constants read past the slots are pulled
+     * live range at 3.0, and at 2.0 under more than there are blocks).
+     * Constants read past the slots are pulled
      * (H5e2); more temporaries live at once than blocks is refused. */
     (void)v9x_hsw_ps20_const_map(program, g.const_slot);
-    if (g.ps30) {
+    ranges = g.ps30 || v9x_hsw_ps20_past_blocks(program);
+    if (ranges) {
         if (!v9x_hsw_ps20_allocate(&g)) {
             return V9X_STATUS_UNSUPPORTED;
         }
@@ -3746,9 +3773,9 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             touched |= ((1ul << V9X_HSW_PS20_1X_STAGES) - 1ul) << 6;
         }
     }
-    /* 3.0: the temporaries whose range starts at 0 (v9x_hsw_ps20_allocate)
-     * in place of those named. */
-    if (g.ps30) {
+    /* By live range: the temporaries whose range starts at 0
+     * (v9x_hsw_ps20_allocate) in place of those named. */
+    if (ranges) {
         touched = g.temp_zero;
     }
     for (i = 0ul; i < V9X_HSW_PS30_TEMPS; ++i) {

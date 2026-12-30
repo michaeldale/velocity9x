@@ -58,6 +58,8 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_soft_census.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
+#include "d3d_vs9_funcs.h"
+#include "d3d_stretch.h"
 #include "d3d_ffvs.h"
 #include "d3d_tnl_cpu.h"
 #include "velocity9x/diag_identity.h"
@@ -319,6 +321,7 @@ static V9X_D3D_VS_STATE *v9x_d3d_vs_state(const V9X_D3D_CONTEXT *context)
 
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
                            DWORD d);
+static void v9x_d3d_vs9_free_store(void *memory);
 
 typedef struct v9x_d3d_vs_shader {
     const V9X_D3D_CONTEXT *context;     /* null: free */
@@ -5210,8 +5213,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         v9x_d3d_vs_forget(context);
         if (v9x_d3d_vs_state(context)->store9 != 0 &&
             context->pid == GetCurrentProcessId()) {
-            (void)VirtualFree(v9x_d3d_vs_state(context)->store9, 0ul,
-                              MEM_RELEASE);
+            v9x_d3d_vs9_free_store(v9x_d3d_vs_state(context)->store9);
         }
         v9x_d3d_vs_state(context)->store9 = 0;
     }
@@ -12678,6 +12680,31 @@ static void v9x_d3d_viewport_record(V9X_D3D_CONTEXT *context,
 }
 
 /*
+ * The page of holder's flip chain a DDI 8 program draws into, whichever of
+ * them a handle named (v9x_d3d_ddi7_set_target has why): the one the next
+ * flip shows, or the front's back buffer until flips have told. holder itself
+ * when it is that one, or in no chain.
+ */
+static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_drawn_page(
+    V9X_DD_SURFACE_LCL *holder)
+{
+    V9X_DD_SURFACE_LCL *page = 0;
+    DWORD next;
+
+    if ((holder->ddsCaps & V9X_DDSCAPS_FLIP) == 0ul) {
+        return holder;
+    }
+    if (v9x_present_next_page(&next)) {
+        page = v9x_d3d_ddi8_chain_page(holder, next);
+    }
+    if (page == 0 &&
+        (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
+        page = v9x_d3d_ddi8_chain_back(holder);
+    }
+    return page != 0 ? page : holder;
+}
+
+/*
  * The DirectX 7 records (the walker's dx7 sink), and VIEWPORTINFO and
  * ZRANGE, which it is shown too. Material, light, transform and viewport
  * records go to the context's T&L state (step 6) when it has one; clip
@@ -12747,19 +12774,10 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
      * show, as the chain's last flips give it (v9x_present_next_page), when
      * they give it; until then, a front is its back buffer, as above.
      */
-    if (context->ddi8 != 0ul && holder != 0 &&
-        (holder->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
-        DWORD next;
-        V9X_DD_SURFACE_LCL *page = 0;
+    if (context->ddi8 != 0ul && holder != 0) {
+        V9X_DD_SURFACE_LCL *page = v9x_d3d_ddi8_drawn_page(holder);
 
-        if (v9x_present_next_page(&next)) {
-            page = v9x_d3d_ddi8_chain_page(holder, next);
-        }
-        if (page == 0 &&
-            (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
-            page = v9x_d3d_ddi8_chain_back(holder);
-        }
-        if (page != 0 && page != holder) {
+        if (page != holder) {
             holder = page;
             traced |= V9X_PRESENT_SETRT_REBOUND;
         }
@@ -13477,7 +13495,7 @@ static void v9x_d3d_vs_set(V9X_D3D_CONTEXT *context, DWORD handle)
  * apart and paired in any way; a program needs both, so the halves are
  * kept as they came, in the creating process's memory as the T&L block is,
  * and a pair is parsed into v9x_d3d_vs_table at the first draw that uses
- * it (v9x_d3d_vs9_select). Functions lie end to end in the pool.
+ * it (v9x_d3d_vs9_select). Functions are in d3d_vs9_funcs.c's blocks.
  *
  * Declarations are kept by what they say, not by handle: 3DMark03 makes one
  * a mesh, hundreds of handles over a few layouts, and paired by handle they
@@ -13489,11 +13507,9 @@ static void v9x_d3d_vs_set(V9X_D3D_CONTEXT *context, DWORD handle)
 #define V9X_D3D_VS9_HANDLES  16384u     /* by handle / 2: the runtime counts
                                          * them up from 1 */
 #define V9X_D3D_VS9_ELEMENTS 24u
-#define V9X_D3D_VS9_FUNCS    256u
-#define V9X_D3D_VS9_POOL     49152u     /* DWORDs */
 /* DWORDs of one function, and instructions of one as parsed: vs_3_0's
  * 512 slots, its dcls, labels and as many defs as fit beside them. */
-#define V9X_D3D_VS9_CODE_MAX 4096u
+#define V9X_D3D_VS9_CODE_MAX V9X_VS9_FUNC_MAX
 #define V9X_D3D_VS9_WORK     1024u
 /* V9X_D3D_VS_SHADER.decl of a declaration alone, its layout in handle. */
 #define V9X_D3D_VS9_ALONE    0xfffffffful
@@ -13504,20 +13520,11 @@ typedef struct v9x_d3d_vs9_decl {
     v9x_u8 element[V9X_D3D_VS9_ELEMENTS * 8u];
 } V9X_D3D_VS9_KEPT;
 
-typedef struct v9x_d3d_vs9_func {
-    DWORD handle;
-    DWORD at;
-    DWORD dwords;
-} V9X_D3D_VS9_FUNC;
-
 typedef struct v9x_d3d_vs9_store {
     v9x_u16 layout_of[V9X_D3D_VS9_HANDLES];     /* its layout + 1 */
     V9X_D3D_VS9_KEPT layout[V9X_D3D_VS9_LAYOUTS];
     DWORD layouts;
-    V9X_D3D_VS9_FUNC func[V9X_D3D_VS9_FUNCS];
-    DWORD funcs;
-    DWORD used;
-    v9x_u32 pool[V9X_D3D_VS9_POOL];
+    V9X_VS9_FUNCS funcs;
 } V9X_D3D_VS9_STORE;
 
 static v9x_u32 v9x_d3d_vs9_scratch[V9X_D3D_VS9_CODE_MAX];
@@ -13631,55 +13638,46 @@ static void v9x_d3d_vs9_drop_pairs(V9X_D3D_CONTEXT *context, DWORD handle)
 static void v9x_d3d_vs9_forget_func(V9X_D3D_CONTEXT *context, DWORD handle)
 {
     V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 0);
-    DWORD i;
-    DWORD k;
 
-    for (i = 0ul; store != 0 && i < store->funcs; ++i) {
-        DWORD at = store->func[i].at;
-        DWORD dwords = store->func[i].dwords;
-
-        if (store->func[i].handle != handle) {
-            continue;
-        }
-        /* The functions after it move down over it. */
-        for (k = at; k + dwords < store->used; ++k) {
-            store->pool[k] = store->pool[k + dwords];
-        }
-        store->used -= dwords;
-        --store->funcs;
-        for (k = i; k < store->funcs; ++k) {
-            store->func[k] = store->func[k + 1ul];
-            store->func[k].at -= dwords;
-        }
+    if (store != 0 && v9x_vs9_funcs_forget(&store->funcs, handle)) {
         v9x_d3d_vs9_drop_pairs(context, handle);
-        return;
     }
+}
+
+/* The store and its blocks, in the process that made them. */
+static void v9x_d3d_vs9_free_store(void *memory)
+{
+    V9X_D3D_VS9_STORE *store = (V9X_D3D_VS9_STORE *)memory;
+    DWORD b;
+
+    for (b = 0ul; b < store->funcs.blocks; ++b) {
+        (void)VirtualFree(store->funcs.block[b].words, 0ul, MEM_RELEASE);
+    }
+    (void)VirtualFree(store, 0ul, MEM_RELEASE);
 }
 
 static void v9x_d3d_vs9_keep_func(V9X_D3D_CONTEXT *context, DWORD handle,
                                   const DWORD *code, DWORD dwords)
 {
     V9X_D3D_VS9_STORE *store = v9x_d3d_vs9_store(context, 1);
-    DWORD k;
+    DWORD status;
 
     v9x_d3d_vs9_forget_func(context, handle);
     if (store == 0 || handle == 0ul) {
         return;
     }
-    if (store->funcs == V9X_D3D_VS9_FUNCS || dwords > V9X_D3D_VS9_CODE_MAX ||
-        dwords > V9X_D3D_VS9_POOL - store->used) {
-        v9x_d3d_ps_log("vs9-func-lost", handle, dwords, store->funcs,
-                       store->used);
-        return;
+    status = v9x_vs9_funcs_keep(&store->funcs, handle, code, dwords);
+    if (status == V9X_VS9_WANT_BLOCK &&
+        v9x_vs9_funcs_give(&store->funcs,
+                           (v9x_u32 *)VirtualAlloc(
+                               0, V9X_VS9_BLOCK_DWORDS * 4ul, MEM_COMMIT,
+                               PAGE_READWRITE))) {
+        status = v9x_vs9_funcs_keep(&store->funcs, handle, code, dwords);
     }
-    for (k = 0ul; k < dwords; ++k) {
-        store->pool[store->used + k] = code[k];
+    if (status != V9X_VS9_KEPT) {
+        v9x_d3d_ps_log("vs9-func-lost", handle, dwords, store->funcs.count,
+                       store->funcs.blocks);
     }
-    store->func[store->funcs].handle = handle;
-    store->func[store->funcs].at = store->used;
-    store->func[store->funcs].dwords = dwords;
-    ++store->funcs;
-    store->used += dwords;
 }
 
 /* One D3DVERTEXELEMENT9 of stream 0 after those before it. */
@@ -13750,7 +13748,6 @@ static void v9x_d3d_vs9_pair(V9X_D3D_CONTEXT *context, DWORD func,
     const v9x_u32 *code = 0;
     DWORD count = 0ul;
     DWORD dwords = 0ul;
-    DWORD i;
 
     if ((decl & 1ul) == 0ul) {
         count = v9x_d3d_vs9_fvf_elements(decl, made);
@@ -13762,11 +13759,8 @@ static void v9x_d3d_vs9_pair(V9X_D3D_CONTEXT *context, DWORD func,
             count = kept->count;
         }
     }
-    for (i = 0ul; store != 0 && i < store->funcs; ++i) {
-        if (store->func[i].handle == func) {
-            code = store->pool + store->func[i].at;
-            dwords = store->func[i].dwords;
-        }
+    if (store != 0) {
+        code = v9x_vs9_funcs_find(&store->funcs, func, &dwords);
     }
     ++v9x_d3d_vs_pairs;
     e->context = context;
@@ -19829,12 +19823,14 @@ static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
  * plain pixels (no DXT, no depth, no cube), into a held texture as into
  * any other (boot 258: GTA's destination is one, its source the back
  * buffer, 800x600 each side, flags 0), the same
- * pixel size on both sides, nearest-point where the rectangles differ.
+ * pixel size on both sides; where the rectangles differ, by the filter
+ * asked for, a linear one in the layouts d3d_stretch.h blends.
  * Anything else is 0, back to the runtime as before, before any entry is
  * copied. The first V9X_D3D_DDI9_BLT_LOGS records are logged (dx9-blt).
  */
 #define V9X_D3D_DDI9_BLT_DWORDS 13ul
 #define V9X_D3D_DDI9_BLT_LOGS   8ul
+#define V9X_D3D_DDI9_BLT_LINEAR 2ul     /* flags' DP2BLT_LINEAR, d3dhal.h */
 
 static DWORD v9x_d3d_ddi9_blt_logged;
 
@@ -19876,18 +19872,24 @@ static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
      * name the page last shown. GTA's colour filter then blended the
      * previous, already filtered frame, and the grading alternated frame
      * by frame (M-VEYK4N boot 260, the owner's FLICKER4.MP4).
+     * With another target bound already, the page is found as that function
+     * finds it (V9XD9's FlipCopy9, black on the HD 4600 before).
      */
     if (is_source && entry->held == 0ul &&
-        (surface->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul &&
-        context->target != 0 &&
-        (context->target->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
-        if (surface != context->target &&
+        (surface->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
+        const V9X_DD_SURFACE_LCL *page =
+            context->target != 0 &&
+            (context->target->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul
+                ? context->target
+                : v9x_d3d_ddi8_drawn_page((V9X_DD_SURFACE_LCL *)surface);
+
+        if (surface != page &&
             v9x_d3d_ddi9_blt_rebound < V9X_D3D_DDI9_BLT_LOGS) {
             ++v9x_d3d_ddi9_blt_rebound;
             v9x_d3d_ddi7_log("dx9-blt-rebound", side[0], (DWORD)surface,
-                             (DWORD)context->target, 0ul);
+                             (DWORD)page, 0ul);
         }
-        surface = context->target;
+        surface = page;
     }
     for (level = 0ul; level < side[5] && surface != 0; ++level) {
         surface = v9x_d3d_mip_next(surface);
@@ -19916,10 +19918,30 @@ static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
     return 1;
 }
 
-/* One checked entry: rows, nearest-point when the sizes differ. */
+/* How a surface's pixels are blended; NONE for a layout that is not. */
+static DWORD v9x_d3d_ddi9_blt_layout(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD bytes)
+{
+    /* A surface of the mode's format has none of its own. */
+    const V9X_DDPIXELFORMAT *pf =
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul
+            ? &surface->lpGbl->ddpfSurface
+            : &v9x_hal->info.vmiData.ddpfDisplay;
+
+    if ((pf->dwFlags & V9X_DDPF_RGB) == 0ul) {
+        return V9X_D3D_STRETCH_NONE;
+    }
+    if (bytes == 4ul && pf->dwRBitMask == 0x00ff0000ul) {
+        return V9X_D3D_STRETCH_8888;
+    }
+    return bytes == 2ul && pf->dwGBitMask == 0x07e0ul ? V9X_D3D_STRETCH_565
+                                                      : V9X_D3D_STRETCH_NONE;
+}
+
+/* One checked entry: rows, by the filter when the sizes differ. */
 static void v9x_d3d_ddi9_blt_copy(const V9X_D3D_DDI9_BLT_SIDE *from,
                                   const V9X_D3D_DDI9_BLT_SIDE *to,
-                                  DWORD bytes)
+                                  DWORD bytes, DWORD flags)
 {
     const V9X_DD_SURFACE_GBL *fg = from->surface->lpGbl;
     const V9X_DD_SURFACE_GBL *tg = to->surface->lpGbl;
@@ -19927,8 +19949,21 @@ static void v9x_d3d_ddi9_blt_copy(const V9X_D3D_DDI9_BLT_SIDE *from,
     long from_h = from->bottom - from->top;
     long to_w = to->right - to->left;
     long to_h = to->bottom - to->top;
+    DWORD layout = v9x_d3d_ddi9_blt_layout(from->surface, bytes);
     long y;
 
+    if ((flags & V9X_D3D_DDI9_BLT_LINEAR) != 0ul &&
+        (from_w != to_w || from_h != to_h) &&
+        layout != V9X_D3D_STRETCH_NONE) {
+        v9x_d3d_stretch_linear(
+            (const v9x_u8 *)fg->fpVidMem + from->top * fg->lPitch +
+                from->left * (long)bytes,
+            fg->lPitch, (DWORD)from_w, (DWORD)from_h,
+            (v9x_u8 *)tg->fpVidMem + to->top * tg->lPitch +
+                to->left * (long)bytes,
+            tg->lPitch, (DWORD)to_w, (DWORD)to_h, layout);
+        return;
+    }
     for (y = 0l; y < to_h; ++y) {
         long sy = from->top + (y * from_h) / to_h;
         const BYTE *src = (const BYTE *)fg->fpVidMem + sy * fg->lPitch +
@@ -20040,6 +20075,10 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
 
         (void)v9x_d3d_ddi9_blt_side(context, e, 1, &from, &from_bytes);
         (void)v9x_d3d_ddi9_blt_side(context, e + 6, 0, &to, &to_bytes);
+        /* As V9xHalBlt: an engine that draws into a copy of its own layout
+         * has its pixels put back before either copy below reads them. */
+        v9x_d3d_surface_access(from.surface, 0);
+        v9x_d3d_surface_access(to.surface, 1);
         v9x_d3d_surface_written(to.surface);
         if (v9x_d3d_ddi9_blt_engine(&from, &to, from_bytes)) {
             continue;
@@ -20047,7 +20086,7 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
         (void)v9x_render_drain(1);
         v9x_d3d_cpu_access(to.surface);
         v9x_d3d_cpu_access(from.surface);
-        v9x_d3d_ddi9_blt_copy(&from, &to, from_bytes);
+        v9x_d3d_ddi9_blt_copy(&from, &to, from_bytes, e[12]);
     }
     return 1;
 }
