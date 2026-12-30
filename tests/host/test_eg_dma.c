@@ -27,8 +27,30 @@ static void seed(unsigned char *buffer)
     }
 }
 
-/* The engine as the write probe measured it: fills write dwords, copies
- * move bytes with memmove semantics. Returns 0 on a packet outside the
+/*
+ * One linear copy as the hardware does it. A short run lands as memmove
+ * would, which is all the write probes tried. A long one is read and written
+ * front to back, a stretch at a time, so a destination that lies after its
+ * source and overlaps it is read after it was written: on the t630 a
+ * full-width move down by 60 rows came out as the first 60 repeated
+ * (docs\issues\2026-12-30-radeon-full-width-copy-down-repeats.md). How
+ * long a stretch is was not measured; 1,560-byte rows are inside one.
+ */
+#define EG_COPY_STRETCH 4096ul
+
+static void linear_copy(v9x_u32 destination, v9x_u32 source, v9x_u32 bytes)
+{
+    while (bytes != 0ul) {
+        v9x_u32 count = bytes > EG_COPY_STRETCH ? EG_COPY_STRETCH : bytes;
+
+        memmove(vram + destination, vram + source, count);
+        destination += count;
+        source += count;
+        bytes -= count;
+    }
+}
+
+/* The engine as measured: fills write dwords, copies move bytes. Returns 0 on a packet outside the
  * heap or one this model does not know. */
 static int execute(const v9x_u32 *packet)
 {
@@ -65,7 +87,7 @@ static int execute(const v9x_u32 *packet)
             ((packet[1] | packet[2]) & 3ul) != 0ul) {
             return 0;
         }
-        memmove(vram + destination, vram + source, bytes);
+        linear_copy(destination, source, bytes);
         return 1;
     }
     return 0;
@@ -329,6 +351,36 @@ static void test_copy_overlap(void)
     copy.source_left = 20ul;
     copy.destination_top = copy.source_top;
     copy.destination_left = 14ul;
+    CHECK(check_copy(&copy));
+
+    /* The whole width, so the rows follow each other without a gap. Down, one
+     * run would read what it has written: rows, bottom-up. An odd number of
+     * rows, since the seed is the same again two rows on. */
+    base_copy(&copy);
+    copy.source_left = 0ul;
+    copy.destination_left = 0ul;
+    copy.width = 128ul;
+    copy.source_top = 0ul;
+    copy.destination_top = 61ul;
+    copy.height = 120ul;
+    CHECK(v9x_eg_dma_plan_copy(&copy, &plan) == V9X_STATUS_OK);
+    CHECK(plan.rows == 120ul && plan.destination_step == 0ul - 256ul);
+    CHECK(check_copy(&copy));
+    copy.destination_top = 1ul;
+    CHECK(check_copy(&copy));
+    /* Up, one run reads ahead of its writes. */
+    copy.source_top = 61ul;
+    copy.destination_top = 0ul;
+    CHECK(v9x_eg_dma_plan_copy(&copy, &plan) == V9X_STATUS_OK);
+    CHECK(plan.rows == 1ul);
+    CHECK(check_copy(&copy));
+    copy.source_top = 1ul;
+    CHECK(check_copy(&copy));
+    /* Down and clear of the source, one run still. */
+    copy.source_top = 0ul;
+    copy.destination_top = 120ul;
+    CHECK(v9x_eg_dma_plan_copy(&copy, &plan) == V9X_STATUS_OK);
+    CHECK(plan.rows == 1ul);
     CHECK(check_copy(&copy));
 
     /* Overlapping in byte mode was never measured: refused. */

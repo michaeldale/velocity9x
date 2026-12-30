@@ -1029,6 +1029,10 @@ static void v9x_ga102_d3d_push_stencil(
 {
     v9x_u32 run[7];
 
+    /* Direct3D's front is clockwise, for a pixel shader's vFace as well as
+     * for a two-sided stencil. */
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_FRONT_FACE,
+                      V9X_GA102_D3D_FRONT_CLOCKWISE);
     if (stencil->enable == 0ul) {
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_STENCIL_TEST, 0ul);
         return;
@@ -1048,8 +1052,6 @@ static void v9x_ga102_d3d_push_stencil(
         return;
     }
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_TWO_SIDED_STENCIL, 1ul);
-    v9x_ga102_d3d_set(push, V9X_GA102_D3D_FRONT_FACE,
-                      V9X_GA102_D3D_FRONT_CLOCKWISE);
     run[0] = stencil->back.fail;
     run[1] = stencil->back.zfail;
     run[2] = stencil->back.pass;

@@ -260,6 +260,54 @@ static void test_chunk_edges(void)
     }
 }
 
+/*
+ * The plain row: every alignment of both ends, lengths around a chunk, apart
+ * and overlapping, against memmove. The whole buffer is compared, so a byte
+ * written beside the row fails too.
+ */
+static void test_row_copy(void)
+{
+    static const unsigned int lengths[] = {
+        1u, 2u, 3u, 4u, 5u, 7u, 8u, 15u, 16u, 17u, 238u, 239u, 240u, 241u,
+        242u, 480u, 481u, 1201u
+    };
+    static const int shifts[] = {
+        -1300, -241, -16, -6, -4, -3, -2, -1, 1, 2, 3, 4, 6, 16, 241, 1300
+    };
+    v9x_u8 *got = (v9x_u8 *)keysweep_got;
+    v9x_u32 seed = 77ul;
+    unsigned int n;
+    unsigned int s;
+    unsigned int align;
+    unsigned int i;
+
+    for (n = 0u; n < sizeof(lengths) / sizeof(lengths[0]); ++n) {
+        for (s = 0u; s < sizeof(shifts) / sizeof(shifts[0]); ++s) {
+            for (align = 0u; align < 16u; ++align) {
+                unsigned int from = 1408u + align;
+                unsigned int to = (unsigned int)((int)from + shifts[s]);
+
+                for (i = 0u; i < KEYSWEEP_BYTES; ++i) {
+                    seed = seed * 1103515245ul + 12345ul;
+                    got[i] = (v9x_u8)(seed >> 16);
+                }
+                memcpy(keysweep_want, got, KEYSWEEP_BYTES);
+                memmove(keysweep_want + to, keysweep_want + from, lengths[n]);
+                v9x_blt_row_copy(got + to, got + from, lengths[n],
+                                 key_reader);
+                if (memcmp(got, keysweep_want, KEYSWEEP_BYTES) != 0) {
+                    printf("FAIL row copy: %u bytes, %u to %u\n",
+                           lengths[n], from, to);
+                    ++key_failures;
+                }
+            }
+        }
+    }
+    got[0] = 1u;
+    v9x_blt_row_copy(got, got + 8, 0ul, key_reader);
+    KEYCHECK(got[0] == 1u);
+}
+
 static void run_all_cases(void)
 {
     test_16bpp_skips_the_key();
@@ -271,6 +319,7 @@ static void run_all_cases(void)
     test_overlap_down();
     test_empty();
     test_chunk_edges();
+    test_row_copy();
 }
 
 unsigned int v9x_run_blt_key_tests(void)

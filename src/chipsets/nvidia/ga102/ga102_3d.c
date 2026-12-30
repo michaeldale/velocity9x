@@ -53,6 +53,7 @@
 #define V9X_GA102_SPH_NO_STORE_REQ   0x000ff000ul
 /* Pixels read position.w: nouveau notes a trap without it. */
 #define V9X_GA102_SPH_POSITION_W     0x80000000ul
+#define V9X_GA102_SPH_POSITION_XY    0x30000000ul
 
 /* Bit 0 of word 5 is attribute address 0, for inputs. Outputs start 40h
  * bytes in at word 13. A pixel program's inputs take two bits each from
@@ -130,6 +131,11 @@ void v9x_ga102_sph_pixel_colour(v9x_u32 *header)
 void v9x_ga102_sph_pixel_depth(v9x_u32 *header)
 {
     header[V9X_GA102_SPH_DEPTH_WORD] |= V9X_GA102_SPH_DEPTH;
+}
+
+void v9x_ga102_sph_pixel_position(v9x_u32 *header)
+{
+    header[V9X_GA102_SPH_IN_WORD] |= V9X_GA102_SPH_POSITION_XY;
 }
 
 void v9x_ga102_sph_pixel_kill(v9x_u32 *header)

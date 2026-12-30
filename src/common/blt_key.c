@@ -129,6 +129,53 @@ static void v9x_blt_key_row(v9x_u8 *destination, const v9x_u8 *source,
     }
 }
 
+/* `bytes` from the chunk, by DWORDs once the destination is on a boundary. */
+static void v9x_blt_row_store(v9x_u8 *destination, const v9x_u8 *from,
+                              v9x_u32 bytes)
+{
+    while (bytes != 0ul && ((v9x_u32)destination & 3ul) != 0ul) {
+        *destination++ = *from++;
+        --bytes;
+    }
+    while (bytes >= 4ul) {
+        /* `from` need not be aligned: it is the chunk, in cached memory. */
+        *(v9x_u32 *)destination = *(const v9x_u32 *)from;
+        destination += 4;
+        from += 4;
+        bytes -= 4ul;
+    }
+    while (bytes != 0ul) {
+        *destination++ = *from++;
+        --bytes;
+    }
+}
+
+void v9x_blt_row_copy(v9x_u8 *destination, const v9x_u8 *source,
+                      v9x_u32 bytes, v9x_blt_key_reader reader)
+{
+    v9x_u32 chunk[V9X_BLT_KEY_CHUNK_WORDS];
+    v9x_u32 done = 0ul;
+
+    if (destination == source) {
+        return;
+    }
+    /* The chunks in the order v9x_blt_key_row takes them, for its reason. */
+    while (done < bytes) {
+        v9x_u32 count = bytes - done;
+        v9x_u32 first;
+
+        if (count > V9X_BLT_KEY_CHUNK_BYTES) {
+            count = V9X_BLT_KEY_CHUNK_BYTES;
+        }
+        first = destination > source ? bytes - done - count : done;
+        v9x_blt_row_store(destination + first,
+                          v9x_blt_key_fetch(chunk, source + first, count,
+                                            reader),
+                          count);
+        done += count;
+    }
+}
+
 void v9x_blt_key_copy(v9x_u8 *destination, v9x_s32 destination_pitch,
                       const v9x_u8 *source, v9x_s32 source_pitch,
                       v9x_u32 width, v9x_u32 height,

@@ -47,6 +47,8 @@ void v9x_ga102_sph_pixel_in(v9x_u32 *header, v9x_u32 address,
 /* It writes colour target 0 (R0 to R3), writes depth (R5), discards. */
 void v9x_ga102_sph_pixel_colour(v9x_u32 *header);
 void v9x_ga102_sph_pixel_depth(v9x_u32 *header);
+/* That the program reads its position's x and y. */
+void v9x_ga102_sph_pixel_position(v9x_u32 *header);
 void v9x_ga102_sph_pixel_kill(v9x_u32 *header);
 
 /* A program: header, then code. */

@@ -43,4 +43,12 @@ void v9x_blt_key_copy(v9x_u8 *destination, v9x_s32 destination_pitch,
                       v9x_u32 bytes_per_pixel, v9x_u32 key,
                       v9x_blt_key_reader reader);
 
+/*
+ * Copy one row of `bytes`, whatever the two ends' alignment, reading the
+ * source as v9x_blt_key_copy does. The two may overlap: the row lands as the
+ * source stood before the copy. Here because it is the same read.
+ */
+void v9x_blt_row_copy(v9x_u8 *destination, const v9x_u8 *source,
+                      v9x_u32 bytes, v9x_blt_key_reader reader);
+
 #endif

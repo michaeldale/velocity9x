@@ -162,6 +162,7 @@ v9x_status v9x_eg_dma_plan_copy(const struct v9x_eg_dma_copy *copy,
     v9x_u32 destination_end;
     v9x_u32 last_row;
     int overlap;
+    int downward;
     int contiguous;
 
     if (copy == 0 || plan == 0) {
@@ -206,11 +207,18 @@ v9x_status v9x_eg_dma_plan_copy(const struct v9x_eg_dma_copy *copy,
         return V9X_STATUS_UNSUPPORTED;
     }
 
+    /* A destination below its overlapping source: the engine copies a long
+     * run front to back, so the rows are given it bottom-up, one by one. */
+    downward = overlap && destination_start > source_start;
+
     /* Contiguous rows are one run while it fits one packet; past that (a
      * whole 1280x1024x32 surface is 5 MiB) the rows go one a packet, as a
-     * fill's do, rather than the copy being declined to the CPU. */
+     * fill's do, rather than the copy being declined to the CPU. So do rows
+     * moved down over themselves: as one run Settlers IV's map came out as
+     * one strip repeated
+     * (docs\issues\2026-12-30-radeon-full-width-copy-down-repeats.md). */
     contiguous = copy->height == 1ul ||
-                 (copy->source_pitch_bytes == width_bytes &&
+                 (!downward && copy->source_pitch_bytes == width_bytes &&
                   copy->destination_pitch_bytes == width_bytes &&
                   (plan->byte_copy != 0ul ?
                    source_end - source_start :
@@ -232,7 +240,7 @@ v9x_status v9x_eg_dma_plan_copy(const struct v9x_eg_dma_copy *copy,
         plan->destination = copy->gpu_base + destination_start;
         /* A destination below its overlapping source is read before it is
          * written only if the rows run bottom-up. */
-        if (overlap && destination_start > source_start) {
+        if (downward) {
             last_row = (copy->height - 1ul) * copy->source_pitch_bytes;
             plan->source += last_row;
             plan->destination += last_row;

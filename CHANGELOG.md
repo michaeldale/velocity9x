@@ -99,12 +99,19 @@ build identifier so exact guest-tested binaries remain traceable.
   way has been run
   ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
 - **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
-  2.0.** New with it are volume textures, all five blend operations, blending
+  3.0.** New with it are volume textures, all five blend operations, blending
   by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card. Half-Life 2 looks right there
-  but runs slowly, 19 to 28 frames a second through its opening at 1920x1080; no
-  other DirectX 9 game has run
-  ([record](docs/decisions/2026-12-29-ga102-directx9.md)).
+  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there but
+  slowly, 19 to 28 frames a second through its opening at 1920x1080; F.E.A.R.
+  draws without glitches by its owner's account, slowly too. No game known to
+  use 3.0 shaders has been run
+  ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
+  [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **DirectX 8, and DirectX 9 on cards with pixel shaders 3.0: the farthest surface
+  that can be drawn keeps its edges.** Rounding put a corner a hair past it, and the
+  driver cut a sliver off. 3DMark03's fill-rate tests showed it as faint
+  wedges. Seen right on a GeForce RTX 3080; no other card has run it
+  ([issue](docs/issues/2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)).
 - **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
   in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
   A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
@@ -135,6 +142,16 @@ build identifier so exact guest-tested binaries remain traceable.
   could flicker. Tested on two Radeons, an HP t630 and that Ryzen; no other
   family has run it
   ([issue](docs/issues/2026-12-29-keyed-blits-read-video-memory-by-the-byte.md)).
+- **All packages: scrolling by an odd number of pixels is faster.** Where the
+  processor does the copy, it moved single bytes unless both ends lined up. It now
+  moves whole blocks. One such move of a 780x380 picture went from about 310 to
+  32 ms on an HP t630, and from 681 to about 6 on a Ryzen. Its owner calls dragging
+  Settlers IV's map "fast and smooth" now
+  ([issue](docs/issues/2026-12-29-cezanne-settlers-iv-with-the-mouse.md)).
+- **`ati` package, Radeon HD 5000 and later: a picture moved down over itself is
+  no longer torn into repeated strips.** It happened when the picture was as wide
+  as its surface, as Settlers IV's map is when it scrolls
+  ([issue](docs/issues/2026-12-30-radeon-full-width-copy-down-repeats.md)).
 - **Cards offered DirectX 8 or 9: games in a window show their frames through
   the card again.** The CPU copied each frame instead. On a GeForce RTX 3080
   Hitman 2 fell to under one frame a second and is back at 67. On an HD 4600
