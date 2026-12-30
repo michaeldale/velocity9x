@@ -37,6 +37,7 @@ extern const V9X_HW16_DEVICE v9x_hsw_ult_gt1_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_mobile_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd2500_device;
+extern const V9X_HW16_DEVICE v9x_ivb_gt1_mobile_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_0122_device;
 extern const V9X_HW16_DEVICE v9x_snb_hd3000_0126_device;
@@ -71,6 +72,7 @@ static int v9x_intel_is_gen7(void)
            device == &v9x_ivb_hd4000_device ||
            device == &v9x_ivb_hd4000_mobile_device ||
            device == &v9x_ivb_hd2500_device ||
+           device == &v9x_ivb_gt1_mobile_device ||
            device == &v9x_snb_hd3000_device ||
            device == &v9x_snb_hd3000_0122_device ||
            device == &v9x_snb_hd3000_0126_device;
@@ -120,6 +122,7 @@ static const V9X_HW16_DEVICE * const v9x_intel_devices[] = {
     &v9x_ivb_hd4000_device,
     &v9x_ivb_hd4000_mobile_device,
     &v9x_ivb_hd2500_device,
+    &v9x_ivb_gt1_mobile_device,
     &v9x_snb_hd3000_device,
     &v9x_snb_hd3000_0122_device,
     &v9x_snb_hd3000_0126_device
@@ -342,8 +345,8 @@ const V9X_HW16_OPS v9x_hw16 = {
      * alias 8086:2582, the 2E22's alias 8086:2E32,
      * the 0042's alias 8086:0046,
      * the 0412's aliases 8086:041E, 8086:0416 and 8086:0A0E, the 0162's
-     * aliases 8086:0166 and
-     * 8086:0152, 8086:0112 and its aliases 8086:0122 and 8086:0126 are
+     * aliases 8086:0166, 8086:0152 and 8086:0156,
+     * 8086:0112 and its aliases 8086:0122 and 8086:0126 are
      * claimed. */
     0u,
     0,

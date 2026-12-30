@@ -6,6 +6,10 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
+  (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
+  the HD 2500's limits. From one owner's DOS survey; not run on one yet
+  ([record](docs/decisions/2026-12-31-ivybridge-gt1-mobile-0156.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
   sliders work** in games that use DirectDraw's or Windows' brightness control. The
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
