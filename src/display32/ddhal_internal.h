@@ -888,6 +888,9 @@ int v9x_eg_flip_pending(void);
 int v9x_eg_flip_queues(void);
 int v9x_eg_set_display_start_now(DWORD byte_offset);
 void v9x_eg_flip_advance(void);
+/* The core's word for the page a queued flip is about to show, drawn: GDI's
+ * pointer goes into it (ddhal_core.c). */
+void v9x_flip_cursor_before_show(void);
 void v9x_eg_note_flip_done(void);
 void v9x_eg_scanout_reset(void);
 /* The Cezanne's DCN 2.1 HUBP0 and OTG0, in engines/soc15_scanout.c:
@@ -1130,6 +1133,9 @@ void v9x_vi_cp_note_dma(void);
  * (one read each, no wait). */
 void v9x_vi_frame_mark(DWORD *cp_fence, DWORD *dma_sequence);
 int v9x_vi_frame_done(DWORD cp_fence, DWORD dma_sequence);
+/* What the engines wrote, for the CPU to read, and what the CPU wrote, for
+ * the display (HDP's caches). */
+void v9x_vi_frame_visible(void);
 /* engines/eng_vi.c: the 4 MiB window's GPU address, as heap_address. */
 int v9x_vi_window_address(DWORD *high, DWORD *low);
 /* The Carrizo graphics CP, in engines/vi_cp.c, as Evergreen's above:

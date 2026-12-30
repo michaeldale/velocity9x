@@ -337,6 +337,38 @@ v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
                                  v9x_u32 serial, v9x_u32 limit);
 
 /*
+ * Whether one of GDI's pointer calls leaves every page alone. A program holds
+ * the screen and flips, and the HAL draws the pointer into each page it shows
+ * (velocity9x\flip_cursor.h). A move that all the same reads the pointer's
+ * block from GDI's page, draws and writes it back does harm: with that page
+ * hidden the card is drawing the next picture into it, and what it paints
+ * between the read and the write is lost to older pixels, black where the
+ * program had just cleared (flipblk.c, 114 of 118 frames on the HD 5450,
+ * docs\issues\2026-12-30-pointer-over-flipped-pages-square-and-missing.md).
+ * With it shown the pointer is out of the picture for part of the 3.3 ms a
+ * move takes. The next flip shows the new place anyway.
+ *
+ * So: never into a page that is not shown; and into the one shown only once
+ * V9X_SHADOW_REST_CALLS calls came without a flip, a program that has paused
+ * there, whose pointer has to go on moving.
+ *
+ * HOLD and FRONT and SERIAL as for v9x_shadow_redirect_draw; DRAWS: the HAL
+ * draws the pointer at each flip; PAGE: where the copies go, in 256-byte
+ * units.
+ */
+#define V9X_SHADOW_REST_CALLS 8u
+
+struct v9x_shadow_rest {
+    v9x_u32 serial_seen;  /* the flip serial at the last call */
+    v9x_u16 quiet_calls;  /* calls since a flip */
+};
+
+void v9x_shadow_rest_clear(struct v9x_shadow_rest *rest);
+v9x_u16 v9x_shadow_cursor_rests(struct v9x_shadow_rest *rest, v9x_u32 hold,
+                                v9x_u32 draws, v9x_u32 front, v9x_u16 page,
+                                v9x_u32 serial);
+
+/*
  * Whether an engine copy or fill must be finished before Blt returns,
  * because something of GDI's reads the screen straight after it.
  *

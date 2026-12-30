@@ -125,11 +125,11 @@ static void one(void *dd, const char *name, int pages, int when)
 {
     void *front = 0, *back = 0;
     DWORD d[31], caps[4], pitch, base;
-    int f, k, x, y, shown[2], bad[2], worst[2], old[2];
+    int f, k, x, y, shown[2], bad[2], worst[2], old[2], none[2];
     LARGE_INTEGER hz, a, b; DWORD us, usmax = 0, ussum = 0;
-    HRESULT hr; char line[300]; POINT pt;
+    HRESULT hr; char line[400]; POINT pt;
 
-    for (k = 0; k < 2; ++k) shown[k] = bad[k] = worst[k] = old[k] = 0;
+    for (k = 0; k < 2; ++k) shown[k] = bad[k] = worst[k] = old[k] = none[k] = 0;
     zero(d, 31); d[0] = 124; d[1] = 0x21; d[5] = (DWORD)(pages - 1); d[26] = 0x200 | 0x10 | 8 | 0x4000;
     hr = ((F3)VT(dd, 6))(dd, (DWORD)d, (DWORD)&front, 0);
     if (hr != 0) { wsprintfA(line, "%s: no chain %08lX", name, hr); put(line); return; }
@@ -142,7 +142,7 @@ static void one(void *dd, const char *name, int pages, int when)
     QueryPerformanceFrequency(&hz);
     SetCursorPos(300, 200); pump(); Sleep(50); SetCursorPos(320, 240); pump(); SetCursor(g_c1); Sleep(100); pump();
     for (f = 0; f < FRAMES; ++f) {
-        volatile WORD *page; int black = 0, other = 0, g;
+        volatile WORD *page; int black = 0, other = 0, white = 0, g;
         g_bg = 0x4000u + (unsigned)f + 1u;
         fill(back, 0);
         for (k = 0; k < f % 12; ++k) fill(back, 0);
@@ -161,18 +161,65 @@ static void one(void *dd, const char *name, int pages, int when)
         page = shown_page(); g = (DWORD)page == base ? 0 : 1;
         for (y = pt.y - 40; y < pt.y + 48; ++y) for (x = pt.x - 60; x < pt.x + 64; ++x) {
             WORD v = page[(DWORD)y * pitch + (DWORD)x];
-            if (v == 0) ++black; else if (v != BG && v != 0xFFFF) ++other;
+            if (v == 0) ++black; else if (v == 0xFFFF) ++white; else if (v != BG) ++other;
         }
         if (f < 3) continue;
         ++shown[g];
         if (black > 47) { ++bad[g]; if (black - 47 > worst[g]) worst[g] = black - 47; }
         if (other) ++old[g];
+        if (white == 0) ++none[g];
     }
-    wsprintfA(line, "%-34s GDI's page: %d of %d with black round the pointer, at most %d pixels, %d older picture | other pages: %d of %d, at most %d, %d older | move %lu us, longest %lu",
-              name, bad[0], shown[0], worst[0], old[0], bad[1], shown[1], worst[1], old[1], ussum / FRAMES, usmax);
+    wsprintfA(line, "%-34s GDI's page: %d of %d with black round the pointer, at most %d pixels, %d older picture, %d no pointer | other pages: %d of %d, at most %d, %d older, %d no pointer | move %lu us, longest %lu",
+              name, bad[0], shown[0], worst[0], old[0], none[0], bad[1], shown[1], worst[1], old[1], none[1], ussum / FRAMES, usmax);
     put(line);
     ((F0)VT(back, 2))(back);
     while (((F0)VT(front, 2))(front) != 0) { }
+    Sleep(100); pump();
+}
+
+/* White pixels in the whole page: 58 are one arrow. */
+static int whites(volatile WORD *page, DWORD pitch)
+{
+    int x, y, n = 0;
+    for (y = 40; y < 440; ++y) for (x = 80; x < 560; x += 2) { DWORD v = *(volatile DWORD *)(page + (DWORD)y * pitch + (DWORD)x); if ((v & 0xFFFFul) == 0xFFFFul) ++n; if ((v >> 16) == 0xFFFFul) ++n; }
+    return n;
+}
+
+/* A program that paints its pages once, pauses with the pointer moving, and
+ * flips on without painting: one arrow in the page shown, none left where the
+ * pointer has been. While it is paused on GDI's page the pointer has to
+ * follow the mouse. */
+static void paused(void *dd, const char *name, int pages)
+{
+    void *front = 0, *back = 0;
+    DWORD d[31], caps[4], pitch, base; int r, k, n, m, extra = 0, none = 0, shown = 0, most = 0, stuck = 0, tried = 0;
+    HRESULT hr; char line[300]; POINT pt; int b, w;
+
+    zero(d, 31); d[0] = 124; d[1] = 0x21; d[5] = (DWORD)(pages - 1); d[26] = 0x200 | 0x10 | 8 | 0x4000;
+    hr = ((F3)VT(dd, 6))(dd, (DWORD)d, (DWORD)&front, 0);
+    if (hr != 0) { wsprintfA(line, "%s: no chain %08lX", name, hr); put(line); return; }
+    zero(caps, 4); caps[0] = 4; ((F2)VT(front, 12))(front, (DWORD)caps, (DWORD)&back);
+    pitch = g_s->fb.pitch / 2ul; base = g_s->fb.linear_base; g_bg = 0x4210u;
+    for (k = 0; k < 2 * pages; ++k) { fill(back, BG); ((F2)VT(front, 11))(front, 0, 1); }
+    while (((F1)VT(front, 18))(front, 2) != 0) { }
+    for (r = 0; r < 9; ++r) {
+        /* The pause: on a page that is GDI's in one round of `pages`. */
+        for (m = 0; m < 20; ++m) { SetCursorPos(100 + (r * 37 + m * 9) % 420, 60 + (r * 23 + m * 5) % 340); Sleep(2); }
+        if ((DWORD)shown_page() == base) {
+            GetCursorPos(&pt); ++tried;
+            (void)cell(shown_page(), pitch, pt.x, pt.y, &b, &w);
+            if (w < 40) ++stuck;
+        }
+        for (k = 0; k < pages + (r & 1); ++k) {
+            ((F2)VT(front, 11))(front, 0, 1);
+            while (((F1)VT(front, 18))(front, 2) != 0) { }
+            n = whites(shown_page(), pitch); ++shown;
+            if (n == 0) ++none; else if (n > 58) { ++extra; if (n > most) most = n; }
+        }
+    }
+    wsprintfA(line, "%-34s %d pages: %d with more than one arrow (at most %d white pixels, one is 58), %d with none | paused on GDI's page %d times, the pointer did not follow %d", name, shown, extra, most, none, tried, stuck);
+    put(line);
+    ((F0)VT(back, 2))(back); while (((F0)VT(front, 2))(front) != 0) { }
     Sleep(100); pump();
 }
 
@@ -203,6 +250,8 @@ void __stdcall FlipPtrMain(void)
         one(dd, "2 pages, moves after drawing", 2, 2);
         one(dd, "3 pages, moves while drawing", 3, 1);
         one(dd, "3 pages, moves after drawing", 3, 2);
+        paused(dd, "2 pages, painted once, pauses", 2);
+        paused(dd, "3 pages, painted once, pauses", 3);
     }
     put("RESULT DONE");
     CloseHandle(g_out);

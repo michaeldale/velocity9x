@@ -666,6 +666,54 @@ static void test_no_redirect_without_a_hold_or_a_reachable_page(void)
     }
 }
 
+/* GDI's pointer calls leave the pages alone while a program flips and the
+ * HAL draws the pointer. */
+static void test_the_pointer_rests_while_a_program_flips(void)
+{
+    struct v9x_shadow_rest rest;
+    v9x_u16 call;
+
+    v9x_shadow_rest_clear(&rest);
+    /* The desktop, and a program whose pages get no pointer of the HAL's:
+     * as before. */
+    SHCHECK(v9x_shadow_cursor_rests(&rest, 0ul, 1ul, 0ul, 0u, 7ul) ==
+            V9X_FALSE);
+    SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 0ul, SH_FRONT, 0u, 7ul) ==
+            V9X_FALSE);
+
+    /* Another page is shown: GDI's is being drawn, however slowly. */
+    for (call = 0u; call < 40u; ++call) {
+        SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 1ul, SH_FRONT, 0u,
+                                        8ul) != V9X_FALSE);
+    }
+    /* GDI's own is shown by the next flip: at rest, until the program has
+     * paused there. */
+    for (call = 0u; call < V9X_SHADOW_REST_CALLS; ++call) {
+        SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 1ul, 0ul, 0u, 9ul) !=
+                V9X_FALSE);
+    }
+    SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 1ul, 0ul, 0u, 9ul) ==
+            V9X_FALSE);
+    SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 1ul, 0ul, 0u, 9ul) ==
+            V9X_FALSE);
+    /* It flips on. */
+    SHCHECK(v9x_shadow_cursor_rests(&rest, 1ul, 1ul, 0ul, 0u, 10ul) !=
+            V9X_FALSE);
+    /* GDI draws on over a program that stopped at another page: the copies
+     * go to that page (v9x_shadow_redirect_draw), and the pointer after the
+     * same pause. */
+    for (call = 0u; call < V9X_SHADOW_REST_CALLS; ++call) {
+        SHCHECK(v9x_shadow_cursor_rests(
+                    &rest, 1ul, 1ul, SH_FRONT,
+                    (v9x_u16)(SH_FRONT >> V9X_SHADOW_REDIRECT_PAGE_SHIFT),
+                    11ul) != V9X_FALSE);
+    }
+    SHCHECK(v9x_shadow_cursor_rests(
+                &rest, 1ul, 1ul, SH_FRONT,
+                (v9x_u16)(SH_FRONT >> V9X_SHADOW_REDIRECT_PAGE_SHIFT),
+                11ul) == V9X_FALSE);
+}
+
 /* An engine blit to the screen is waited for when GDI, or its cursor, is
  * about to read what it wrote. */
 static void test_a_blit_under_the_cursor_settles(void)
@@ -819,6 +867,7 @@ unsigned int v9x_run_shadow_tests(void)
     test_held_access_reads_the_box_it_will_copy();
     test_held_access_never_reads_over_its_own_drawing();
     test_a_blit_under_the_cursor_settles();
+    test_the_pointer_rests_while_a_program_flips();
     test_other_blits_stay_queued();
     test_draws_without_flips_go_to_the_page_on_screen();
     test_a_presenting_program_is_never_redirected();

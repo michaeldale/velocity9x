@@ -574,6 +574,33 @@ v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
     return redirect->page;
 }
 
+void v9x_shadow_rest_clear(struct v9x_shadow_rest *rest)
+{
+    rest->serial_seen = 0ul;
+    rest->quiet_calls = 0u;
+}
+
+v9x_u16 v9x_shadow_cursor_rests(struct v9x_shadow_rest *rest, v9x_u32 hold,
+                                v9x_u32 draws, v9x_u32 front, v9x_u16 page,
+                                v9x_u32 serial)
+{
+    if (serial != rest->serial_seen || hold == 0ul || draws == 0ul) {
+        rest->serial_seen = serial;
+        rest->quiet_calls = 0u;
+    }
+    if (hold == 0ul || draws == 0ul) {
+        return V9X_FALSE;
+    }
+    if (((v9x_u32)page << V9X_SHADOW_REDIRECT_PAGE_SHIFT) != front) {
+        return V9X_TRUE;
+    }
+    if (rest->quiet_calls >= V9X_SHADOW_REST_CALLS) {
+        return V9X_FALSE;
+    }
+    ++rest->quiet_calls;
+    return V9X_TRUE;
+}
+
 v9x_u16 v9x_shadow_blit_settles(v9x_u32 hold, v9x_u32 front,
                                 v9x_u32 destination, v9x_u32 visible,
                                 v9x_u16 cursor_shown)

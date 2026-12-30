@@ -6,6 +6,14 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`ati` package: full-screen games that use the Windows pointer show it cleanly.**
+  Moving the mouse while the card was drawing left old picture or a black square round
+  the pointer, on Radeons HD 5000 and later. On GCN Radeons the pointer was missing from
+  most pages of such games and is there now. In our tests on an HD 5450 and an HP
+  t630 both are gone, and a mouse move costs 0.04 to 0.18 ms where it took 3.3 or more. No
+  game has been run on it, nor the Ryzen whose owner reported it
+  ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
+
 ## 1.14.0 - 2026-12-30
 
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9

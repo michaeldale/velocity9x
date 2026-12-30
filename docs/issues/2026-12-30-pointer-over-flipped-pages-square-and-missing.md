@@ -107,14 +107,15 @@ waits for the fill. The mouse interrupt cannot wait for the card.
 the t630 with the same verdicts before and after. `Case640Copy` HIDDEN is among
 them, which it reports and does not fail. FS98 itself has not been run on the fix.
 
-## 2. No pointer at all where flips are queued
+## 2. No pointer at all where flips are queued (fixed, see 5)
 
 `v9x_flip_body` draws the pointer only where the engine does not queue its flips,
 as a queued frame may still be drawing. The GCN cards queue
 (`v9x_eg_queues`), and in the still cases above the t630 has no pointer in any of
 237 pages. So a full-screen program that flips and relies on the Windows pointer
-has none there, but for what GDI puts in its own page. The HD 4600 queues too, by
-reading; not run.
+has none there, but for what GDI puts in its own page. The HD 4600
+queues only while no pointer is shown (`v9x_hsw_flip_queues`), so it is not one of
+them, as an earlier version of this record had it by reading.
 
 ## 3. Gone for part of a refresh: shown on the Cezanne, gone from the test
 
@@ -208,18 +209,48 @@ that PC. What `flipptr.c` left there, up to 10 old pixels, is the same fault.
 GDI's, the pointer in GDI's page is seen by nobody until that page is flipped to, and
 where flips are not queued the HAL draws the pointer into it then. So the 16-bit side
 can leave the page alone and keep its own copy only. Where flips are queued (the
-t630, the HD 4600) the HAL draws none, and GDI's page is the only one with a pointer:
+t630) the HAL draws none, and GDI's page is the only one with a pointer:
 left alone, it would have none either, so section 2 has to be solved with it.
 
 Not looked into: with GDI's page on screen a move takes the pointer out and draws it
 again some way into those 3.3 ms, which by reading is a blink the eye may catch.
 
+## 5. The fix for the square and the queued cards
+
+- **The pointer calls leave every page alone while a program flips**
+  (`v9x_shadow_cursor_rests`): never into a page that is not shown, and into the one
+  shown only once eight calls came without a flip. A program that has paused there
+  still has a pointer that follows the mouse.
+- **What the pointer covers in a paused page goes into the HAL's record**
+  (`v9x_shadow_keep_under`), so the HAL takes it out when that page leaves the screen,
+  and a program that does not repaint keeps no arrow.
+- **On the queued cards the pointer goes in when the page is handed to the display**
+  (`v9x_flip_cursor_before_show`, from `v9x_eg_flip_release`): the card has drawn its
+  last pixel there and the monitor has not had its first.
+
+1.14.0's code before, a build of this branch after:
+
+| `flipblk.c`, GDI's page, pointer moved while drawing | HD 5450 | t630 |
+|---|---|---|
+| Older picture round the pointer, 2 pages | 114 of 118, now 0 | 113 of 118, now 0 |
+| Black round it, 2 pages | 3, now 0 | 3, now 0 |
+| 3 pages, older picture | 74 of 79, now 0 | 74 of 79, now 0 |
+| A move takes | 3.3 ms, now 0.04 | 3.6 ms, now 0.18 |
+
+- `flipptr.c`: the t630's still cases had no pointer in any of 237 pages and have it in
+  all now; both PCs read 0 in every column that counts a fault.
+- Pages painted once, the program pausing with the mouse moving, then flipping on: one
+  arrow in each of 22 and 31 pages, none left behind, and on GDI's page the pointer
+  followed each time.
+- `V9XCURSQ` passes on both, and the release probes read as on 1.14.0.
+
+Not run: M-VEYK4N's Cezanne, any game, and 32 bpp in these tests. On cards whose GDI
+has no copy of the desktop (NVIDIA, Intel) the DIB Engine works in the page itself at
+each move; whether the same race shows there was not looked at.
+
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- Section 4 in the driver, with host tests, then `flipblk.c` on the HD 5450, the t630
-  and the Cezanne.
+- Section 5 on the Cezanne, with Settlers IV.
 - FS98 on the fixes.
-- The old pixels beside a moving pointer on the Cezanne.
-- The pointer on queued flips.
