@@ -24162,6 +24162,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         if (v9x_hal->engine.pci_device ==
             (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT) {
             name = "Velocity9x GeForce 9500 GT";
+        } else if (v9x_hal->engine.pci_device ==
+                   (DWORD)V9X_PCI_DEVICE_G92_GEFORCEGTS250) {
+            name = "Velocity9x GeForce GTS 250";
         } else if (V9X_NVIDIA_IS_G92(v9x_hal->engine.pci_device)) {
             name = "Velocity9x GeForce 9800 GT";
         } else {
