@@ -244,7 +244,21 @@ again some way into those 3.3 ms, which by reading is a blink the eye may catch.
   followed each time.
 - `V9XCURSQ` passes on both, and the release probes read as on 1.14.0.
 
-Not run: M-VEYK4N's Cezanne, any game, 32 bpp in these tests, and the `nvidia` and `vbe`
+**The reporter's Cezanne, M-VEYK4N, 2026-12-31**, `6d1a3464c` before and `fcac8199a` after
+([before](../probe/pointer-over-flips-2026-12-30/flipblk-cezanne-before.txt),
+[after](../probe/pointer-over-flips-2026-12-30/flipblk-cezanne-fixed.txt)):
+
+| GDI's page, pointer moved while drawing | Before | After |
+|---|---|---|
+| 2 pages: black round it | 3 of 118, up to 146 pixels | 0 |
+| 2 pages: older picture | 114 of 118 | 0 |
+| 3 pages: older picture | 75 of 79 | 0 |
+| A move takes | 1.8 ms | 0.03 |
+
+The pointer is in every page and follows in every pause. The release probes pass but for
+V9XD32 `/bpp16`. The owner is asked to play Settlers IV.
+
+Not run: any game, 32 bpp in these tests, and the `nvidia` and `vbe`
 packages, which share the 16-bit half. Intel's has none of this and is worse off:
 [its own record](2026-12-30-intel-hd-pointer-over-flipped-pages.md).
 
@@ -252,5 +266,5 @@ Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2
 
 ## Next
 
-- Section 5 on the Cezanne, with Settlers IV.
+- Settlers IV on the Cezanne, by its owner.
 - FS98 on the fixes.

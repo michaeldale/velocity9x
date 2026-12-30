@@ -10,9 +10,9 @@ build identifier so exact guest-tested binaries remain traceable.
   show it cleanly.**
   Moving the mouse while the card was drawing left old picture or a black square round
   the pointer. On GCN Radeons the pointer was missing from
-  most pages of such games and is there now. In our tests on an HD 5450 and an HP
-  t630 both are gone, and a mouse move costs 0.04 to 0.18 ms where it took 3.3 or more. No
-  game has been run on it, no NVIDIA card, nor the Ryzen whose owner reported it.
+  most pages of such games and is there now. In our tests on an HD 5450, an HP
+  t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
+  0.03 to 0.18 ms where it took 1.8 or more. No game and no NVIDIA card has been run on it.
   Intel HD Graphics are not helped by it
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 
