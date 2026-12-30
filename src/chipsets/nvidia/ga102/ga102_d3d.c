@@ -291,6 +291,10 @@ static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
     }
 }
 
+/* S_R_G_B_CONVERSION, bit 150 of the header: before the filter, and not of
+ * alpha. */
+#define V9X_GA102_D3D_HEADER_SRGB    0x00400000ul
+
 int v9x_ga102_d3d_header(v9x_u32 *header,
                          const struct v9x_ga102_d3d_texture *texture)
 {
@@ -332,7 +336,9 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
         header[2] = V9X_GA102_D3D_VERSION_PITCH;
         header[3] = V9X_GA102_D3D_QUALITY |
                     (texture->pitch >> V9X_GA102_D3D_PITCH_SHIFT);
-        header[4] = V9X_GA102_D3D_2D_NO_MIPMAP | (texture->width - 1ul);
+        header[4] = V9X_GA102_D3D_2D_NO_MIPMAP | (texture->width - 1ul) |
+                    (texture->srgb != 0ul ? V9X_GA102_D3D_HEADER_SRGB :
+                                            0ul);
         header[7] = 0ul;
         return 1;
     }
@@ -346,7 +352,8 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
     header[3] = V9X_GA102_D3D_QUALITY |
                 (texture->block << V9X_GA102_D3D_BLOCK_SHIFT) |
                 (last << V9X_GA102_D3D_LEVELS_SHIFT);
-    header[4] = type | (texture->width - 1ul);
+    header[4] = type | (texture->width - 1ul) |
+                (texture->srgb != 0ul ? V9X_GA102_D3D_HEADER_SRGB : 0ul);
     if (texture->depth != 0ul) {
         header[5] |= (texture->depth - 1ul) << V9X_GA102_D3D_DEPTH_SHIFT;
     }
@@ -922,6 +929,7 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_DEPTH_BIAS_CONTROL   0x1110ul
 #define V9X_GA102_D3D_ATTRIBUTE            0x1160ul
 #define V9X_GA102_D3D_ZETA_SPARSE          0x1208ul
+#define V9X_GA102_D3D_SRGB_WRITE           0x15b8ul
 #define V9X_GA102_D3D_CT_SELECT            0x121cul
 #define V9X_GA102_D3D_ZETA_SIZE            0x1228ul
 #define V9X_GA102_D3D_BLEND_PER_TARGET     0x12e4ul
@@ -1081,6 +1089,9 @@ static void v9x_ga102_d3d_push_zeta(struct v9x_ga102_push *push,
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 1ul);
 }
 
+/* A8RL8GL8BL8: A8R8G8B8 with the three as sRGB. */
+#define V9X_GA102_D3D_FORMAT_SRGB    0xd0ul
+
 /* The class's number for a target of format, 0 for one it is not given. */
 static v9x_u32 v9x_ga102_d3d_target_code(v9x_u32 format)
 {
@@ -1097,7 +1108,7 @@ static v9x_u32 v9x_ga102_d3d_target_code(v9x_u32 format)
 /* The one colour target, and the surface clip its size. */
 static void v9x_ga102_d3d_push_colour(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *target,
-    v9x_u32 format)
+    v9x_u32 format, v9x_u32 srgb)
 {
     v9x_u32 run[9];
 
@@ -1110,7 +1121,8 @@ static void v9x_ga102_d3d_push_colour(
     run[1] = target->address;
     run[2] = target->pitch / v9x_ga102_d3d_texel_bytes(format);
     run[3] = target->height;
-    run[4] = v9x_ga102_d3d_target_code(format);
+    run[4] = srgb != 0ul ? V9X_GA102_D3D_FORMAT_SRGB :
+                           v9x_ga102_d3d_target_code(format);
     run[5] = target->block << V9X_GA102_D3D_BLOCK_HEIGHT_SHIFT;
     run[6] = 1ul;
     run[7] = v9x_ga102_d3d_layer(target);
@@ -1118,6 +1130,8 @@ static void v9x_ga102_d3d_push_colour(
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_COLOR_TARGET,
                                                0ul), run, 9ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CT_SELECT, 1ul);
+    v9x_ga102_d3d_set(push, V9X_GA102_D3D_SRGB_WRITE,
+                      srgb != 0ul ? 1ul : 0ul);
 }
 
 static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
@@ -1126,7 +1140,8 @@ static void v9x_ga102_d3d_push_target(struct v9x_ga102_push *push,
     const struct v9x_ga102_d3d_surface *target = &state->target;
     v9x_u32 run[6];
 
-    v9x_ga102_d3d_push_colour(push, target, state->target_format);
+    v9x_ga102_d3d_push_colour(push, target, state->target_format,
+                              state->target_srgb);
     /* Clip space to pixels: scale by half the size, then add it. */
     run[0] = v9x_ga102_d3d_bits((float)(long)target->width * 0.5f);
     run[1] = v9x_ga102_d3d_bits((float)(long)target->height * 0.5f);
@@ -1650,7 +1665,8 @@ v9x_status v9x_ga102_d3d_push_clear_colour(
         rect->y1 > target->height) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    v9x_ga102_d3d_push_colour(push, target, format);
+    /* A clear's colour is stored as it is given. */
+    v9x_ga102_d3d_push_colour(push, target, format, 0ul);
     /* No Z buffer: the last one may be smaller than the target. */
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 0ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLEAR_CONTROL,

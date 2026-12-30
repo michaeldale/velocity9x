@@ -136,6 +136,33 @@ static v9x_u32 v9x_d3d_caps8_add(V9X_D3D_FORMAT8 *list, v9x_u32 count,
     return count + 1ul;
 }
 
+void v9x_d3d_caps8_srgb(V9X_D3D_FORMAT8 *list, v9x_u32 count)
+{
+    v9x_u32 targets = V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET |
+                      V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET |
+                      V9X_D3DFORMAT_OP_OFFSCREEN_RENDERTARGET;
+    v9x_u32 i;
+
+    for (i = 0ul; i < count; ++i) {
+        switch (list[i].format) {
+        case V9X_D3DFMT_A8R8G8B8:
+        case V9X_D3DFMT_X8R8G8B8:
+        case V9X_D3DFMT_DXT1:
+        case V9X_D3DFMT_DXT3:
+        case V9X_D3DFMT_DXT5:
+            if ((list[i].operations & V9X_D3DFORMAT_OP_TEXTURE) != 0ul) {
+                list[i].operations |= V9X_D3DFORMAT_OP_SRGBREAD;
+            }
+            if ((list[i].operations & targets) != 0ul) {
+                list[i].operations |= V9X_D3DFORMAT_OP_SRGBWRITE;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
                               v9x_u32 renders, v9x_u32 depth16_bits,
                               v9x_u32 depth32_bits, v9x_u32 stencil_bits,

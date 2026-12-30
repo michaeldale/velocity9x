@@ -54,6 +54,8 @@
 #define V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET 0x00000100ul
 #define V9X_D3DFORMAT_OP_DISPLAYMODE              0x00000400ul
 #define V9X_D3DFORMAT_OP_3DACCELERATION           0x00000800ul
+#define V9X_D3DFORMAT_OP_SRGBREAD                 0x00008000ul
+#define V9X_D3DFORMAT_OP_SRGBWRITE                0x00100000ul
 
 /*
  * The DX8 forms of four DX7 cap words, matched to what the runtime makes
@@ -90,6 +92,10 @@ typedef struct v9x_d3d_format8 {
 #define V9X_D3D_RENDERS_32 0x2ul
 /* With RENDERS_32: A8R8G8B8 as well, its alpha kept (framebuffer alpha). */
 #define V9X_D3D_RENDERS_32_ALPHA 0x4ul
+
+/* DirectX 9's sRGB (limits.srgb) added to the list's 8-bit formats: read where
+ * one is a texture, written where it is a target. */
+void v9x_d3d_caps8_srgb(V9X_D3D_FORMAT8 *list, v9x_u32 count);
 
 /*
  * The format list: every texture format (D3DFORMATs, zeros skipped), the

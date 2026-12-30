@@ -91,6 +91,7 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->depth_bias = raw->depth_bias;
     draw->slope_bias = raw->slope_bias;
     draw->texture.lod_bias = raw->texture_lod_bias;
+    draw->texture.srgb = 0ul;
     draw->texture.address_u = v9x_d3d_state_axis(raw->texture_address_u);
     draw->texture.address_v = v9x_d3d_state_axis(raw->texture_address_v);
     draw->texture.anisotropy = raw->texture_anisotropy;

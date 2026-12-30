@@ -121,6 +121,34 @@ static void format_tests(void)
 
     /* A 16 bpp-only engine with no 32-bit depth: no X8R8G8B8 display
      * format beyond its texture, no D24X8. */
+    /* sRGB: DXT1 read, X8R8G8B8 and A8R8G8B8 written and, where they are
+     * textures, read; nothing of the 16-bit formats. */
+    {
+        static const v9x_u32 some[4] = {
+            V9X_D3DFMT_A8R8G8B8, V9X_D3DFMT_R5G6B5, V9X_D3DFMT_DXT1,
+            V9X_D3DFMT_A1R5G5B5
+        };
+        V9X_D3D_FORMAT8 before[16];
+        V9X_D3D_FORMAT8 after[16];
+        v9x_u32 k;
+        v9x_u32 want;
+
+        n = v9x_d3d_caps8_formats(some, 4ul,
+                                  V9X_D3D_RENDERS_16 | V9X_D3D_RENDERS_32 |
+                                      V9X_D3D_RENDERS_32_ALPHA,
+                                  16ul, 0ul, 0ul, before, 16ul);
+        for (k = 0ul; k < n; ++k) {
+            after[k] = before[k];
+        }
+        v9x_d3d_caps8_srgb(after, n);
+        for (k = 0ul; k < n; ++k) {
+            want = before[k].format == V9X_D3DFMT_A8R8G8B8 ? 0x108000ul :
+                   before[k].format == V9X_D3DFMT_X8R8G8B8 ? 0x100000ul :
+                   before[k].format == V9X_D3DFMT_DXT1 ? 0x8000ul : 0ul;
+            CHECK(after[k].format == before[k].format &&
+                  (after[k].operations ^ before[k].operations) == want);
+        }
+    }
     n = v9x_d3d_caps8_formats(textures, 3ul, V9X_D3D_RENDERS_16, 16ul, 0ul,
                               0ul, list, 16ul);
     CHECK(n == 4ul && find(list, n, V9X_D3DFMT_X8R8G8B8) == 0 &&

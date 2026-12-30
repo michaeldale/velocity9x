@@ -3,10 +3,10 @@
 Date: 2026-12-29. Status: done 2026-12-30, all eight slices on the card:
 V9XD32, V9XD9 (pixel shader 3.0 claimed) and V9XTNLP pass, and 3DMark 2001 SE
 runs whole, Nature included. Half-Life 2's opening holds 29 frames a second at
-1920x1080. Left out: buffers that stay on the card, vertex shaders 3.0, and
-sRGB, which
+1920x1080. Left out: buffers that stay on the card and vertex shaders 3.0. sRGB,
+which was in no slice, came after:
 [Portal in DirectX 9 mode](../issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)
-seems to want.
+needed it.
 
 Asked for by Michael on 2026-12-29: bring the RTX 3080's Direct3D up to what
 the HD 4600 does. This is Step 6 of [nvidia-ga102-3d.md](nvidia-ga102-3d.md)

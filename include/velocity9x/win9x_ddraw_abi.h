@@ -1378,6 +1378,7 @@ typedef char v9x_assert_d3dcaps9_size[
 /* D3DRS_COLORWRITEENABLE 168 and BLENDOP 171 (DirectX 8's numbers too),
  * BLENDFACTOR 193 (d3d9types.h). */
 #define V9X_D3DRS_COLORWRITEENABLE      168ul
+#define V9X_D3DRS_SRGBWRITEENABLE       194ul
 #define V9X_D3DRS_BLENDOP               171ul
 #define V9X_D3DRS_BLENDFACTOR           193ul
 /* D3DRS_SLOPESCALEDEPTHBIAS 175 and DEPTHBIAS 195 (d3d9types.h), floats;
