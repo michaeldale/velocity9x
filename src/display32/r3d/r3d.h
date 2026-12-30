@@ -502,7 +502,8 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
  * nothing is left, -1 for a sz that is not finite. sz, rhw and the
  * position are linear in screen space, so the cut is where sz crosses
  * the plane along an edge; coordinates are perspective-correct there,
- * as at a screen edge (v9x_r3d_clip_triangle).
+ * as at a screen edge (v9x_r3d_clip_triangle). A corner past a plane by no
+ * more than rounding is put on it, not cut.
  */
 int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count);
 int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,

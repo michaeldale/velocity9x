@@ -201,6 +201,10 @@ struct v9x_ts_program {
     v9x_u32 depth;                  /* the register whose x is the */
                                     /* pixel's depth, or NO_DEPTH  */
     v9x_u32 kills;                  /* DB_SHADER_CONTROL KILL_ENABLE */
+    /* ts_ps20.c's programs only: the table's first rows, of which the last
+     * is read; none past them is, but the fog colour's of a pixel shader and
+     * a vertex shader's figures (ts_ps20.h, ts_vs.h). */
+    v9x_u32 constant_rows;
     /* 3.0: the registers the pixel's position and its triangle's facing
      * are loaded in, or NO_REGISTER; and the stack its flow needs. */
     v9x_u32 position;

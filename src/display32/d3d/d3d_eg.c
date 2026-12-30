@@ -931,6 +931,7 @@ typedef struct v9x_d3d_eg_program {
     DWORD stack;        /* and position and face, eg_3d.h's */
     DWORD position;
     DWORD face;
+    DWORD constant_rows;    /* ts_ps11.h: a DirectX 9 one's only */
     DWORD input_count;
     v9x_u8 input[V9X_EG_PS11_INPUTS_MAX];
 } V9X_D3D_EG_PROGRAM;
@@ -991,6 +992,7 @@ static void v9x_d3d_eg_program_keep(V9X_D3D_EG_PROGRAM *entry,
     entry->kills = v9x_d3d_eg_list.kills;
     entry->depth = v9x_d3d_eg_list.depth != V9X_TS_NO_DEPTH ? 1ul : 0ul;
     entry->stack = v9x_d3d_eg_list.stack;
+    entry->constant_rows = v9x_d3d_eg_list.constant_rows;
     entry->position = v9x_d3d_eg_list.position != V9X_TS_NO_REGISTER ?
                       v9x_d3d_eg_list.position + 1ul : 0ul;
     entry->face = v9x_d3d_eg_list.face != V9X_TS_NO_REGISTER ?
@@ -1053,29 +1055,61 @@ static void v9x_d3d_eg_table_fog(DWORD color)
     v9x_d3d_eg_fog_floats(color, v9x_d3d_eg_table + V9X_TS_PS11_FOG * 4ul);
 }
 
+/* bytes from memory to the arena, the last dword filled out with zeros. */
+static void v9x_d3d_eg_arena_put(volatile DWORD *linear, const void *memory,
+                                 DWORD bytes)
+{
+    const v9x_u8 *from = (const v9x_u8 *)memory;
+    DWORD whole = bytes / 4ul;
+    DWORD tail = 0ul;
+    DWORD index;
+
+    for (index = 0ul; index < whole; ++index) {
+        linear[index] = ((const DWORD *)from)[index];
+    }
+    for (index = 0ul; index < (bytes & 3ul); ++index) {
+        tail |= (DWORD)from[4ul * whole + index] << (8u * (unsigned)index);
+    }
+    if ((bytes & 3ul) != 0ul) {
+        linear[whole] = tail;
+    }
+}
+
+/* The part of a table its program reads: its first rows, and four dwords
+ * at extra when that is not 0. The rest of its place keeps what was there,
+ * which nothing reads: a whole table was 768 bytes to 4 KB a draw. */
+static void v9x_d3d_eg_table_put(volatile DWORD *linear, const v9x_u32 *table,
+                                 DWORD rows, DWORD extra)
+{
+    v9x_d3d_eg_arena_put(linear, table, rows * 16ul);
+    if (extra != 0ul) {
+        v9x_d3d_eg_arena_put(linear + extra, table + extra, 16ul);
+    }
+}
+
 /*
  * Room in the arena for a batch under a translated program: its table of
- * table_dwords constants, written here, and vertex_bytes after them, at
+ * table_dwords constants, of which it reads rows and extra
+ * (v9x_d3d_eg_table_put), written here, and vertex_bytes after them, at
  * linear. One piece, so that the arena never wraps, and is never drained,
  * between the two.
  */
 static int v9x_d3d_eg_program_space(const v9x_u32 *table,
                                     DWORD table_dwords,
+                                    DWORD rows,
+                                    DWORD extra,
                                     DWORD vertex_bytes,
                                     struct v9x_eg_3d_state *state,
                                     struct v9x_eg_3d_ps11 *ps11,
                                     volatile DWORD **linear)
 {
     DWORD gpu;
-    DWORD index;
 
     if (!v9x_eg_cp_vertex_space(table_dwords * 4ul + vertex_bytes, linear,
                                 &gpu)) {
         return 0;
     }
-    for (index = 0ul; index < table_dwords; ++index) {
-        (*linear)[index] = table[index];
-    }
+    v9x_d3d_eg_table_put(*linear, table, rows, extra);
     *linear += table_dwords;
     ps11->constants_gpu = gpu;
     ps11->constants_bytes = table_dwords * 4ul;
@@ -1204,6 +1238,7 @@ static int v9x_d3d_eg_draw_two(const V9X_R3D_DRAW *draw,
                 V9X_D3D_EG_CHUNK_TRIANGLES : triangle_count;
         if (!v9x_d3d_eg_program_space(v9x_d3d_eg_table,
                                       V9X_TS_PS11_TABLE_DWORDS,
+                                      V9X_TS_PS11_TABLE_DWORDS / 4ul, 0ul,
                                       chunk * 3ul * V9X_EG_TWO_STRIDE,
                                       &state, &ps11, &linear)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1258,6 +1293,8 @@ typedef struct v9x_d3d_eg_run {
     const V9X_D3D_EG_PROGRAM *entry;
     const v9x_u32 *table;
     DWORD table_dwords;
+    DWORD table_rows;       /* v9x_d3d_eg_table_put's */
+    DWORD table_extra;
     DWORD floats;
 } V9X_D3D_EG_RUN;
 
@@ -1321,8 +1358,10 @@ static int v9x_d3d_eg_send_wide(V9X_D3D_EG_RUN *run, const float *vertices,
     if (triangle_count == 0ul) {
         return 1;
     }
-    if (!v9x_d3d_eg_program_space(run->table, run->table_dwords, dwords * 4ul,
-                                  &run->state, &run->ps11, &linear)) {
+    if (!v9x_d3d_eg_program_space(run->table, run->table_dwords,
+                                  run->table_rows, run->table_extra,
+                                  dwords * 4ul, &run->state, &run->ps11,
+                                  &linear)) {
         return 0;
     }
     for (index = 0ul; index < dwords; ++index) {
@@ -1484,6 +1523,8 @@ static int v9x_d3d_eg_draw_shader(const V9X_R3D_DRAW *draw,
     run.entry = entry;
     run.table = v9x_d3d_eg_table;
     run.table_dwords = V9X_TS_PS11_TABLE_DWORDS;
+    run.table_rows = V9X_TS_PS11_TABLE_DWORDS / 4ul;
+    run.table_extra = 0ul;
     run.floats = V9X_R3D_SHADER_FLOATS;
     V9X_TIME_END(V9X_TIME_DECODE, started);
 
@@ -1520,6 +1561,7 @@ typedef struct v9x_d3d_eg_vs {
     DWORD serial;
     struct v9x_ts_vs_desc desc;
     struct v9x_ts_vs_info info;
+    DWORD constant_rows;
     DWORD gpu;
     DWORD gprs;
 } V9X_D3D_EG_VS;
@@ -1728,6 +1770,9 @@ static int v9x_d3d_eg_prepare9(const V9X_R3D_DRAW *draw,
     run->ps11.export_count = V9X_EG_WIDE9_PARAMS;
     run->table = v9x_d3d_eg_table9;
     run->table_dwords = v9x_ts_ps20_table_dwords(shader->program);
+    run->table_rows = run->entry->constant_rows;
+    run->table_extra = key.fog != 0ul ?
+                       v9x_ts_ps20_table_fog(shader->program) : 0ul;
     run->floats = V9X_R3D_SHADER9_FLOATS;
     return 1;
 }
@@ -1848,31 +1893,12 @@ static const V9X_D3D_EG_VS *v9x_d3d_eg_vertex_program(
         entry->desc = desc;
         entry->info = info;
         entry->gpu = gpu;
+        entry->constant_rows = v9x_d3d_eg_list.constant_rows;
         entry->gprs = v9x_d3d_eg_list.gprs;
         v9x_d3d_eg_vs9_count = index + 1ul;
         v9x_d3d_eg_vs9_last = index;
     }
     return entry;
-}
-
-/* bytes from memory to the arena, the last dword filled out with zeros. */
-static void v9x_d3d_eg_arena_put(volatile DWORD *linear, const void *memory,
-                                 DWORD bytes)
-{
-    const v9x_u8 *from = (const v9x_u8 *)memory;
-    DWORD whole = bytes / 4ul;
-    DWORD tail = 0ul;
-    DWORD index;
-
-    for (index = 0ul; index < whole; ++index) {
-        linear[index] = ((const DWORD *)from)[index];
-    }
-    for (index = 0ul; index < (bytes & 3ul); ++index) {
-        tail |= (DWORD)from[4ul * whole + index] << (8u * (unsigned)index);
-    }
-    if ((bytes & 3ul) != 0ul) {
-        linear[whole] = tail;
-    }
 }
 
 static v9x_u32 v9x_d3d_eg_bits(float value)
@@ -1886,16 +1912,20 @@ static v9x_u32 v9x_d3d_eg_bits(float value)
     return x.u;
 }
 
-/* The program's constants and, for a point or table fog, their figures. */
-static DWORD v9x_d3d_eg_vertex_table(const struct v9x_d3d_vs9 *vs,
-                                     const struct v9x_ts_vs_info *info)
+/* The program's constants into linear and, for a point or table fog, their
+ * figures: the rows it reads of the table's place. */
+static void v9x_d3d_eg_vertex_table(const struct v9x_d3d_vs9 *vs,
+                                    const V9X_D3D_EG_VS *program,
+                                    volatile DWORD *linear)
 {
     DWORD n;
 
     v9x_ts_vs_constants(vs->program, vs->constants, V9X_TS_VS_CONSTS,
-                        info->constants, v9x_d3d_eg_vs_table);
-    if (info->constants > V9X_TS_VS_CONSTS) {
-        for (n = 4ul * V9X_TS_VS_CONSTS; n < V9X_TS_VS_TABLE_DWORDS; ++n) {
+                        program->constant_rows, v9x_d3d_eg_vs_table);
+    v9x_d3d_eg_arena_put(linear, v9x_d3d_eg_vs_table,
+                         program->constant_rows * 16ul);
+    if (program->info.constants > V9X_TS_VS_CONSTS) {
+        for (n = 4ul * V9X_TS_VS_POINT; n < 4ul * V9X_TS_VS_SIZE + 4ul; ++n) {
             v9x_d3d_eg_vs_table[n] = 0ul;
         }
         for (n = 0ul; n < 5ul; ++n) {
@@ -1906,8 +1936,10 @@ static DWORD v9x_d3d_eg_vertex_table(const struct v9x_d3d_vs9 *vs,
             v9x_d3d_eg_vs_table[4ul * V9X_TS_VS_SIZE + 1ul + n] =
                 v9x_d3d_eg_bits(vs->fog_fig[n]);
         }
+        v9x_d3d_eg_arena_put(linear + 4ul * V9X_TS_VS_POINT,
+                             v9x_d3d_eg_vs_table + 4ul * V9X_TS_VS_POINT,
+                             32ul);
     }
-    return info->constants * 16ul;
 }
 
 /* The viewport's scales, offsets and depth range, y going down the screen,
@@ -2002,7 +2034,7 @@ static int v9x_d3d_eg_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     /* Where each part goes. */
     table_bytes = run.table_dwords * 4ul;
     vs_at = V9X_D3D_EG_VS_ALIGN(table_bytes);
-    vs_bytes = v9x_d3d_eg_vertex_table(vs, &program->info);
+    vs_bytes = program->info.constants * 16ul;
     total = vs_at + V9X_D3D_EG_VS_ALIGN(vs_bytes);
     for (n = 0ul; n < V9X_D3D_VS9_STREAMS; ++n) {
         at[n] = total;
@@ -2032,9 +2064,8 @@ static int v9x_d3d_eg_draw_shader9_vs(const V9X_R3D_DRAW *draw,
         return -6;
     }
 
-    v9x_d3d_eg_arena_put(linear, run.table, table_bytes);
-    v9x_d3d_eg_arena_put(linear + vs_at / 4ul, v9x_d3d_eg_vs_table,
-                         vs_bytes);
+    v9x_d3d_eg_table_put(linear, run.table, run.table_rows, run.table_extra);
+    v9x_d3d_eg_vertex_table(vs, program, linear + vs_at / 4ul);
     run.ps11.constants_gpu = gpu;
     run.ps11.constants_bytes = table_bytes;
     vertex.constants_gpu = gpu + vs_at;

@@ -23,7 +23,9 @@ static unsigned int failures = 0u;
 #define DELAY_MASK (0xful << DELAY_SHIFT)
 #define WAIT_MASK (0x3ful << 20)
 
-#define PROGRAM_MAX 1024ul
+/* A vector's branch goes 250 instructions either way at most. */
+#define BRANCH_AT 251ul
+#define PROGRAM_MAX (2ul * BRANCH_AT * V9X_GA102_SH_WORDS)
 
 static struct v9x_ga102_sh sh;
 static v9x_u32 words[PROGRAM_MAX];
@@ -92,10 +94,49 @@ static void encode(const struct ga102_sh_vector *v)
     case GA102_VEC_KILL:
         v9x_ga102_sh_kill(&sh);
         break;
+    case GA102_VEC_TXD:
+        v9x_ga102_sh_tex_gradients(&sh, a[0], a[1], a[2], a[3], a[4], a[5],
+                                   a[6], a[7]);
+        break;
+    case GA102_VEC_SHFL:
+        v9x_ga102_sh_neighbour(&sh, a[0], a[1], a[2]);
+        break;
+    case GA102_VEC_FSWZ:
+        v9x_ga102_sh_difference(&sh, a[0], a[1], a[2], a[3]);
+        break;
+    case GA102_VEC_ANY:
+        v9x_ga102_sh_any(&sh, a[0], a[1]);
+        break;
+    case GA102_VEC_NOP:
+        (void)v9x_ga102_sh_label(&sh);
+        break;
     default:
         v9x_ga102_sh_exit(&sh);
         break;
     }
+}
+
+/* A branch among labels, to the one a[0] words from it, or to itself. */
+static const v9x_u32 *encode_branch(const struct ga102_sh_vector *v)
+{
+    v9x_u32 to = BRANCH_AT * V9X_GA102_SH_WORDS + v->a[0];
+    v9x_u32 branch = 0ul;
+    v9x_u32 index;
+
+    v9x_ga102_sh_init(&sh, words, PROGRAM_MAX);
+    for (index = 0ul; index < 2ul * BRANCH_AT; ++index) {
+        if (index != BRANCH_AT) {
+            (void)v9x_ga102_sh_label(&sh);
+            continue;
+        }
+        if (v->guard != V9X_GA102_SH_PT) {
+            v9x_ga102_sh_predicate(&sh, v->guard);
+        }
+        branch = v9x_ga102_sh_branch(&sh);
+    }
+    v9x_ga102_sh_target(&sh, branch, to);
+    CHECK(!sh.invalid && !sh.overflow);
+    return words + branch;
 }
 
 static void test_words(void)
@@ -103,20 +144,25 @@ static void test_words(void)
     v9x_u32 count = sizeof(ga102_sh_vectors) / sizeof(ga102_sh_vectors[0]);
     v9x_u32 index;
     const struct ga102_sh_vector *v;
+    const v9x_u32 *w;
 
     CHECK(count > 100ul);
     for (index = 0ul; index < count; ++index) {
         v = &ga102_sh_vectors[index];
-        v9x_ga102_sh_init(&sh, words, V9X_GA102_SH_WORDS);
-        encode(v);
-        if (sh.count != 4ul || sh.invalid || sh.overflow ||
-            words[0] != v->words[0] || words[1] != v->words[1] ||
-            words[2] != v->words[2] ||
-            (words[3] & NOT_SCHEDULE) != v->words[3]) {
+        w = words;
+        if (v->op == GA102_VEC_BRA) {
+            w = encode_branch(v);
+        } else {
+            v9x_ga102_sh_init(&sh, words, V9X_GA102_SH_WORDS);
+            encode(v);
+            CHECK(sh.count == 4ul && !sh.invalid && !sh.overflow);
+        }
+        if (w[0] != v->words[0] || w[1] != v->words[1] ||
+            w[2] != v->words[2] || (w[3] & NOT_SCHEDULE) != v->words[3]) {
             printf("FAIL ga102 vector %lu, op %u: %08lx %08lx %08lx %08lx\n",
-                   (unsigned long)index, v->op, (unsigned long)words[0],
-                   (unsigned long)words[1], (unsigned long)words[2],
-                   (unsigned long)words[3]);
+                   (unsigned long)index, v->op, (unsigned long)w[0],
+                   (unsigned long)w[1], (unsigned long)w[2],
+                   (unsigned long)w[3]);
             ++failures;
         }
     }
@@ -210,7 +256,7 @@ static void random_instruction(void)
     v9x_u32 d = pick(12ul);
     v9x_u32 a = pick(12ul);
     v9x_u32 b = pick(12ul);
-    v9x_u32 op = pick(14ul);
+    v9x_u32 op = pick(18ul);
 
     if (pick(5ul) == 0ul) {
         v9x_ga102_sh_predicate(&sh, pick(3ul) | (pick(2ul) << 3));
@@ -258,6 +304,19 @@ static void random_instruction(void)
                          3ul, V9X_GA102_SH_TEX_CUBE, V9X_GA102_SH_LOD_BIAS,
                          0xful, 0ul);
         break;
+    case 13:
+        v9x_ga102_sh_neighbour(&sh, d, a, V9X_GA102_SH_ACROSS);
+        break;
+    case 14:
+        v9x_ga102_sh_difference(&sh, d, a, b, V9X_GA102_SH_DOWN);
+        break;
+    case 15:
+        v9x_ga102_sh_any(&sh, pick(3ul), pick(3ul));
+        break;
+    case 16:
+        v9x_ga102_sh_tex_gradients(&sh, d & 2ul, 4ul + (d & 2ul), a & ~1ul,
+                                   b & ~3ul, 0ul, 3ul, 0xful, 0ul);
+        break;
     default:
         /* Colour in one half of the registers, coordinates anywhere. */
         v9x_ga102_sh_tex(&sh, d & 2ul, 4ul + (d & 2ul), a & ~1ul,
@@ -298,6 +357,92 @@ static void test_random_programs(void)
         }
     }
     CHECK(caught > 100ul);
+}
+
+/* A loop of three turns that is left early by a value, with a wait for each
+ * kind of result in front of the label and the branch: scheduled whichever
+ * way it goes, and run by the model. */
+static void test_flow(void)
+{
+    static struct ga102_sim quad[4];
+    v9x_u32 top;
+    v9x_u32 out;
+    v9x_u32 back;
+    v9x_u32 lane;
+    v9x_u32 index;
+
+    begin();
+    v9x_ga102_sh_mov(&sh, V9X_GA102_SH_R(0), V9X_GA102_SH_RZ);
+    v9x_ga102_sh_imm(&sh, 0x40400000ul);
+    v9x_ga102_sh_mov(&sh, V9X_GA102_SH_R(1), V9X_GA102_SH_IMM);
+    top = v9x_ga102_sh_label(&sh);
+    /* R0 = 2^R0, R1 = R1 - 1, until R0 passes 3 or R1 is 0. */
+    v9x_ga102_sh_mufu(&sh, V9X_GA102_SH_R(0), V9X_GA102_SH_MUFU_EX2,
+                      V9X_GA102_SH_R(0));
+    v9x_ga102_sh_fsetp(&sh, 1ul, V9X_GA102_SH_CC_GT, V9X_GA102_SH_R(0),
+                       V9X_GA102_SH_C(0, 0));
+    v9x_ga102_sh_any(&sh, 1ul, 1ul);
+    v9x_ga102_sh_predicate(&sh, 1ul);
+    out = v9x_ga102_sh_branch(&sh);
+    v9x_ga102_sh_imm(&sh, 0xbf800000ul);
+    v9x_ga102_sh_fadd(&sh, V9X_GA102_SH_R(1), V9X_GA102_SH_R(1),
+                      V9X_GA102_SH_IMM);
+    v9x_ga102_sh_fsetp(&sh, 0ul, V9X_GA102_SH_CC_GT, V9X_GA102_SH_R(1),
+                       V9X_GA102_SH_RZ);
+    v9x_ga102_sh_predicate(&sh, 0ul);
+    back = v9x_ga102_sh_branch(&sh);
+    v9x_ga102_sh_target(&sh, back, top);
+    v9x_ga102_sh_target(&sh, out, v9x_ga102_sh_label(&sh));
+    v9x_ga102_sh_neighbour(&sh, V9X_GA102_SH_R(2), V9X_GA102_SH_R(3),
+                           V9X_GA102_SH_DOWN);
+    v9x_ga102_sh_difference(&sh, V9X_GA102_SH_R(2), V9X_GA102_SH_R(2),
+                            V9X_GA102_SH_R(3), V9X_GA102_SH_DOWN);
+    v9x_ga102_sh_exit(&sh);
+    CHECK(!sh.invalid && !sh.overflow);
+    CHECK(ga102_sh_hazard(words, sh.count) == 0ul);
+    for (index = 0ul; index < 2ul; ++index) {
+        memset(quad, 0, sizeof(quad));
+        for (lane = 0ul; lane < 4ul; ++lane) {
+            /* 3.0 or 100.0: out in the third turn, at 4, or after it. */
+            quad[lane].c[0] = index == 0ul ? 0x40400000ul : 0x42c80000ul;
+            /* 0, 1, 2 and 4. */
+            quad[lane].reg[3] = lane == 0ul ? 0ul :
+                                0x3f800000ul + ((lane - 1ul) << 23);
+        }
+        CHECK(ga102_sim_run_quad(quad, words, sh.count, 0));
+        CHECK(ga102_sim_reg(&quad[0], 0ul) == 4.0f);
+        CHECK(ga102_sim_reg(&quad[0], 1ul) == (index == 0ul ? 1.0f : 0.0f));
+        CHECK(ga102_sim_reg(&quad[0], 2ul) == 2.0f &&
+              ga102_sim_reg(&quad[1], 2ul) == 3.0f &&
+              ga102_sim_reg(&quad[2], 2ul) == 2.0f &&
+              ga102_sim_reg(&quad[3], 2ul) == 3.0f);
+    }
+    /* Without its waits the first branch leaves results behind. */
+    words[out + 3ul] &= ~WAIT_MASK;
+    words[out - 1ul] = (words[out - 1ul] & ~DELAY_MASK) | (1ul << DELAY_SHIFT);
+    CHECK(ga102_sh_hazard(words, sh.count) == out / 4ul + 1ul);
+}
+
+/* The count of cycles starts over in a long program, and nothing that was
+ * pending is forgotten. */
+static void test_long_program(void)
+{
+    static v9x_u32 many[0x10000];
+    v9x_u32 index;
+
+    v9x_ga102_sh_init(&sh, many, sizeof(many) / sizeof(many[0]));
+    for (index = 0ul; index < 0x3ffful; ++index) {
+        if ((index & 3ul) == 0ul) {
+            v9x_ga102_sh_mufu(&sh, index % 7ul, V9X_GA102_SH_MUFU_RCP,
+                              (index + 3ul) % 7ul);
+        } else {
+            v9x_ga102_sh_fadd(&sh, index % 7ul, (index + 6ul) % 7ul,
+                              (index + 2ul) % 7ul);
+        }
+    }
+    v9x_ga102_sh_exit(&sh);
+    CHECK(!sh.invalid && !sh.overflow && sh.count == 0x10000ul);
+    CHECK(ga102_sh_hazard(many, sh.count) == 0ul);
 }
 
 static int refused(void)
@@ -351,6 +496,20 @@ static void test_refusals(void)
                      V9X_GA102_SH_LOD_AUTO, 0xful, 0ul);
     CHECK(refused());
 
+    v9x_ga102_sh_neighbour(&sh, 0ul, 1ul, 3ul);
+    CHECK(refused());
+    v9x_ga102_sh_tex_gradients(&sh, 0ul, 2ul, 4ul, 6ul, 0ul, 3ul, 0xful, 0ul);
+    CHECK(refused());
+    v9x_ga102_sh_any(&sh, V9X_GA102_SH_PT, 0ul);
+    CHECK(refused());
+    /* A label is no branch, and nothing is past the end. */
+    v9x_ga102_sh_target(&sh, v9x_ga102_sh_label(&sh), 0ul);
+    CHECK(sh.invalid);
+    begin();
+    v9x_ga102_sh_target(&sh, v9x_ga102_sh_branch(&sh), 4ul);
+    CHECK(sh.invalid);
+    begin();
+
     v9x_ga102_sh_exit(&sh);
     v9x_ga102_sh_kill(&sh);
     CHECK(sh.invalid && sh.count == 4ul);
@@ -370,6 +529,8 @@ unsigned int v9x_run_ga102_shader_tests(void)
     test_exit();
     test_dependences();
     test_random_programs();
+    test_flow();
+    test_long_program();
     test_refusals();
     return failures;
 }

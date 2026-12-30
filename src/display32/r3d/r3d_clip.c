@@ -511,6 +511,27 @@ static int v9x_r3d_behind_eye(float rhw)
            (stored.bits & ~V9X_R3D_FLOAT_SIGN) != 0ul;
 }
 
+/*
+ * How far past the near or far plane a corner still counts as on it: eight
+ * float steps above 1. A corner meant for the plane comes out of the divide
+ * by w a step or so off (3DMark03's fill-rate tests: one, docs\issues\
+ * 2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md), and cutting there takes
+ * visible slivers off a surface that lies in the plane.
+ */
+#define V9X_R3D_DEPTH_ROUNDING (1.0f / 1048576.0f)
+
+/* sz, or the plane it is past by no more than rounding; sz finite. */
+static float v9x_r3d_depth_rounded(float sz)
+{
+    if (sz > 1.0f && sz <= 1.0f + V9X_R3D_DEPTH_ROUNDING) {
+        return 1.0f;
+    }
+    if (sz < 0.0f && sz >= -V9X_R3D_DEPTH_ROUNDING) {
+        return 0.0f;
+    }
+    return sz;
+}
+
 /* Inside plane 0 (sz >= 0) or plane 1 (sz <= 1); sz finite. */
 static int v9x_r3d_depth_side(float sz, v9x_u32 plane)
 {
@@ -546,6 +567,7 @@ int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
             return -1;
         }
         input[index] = triangle[index];
+        input[index].sz = v9x_r3d_depth_rounded(triangle[index].sz);
     }
     for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
         float boundary = plane == 0ul ? 0.0f : 1.0f;
@@ -622,6 +644,8 @@ int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
         }
         v9x_r3d_copy_wide(input + index * floats, triangle + index * floats,
                           floats);
+        input[index * floats + 2ul] =
+            v9x_r3d_depth_rounded(triangle[index * floats + 2ul]);
     }
     for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
         float boundary = plane == 0ul ? 0.0f : 1.0f;

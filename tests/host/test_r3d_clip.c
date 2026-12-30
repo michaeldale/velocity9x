@@ -1136,6 +1136,71 @@ static void test_depth_clip(void)
     }
 }
 
+/*
+ * A corner put on the near or far plane comes in a rounding step past it:
+ * 3DMark03's fill-rate tests draw full-screen rectangles at the far plane
+ * whose corners are up to one float step above 1, and the cut took slivers
+ * of them away, to exact thirds of their edges, since the steps above 1 are
+ * twice those below. Such a corner is on the plane; one truly past it is
+ * cut still.
+ */
+static void test_depth_rounding(void)
+{
+    static const float offs[4] = { 1.0f / 8388608.0f, 8.0f / 8388608.0f,
+                                   16.0f / 8388608.0f, 0.01f };
+    V9X_R3D_VERTEX triangle[3];
+    V9X_R3D_VERTEX result[V9X_R3D_CLIP_MAX_VERTICES];
+    float wide[3 * 6];
+    float scratch[2 * V9X_R3D_CLIP_MAX_VERTICES * 6];
+    float wide_result[V9X_R3D_CLIP_MAX_VERTICES * 6];
+    float inside;
+    float past;
+    int far_plane;
+    int count;
+    int kept;
+    int n;
+    int k;
+
+    for (n = 0; n < 8; ++n) {
+        far_plane = n & 1;
+        kept = (n >> 1) < 2;
+        past = far_plane ? 1.0f + offs[n >> 1] : -offs[n >> 1];
+        /* The largest float below 1, or as far above 0. */
+        inside = far_plane ? 1.0f - 0.5f / 8388608.0f : 0.5f / 8388608.0f;
+        triangle[0] = clip_vertex(0.0f, 768.0f, 1.5f, 0xff000000ul, 0.0f,
+                                  0.0f);
+        triangle[1] = clip_vertex(1024.0f, 768.0f, 2.7f, 0xff000000ul, 1.0f,
+                                  0.0f);
+        triangle[2] = clip_vertex(1024.0f, 0.0f, 2.6f, 0xff000000ul, 1.0f,
+                                  1.0f);
+        triangle[0].sz = inside;
+        triangle[1].sz = past;
+        triangle[2].sz = inside;
+        for (k = 0; k < 3; ++k) {
+            wide[k * 6] = triangle[k].sx;
+            wide[k * 6 + 1] = triangle[k].sy;
+            wide[k * 6 + 2] = triangle[k].sz;
+            wide[k * 6 + 3] = triangle[k].rhw;
+            wide[k * 6 + 4] = triangle[k].tu;
+            wide[k * 6 + 5] = triangle[k].tv;
+        }
+        count = v9x_r3d_clip_depth(triangle, result);
+        CLCHECK(count == (kept ? 3 : 4));
+        CLCHECK(v9x_r3d_clip_depth_wide(wide, 6ul, scratch, wide_result) ==
+                count);
+        for (k = 0; k < count; ++k) {
+            CLCHECK(result[k].sz >= 0.0f && result[k].sz <= 1.0f);
+            CLCHECK(wide_result[k * 6] == result[k].sx &&
+                    wide_result[k * 6 + 2] == result[k].sz);
+        }
+        if (kept && count == 3) {
+            CLCHECK(result[1].sx == 1024.0f && result[1].sy == 768.0f);
+            CLCHECK(result[1].sz == (far_plane ? 1.0f : 0.0f));
+            CLCHECK(result[0].sz == inside);
+        }
+    }
+}
+
 /* The same cut on wide vertices (sx sy sz rhw, then attributes), every
  * attribute perspective-correct. */
 static void test_depth_clip_wide(void)
@@ -1278,6 +1343,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_wide_clip();
     test_wide_clip_floats();
     test_depth_clip();
+    test_depth_rounding();
     test_depth_clip_wide();
     test_both_cut_alike();
     if (clip_failures == 0u) {

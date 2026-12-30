@@ -447,6 +447,11 @@ unsigned int v9x_ts_check_ps20(const char *name,
     v9x_ts_ps20_constants(program, constants->c, constants->c_count,
                           constants->stages, constants->i, constants->b,
                           table);
+    /* The caller copies constant_rows of them and the fog row alone. */
+    for (c = 4ul * list.constant_rows; c < sizeof(table) / sizeof(table[0]);
+         ++c) {
+        table[c] = 0xccccccccul;
+    }
     for (c = 0ul; c < 3ul && with->fog != 0ul; ++c) {
         table[v9x_ts_ps20_table_fog(program) + c] =
             as_bits(with->fog_rgb[c]);
