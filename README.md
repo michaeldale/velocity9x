@@ -132,9 +132,9 @@ New in 1.13.0:
   ([record](docs/issues/2026-12-28-cezanne-gta-sa-buildings-black.md)).
 - **GeForce RTX 3080 and GT 630: early support**, one owner's card each. The
   RTX 3080 has fast 2D and page flips, and Direct3D 7 only with
-  [firmware files from NVIDIA](#geforce-rtx-3080-nvidias-firmware-files) that you fetch yourself; the GT 630 has fast 2D, and the CPU draws its 3D
+  [firmware files from NVIDIA](#geforce-rtx-3080-nvidias-firmware-files) that you fetch yourself; the GT 630 has fast 2D, and Direct3D 7 and 8, OpenGL and Glide from 1.15.0
   ([RTX 3080](docs/decisions/2026-12-28-ga102-direct3d-7.md),
-  [GT 630](docs/decisions/2026-12-31-gf108-driver-2d.md)).
+  [GT 630](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
 - **Not yet run on the card it is for:** the Radeon HD 6250 (AMD C-50), now
   recognised (GitHub issue 95).
 
@@ -462,8 +462,12 @@ New in 1.0.0:
   leaves copies, with or without the overlay
   ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
 - **Radeon HD 5000 to HD 7000 on a 4K or 2560x1440 monitor, on Intel boards of the
-  Ivy Bridge, Haswell, GM965 or G33 generation:** 1.14.0 adds sizes by changing the timings in
-  the BIOS's copy in memory, at the second start. This has not run on any PC. If the
+  Ivy Bridge, Haswell, GM965 or G33 generation, and from 1.15.0 with AMD processors
+  from the Athlon 64 to the FX:** 1.14.0 adds sizes by changing the timings in
+  the BIOS's copy in memory, at the second start. 1.14.0 leaves a dark border
+  round 1920x1080 and stretches smaller sizes inside it. From 1.15.0 both are right, by the
+  owner of the one PC that has run it, an HD 7570; a full-screen DOS window may still show
+  the border ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)). If the
   screen stays dark after the second start, `RECOVER.TXT` in the package has the way
   back
   ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
@@ -947,7 +951,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | NVIDIA GeForce 210 (GT218, `10DE:0A65`; `10DE:0A60` recognised from 1.4.0), from 0.52.0 | `nvidia` | Supported (last run 2026-11-26) | Tesla (NV50 class) | Direct3D at 16 and 32 bpp with 16-bit Z, drawn into tiled copies of the render targets and copied back; DirectDraw and GDI fills and copies on the 2D engine (GDI's pixels compared at 16 bpp only), GDI copies on the engine from logon from 0.53.0; page flips from 0.53.1 (before, frames were presented by DirectDraw's fallback). 3DMark 2000. From 0.53.0, pixel shader 1.1 through the DirectX 8 interface and two texture stages in one pass (3DMark 2001 SE completes with parts of its frames not drawn), and OpenGL games (Quake 3). One tester's card through remote help; modes from the VBE. The Glide 2 probe's texture checks fail; 3DCIF not run |
 | NVIDIA GeForce 9500 GT (G96, `10DE:0640`), from 1.1.0 | `nvidia` | Experimental (last run 2026-12-30) | Tesla (NV50 class) | The GeForce 210's channel and 2D engine on a G9x chip: DirectDraw and GDI fills and copies, measured on the owner's card through remote help ([GitHub issue 30](https://github.com/michaeldale/velocity9x/issues/30)). Page flips through the same VGA start-address path as the GeForce 210, read from this card's video BIOS; paced at the retrace, the picture not yet seen. Direct3D on its own 3D class with the Z buffer kept at 24 bits (the chip has no 16-bit Z): V9XD32 passes at 16 and 32 bpp, pixel shader 1.1 included, but for its 16-bit precision check; DXT colours follow NVIDIA's own decode, up to 4 levels from the GeForce 210's. From 1.2.0 D24X8 and D24S8 with the stencil test in Direct3D and OpenGL (Tux Racer 1.1 starts), and Age of Mythology's sea drawn ([stencil](docs/decisions/2026-12-01-g96-stencil-tux-racer.md), [AoM](docs/issues/2026-11-29-g96-age-of-mythology-4-fps.md)). 3DMark 2001 SE runs every test to its score (frames not inspected). OpenGL on the GeForce 210's path: V9XGLP passes, and the Quake 3 demo draws correctly on the card; no Direct3D game run; modes from the VBE. The driver raises core and shader from the BIOS's 400/800 MHz to the card's 550/1400 at start-up; from 1.4.0 only when the card's own BIOS performance table asks for 550/1400, and from 1.14.0 to the board's own speed where its BIOS gives one and the voltage allows it: a second owner's card runs at 550/1350, no game run at that speed yet ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)). From 1.14.0 window copies at 32 bpp are the card's, and programs can set the brightness. It write-combines the card's memory through the page attribute table: the Quake 3 demo then ran at 62.9 fps windowed, 44.1 before ([clocks](docs/decisions/2026-11-28-g96-clocks-measured.md), [write-combining](docs/decisions/2026-11-28-g96-pushbuffer-write-combined.md)) ([record](docs/decisions/2026-11-28-g96-2d-engine-first-run.md), [flips](docs/decisions/2026-11-28-g96-flips-from-the-vbios.md), [Direct3D](docs/decisions/2026-11-28-g96-direct3d.md), [DXT](docs/decisions/2026-11-28-g96-dxt-decode.md), [3DMark 2001 SE](docs/decisions/2026-11-28-g96-3dmark2001se.md), [OpenGL](docs/decisions/2026-11-28-g96-opengl.md)) |
 | NVIDIA GeForce 9800 GT (G92, `10DE:0605`, `0601`, `0614`, `0414`), from 1.12.0, and GeForce GTS 250 (`10DE:0615`), from 1.14.0 | `nvidia` | Recognised | Tesla (NV50 class) | The GeForce 9500 GT's path. A GTS 250 owner's survey fits it; neither card has run ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)) |
-| NVIDIA GeForce GT 630 (GF108, `10DE:0F00` only), from 1.13.0 | `nvidia` | Early, our tests only | graphics engine (Fermi), 2D only, with the nouveau project's own microcode, from 1.15.0 | Page flips paced by the monitor, 62 MiB of video memory for DirectDraw, and from 1.15.0 its fills and its copies inside video memory on the card; the CPU draws everything else, Direct3D included, as in the `vbe` package. Fills and copies are byte-exact at 8, 16 and 32 bpp on one owner's card; no game run ([fills and copies](docs/decisions/2026-12-31-gf108-driver-2d.md), [flips and Direct3D](docs/decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md), [plan](docs/plans/nvidia-gf108-gt630.md)) |
+| NVIDIA GeForce GT 630 (GF108, `10DE:0F00` only), from 1.13.0 | `nvidia` | Early, our tests only | graphics engine (Fermi), with the nouveau project's own microcode, from 1.15.0 | Page flips paced by the monitor, 58 MiB of video memory for DirectDraw, and from 1.15.0 its fills and copies and Direct3D 7 and 8, OpenGL and Glide on the card, with pixel shaders 1.0 to 1.3 and hardware transform and lighting in DirectX 7 and 8; the CPU draws the desktop. On one owner's card: 3DMark 2001 SE 5002, the Rollcage demo right in Direct3D and Glide, the Quake 3 demo right at 44 fps in 800x600 ([OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md), [Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md), [fills and copies](docs/decisions/2026-12-31-gf108-driver-2d.md), [flips](docs/decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md), [plan](docs/plans/nvidia-gf108-gt630.md)) |
 | NVIDIA GeForce RTX 3080 (GA102, `10DE:2216` only), from 1.13.0 | `nvidia` | Early, our tests only | copy engine, no firmware; 3D engine with [NVIDIA's firmware files](#geforce-rtx-3080-nvidias-firmware-files) | DirectDraw fills and copies at 8 and 32 bpp; 16 bpp modes converted to a 32 bpp screen and drawn by the CPU; from 1.14.0 DirectX 8 and 9 with pixel shaders up to 3.0, vertex shaders to 2.0 and hardware transform and lighting on the 3D engine, stencil, cube, volume, float and sRGB textures: 3DMark 2001 SE 13108, and Half-Life 2 and Portal run by its owner's account ([vertices](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md), [pixel shaders](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)); page flips in hardware in the desktop's own mode, by copying in the others. Direct3D 7 on the 3D engine where the owner has fetched NVIDIA's firmware files, which we do not ship: V9XD32 passes at 16 and 32 bpp and 3DMark 99 completes; by its owner's account FIFA 2000 plays and Half-Life no longer shows whitish glitches at the place that had them, and Mortal Kombat 4 and Tarzan draw in Direct3D (Tarzan only without a dgVoodoo `GLIDE2X.DLL` in its folder), and Hitman: Codename 47 plays ([record](docs/decisions/2026-12-28-ga102-hitman-memory.md)); Glide reports no board ([Direct3D](docs/decisions/2026-12-28-ga102-direct3d-7.md)). Every byte right in our blit tests on one owner's card, where a copy inside video memory is up to 4,900 times faster than under `vbe`. Road Rash plays smoothly by its owner's account ([hardware flips](docs/decisions/2026-12-27-ga102-hardware-flips.md), [copied ones](docs/decisions/2026-12-27-copied-modes-for-cards-without-flips.md), [record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md), [plan](docs/plans/nvidia-ga102-rtx3080.md)) |
 | SiS 6326 | `sis` | Supported (run 2026-11-27) | SiS 3D | Direct3D, OpenGL; DirectDraw on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but one V9XD32 texture check, and 3DMark 2000 runs at 640x480 ([record](docs/decisions/2026-11-27-1.0-sis6326-a8u4i5.md)) |
 | 3dfx Voodoo4 4500 (VSA-100) | `3dfx` | Supported (run 2026-11-27) | VSA-100 | Direct3D, OpenGL, and 3dfx's own Glide; GDI on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but V9XD32's 32-bit texture test, and 3DMark 2000 runs ([record](docs/decisions/2026-11-27-1.0-voodoo4-a8u4i5.md)) |
@@ -1132,6 +1136,7 @@ from the records the [changelog](CHANGELOG.md) links.
 | NVIDIA GeForce FX 5200 (1.4.0) | DirectDraw, GDI, flips | Yes | Yes, no pixel shaders | CPU only | Yes | CPU only | Not run |
 | NVIDIA GeForce 210 (0.52.0) | DirectDraw, GDI, flips (0.53.1) | Yes | Yes, with pixel shader 1.1 (0.53.0) | Yes (0.53.0) | No | Glide 2 probe fails textured draws | Not run |
 | NVIDIA GeForce 9500 GT (1.1.0) | DirectDraw, GDI, flips | Probe only | Yes, with pixel shader 1.1 (3DMark 2001 SE) | Yes (Quake 3) | No | Not run | Not run |
+| NVIDIA GeForce GT 630 (1.15.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1 and GPU vertices (3DMark 2001 SE) | Yes (Quake 3) | No | Yes (Rollcage) | Not run |
 | NVIDIA GeForce RTX 3080 (1.13.0, with NVIDIA's firmware files) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0, GPU vertices (1.14.0, Half-Life 2) | Not run | Not recorded | No | Not run |
 | SiS 6326 | DirectDraw | Yes | Not run | Yes | No | Not run | Not run |
 | 3dfx Voodoo4 4500 | GDI | Yes | Not run | Yes | Not run | 3dfx's own | Not run |
@@ -1476,7 +1481,6 @@ virtual machines. Don't use it together with w9xSMP, smp.vxd or Glidulator's
 **What gets faster:** 3D that Velocity9x draws on the CPU, in Direct3D, OpenGL,
 Glide and ATI 3DCIF. That is:
 - everything on the `vbe` package;
-- the GeForce GT 630;
 - OpenGL and Glide on the GeForce FX 5200;
 - the `vm` package on QEMU, and on VMware without "Accelerate 3D graphics";
 - Direct3D on another card, if you choose the CPU rasterizer for it on the
@@ -1785,6 +1789,8 @@ notices, and it ships in every package):
   and composite state.
 - Linux nouveau's own microcode for the GeForce GT 630's graphics engine, and
   its start-up registers (Ben Skeggs, Red Hat, MIT), unchanged.
+- Mesa's nvc0 driver (Christoph Bumiller, Ben Skeggs, MIT) for that card's shader
+  instruction encodings, 3D setup and texture table.
 - Linux rivafb's RIVA 128 register tables.
 - AMD and ATI command-processor microcode from linux-firmware.
 

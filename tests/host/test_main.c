@@ -83,6 +83,7 @@ unsigned int v9x_run_vbios_panel_tests(void);
 /* tests\host\test_atom_vesa.c: the AtomBIOS VESA timing patch, route M on
  * ATI, same convention. */
 unsigned int v9x_run_atom_vesa_tests(void);
+unsigned int v9x_run_image_fit_tests(void);
 
 /* tests\host\test_mtrr.c: the write-combining decision, over the MSR states
  * ring 0 reports, same convention. */
@@ -533,6 +534,10 @@ unsigned int v9x_run_gf108_chan_tests(void);
 /* tests\host\test_gf108_gr.c: its graphics start-up against nouveau's
  * register writes, and the 2D class's words. */
 unsigned int v9x_run_gf108_gr_tests(void);
+/* tests\host\test_gf108_d3d.c and test_gf108_ps11.c: its Direct3D words and
+ * programs. */
+unsigned int v9x_run_gf108_d3d_tests(void);
+unsigned int v9x_run_gf108_ps11_tests(void);
 
 /* The RTX 3080 3D host step: instruction words and schedules, shader
  * headers, state and draw words, and the owner-supplied file check. */
@@ -695,6 +700,8 @@ unsigned int v9x_run_ga102_ps20_tests(void);
 
 /* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
 unsigned int v9x_run_ga102_vs_tests(void);
+/* tests\host\test_gf108_vs.c: the same for the GT 630. */
+unsigned int v9x_run_gf108_vs_tests(void);
 
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
@@ -1797,6 +1804,7 @@ int main(int argc, char **argv)
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_atom_vesa_tests();
+    failures += v9x_run_image_fit_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();
     failures += v9x_run_update_proto_tests();
@@ -1962,6 +1970,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ga102_chan_tests();
     failures += v9x_run_gf108_chan_tests();
     failures += v9x_run_gf108_gr_tests();
+    failures += v9x_run_gf108_d3d_tests();
+    failures += v9x_run_gf108_ps11_tests();
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_d3d_tests();
@@ -2004,6 +2014,7 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
     failures += v9x_run_ga102_vs_tests();
+    failures += v9x_run_gf108_vs_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

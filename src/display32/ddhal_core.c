@@ -13,6 +13,7 @@
  * shared block are valid in every process.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/surface_range.h"
 #include "d3d/d3d_dp2_ring.h"
 #include "d3d/d3d_soft_rows.h"
 #include "velocity9x/drawnote.h"
@@ -2213,6 +2214,15 @@ DWORD __stdcall V9xHalCanCreateSurface(
  * the same, for a back buffer only, and only when the pitches differ, so a
  * packed-pitch mode allocates exactly as before. DirectDraw still owns and
  * frees the block.
+ *
+ * On Sandy Bridge to Haswell the block is also whole 4 KiB pages, and the
+ * heap starts on one (dd16.c), so that every buffer of a chain does. At
+ * 800x600x16 the second one started 600h into a page: Ivy Bridge then shows
+ * it through PRI_LINOFF, changed at each flip, and the render engine draws
+ * it in its own rows while the first is drawn in a tiled copy
+ * (v9x_d3d_hsw_shadow_target). Two HD 4000s strobe there with vsync on, and
+ * not at 640x480, whose buffers are whole pages; which of the two does it
+ * is not known (docs\issues\2026-12-31-github-102-x230-hd4000-dx9.md).
  */
 static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
 {
@@ -2242,6 +2252,7 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
     for (index = 0ul; index < data->dwSCnt; ++index) {
         V9X_DD_SURFACE_LCL *surface = list[index];
         DWORD packed;
+        DWORD rows;
 
         /*
          * Every buffer of the chain but the primary, not only the one marked
@@ -2265,13 +2276,17 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
         packed = ((DWORD)surface->lpGbl->wWidth *
                   (v9x_hal->fb.bits_per_pixel / 8ul) + align - 1ul) &
                  ~(align - 1ul);
-        if (packed == pitch) {
+        rows = (DWORD)surface->lpGbl->wHeight;
+        if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+            rows = v9x_surface_page_rows(pitch, rows);
+        }
+        if (packed == pitch && rows == (DWORD)surface->lpGbl->wHeight) {
             continue;
         }
         surface->lpGbl->lPitch = (LONG)pitch;
         surface->lpGbl->fpVidMem = V9X_DDHAL_PLEASEALLOC_BLOCKSIZE;
         surface->lpGbl->dwBlockSizeX = pitch;
-        surface->lpGbl->dwBlockSizeY = (DWORD)surface->lpGbl->wHeight;
+        surface->lpGbl->dwBlockSizeY = rows;
         if (desc != 0) {
             desc->lPitch = (LONG)pitch;
             desc->dwFlags |= V9X_DDSD_PITCH;
@@ -4098,6 +4113,11 @@ static void v9x_withhold_caps(V9X_DD_SHARED *shared)
     DWORD withheld = ops != 0 && ops->caps_withheld != 0 ?
                      ops->caps_withheld() : 0ul;
 
+    /* The GT 630's engine, given up, leaves no table to ask. Nor is there
+     * one before the 16-bit side has mapped it, which takes nothing away. */
+    if (ops == 0 && v9x_gf108_failed()) {
+        withheld = V9X_DD_ENGINE_CAP_D3D;
+    }
     if ((shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D_SOFTWARE) !=
         0ul) {
         shared->caps_withheld = 0ul;

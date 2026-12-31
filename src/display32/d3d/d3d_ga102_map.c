@@ -629,6 +629,14 @@ static int v9x_d3d_ga102_one_unit(const V9X_R3D_DRAW *draw, v9x_u32 format,
             combine->alpha[0] = V9X_GA102_D3D_ALPHA_REPLACE;
         }
         return 1;
+    case V9X_R3D_TEXOP_DECALALPHA:
+        combine->color[0] = V9X_GA102_D3D_COLOR_DECAL;
+        combine->alpha[0] = V9X_GA102_D3D_ALPHA_FRAGMENT;
+        return 1;
+    case V9X_R3D_TEXOP_ADD:
+        combine->color[0] = V9X_GA102_D3D_COLOR_ADD;
+        combine->alpha[0] = V9X_GA102_D3D_ALPHA_FRAGMENT;
+        return 1;
     }
     return 0;
 }

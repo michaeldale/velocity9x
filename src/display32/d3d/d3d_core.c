@@ -1203,6 +1203,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_nv50;
     case V9X_D3D_SELECT_GA102:
         return &v9x_d3d_engine_ga102;
+    case V9X_D3D_SELECT_GF108:
+        return &v9x_d3d_engine_gf108;
     case V9X_D3D_SELECT_RV280:
         return &v9x_d3d_engine_rv280;
     case V9X_D3D_SELECT_NV34:
@@ -2028,18 +2030,28 @@ static void v9x_d3d_refresh_target(V9X_D3D_CONTEXT *context)
     }
 }
 
-static V9X_D3D_CONTEXT *v9x_d3d_context_from_handle(DWORD handle)
+/* The live context a handle names, nothing of its target read. */
+static V9X_D3D_CONTEXT *v9x_d3d_context_find(DWORD handle)
 {
     DWORD index;
 
     for (index = 0ul; index < V9X_D3D_CONTEXT_COUNT; ++index) {
         if ((DWORD)&v9x_d3d_contexts[index] == handle &&
             v9x_d3d_contexts[index].active != 0ul) {
-            v9x_d3d_refresh_target(&v9x_d3d_contexts[index]);
             return &v9x_d3d_contexts[index];
         }
     }
     return 0;
+}
+
+static V9X_D3D_CONTEXT *v9x_d3d_context_from_handle(DWORD handle)
+{
+    V9X_D3D_CONTEXT *context = v9x_d3d_context_find(handle);
+
+    if (context != 0) {
+        v9x_d3d_refresh_target(context);
+    }
+    return context;
 }
 
 /*
@@ -5122,7 +5134,10 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     v9x_d3d_dp2_forget_probes();
     V9X_DP2_RING_EVENT(V9X_DP2R_CONTEXT_DESTROY,
                        data != 0 ? data->dwhContext : 0ul, 0ul);
-    context = data != 0 ? v9x_d3d_context_from_handle(data->dwhContext) : 0;
+    /* Found, not refreshed: the target's surface can be freed memory by now,
+     * and a context that goes needs no address. DxDiag faulted here on an
+     * HD 4000 (report V9X-0C9YXV's V9XTRACE.INI, 1.14.0). */
+    context = data != 0 ? v9x_d3d_context_find(data->dwhContext) : 0;
     v9x_trace_enter(V9X_TRACE_D3D_CTXDESTROY,
                     data != 0 ? data->dwhContext : 0ul);
     if (context == 0) {
@@ -13106,6 +13121,42 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
 
 static DWORD v9x_d3d_ddi8_buffer_logged;
 
+/* Why draws lost their buffer: a handle with no entry, an entry with no
+ * memory or size, and memory that cannot be read. */
+#define V9X_D3D_LOST_NO_ENTRY   0u
+#define V9X_D3D_LOST_NO_MEMORY  1u
+#define V9X_D3D_LOST_UNREADABLE 2u
+
+static DWORD v9x_d3d_ddi8_lost[3];
+
+/*
+ * Counted, and written at every power of two past the log's shared
+ * allowance, which Need for Speed Most Wanted had spent before it lost
+ * 45,977 draws (report V9X-DECTJA): "dx8-lost" the three counts and the
+ * handle, "dx8-lost-at" what its entry held and the handles entered and
+ * retired since the start.
+ */
+static void v9x_d3d_ddi8_buffer_lost(unsigned int why, DWORD handle,
+                                     DWORD memory, DWORD bytes)
+{
+    DWORD total;
+
+    ++v9x_d3d_ddi8_lost[why];
+    total = v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_ENTRY] +
+            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_MEMORY] +
+            v9x_d3d_ddi8_lost[V9X_D3D_LOST_UNREADABLE];
+    if ((total & (total - 1ul)) != 0ul) {
+        return;
+    }
+    v9x_d3d_ddi7_log_always("dx8-lost",
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_ENTRY],
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_MEMORY],
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_UNREADABLE],
+                            handle);
+    v9x_d3d_ddi7_log_always("dx8-lost-at", memory, bytes,
+                            v9x_d3d_csex_entered, v9x_d3d_csex_retired);
+}
+
 static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
                                        DWORD handle, DWORD slot,
                                        DWORD *bytes)
@@ -13114,6 +13165,7 @@ static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
     const BYTE *memory;
 
     if (entry == 0) {
+        v9x_d3d_ddi8_buffer_lost(V9X_D3D_LOST_NO_ENTRY, handle, 0ul, 0ul);
         return 0;
     }
     /* A buffer the driver placed is where its last lock left it. */
@@ -13131,6 +13183,10 @@ static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
             v9x_d3d_ddi7_log("dx8-buffer", handle, (DWORD)memory,
                              entry->bytes, slot);
         }
+        v9x_d3d_ddi8_buffer_lost(memory == 0 || entry->bytes == 0ul
+                                     ? V9X_D3D_LOST_NO_MEMORY
+                                     : V9X_D3D_LOST_UNREADABLE,
+                                 handle, (DWORD)memory, entry->bytes);
         return 0;
     }
     *bytes = entry->bytes;
@@ -22435,8 +22491,9 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
-    /* The RTX 3080's engine serves Direct3D alone so far (Step 6 of
-     * docs\plans\nvidia-ga102-3d.md). */
+    /* The RTX 3080's engine serves Direct3D alone until OpenGL and Glide,
+     * which the GT 630 draws by the same code, have run on that card
+     * (Step 6 of docs\plans\nvidia-ga102-3d.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
         ops->draw == 0 || ops == &v9x_d3d_engine_ga102) {
         return 0;
@@ -23458,6 +23515,26 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
     return V9X_R3D_RESULT_OK;
 }
 
+/* A rectangle of a render-interface clear's colour. tiled asks for it in the
+ * copy the RTX 3080 and the GT 630 draw in, which is nothing where the engine
+ * keeps none: see v9x_r3d_clear_body. */
+static int v9x_d3d_colour_tiled(void);
+static int v9x_d3d_tiled_colour_fill(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD layout, LONG x1, LONG y1, LONG x2,
+                                     LONG y2, DWORD pixel);
+
+static int v9x_r3d_fill_color(const V9X_R3D_CLEAR *clear, int tiled, LONG x1,
+                              LONG y1, LONG x2, LONG y2, DWORD packed)
+{
+    if (tiled) {
+        return clear->format != V9X_R3D_FORMAT_XRGB1555 &&
+               v9x_d3d_tiled_colour_fill(
+                   (const V9X_DD_SURFACE_LCL *)v9x_r3d_context.target,
+                   clear->format, x1, y1, x2, y2, packed);
+    }
+    return v9x_hal_color_fill(v9x_r3d_context.target, x1, y1, x2, y2, packed);
+}
+
 /*
  * The colour part of a render-interface clear through the engine's
  * DDBLT_COLORFILL, as Clear2 sends its colour (v9x_hal_color_fill), the
@@ -23468,7 +23545,7 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
  * rectangle was filled; 0 leaves the colour to the CPU clear.
  */
 static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
-                                      const V9X_R3D_CLEAR *clear)
+                                      const V9X_R3D_CLEAR *clear, int tiled)
 {
     DWORD rgb = clear->color_value;
     DWORD packed;
@@ -23498,9 +23575,8 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         return 0;
     }
     if (request->rect_count == 0ul) {
-        return v9x_hal_color_fill(v9x_r3d_context.target, 0l, 0l,
-                                  (LONG)clear->width, (LONG)clear->height,
-                                  packed);
+        return v9x_r3d_fill_color(clear, tiled, 0l, 0l, (LONG)clear->width,
+                                  (LONG)clear->height, packed);
     }
     for (index = 0ul; index < request->rect_count; ++index) {
         const V9X_R3D_ABI_RECT *rect = &request->rects[index];
@@ -23508,7 +23584,7 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         if (rect->right <= rect->left || rect->bottom <= rect->top) {
             continue;
         }
-        if (!v9x_hal_color_fill(v9x_r3d_context.target, (LONG)rect->left,
+        if (!v9x_r3d_fill_color(clear, tiled, (LONG)rect->left,
                                 (LONG)rect->top, (LONG)rect->right,
                                 (LONG)rect->bottom, packed)) {
             return 0;
@@ -23548,20 +23624,6 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     if (result != V9X_R3D_RESULT_OK) {
         return result;
     }
-    /* The CPU writes the colour into the linear target: an engine holding
-     * a copy of it (the NV50's tiled shadow) gives its drawing back and
-     * lets the copy go, or the next draw would go on over the stale copy
-     * and the clear be lost. Before the drain, which then waits for that
-     * copy-back too. */
-    if (request->clear_color != 0ul && v9x_r3d_context.target != 0) {
-        v9x_d3d_surface_written(v9x_r3d_context.target);
-    }
-    /* The CPU writes both surfaces; anything the engine still owes them has
-     * to land first, or it would land on top of the clear. */
-    result = v9x_r3d_drain();
-    if (result != V9X_R3D_RESULT_OK) {
-        return result;
-    }
     clear.color = (void *)(v9x_hal->fb.linear_base +
                            v9x_r3d_context.target_offset);
     clear.color_pitch = v9x_r3d_context.pitch;
@@ -23598,6 +23660,30 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     clear.write_depth = request->write_depth;
     clear.rects = (const V9X_R3D_CLEAR_RECT *)request->rects;
     clear.rect_count = request->rect_count;
+    /* First in the copy the engine draws in, if it keeps one: queued behind
+     * the frame's draws, where the way below gives the copy back, waits and
+     * has the next draw load it again. */
+    if (clear.clear_color != 0ul &&
+        v9x_r3d_clear_color_engine(request, &clear, 1)) {
+        clear.clear_color = 0ul;
+    }
+    /* The CPU writes the colour into the linear target: an engine holding
+     * a copy of it (the NV50's tiled shadow) gives its drawing back and
+     * lets the copy go, or the next draw would go on over the stale copy
+     * and the clear be lost. Before the drain, which then waits for that
+     * copy-back too. */
+    if (clear.clear_color != 0ul && v9x_r3d_context.target != 0) {
+        v9x_d3d_surface_written(v9x_r3d_context.target);
+    }
+    /* The CPU writes both surfaces; anything the engine still owes them has
+     * to land first, or it would land on top of the clear. Where the colour
+     * is tiled the depth is too, and is filled behind the draws. */
+    if (clear.clear_color != 0ul || !v9x_d3d_colour_tiled()) {
+        result = v9x_r3d_drain();
+        if (result != V9X_R3D_RESULT_OK) {
+            return result;
+        }
+    }
     /* ABI 9: a depth surface with a stencil has its depth and stencil
      * written apart, each keeping the other's bits; the clear below then
      * does the colour alone. */
@@ -23629,7 +23715,7 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
         clear.clear_depth = 0ul;
     }
     if (clear.clear_color != 0ul &&
-        v9x_r3d_clear_color_engine(request, &clear)) {
+        v9x_r3d_clear_color_engine(request, &clear, 0)) {
         clear.clear_color = 0ul;
     }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
@@ -23709,6 +23795,29 @@ static void v9x_d3d_clear2_note_refused(DWORD where,
     v9x_d3d_ddi7_log_always("clear2-refused-size", size, depth_size,
                             context != 0 ? context->depth_offset : 0ul,
                             context != 0 ? context->target_offset : 0ul);
+}
+
+static int v9x_d3d_colour_tiled(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops == &v9x_d3d_engine_ga102 || ops == &v9x_d3d_engine_gf108;
+}
+
+/* The NVIDIA engines that draw in a tiled copy of the target clear it there,
+ * behind the draws before (ddhal_internal.h). 0 for any other. */
+static int v9x_d3d_tiled_colour_fill(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD layout, LONG x1, LONG y1, LONG x2,
+                                     LONG y2, DWORD pixel)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == &v9x_d3d_engine_ga102) {
+        return v9x_d3d_ga102_colour_fill(surface, layout, x1, y1, x2, y2,
+                                         pixel);
+    }
+    return ops == &v9x_d3d_engine_gf108 &&
+           v9x_d3d_gf108_colour_fill(surface, layout, x1, y1, x2, y2, pixel);
 }
 
 DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
@@ -23895,11 +24004,11 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
             if (x1 < x2 && y1 < y2) {
                 /* Haswell queues it on the render engine, behind the
                  * frame's draws, and into the target's tiled shadow; the
-                 * RTX 3080 into the tiled copy it draws in. */
-                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
-                          context->target_format !=
+                 * RTX 3080 and the GT 630 into the tiled copy they draw
+                 * in. */
+                filled = (context->target_format !=
                               V9X_D3D_TARGET_FORMAT_XRGB1555 &&
-                          v9x_d3d_ga102_colour_fill(
+                          v9x_d3d_tiled_colour_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
                               context->target_format, x1, y1, x2, y2,
                               packed)) ||
@@ -23939,11 +24048,10 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                           ? (LONG)context->height : rect->y2;
 
             if (x1 < x2 && y1 < y2) {
-                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
-                          v9x_d3d_ga102_colour_fill(
-                              (const V9X_DD_SURFACE_LCL *)context->target,
-                              context->target_format, x1, y1, x2, y2,
-                              clear.color_value)) ||
+                filled = v9x_d3d_tiled_colour_fill(
+                             (const V9X_DD_SURFACE_LCL *)context->target,
+                             context->target_format, x1, y1, x2, y2,
+                             clear.color_value) ||
                          (v9x_d3d_engine_gen7() &&
                           v9x_d3d_hsw_color_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
@@ -24239,9 +24347,12 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         name = "Velocity9x VMware SVGA3D";
     } else if (ops == &v9x_d3d_engine_ga102) {
         /* Not reached while v9x_r3d_engine refuses it: named for the day it
-         * is not. No hw_texture branch below. */
+         * is not. */
         out->engine = V9X_R3D_ABI_ENGINE_GA102;
         name = "Velocity9x GeForce RTX 3080";
+    } else if (ops == &v9x_d3d_engine_gf108) {
+        out->engine = V9X_R3D_ABI_ENGINE_GF108;
+        name = "Velocity9x GeForce GT 630";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers
@@ -24442,6 +24553,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * CPU, the engine refused every textured draw, and Quake 3 and
          * Quake II drew a black window (M-BXMFA8, 2026-11-15). Powers of
          * two until another shape is measured. */
+        out->hw_texture_size_max = ops->limits->texture_size_max;
+        out->hw_texture_size_min = ops->limits->texture_size_min;
+        out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
+    } else if (ops == &v9x_d3d_engine_ga102 ||
+               ops == &v9x_d3d_engine_gf108) {
+        /* The RTX 3080's and the GT 630's, on the GeForce 210's terms: CPU
+         * levels are refused (d3d_ga102_map.c) and there is no fallback. */
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;

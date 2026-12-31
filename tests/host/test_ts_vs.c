@@ -212,8 +212,10 @@ static unsigned int check_vs(const char *name, const V9X_SM_PROGRAM *program,
             return 1u;
         }
     }
-    /* The RTX 3080's translation of the same. */
+    /* The RTX 3080's translation of the same, and the GT 630's. */
     return v9x_ga102_check_vs(name, program, c, c_count, input, want, with,
+                              tolerance) +
+           v9x_gf108_check_vs(name, program, c, c_count, input, want, with,
                               tolerance);
 }
 

@@ -46,3 +46,19 @@ v9x_u16 v9x_surface_range_fits(v9x_u32 offset, v9x_u32 footprint,
     return v9x_surface_range_inside(offset, footprint, pool_offset,
                                     pool_bytes);
 }
+
+v9x_u32 v9x_surface_page_rows(v9x_u32 pitch, v9x_u32 height)
+{
+    v9x_u32 step = V9X_SURFACE_PAGE_BYTES;
+
+    if (pitch == 0ul || (pitch & 7ul) != 0ul) {
+        return height;
+    }
+    /* The page over what it shares with the pitch, both powers of two as far
+     * as they share: the rows between two that end on a page. */
+    while (step > 1ul && ((pitch * (step >> 1)) &
+                          (V9X_SURFACE_PAGE_BYTES - 1ul)) == 0ul) {
+        step >>= 1;
+    }
+    return (height + step - 1ul) & ~(step - 1ul);
+}

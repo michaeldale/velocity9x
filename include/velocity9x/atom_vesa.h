@@ -73,8 +73,10 @@
 struct v9x_atom_vesa_patch {
     v9x_u16 rom_offset;     /* of the entry, from C0000h */
     v9x_u16 byte_count;     /* of old_bytes and new_bytes in use */
-    v9x_u8 pam_register;    /* 0:0.0 configuration offset, PAM1 or PAM2 */
-    v9x_u8 pam_rw;          /* 03h for the low half, 30h for the high */
+    v9x_u8 pam_register;    /* 0:0.0 configuration offset, PAM1 or PAM2, or
+                             * on AMD the MSR's low byte (v9x_atom_vesa_lock) */
+    v9x_u8 pam_rw;          /* 03h for the low half, 30h for the high; 18h on
+                             * AMD */
     v9x_u8 internal_mode;   /* the entry's, kept */
     v9x_u8 entry_index;     /* in table 3, for the boot record */
     v9x_u16 width;          /* the monitor's */
@@ -140,6 +142,28 @@ v9x_u16 V9X_LEAF_FAR v9x_atom_vesa_plan_wide(
  * family, both written by this driver before.
  */
 v9x_u8 V9X_LEAF_FAR v9x_atom_vesa_pam1(v9x_u16 vendor, v9x_u16 device);
+
+/*
+ * What opens the BIOS's shadow for writing on this PC, for
+ * v9x_atom_vesa_plan_wide's pam1, or 0 when nothing here is known to.
+ *
+ * On an AMD processor it is the processor and not the chipset: the
+ * fixed-range MTRRs 268h (C0000h-C7FFFh) and 269h (C8000h-CFFFFh) hold a byte
+ * for each 4 KiB page, whose bit 4 sends reads to memory and bit 3 writes
+ * (RdMem and WrMem; coreboot's cpu/amd/mtrr.h, Linux's
+ * K8_MTRR_RDMEM_WRMEM_MASK). LOCK_AMD is 268h's low byte, and 69h follows it
+ * as PAM2 follows PAM1; the record's second field is then those two bits. 91h,
+ * 92h, 81h and 82h stay Intel's.
+ *
+ * amd_family is CPUID's family with the extended one added, 0 for a processor
+ * that is not AMD's. 0Fh to 16h are taken: before 0Fh there are no such bits,
+ * and Zen has them but has not been read.
+ */
+#define V9X_ATOM_VESA_LOCK_AMD    ((v9x_u8)0x68u)
+#define V9X_ATOM_VESA_LOCK_AMD_RW ((v9x_u8)0x18u)
+
+v9x_u8 V9X_LEAF_FAR v9x_atom_vesa_lock(v9x_u16 vendor, v9x_u16 device,
+                                       v9x_u16 amd_family);
 
 /*
  * The SYSTEM.INI record the mini-VDD parses, in the layout of

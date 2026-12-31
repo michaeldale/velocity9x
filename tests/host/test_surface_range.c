@@ -95,9 +95,31 @@ static void test_wrapped_pool(void)
                                       POOL_LEN, 1ul) == V9X_FALSE);
 }
 
+/* Whole 4 KiB pages: the row count that ends a flip buffer on one. */
+static void test_page_rows(void)
+{
+    /* 800x600x16 is EA600h: 640 rows of 1600 are FA000h. */
+    RANGECHECK(v9x_surface_page_rows(1600ul, 600ul) == 640ul);
+    /* 800x600x32, and pitches that need fewer rows more. */
+    RANGECHECK(v9x_surface_page_rows(3200ul, 600ul) == 608ul);
+    RANGECHECK(v9x_surface_page_rows(832ul, 600ul) == 640ul);
+    /* Whole already: 640x480 at 16 and 32 bpp, 1366x768x32, 1024x768. */
+    RANGECHECK(v9x_surface_page_rows(1280ul, 480ul) == 480ul);
+    RANGECHECK(v9x_surface_page_rows(2560ul, 480ul) == 480ul);
+    RANGECHECK(v9x_surface_page_rows(5504ul, 768ul) == 768ul);
+    RANGECHECK(v9x_surface_page_rows(4096ul, 768ul) == 768ul);
+    /* 8 bytes is the least a pitch is rounded to; past that, and for an
+     * empty one, the rows come back as given. */
+    RANGECHECK(v9x_surface_page_rows(8ul, 1ul) == 512ul);
+    RANGECHECK(v9x_surface_page_rows(6ul, 5ul) == 5ul);
+    RANGECHECK(v9x_surface_page_rows(0ul, 600ul) == 600ul);
+    RANGECHECK(v9x_surface_page_rows(1600ul, 0ul) == 0ul);
+}
+
 unsigned int v9x_run_surface_range_tests(void)
 {
     range_failures = 0u;
+    test_page_rows();
     test_stolen();
     test_pool_needs_the_engine();
     test_pool_edges();

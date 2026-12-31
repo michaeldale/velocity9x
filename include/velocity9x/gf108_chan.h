@@ -161,6 +161,12 @@ v9x_status v9x_gf108_chan_build(v9x_u32 base, v9x_u32 channel,
 /* Entries for pages whole small pages from video memory address first on,
  * two dwords each. */
 void v9x_gf108_pages(v9x_u32 first, v9x_u32 pages, v9x_u32 *entries);
+/* The high word of an entry whose page is of a kind (tiled surfaces). */
+#define V9X_GF108_PTE_KIND(kind)     ((v9x_u32)(kind) << 4)
+
+/* Another 64 MiB for the engine: the page table at table, 4 KiB aligned,
+ * serves the block address lies in. region is v9x_gf108_chan_build's. */
+void v9x_gf108_chan_table(v9x_u32 *region, v9x_u32 address, v9x_u32 table);
 
 /*
  * BAR1's own page table: an instance block and a directory for the first

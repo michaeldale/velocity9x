@@ -23,3 +23,10 @@ now gives such a stage to the stages' own program where an engine sets
 was not read. No game is known to draw this way.
 
 [Reports](../probe/1.14.0-release-checks-2026-12-30/).
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+dispbench's C5 has it too: 18 volume cases with nothing drawn through DirectX 9 on each of
+the t630, HD 4600 and VMware, in A8R8G8B8, X8R8G8B8, R5G6B5, A1R5G5B5, A4R4G4B4 and L16.

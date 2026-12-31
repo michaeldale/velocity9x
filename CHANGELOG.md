@@ -6,6 +6,17 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1.14.0's 1600x1200 and
+  1920x1080 reach PCs with an AMD processor**, Athlon 64 to the FX and Jaguar
+  generations, whatever the board. Only some Intel boards had them. The write to the
+  BIOS's copy in memory is measured on an FX-6300 with an HD 5450 and an Athlon II with
+  an HD 7570 ([record](docs/decisions/2026-12-31-amd-shadow-write.md)).
+- **`ati` package, the same cards and monitors: 1920x1080 fills the screen, and smaller
+  sizes keep their shape.** 1.14.0 left a dark border round 1920x1080 and stretched
+  sizes such as 1280x960 wide inside it. Seen and fixed on an HD 7570, whose owner finds
+  1920x1080, 1600x1200 and 1280x960 right. Full-screen DOS windows are not covered, and
+  no game has been run
+  ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)).
 - **`ati` package, HP t630: games in 256 colours work** at 320x200, 320x240, 640x400,
   640x480, 800x600 and 1024x768.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
@@ -15,11 +26,23 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
-  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. Direct3D stays with the
-  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The graphics
+  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. DirectDraw programs get
+  58 MiB of video memory, 6 less than before. The graphics
   engine runs the nouveau project's microcode, which is in the package under its MIT
-  licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
+  licence (NOTICES.TXT). Every byte compared is right on one owner's card
   ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8, OpenGL and Glide run on
+  the card**, with pixel shaders 1.0 to 1.3 and hardware transform and lighting for
+  DirectX 7 and 8, vertex shaders 1.1 included. The CPU did all of it before. On one
+  owner's card 3DMark 2001 SE gives 5002, and the Rollcage demo draws right in its Direct3D
+  and its Glide build.
+  The Quake 3 demo draws right too, at 44 fps in 800x600
+  ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
+  [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
+  keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
+  as black rectangles without. Measured on the GT 630, not run on the RTX 3080
+  ([record](docs/issues/2026-12-31-texture-blends-not-claimed.md)).
 - **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
   (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
   the HD 2500's limits. From one owner's DOS survey; not run on one yet
@@ -33,6 +56,12 @@ build identifier so exact guest-tested binaries remain traceable.
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
   HD 5450 down to the video output, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **`intel-gma` package, HD 2000 to HD 4600: every page of a full-screen game starts on a
+  4 KiB step in video memory.** At 800x600 every second one did not, and two HD 4000s
+  flashed there with vsync on. Gone on one of them, by its owner; the laptop is owed
+  ([record](docs/issues/2026-12-31-github-102-x230-hd4000-dx9.md)).
+- **Every package with Direct3D: closing a Direct3D program no longer reads a surface that
+  may be freed.** DxDiag faulted there on an HD 4000; found by reading, not reproduced.
 - **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
   work** the same way, but not on the laptop HD 4600. Measured on an HD 4600, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).

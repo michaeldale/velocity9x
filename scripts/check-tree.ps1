@@ -125,6 +125,19 @@ $required = @(
     "src\chipsets\nvidia\gf108\gf108_gr_fw.c",
     "src\chipsets\nvidia\gf108\gf108_2d.c",
     "tests\host\test_gf108_gr.c",
+    "include\velocity9x\gf108_d3d.h",
+    "src\chipsets\nvidia\gf108\gf108_shader.c",
+    "src\chipsets\nvidia\gf108\gf108_3d.c",
+    "src\chipsets\nvidia\gf108\gf108_d3d.c",
+    "src\chipsets\nvidia\gf108\gf108_ps11.c",
+    "src\chipsets\nvidia\gf108\gf108_vs.c",
+    "src\display32\d3d\d3d_gf108.c",
+    "src\display32\d3d\d3d_gf108_map.c",
+    "tests\host\gf108_sh_sim.h",
+    "tests\host\gf108_sh_sim.c",
+    "tests\host\test_gf108_d3d.c",
+    "tests\host\test_gf108_ps11.c",
+    "tests\host\test_gf108_vs.c",
     "src\chipsets\nvidia\nv34\nv34_hw16.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",
     "src\display16\gdi_nv34.c",
@@ -405,6 +418,9 @@ $required = @(
     "src\common\atom_vesa.c",
     "include\velocity9x\atom_vesa.h",
     "tests\host\test_atom_vesa.c",
+    "src\common\image_fit.c",
+    "include\velocity9x\image_fit.h",
+    "tests\host\test_image_fit.c",
     "src\display16\win9x_display_abi.h",
     "src\display32\ddhal_internal.h",
     "src\display32\ddhal_core.c",
@@ -1012,12 +1028,16 @@ if ($alphaForceValues['V9X_D3D_ALPHAFORCE_MAGIC'] -ne
 # An MSR write is global CPU state, so where one may happen is held here
 # rather than trusted to review: every WRMSR in the mini-VDD sits inside
 # V9xMini_Mtrr_Write, Stage B's one write sequence
-# (docs\plans\write-combining-stage-b.md), or V9xMini_Pat_Write, the PAT
-# route's (docs\decisions\2026-10-28-haswell-pat-write-combining.md), and
-# each holds at least one.
+# (docs\plans\write-combining-stage-b.md), V9xMini_Pat_Write, the PAT
+# route's (docs\decisions\2026-10-28-haswell-pat-write-combining.md), or
+# V9xMini_Vbios_Amd_Write, which opens one page of the video BIOS's shadow on
+# an AMD processor and puts every register back
+# (docs\decisions\2026-12-31-amd-shadow-write.md), and each holds at least
+# one.
 $mtrrLines = Get-Content -LiteralPath `
     (Join-Path $repoRoot "src\minivdd32\loader.asm")
-$msrWriteProcs = @('V9xMini_Mtrr_Write', 'V9xMini_Pat_Write')
+$msrWriteProcs = @('V9xMini_Mtrr_Write', 'V9xMini_Pat_Write',
+                   'V9xMini_Vbios_Amd_Write')
 $msrInProc = $null
 $msrWrites = @{}
 foreach ($procName in $msrWriteProcs) { $msrWrites[$procName] = 0 }
@@ -1032,9 +1052,10 @@ foreach ($line in $mtrrLines) {
     if ($line -match '(?i)^\s*wrmsr\b') {
         if ($null -eq $msrInProc) {
             throw ("src\minivdd32\loader.asm has a WRMSR outside " +
-                   "V9xMini_Mtrr_Write and V9xMini_Pat_Write. MSR writes " +
-                   "are those two sequences; a new one is a design change " +
-                   "that updates this check with it.")
+                   "V9xMini_Mtrr_Write, V9xMini_Pat_Write and " +
+                   "V9xMini_Vbios_Amd_Write. MSR writes are those three " +
+                   "sequences; a new one is a design change that updates " +
+                   "this check with it.")
         }
         ++$msrWrites[$msrInProc]
     }

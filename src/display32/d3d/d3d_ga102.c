@@ -25,6 +25,10 @@
  *
  * Emission order is the refusal contract: the mapping is made first, and
  * a draw the map refuses draws nothing.
+ *
+ * d3d_gf108.c compiles this file a second time for the GeForce GT 630
+ * (include\velocity9x\gf108_d3d.h): V9X_GA102_AS_GF108 is that build, which
+ * has no DirectX 9 and no vertices on the chip.
  */
 #include "d3d_internal.h"
 #include "d3d_caps8.h"
@@ -50,6 +54,7 @@
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
  * clips nor moves the vertices. A target is at most what a slot holds, or,
  * of floats, four slots. */
+#ifndef V9X_GA102_AS_GF108
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     16ul,           /* target_bits_per_pixel */
     32704ul,        /* target_pitch_max */
@@ -99,6 +104,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* fog_per_pixel */
     1ul             /* srgb */
 };
+#endif
 
 /* As d3d_nv50.c's, whose measurement was on another chip: a triangle with
  * a vertex past it, or not finite, is dropped. */
@@ -108,6 +114,10 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
 #define V9X_D3D_GA102_ONE            0x3f800000ul
 
 #define V9X_D3D_GA102_NONE           0xfffffffful
+
+#ifndef V9X_GA102_AS_GF108
+#define V9X_D3D_GA102_ENGINE_TYPE    V9X_DD_ENGINE_TYPE_GA102
+#endif
 
 /* ---- The shared state. HAL statics are every process's. ---- */
 
@@ -353,7 +363,8 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND |
         V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD;
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
-                         V9X_D3DPTEXTURECAPS_ALPHA;
+                         V9X_D3DPTEXTURECAPS_ALPHA |
+                         V9X_D3DPTEXTURECAPS_TRANSPARENCY;
     tri->dwTextureFilterCaps = V9X_D3DPTFILTERCAPS_NEAREST |
                                V9X_D3DPTFILTERCAPS_LINEAR |
                                V9X_D3DPTFILTERCAPS_MIPNEAREST |
@@ -374,6 +385,8 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
     tri->dwTextureBlendCaps = V9X_D3DPTBLENDCAPS_DECAL |
                               V9X_D3DPTBLENDCAPS_MODULATE |
                               V9X_D3DPTBLENDCAPS_MODULATEALPHA |
+                              V9X_D3DPTBLENDCAPS_DECALALPHA |
+                              V9X_D3DPTBLENDCAPS_ADD |
                               V9X_D3DPTBLENDCAPS_COPY;
     tri->dwTextureAddressCaps = V9X_D3DPTADDRESSCAPS_WRAP |
                                 V9X_D3DPTADDRESSCAPS_MIRROR |
@@ -451,7 +464,7 @@ static int v9x_d3d_ga102_ready(void)
 {
     return v9x_hal != 0 &&
            (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul &&
-           v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
+           v9x_hal->engine.engine_type == V9X_D3D_GA102_ENGINE_TYPE &&
            v9x_ga102_3d_possible();
 }
 
@@ -505,10 +518,15 @@ static int v9x_d3d_ga102_place_program(DWORD index)
 
 static DWORD v9x_d3d_ga102_program_address(DWORD index)
 {
+#ifdef V9X_GA102_AS_GF108
+    /* From the region v9x_gf108_push_3d_memory named. */
+    return v9x_d3d_ga102_programs[index].offset;
+#else
     DWORD address;
 
     (void)v9x_ga102_3d_code(&address);
     return address + v9x_d3d_ga102_programs[index].offset;
+#endif
 }
 
 /*
@@ -559,6 +577,10 @@ static int v9x_d3d_ga102_begin(void)
     v9x_d3d_ga102_store_vertex = v9x_d3d_ga102_store;
     v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
     v9x_ga102_push_3d_setup(&push);
+#ifdef V9X_GA102_AS_GF108
+    (void)v9x_ga102_3d_code(&index);
+    v9x_gf108_push_3d_memory(&push, index, V9X_GF108_VM_VERTEX_CACHE);
+#endif
     v9x_ga102_push_2d_setup(&push);
     if (!v9x_d3d_ga102_send(&push, 1)) {
         return 0;
@@ -666,6 +688,7 @@ static DWORD v9x_d3d_ga102_shader_program(
                                      &program);
 }
 
+#ifndef V9X_GA102_AS_GF108
 /*
  * And for a DirectX 9 one. The key is sixteen samplers without a texture;
  * a 1.x shader's stages, of which it has six and projects four, then the
@@ -693,6 +716,8 @@ static DWORD v9x_d3d_ga102_shader9_program(
     return v9x_d3d_ga102_add_program(shader->program, shader->serial, key, 0ul,
                                      &program);
 }
+
+#endif
 
 /* One copy, behind everything before it and done before anything after. */
 static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
@@ -1046,6 +1071,12 @@ int v9x_d3d_ga102_resolve(void)
             }
         }
     }
+#ifdef V9X_GA102_AS_GF108
+    /* DirectDraw's copies come behind it on the one channel, and whoever
+     * lets the CPU in waits for that channel (eng_gf108.c). */
+    return ok;
+}
+#else
     /* Textures too: the CPU may be about to write one a draw still reads. */
     return v9x_ga102_3d_idle() && ok;
 }
@@ -1105,6 +1136,7 @@ int v9x_d3d_ga102_show(DWORD offset, DWORD front)
     return v9x_d3d_ga102_copy(&slot->tiled, &screen, slot->bytes, 4ul,
                               screen.width, screen.height);
 }
+#endif
 
 void v9x_d3d_ga102_target_written(DWORD offset)
 {
@@ -1495,6 +1527,7 @@ static const V9X_D3D_GA102_LAYOUT v9x_d3d_ga102_layout = {
     V9X_D3D_GA102_AT_VERTICES
 };
 
+#ifndef V9X_GA102_AS_GF108
 #define V9X_D3D_GA102_AT_HEADERS9    2176ul
 #define V9X_D3D_GA102_AT_SAMPLERS9   2688ul
 #define V9X_D3D_GA102_AT_VERTICES9   3200ul
@@ -1537,6 +1570,7 @@ typedef char v9x_d3d_ga102_assert_wide9[
     (V9X_R3D_SHADER9_FLOATS * 4ul == V9X_GA102_D3D_WIDE9_BYTES &&
      V9X_R3D_SHADER9_SAMPLERS == V9X_GA102_PS20_SAMPLERS &&
      V9X_R3D_SHADER9_CONSTANTS >= V9X_GA102_PS30_CONSTANTS) ? 1 : -1];
+#endif
 
 typedef char v9x_d3d_ga102_assert_tables[
     (V9X_D3D_GA102_AT_HEADERS + V9X_D3D_GA102_STAGES *
@@ -1943,9 +1977,11 @@ typedef struct v9x_d3d_ga102_run {
 
 static DWORD v9x_d3d_ga102_run_program(const V9X_D3D_GA102_RUN *run)
 {
+#ifndef V9X_GA102_AS_GF108
     if (run->shader9 != 0) {
         return v9x_d3d_ga102_shader9_program(run->shader9, &run->desc9);
     }
+#endif
     if (run->shader11 != 0) {
         return v9x_d3d_ga102_shader_program(run->shader11, &run->desc11);
     }
@@ -2178,6 +2214,7 @@ static int v9x_d3d_ga102_draw_shader(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
+#ifndef V9X_GA102_AS_GF108
 /*
  * DirectX 9's, slices 5 and 6: ga102_ps20.c's programs, 1.1 to 3.0, behind
  * the twelve-vector vertex program, with sixteen samplers.
@@ -2378,6 +2415,8 @@ static int v9x_d3d_ga102_draw_shader9(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
+
+#endif
 
 /*
  * DirectX 9's and the fixed function's vertices on the chip, slice 8: the
@@ -2961,6 +3000,7 @@ static int v9x_d3d_ga102_fetched_body(V9X_D3D_GA102_RUN *run,
                                       address);
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* d3d_internal.h, draw_shader9_vs. Declined with -1 for what it is not given
  * and -5 for the state or a texture; the rest as above. */
 static int v9x_d3d_ga102_vs_body(const V9X_R3D_DRAW *draw,
@@ -3002,6 +3042,8 @@ static int v9x_d3d_ga102_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
+
+#endif
 
 /*
  * DirectX 7 and 8: object-space vertices under the fixed function, with the
@@ -3440,6 +3482,7 @@ static int v9x_d3d_ga102_draw_vs11(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
+
 /* ---- Z buffers. ---- */
 
 /* ddhal_internal.h: value a cell, its depth on the cell's own scale.
@@ -3847,6 +3890,7 @@ static int v9x_d3d_ga102_create_chain(V9X_DDHAL_CREATESURFACEDATA *data,
     return 1;
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* Level `level` of a chain placed there, for the core's TEXBLT. The rows
  * are DirectDraw's, DXT's too: the tiled copy is made of them. Known by the
  * record alone: the surface the core holds may be a copy whose
@@ -3875,6 +3919,7 @@ static int v9x_d3d_ga102_texture_level(const V9X_DD_SURFACE_LCL *surface,
     *height = (mip->height >> level) != 0ul ? mip->height >> level : 1ul;
     return 1;
 }
+#endif
 
 /*
  * Offscreen targets, Z buffers and textures, each surface in a block of its
@@ -4239,6 +4284,26 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     v9x_d3d_ga102_unlock_surface,
     v9x_d3d_ga102_draw_shader,
     v9x_d3d_ga102_surface_written,
+#ifdef V9X_GA102_AS_GF108
+    0ul,                                /* ddi9 */
+    0,                                  /* draw_shader9 */
+    0,                                  /* texture_level: DDI 9's */
+    0,                                  /* texture_write_cells */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    0,                                  /* draw_shader9_fetch */
+    0,                                  /* draw_shader9_vs */
+    0,                                  /* buffers */
+    0,                                  /* indexed_available */
+    0,                                  /* surface_access */
+    0,                                  /* draw_indexed_fvf */
+    v9x_d3d_ga102_draw_tnl_fvf,
+    v9x_d3d_ga102_draw_shader_tnl,
+    0,                                  /* vertex_buffer */
+    0,                                  /* vertex_resident */
+    v9x_d3d_ga102_draw_vs11,
+    1ul                                 /* ps11_extended */
+#else
     1ul,                                /* ddi9 */
     v9x_d3d_ga102_draw_shader9,
     v9x_d3d_ga102_texture_level,
@@ -4257,4 +4322,5 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* vertex_resident */
     v9x_d3d_ga102_draw_vs11,
     1ul                                 /* ps11_extended */
+#endif
 };

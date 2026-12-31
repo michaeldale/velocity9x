@@ -184,10 +184,18 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
 
 **M-P2BQPT cannot test this as built: its board is an NVIDIA nForce with an AMD
 processor, not an Intel one, and the plan answers `no-bridge` there** (found
-2026-12-30 from the release checks; the record below has the mistake). Next: a
-way to write the shadow on AMD processors, through the fixed-range MTRRs'
-read and write bits, which are not written for or checked yet. W9QI0DAD's
-FX-6300 with the HD 5450 is an AMD PC here that could show whether that works.
+2026-12-30 from the release checks; the record below has the mistake).
+
+**Since 2026-12-31 the shadow is written on AMD processors too**, families 0Fh to
+16h, through the fixed-range MTRRs. Measured on W9QI0DAD's FX-6300 with the
+HD 5450, whose BIOS took both writes and set 1920x1080
+([record](../decisions/2026-12-31-amd-shadow-write.md)).
+
+**M-P2BQPT ran it the same day**: 1600x1200 is right on its 4K monitor, 1920x1080
+has the BIOS's border, and smaller 4:3 sizes, sent as 1920x1080 now, are stretched
+inside it ([record](../decisions/2026-12-31-route-m-hd7570-4k-run.md)). The border was
+read and is set by the driver since the same day (`dce_fit16.c`), and its owner finds
+all three sizes right. Owed: a full-screen DOS box, a game, and the start-up screens.
 
 Built 2026-12-30, not run on any PC. Phase 0 is done on M-P2BQPT
 ([record](../decisions/2026-12-30-route-m-hd7570-phase0.md)): the BIOS has

@@ -161,6 +161,11 @@ v9x_status v9x_gf108_chan_build(v9x_u32 base, v9x_u32 channel,
     return V9X_STATUS_OK;
 }
 
+void v9x_gf108_chan_table(v9x_u32 *region, v9x_u32 address, v9x_u32 table)
+{
+    v9x_gf108_build_entry(region, V9X_GF108_PGD, address, table);
+}
+
 v9x_status v9x_gf108_bar_build(v9x_u32 base, v9x_u32 bytes, v9x_u32 *region,
                                v9x_u32 region_words)
 {

@@ -92,7 +92,7 @@ void v9x_oland_publish_diagnostics(v9x_hw16_write_fn write);
 /* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan, and the
  * Evergreen and GCN 1 cards' for a monitor past a single link. */
 void V9X_LEAF_FAR v9x_rv515_plan_timing(void);
-void V9X_LEAF_FAR v9x_ati_plan_wide(void);
+void V9X_LEAF_FAR v9x_ati_plan_wide(const V9X_HW16_DEVICE *device);
 extern const V9X_HW16_DEVICE v9x_mach64_vt3_device;
 extern const V9X_HW16_DEVICE v9x_mach64_vt4_device;
 extern const V9X_HW16_DEVICE v9x_ati_4754_device;
@@ -434,7 +434,7 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
         device == &v9x_evergreen_redwood_device ||
         device == &v9x_evergreen_turks_device ||
         v9x_ati_si_row(device)) {
-        v9x_ati_plan_wide();
+        v9x_ati_plan_wide(device);
     }
 }
 

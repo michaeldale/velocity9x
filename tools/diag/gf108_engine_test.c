@@ -18,7 +18,7 @@
 /* The model's memory is the driver's 64 MiB, its region at the end. */
 #define V9X_WINDOW_VRAM      0x00000000ul
 #define V9X_WINDOW_BYTES     0x04000000ul
-#define V9X_REGION_AT        0x03e00000ul
+#define V9X_REGION_AT        0x03a00000ul
 #include "gf108_channel_model.c"
 
 #include <windows.h>
@@ -30,6 +30,8 @@ static DWORD register_reads;
 static DWORD boot_word = 0x0c1000a1ul;
 static DWORD hung;
 static DWORD submissions;
+/* MiB in each of the card's two memory partitions. */
+static DWORD partition = 0x200ul;
 
 #define ALL_UNITS (V9X_ENABLE_BITS | V9X_GF108_PMC_FFB)
 
@@ -39,7 +41,9 @@ static DWORD v9x_gf108_read32(DWORD offset)
 
     EnterCriticalSection(&card);
     ++register_reads;
-    value = offset == 0ul ? boot_word : v9x_mmio_read(offset);
+    value = offset == 0ul ? boot_word :
+            offset == 0x11020cul || offset == 0x11120cul ? partition :
+            v9x_mmio_read(offset);
     LeaveCriticalSection(&card);
     return value;
 }
@@ -60,6 +64,27 @@ static void v9x_gf108_write32(DWORD offset, DWORD value)
 #include "eng_gf108.c"
 
 V9X_DD_SHARED *v9x_hal;
+
+/* d3d\d3d_gf108.c's side, which has nothing drawn here. */
+static DWORD resolved;
+int v9x_d3d_gf108_resolve(void)
+{
+    ++resolved;
+    return 1;
+}
+void v9x_d3d_gf108_target_written(DWORD offset)
+{
+    (void)offset;
+}
+int v9x_d3d_gf108_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
+                             DWORD value, DWORD mask)
+{
+    (void)surface;
+    (void)rect;
+    (void)value;
+    (void)mask;
+    return V9X_BLT_DECLINED;
+}
 /* What the card would have stopped at: the model notes it and goes on. */
 #define REFUSED() (V9X_GR_AT(0x400100ul) | V9X_GR_AT(0x400108ul))
 static V9X_DD_SHARED shared;
@@ -356,6 +381,108 @@ static void test_lost_copies(void)
     test_random(20ul);
 }
 
+/*
+ * Direct3D's pieces of the stream among DirectDraw's copies: none is handed
+ * out again before the channel is done with the submission it went with, and
+ * one count serves both.
+ */
+#define PIECES 1024ul
+static void test_stream(DWORD count)
+{
+    static struct {
+        DWORD offset;
+        DWORD bytes;
+        DWORD number;
+    } piece[PIECES];
+    v9x_u32 words[32];
+    struct v9x_ga102_push push;
+    volatile DWORD *memory;
+    DWORD generation = 0ul;
+    DWORD other = 0ul;
+    DWORD address;
+    DWORD bytes;
+    DWORD done;
+    DWORD n;
+    DWORD at;
+
+    /* An earlier channel's numbers mean nothing on this one. */
+    memset(piece, 0, sizeof piece);
+    CHECK(v9x_gf108_3d_ready(&generation) == 1);
+    for (n = 0ul; n < count && failures == 0u; ++n) {
+        bytes = ((DWORD)rand() * 37ul) % V9X_GA102_STREAM_SEGMENT + 1ul;
+        if (!v9x_gf108_3d_take(bytes, &memory, &address)) {
+            CHECK(!"no piece");
+            return;
+        }
+        CHECK(address >= V9X_GF108_REGION_START + V9X_GF108_REGION_STREAM &&
+              address + bytes <= V9X_GF108_REGION_START +
+                                 V9X_GF108_REGION_CODE);
+        CHECK((address & 0xfful) == 0ul);
+        done = *v9x_gf108_region(V9X_GF108_SEMAPHORE);
+        for (at = 0ul; at < PIECES; ++at) {
+            CHECK(piece[at].bytes == 0ul || piece[at].number <= done ||
+                  address + bytes <= piece[at].offset ||
+                  piece[at].offset + piece[at].bytes <= address);
+        }
+        v9x_ga102_push_init(&push, words, 32ul);
+        CHECK(v9x_gf108_3d_submit(memory, address, &push, 1) == 1);
+        piece[n % PIECES].offset = address;
+        piece[n % PIECES].bytes = bytes;
+        piece[n % PIECES].number = v9x_gf108_serial;
+        if (n % 5ul == 0ul) {
+            test_random(1ul);
+            ++other;
+        }
+    }
+    CHECK(v9x_gf108_3d_idle() == 1);
+    CHECK(*v9x_gf108_region(V9X_GF108_SEMAPHORE) == v9x_gf108_serial);
+    CHECK(v9x_hal->engine.idle_timeouts == 0ul && other != 0ul);
+    /* One that would not fit a segment is refused, and one whose words ran
+     * out is not sent. */
+    CHECK(v9x_gf108_3d_take(V9X_GA102_STREAM_SEGMENT + 1ul, &memory,
+                            &address) == 0);
+    CHECK(v9x_gf108_3d_take(256ul, &memory, &address) == 1);
+    v9x_ga102_push_init(&push, words, 2ul);
+    done = v9x_gf108_serial;
+    CHECK(v9x_gf108_3d_submit(memory, address, &push, 1) == 0);
+    CHECK(v9x_gf108_serial == done);
+    test_random(20ul);
+}
+
+/* The tables past the first 64 MiB: each address in a piece to itself, with
+ * its kind; the rest to nothing. */
+static void test_tables(void)
+{
+    static const struct {
+        DWORD address;
+        DWORD low;
+        DWORD high;
+    } want[] = {
+        { 0x04000000ul, 0x00040001ul, 0x00000fe0ul },
+        { 0x0bfff000ul, 0x000bfff1ul, 0x00000fe0ul },
+        { 0x0c000000ul, 0x000c0001ul, 0x00000010ul },
+        { 0x0f0ff000ul, 0x000f0ff1ul, 0x00000000ul },
+        { 0x0f100000ul, 0x00000000ul, 0x00000000ul },
+        { 0x10000000ul, 0x00100001ul, 0x00000fe0ul },
+        { 0x18000000ul, 0x00180001ul, 0x00000110ul },
+        { 0x1ffff000ul, 0x001ffff1ul, 0x00000110ul }
+    };
+    DWORD index;
+    DWORD table;
+    volatile DWORD *entry;
+
+    for (index = 0ul; index < sizeof(want) / sizeof(want[0]); ++index) {
+        table = *v9x_gf108_region(V9X_GF108_PGD + 4ul +
+                                  (want[index].address >> 26) * 8ul);
+        CHECK((table & 0xful) == 1ul);
+        entry = (volatile DWORD *)((BYTE *)v9x_vram +
+                                   ((table & ~0xful) << 8) +
+                                   V9X_GF108_PTE_OFFSET(want[index].address));
+        CHECK(entry[0] == want[index].low && entry[1] == want[index].high);
+    }
+    CHECK(*v9x_gf108_region(V9X_GF108_PGD + 4ul + 8ul * 8ul) == 0ul);
+}
+
 static void test_restarts(void)
 {
     DWORD starts = v9x_hal->engine.reset_count;
@@ -488,6 +615,14 @@ int main(void)
     CHECK(v9x_gf108_offered() == 0);
     shared.engine.control_linear_base = 1ul;
     CHECK(register_writes == 0ul);
+    /* Less memory than Direct3D wants: DirectDraw's engine alone. */
+    partition = 0x100ul;
+    CHECK(v9x_gf108_offered() == 1 && v9x_gf108_3d_possible() == 0);
+    CHECK(v9x_engine32_gf108.caps_withheld() == V9X_DD_ENGINE_CAP_D3D);
+    partition = 0x200ul;
+    v9x_gf108_roomy = 0ul;
+    CHECK(v9x_gf108_3d_possible() == 1);
+    CHECK(v9x_engine32_gf108.caps_withheld() == 0ul);
 
     test_random(3000ul);
     CHECK(v9x_hal->engine.reset_count == 1ul);
@@ -495,7 +630,10 @@ int main(void)
     test_declined();
     test_idle_is_free();
     test_lost_copies();
+    test_tables();
+    test_stream(3000ul);
     test_restarts();
+    test_stream(200ul);
     test_failures();
     printf("%s: %u failures\n", failures == 0u ? "PASS" : "FAIL", failures);
     return failures == 0u ? 0 : 1;

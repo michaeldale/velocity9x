@@ -9,12 +9,12 @@
  * framebuffer window (BAR3 + 16 MiB, 14 MiB) reads the same through it, and
  * its first 64 MiB read back with no wrap.
  *
- * The VBE sets modes. DirectDraw's heap is the first 62 of those 64 MiB, and
+ * The VBE sets modes. DirectDraw's heap is the first 58 of those 64 MiB, and
  * pages flip through the VGA start address (engines\eng_nv50.c). DirectDraw's
- * fills and copies run on the graphics engine with nouveau's microcode
- * (engines\eng_gf108.c, docs\decisions\2026-12-31-gf108-driver-2d.md), which
- * has the last 2 MiB (gf108_fb.h). The CPU does everything else, GDI and
- * Direct3D included.
+ * fills and copies and Direct3D run on the graphics engine with nouveau's
+ * microcode (engines\eng_gf108.c, d3d\d3d_gf108.c, docs\decisions\
+ * 2026-12-31-gf108-driver-2d.md), which has the last 6 MiB (gf108_fb.h). GDI
+ * is the CPU's.
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
@@ -100,7 +100,8 @@ static void v9x_gf108_fill_engine(unsigned long framebuffer_linear_base,
     *engine_caps = V9X_DD_ENGINE_CAP_FLIP;
     if (control != 0ul) {
         *engine_caps |= V9X_DD_ENGINE_CAP_SOLID_FILL |
-                        V9X_DD_ENGINE_CAP_SCREEN_COPY;
+                        V9X_DD_ENGINE_CAP_SCREEN_COPY |
+                        V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
     *gtt_linear_base = 0ul;
     *ring_linear_base = 0ul;
@@ -115,7 +116,7 @@ const V9X_HW16_DEVICE v9x_gf108_device = {
     "nvidia-gf108-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",
-    "not-advertised",
+    "hardware-fermi-gr",
     0,
     v9x_gf108_fill_engine,
     V9X_GF108_FRAMEBUFFER_BAR,

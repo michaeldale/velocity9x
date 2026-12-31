@@ -7,8 +7,8 @@ Direct3D ([record](../decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md));
 still owed from Phase 2: a person who sees the flipped picture.** **Phase 3
 ran 2026-12-31 from a probe, gate met
 ([record](../decisions/2026-12-31-gf108-copy-engine.md)); the driver copies with
-it since the same day ([record](../decisions/2026-12-31-gf108-driver-copies.md)).** Phases 4 to 6 are
-proposed. The generic `vbe` package is the fallback
+it since the same day ([record](../decisions/2026-12-31-gf108-driver-copies.md)).** Phases 4
+and 5 ran the same day, and OpenGL, Glide and vertices of Phase 6. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless
 Phase 1's record measured them.
@@ -209,9 +209,16 @@ done. Owed: a person's look, a game, a full-screen DOS box.
 Gate: V9XD32 at 16 and 32 bpp, then 3DMark 2000 and 2001 SE to a score
 with frames looked at, then a game.
 
+**Ran 2026-12-31, gate met**
+([record](../decisions/2026-12-31-gf108-direct3d.md)): the RTX 3080's
+Direct3D sources compiled a second time for this class. 3DMark 2000 3222,
+3DMark 2001 SE 2588, the Rollcage demo right. Vertices stay with the CPU.
+
 ### Phase 6: the rest
 
-OpenGL through the shared interface, Glide, bilinear and mipmap checks,
+**OpenGL, Glide and DirectX 7 and 8 vertices ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)):
+3DMark 2001 SE 5002, from 2588. Left: bilinear and mipmap checks,
 the engine clock (nouveau has GF100 clock code; read-only first, writes
 only if Phase 1 shows a low boot clock), the display's 1440x900 by the
 native-modes plan.

@@ -41,4 +41,25 @@ unsigned int v9x_ga102_check_fixed(const char *name,
                                    const struct v9x_ga102_fixed_case *with,
                                    float tolerance);
 
+/* The GF108's of each (test_gf108_vs.c). */
+#ifndef v9x_ga102_check_vs
+unsigned int v9x_gf108_check_vs(const char *name,
+                                const V9X_SM_PROGRAM *program,
+                                const float (*c)[4], v9x_u32 c_count,
+                                const V9X_SM_VS_INPUT *input,
+                                const V9X_SM_VS_OUTPUT *want,
+                                const struct v9x_ts_vs_case *with,
+                                float tolerance);
+unsigned int v9x_gf108_check_vs11(const char *name,
+                                  const V9X_VS11_PROGRAM *program,
+                                  const float (*c)[4], const float (*v)[4],
+                                  const v9x_u8 *from, v9x_u32 fog,
+                                  float tolerance);
+unsigned int v9x_gf108_check_fixed(const char *name,
+                                   const V9X_SM_PROGRAM *program,
+                                   const float (*c)[4], v9x_u32 c_count,
+                                   const struct v9x_ga102_fixed_case *with,
+                                   float tolerance);
+#endif
+
 #endif
