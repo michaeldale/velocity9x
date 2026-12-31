@@ -1,7 +1,7 @@
 # No 256-colour games on the t630 and the Cezanne: their BIOSes have no 8 bpp mode
 
 Date: 2026-12-31. Status: open. 640x480, 800x600 and 1024x768 work on the t630 since `2cbb25d02`;
-640x400, 320x240 and 320x200 do since `268a114a3`. The Cezanne has the larger sizes in the driver, not run. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
+640x400, 320x240 and 320x200 do since `268a114a3`. The Cezanne has all six in the driver, not run. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
 biggest gap left on their Ryzen.
 
 ## Why
@@ -174,6 +174,25 @@ On the t630:
 - No release test verdict changed. The HD 5450 gets no added rows and reports as before.
 
 Not covered: the HD 5450 still has no flip chain at 320x200, as its BIOS lists 256-colour modes
-but not that one. The Cezanne gets no small rows: its scaler takes its size elsewhere.
+but not that one.
 A 4:3 picture fills the screen as 640x480 does; 320x200 and 640x400 are stretched to the same height,
 as a VGA monitor showed them. Nobody has looked at the t630's monitor.
+
+## The small sizes on the Cezanne, `7e15d93a0`: not run
+
+The same three rows. With the first palette `cezanne_palette16.c` also writes the plane's line and
+the part of it the scaler stretches (`DCSURF_PRI_VIEWPORT_DIMENSION`), and puts both back on
+leaving. The scaler works its ratio out by itself in every mode of the BIOS seen so far
+(`DSCL_AUTOCAL` 1, ratios 0); that it does so for a part smaller than the mode is by reading.
+
+**Line length.** This engine shears lines that are not a multiple of 256 bytes
+([measured](../decisions/2026-12-18-cezanne-scanout-pitch-256.md)). The driver's rule for that runs
+over the added rows too, so 640 becomes 768, 800 becomes 1024 and 320 becomes 512, and the
+carrier's line follows through 4F06h. DCNPAL ran only at 1024x768, where nothing is rounded.
+
+[`refcz.c`](../probe/cezanne-256-colours-2026-12-31/refcz.c) shows `dd256cz.c`'s squares in true colour
+through the same table and scaler at all six sizes. Equal sums on M-VEYK4N would show the lines, the
+part and the palette right; a sheared picture gives another sum.
+
+The t630 and the HD 5450 have this build: `dd256.c` reports as before on both, and no release test
+verdict changed.
