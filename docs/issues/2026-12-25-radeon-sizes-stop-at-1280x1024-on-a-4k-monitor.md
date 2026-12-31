@@ -64,3 +64,6 @@ record of 2026-12-30 worked out from the BIOS.
 1600x1200 is right, by the owner's eye. 1920x1080 has a dark border and smaller 4:3
 sizes are stretched inside it, so this stays open
 ([record](../decisions/2026-12-31-route-m-hd7570-4k-run.md)).
+
+The border and the stretching were fixed the same day, `36b5c9223`: the owner finds
+1920x1080, 1600x1200 and 1280x960 right. The HD 6450 and FirePro W4100 have not run it.

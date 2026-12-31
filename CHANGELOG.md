@@ -10,9 +10,13 @@ build identifier so exact guest-tested binaries remain traceable.
   1920x1080 reach PCs with an AMD processor**, Athlon 64 to the FX and Jaguar
   generations, whatever the board. Only some Intel boards had them. The write to the
   BIOS's copy in memory is measured on an FX-6300 with an HD 5450 and an Athlon II with
-  an HD 7570. On that HD 7570's 4K monitor 1600x1200 is right. 1920x1080 has a dark
-  border, and smaller 4:3 sizes, right before, are now stretched wide inside the same
-  border ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)).
+  an HD 7570 ([record](docs/decisions/2026-12-31-amd-shadow-write.md)).
+- **`ati` package, the same cards and monitors: 1920x1080 fills the screen, and smaller
+  sizes keep their shape.** 1.14.0 left a dark border round 1920x1080 and stretched
+  sizes such as 1280x960 wide inside it. Seen and fixed on an HD 7570, whose owner finds
+  1920x1080, 1600x1200 and 1280x960 right. Full-screen DOS windows are not covered, and
+  no game has been run
+  ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)).
 - **`ati` package, HP t630: games in 256 colours work** at 640x480, 800x600 and 1024x768.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
