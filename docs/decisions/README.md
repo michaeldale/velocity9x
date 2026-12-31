@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-31 A panel slot's header byte 1 is a mask of display outputs, not of panel types: a Samsung N150's BIOS leaves the built-in panel out of it, so 1024x600 stayed hidden with the right timing in the slot; the plan now adds that bit](2026-12-31-pineview-slot-output-mask.md)
 - [2026-12-30 1.14.0 before release, `e4467f5d8`: nine PCs and VMware, nothing that passed in 1.13.1 fails for a reason in 1.14.0; V9XD9 passes on the HD 5450 and HD 7570 for the first time, and the HD 2500 runs the HD 4000's DirectX 9 path; the RTX 3080 still to run](2026-12-30-1.14.0-release-checks.md)
 - [2026-12-30 GeForce GTS 250 (`10DE:0615`, GitHub issue 100): claimed from its owner's survey on the 9500 GT's path; its BIOS moves the display start as the GeForce 210's does, so the G92 rows flip; not run](2026-12-30-gts250-g92-from-a-survey.md)
 - [2026-12-30 HD 7570 on a 4K monitor: its BIOS has 1600x1200 but skips every monitor timing of 1600 or wider, so 1280x1024 is the largest and every size is sent as that; the rule read from its code gives the PC's answer for all 53 modes; nothing written yet](2026-12-30-route-m-hd7570-phase0.md)

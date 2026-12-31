@@ -56,6 +56,17 @@
 #define V9X_VBIOS_SLOT_MARK_1 ((v9x_u8)0xFFu)
 
 /*
+ * Header byte 1 is a mask of display outputs. A Pineview BIOS (Samsung N150,
+ * graphics build 1907) lists a slot only when the byte has every bit of the
+ * output byte it keeps for the active pipe at 71410h; with the built-in panel
+ * alone lit that byte read 08h. The N150's slot is headed with the panel's
+ * size but has 01h there, so its modes stay hidden with the right timing too
+ * (docs\decisions\2026-12-31-pineview-slot-output-mask.md).
+ */
+#define V9X_VBIOS_SLOT_OUTPUTS ((v9x_u16)1u)
+#define V9X_VBIOS_OUTPUT_PANEL ((v9x_u8)0x08u)
+
+/*
  * Shadow RAM for C0000h-CFFFFh is unlocked through the host bridge's PAM
  * registers, device 0:0.0: PAM1 (91h) covers C0000h-C7FFFh and PAM2 (92h)
  * C8000h-CFFFFh, each byte two 16 KiB halves, bits 1:0 the low and 5:4 the
@@ -114,7 +125,8 @@ struct v9x_vbios_patch {
     v9x_u16 height;
     v9x_u8 old_bytes[18];   /* what the slot holds now */
     v9x_u8 new_bytes[18];   /* the panel's descriptor */
-    /* BLANK only: the slot's header, in the same PAM half. */
+    /* The slot's header, in the same PAM half: BLANK, and PLANNED where the
+     * header hides the slot from the panel. header_offset is 0 otherwise. */
     v9x_u16 header_offset;
     v9x_u8 header_old[8];
     v9x_u8 header_new[8];
@@ -129,6 +141,10 @@ struct v9x_vbios_patch {
  * the panel's size is preferred; only when none is, the first blank slot is
  * planned whole, header and descriptor (BLANK). Once both are written the
  * slot is headed with the panel's size, so the next plan reads ALREADY.
+ *
+ * A slot headed with the size whose output mask lacks the panel is PLANNED
+ * with its header too, if the BIOS's own tables describe a panel. old_bytes
+ * and new_bytes are then equal when the timing is in place already.
  */
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
@@ -242,7 +258,7 @@ void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
                                          char *text);
 
 /*
- * BLANK's second record, the header, in the same layout with 8 bytes:
+ * The second record, the header, in the same layout with 8 bytes:
  * "OOOO PP MM " then the old and the new header as 16 hex digits each. The
  * mini-VDD writes it only after the descriptor record went in.
  */

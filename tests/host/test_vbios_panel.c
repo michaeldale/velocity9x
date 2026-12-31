@@ -442,6 +442,112 @@ static void test_vbios_takes_the_timing_from_the_vbt(void)
     VBIOSCHECK(patch.width == 1024u && patch.height == 768u);
 }
 
+/*
+ * A Samsung N150's BIOS (01KE, 2026-12-31): Pineview's layout with the first
+ * slot headed 1024x600 but holding the 1024x768 placeholder, and header byte
+ * 1 naming output 01h only. The built-in panel is output 08h, so the BIOS
+ * hides the slot whatever its timing. The VBT's panel type is 2.
+ */
+static void make_n150(v9x_u8 *edid)
+{
+    make_rom(0x1252u, 0x126Cu);
+    put_slot(0x1252u, 1024u, 600u);
+    rom[0x1253u] = 0x01u;
+    rom[0x1258u] = 0x06u;
+    put_blank_slot(0x126Cu);
+    put_vbt(2u);
+    memcpy(&rom[LFP_AT + 3u + 2u * 64u + 46u], panel_768, 18);
+    make_edid(edid, 1024u, 600u);
+}
+
+static void test_vbios_opens_a_slot_to_the_panel(void)
+{
+    static const v9x_u8 old_header[8] = {
+        0x03u, 0x01u, 0x00u, 0x04u, 0x58u, 0x02u, 0x06u, 0x3cu
+    };
+    static const v9x_u8 new_header[8] = {
+        0x03u, 0x09u, 0x00u, 0x04u, 0x58u, 0x02u, 0x06u, 0x3cu
+    };
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+
+    make_n150(edid);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.rom_offset == 0x125Au);
+    VBIOSCHECK(memcmp(patch.old_bytes, placeholder, 18) == 0);
+    VBIOSCHECK(memcmp(patch.new_bytes, edid + 54, 18) == 0);
+    VBIOSCHECK(patch.header_offset == 0x1252u);
+    VBIOSCHECK(memcmp(patch.header_old, old_header, 8) == 0);
+    VBIOSCHECK(memcmp(patch.header_new, new_header, 8) == 0);
+
+    /* The timing in place, as 1.14.0 leaves it: the header still is to do. */
+    memcpy(&rom[patch.rom_offset], patch.new_bytes, 18);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0x1252u);
+    VBIOSCHECK(memcmp(patch.old_bytes, patch.new_bytes, 18) == 0);
+
+    /* Both written: done, and no header to record. */
+    memcpy(&rom[patch.header_offset], patch.header_new, 8);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+    VBIOSCHECK(patch.header_offset == 0u);
+
+    /* With no EDID, the VBT's timing takes the same route. */
+    make_n150(edid);
+    put_word(&rom[0x1254u], 1280u);
+    put_word(&rom[0x1256u], 768u);
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0x1252u);
+    VBIOSCHECK(patch.header_new[1] == 0x09u);
+}
+
+static void test_vbios_leaves_an_open_slot_header(void)
+{
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+
+    /* 08h as a Lenovo's filled slot has it, and FFh as TOMMOHP's: only the
+     * timing is planned. */
+    make_n150(edid);
+    rom[0x1253u] = 0x08u;
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0u);
+    rom[0x1253u] = 0xffu;
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0u);
+    memcpy(&rom[0x125Au], edid + 54, 18);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+    VBIOSCHECK(patch.header_offset == 0u);
+
+    /* No VBT that describes a panel: the header stays as it is. */
+    make_n150(edid);
+    rom[BDB_AT] = 'X';
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0u);
+
+    /* A header in another PAM half than its timing: left alone too. */
+    make_n150(edid);
+    make_rom(0x3FF8u, 0x126Cu);
+    put_slot(0x3FF8u, 1024u, 600u);
+    rom[0x3FF9u] = 0x01u;
+    put_vbt(0u);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.rom_offset == 0x4000u && patch.header_offset == 0u);
+
+    /* The plans for other chips do not look at the byte. */
+    make_n150(edid);
+    VBIOSCHECK(v9x_vbios_native_plan(rom, ROM_BYTES, edid, 0u, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.header_offset == 0u);
+}
+
 static void check_no_vbt(int line)
 {
     struct v9x_vbios_patch patch;
@@ -845,6 +951,8 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_fills_after_a_sizeless_slot();
     test_vbios_fills_the_pineview_slot();
     test_vbios_takes_the_timing_from_the_vbt();
+    test_vbios_opens_a_slot_to_the_panel();
+    test_vbios_leaves_an_open_slot_header();
     test_vbios_refuses_a_bad_vbt();
     test_vbios_replaces_a_timing_past_the_link();
     test_vbios_leaves_a_list_with_larger_sizes();
