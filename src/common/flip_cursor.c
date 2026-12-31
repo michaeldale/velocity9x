@@ -12,6 +12,7 @@
     (((mask)[(row) * V9X_FLIP_CURSOR_ROW_BYTES + ((col) >> 3)] >> \
       (7u - ((col) & 7u))) & 1u)
 
+#define V9X_FLIP_CURSOR_WHITE8  0xffu
 #define V9X_FLIP_CURSOR_WHITE16 0xffffu
 #define V9X_FLIP_CURSOR_WHITE32 0x00fffffful
 
@@ -33,10 +34,11 @@ v9x_status V9X_LEAF_FAR v9x_flip_cursor_take(struct v9x_flip_cursor *cursor,
     v9x_u16 from;
     v9x_u16 to;
 
-    /* One plane of 1, 16 or 32 bits, at most 32x32, mask rows long enough
+    /* One plane of 1, 8, 16 or 32 bits, at most 32x32, mask rows long enough
      * for the width: what the arrays below hold. */
     if (masks == 0 || planes != 1u ||
-        (bits_pixel != 1u && bits_pixel != 16u && bits_pixel != 32u) ||
+        (bits_pixel != 1u && bits_pixel != 8u && bits_pixel != 16u &&
+         bits_pixel != 32u) ||
         width <= 0 || height <= 0 ||
         width > (v9x_s16)V9X_FLIP_CURSOR_SIDE ||
         height > (v9x_s16)V9X_FLIP_CURSOR_SIDE || width_bytes <= 0 ||
@@ -101,7 +103,8 @@ static int v9x_flip_cursor_drawable(const struct v9x_flip_cursor *cursor,
                                     v9x_u32 bytes_per_pixel)
 {
     if (cursor == 0 || page == 0 || cursor->shown == 0u ||
-        (bytes_per_pixel != 2ul && bytes_per_pixel != 4ul) ||
+        (bytes_per_pixel != 1ul && bytes_per_pixel != 2ul &&
+         bytes_per_pixel != 4ul) ||
         cursor->width > V9X_FLIP_CURSOR_SIDE ||
         cursor->height > V9X_FLIP_CURSOR_SIDE) {
         return 0;
@@ -127,8 +130,9 @@ static v9x_u32 v9x_flip_cursor_draw_at(const struct v9x_flip_cursor *cursor,
     v9x_u32 and_bit;
     v9x_u32 value;
     v9x_u32 written = 0ul;
-    v9x_u32 white = bytes_per_pixel == 2ul ? V9X_FLIP_CURSOR_WHITE16
-                                           : V9X_FLIP_CURSOR_WHITE32;
+    v9x_u32 white = bytes_per_pixel == 1ul ? V9X_FLIP_CURSOR_WHITE8
+                    : bytes_per_pixel == 2ul ? V9X_FLIP_CURSOR_WHITE16
+                                             : V9X_FLIP_CURSOR_WHITE32;
     const v9x_u8 *image;
     v9x_u8 *line;
     int mono = cursor->bits_pixel == 1u;
@@ -155,7 +159,10 @@ static v9x_u32 v9x_flip_cursor_draw_at(const struct v9x_flip_cursor *cursor,
                 image = cursor->color +
                         row * V9X_FLIP_CURSOR_COLOR_ROW_BYTES +
                         col * bytes_per_pixel;
-                value = (v9x_u32)image[0] | ((v9x_u32)image[1] << 8);
+                value = (v9x_u32)image[0];
+                if (bytes_per_pixel != 1ul) {
+                    value |= (v9x_u32)image[1] << 8;
+                }
                 if (bytes_per_pixel == 4ul) {
                     value |= ((v9x_u32)image[2] << 16) |
                              ((v9x_u32)image[3] << 24);
@@ -164,7 +171,12 @@ static v9x_u32 v9x_flip_cursor_draw_at(const struct v9x_flip_cursor *cursor,
             if (and_bit != 0ul && value == 0ul) {
                 continue;
             }
-            if (bytes_per_pixel == 2ul) {
+            if (bytes_per_pixel == 1ul) {
+                v9x_u8 *pixel = line + (v9x_u32)px;
+
+                *pixel = and_bit != 0ul ? (v9x_u8)(*pixel ^ value)
+                                        : (v9x_u8)value;
+            } else if (bytes_per_pixel == 2ul) {
                 v9x_u16 *pixel = (v9x_u16 *)(line + (v9x_u32)px * 2ul);
 
                 *pixel = and_bit != 0ul ? (v9x_u16)(*pixel ^ value)
