@@ -1,0 +1,52 @@
+# The software pointer is wiped out, or copied along, by DirectDraw on the page shown
+
+Date: 2026-12-31. Status: open; both faults reproduced on the HP t630 at 8 and 16 bpp, no fix.
+Split off from [the pointer over flipped pages](2026-12-30-pointer-over-flipped-pages-square-and-missing.md),
+which is about programs that flip.
+
+## Reported
+
+The owner of M-VEYK4N (Cezanne, `1002:1638`):
+
+- **Anno 1602**, full screen, 256 colours: the pointer flickers, on `9c6a3187a` and still on
+  `07b61abbe`, which puts the pointer into every page of a program that flips ("It still flickers
+  on Anno 1602").
+- **Lucky Luke** (Infogrames, in a window, the desktop set to 256 colours): "the mousepointer is
+  repeated many times in the menu of this games", and "the contents of other windows are
+  flickering". The second may be Windows' own: all windows share one palette there. Not looked into.
+
+## Cause, by test
+
+Where the DIB Engine draws the pointer it is part of the picture, in the frame buffer and in the
+screen shadow. DirectDraw takes it out only around a Lock and around a blit through a clipper.
+`deskptr.c` draws in a window in 33 ways, the pointer moving over it, and counts what is
+left when the pointer has gone. GDI's ways, DIB sections (WinG's way), GetDC, Lock and clipped blits leave
+nothing, also with the mouse moved by another thread meanwhile. What does, on the t630:
+
+| A window, normal cooperative level | 8 bpp | 16 bpp |
+|---|---|---|
+| A copy onto the screen, no clipper | 1,184 pixels, one block | 1,180, one block |
+| 64 x 64 of the screen kept in a surface and put back, no clipper | 668, all along the pointer's path | 1,200, the same |
+| The same, with a clipper | 6,299, all along the path | 6,299, the same |
+
+- **Copied along:** the surface kept holds the pointer, and putting it back puts a pointer
+  there. That fits Lucky Luke's repeated pointers. That the game does this was not seen.
+- **Wiped out:** in full screen a picture copied or written over the page shown takes the pointer
+  with it, and nothing draws it until the mouse moves (`ptrd.c`: no pointer in any read, six ways, both
+  depths, t630 and M-VEYK4N). That fits Anno 1602, now that flips are ruled out by the fix.
+- The block is the DIB Engine's save from under the pointer, put back over the new picture.
+
+A card with a hardware pointer has neither fault. Two rows of the test are its own mistakes and say
+nothing: the masked sprite, and ScrollDC at 16 bpp.
+
+## Ways to fix it
+
+1. **Around each blit** that reads or writes the page shown where the pointer is, have the pointer taken
+   out before and drawn after, as DirectDraw does through a clipper. Needs a way from the HAL's
+   Blt into the 16-bit driver, which was not looked for.
+2. **A hardware pointer** on the cards that show 256 colours this way. The display engines have one.
+   It ends this record and the one on flips for the card it is done on, and for no other.
+3. **The driver draws the pointer itself**, onto the frame buffer only, so that the shadow never
+   holds it. For every card with the shadow, and the largest change.
+
+Files: [`../probe/software-pointer-2026-12-31/`](../probe/software-pointer-2026-12-31/).
