@@ -1203,6 +1203,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_nv50;
     case V9X_D3D_SELECT_GA102:
         return &v9x_d3d_engine_ga102;
+    case V9X_D3D_SELECT_GF108:
+        return &v9x_d3d_engine_gf108;
     case V9X_D3D_SELECT_RV280:
         return &v9x_d3d_engine_rv280;
     case V9X_D3D_SELECT_NV34:
@@ -22490,9 +22492,11 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
     /* The RTX 3080's engine serves Direct3D alone so far (Step 6 of
-     * docs\plans\nvidia-ga102-3d.md). */
+     * docs\plans\nvidia-ga102-3d.md), and so does the GT 630's (Phase 6 of
+     * docs\plans\nvidia-gf108-gt630.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
-        ops->draw == 0 || ops == &v9x_d3d_engine_ga102) {
+        ops->draw == 0 || ops == &v9x_d3d_engine_ga102 ||
+        ops == &v9x_d3d_engine_gf108) {
         return 0;
     }
     return ops;
@@ -23765,6 +23769,22 @@ static void v9x_d3d_clear2_note_refused(DWORD where,
                             context != 0 ? context->target_offset : 0ul);
 }
 
+/* The NVIDIA engines that draw in a tiled copy of the target clear it there,
+ * behind the draws before (ddhal_internal.h). 0 for any other. */
+static int v9x_d3d_tiled_colour_fill(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD layout, LONG x1, LONG y1, LONG x2,
+                                     LONG y2, DWORD pixel)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == &v9x_d3d_engine_ga102) {
+        return v9x_d3d_ga102_colour_fill(surface, layout, x1, y1, x2, y2,
+                                         pixel);
+    }
+    return ops == &v9x_d3d_engine_gf108 &&
+           v9x_d3d_gf108_colour_fill(surface, layout, x1, y1, x2, y2, pixel);
+}
+
 DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
 {
     V9X_FPU_AREA fpu;
@@ -23949,11 +23969,11 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
             if (x1 < x2 && y1 < y2) {
                 /* Haswell queues it on the render engine, behind the
                  * frame's draws, and into the target's tiled shadow; the
-                 * RTX 3080 into the tiled copy it draws in. */
-                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
-                          context->target_format !=
+                 * RTX 3080 and the GT 630 into the tiled copy they draw
+                 * in. */
+                filled = (context->target_format !=
                               V9X_D3D_TARGET_FORMAT_XRGB1555 &&
-                          v9x_d3d_ga102_colour_fill(
+                          v9x_d3d_tiled_colour_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
                               context->target_format, x1, y1, x2, y2,
                               packed)) ||
@@ -23993,11 +24013,10 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                           ? (LONG)context->height : rect->y2;
 
             if (x1 < x2 && y1 < y2) {
-                filled = (v9x_d3d_engine() == &v9x_d3d_engine_ga102 &&
-                          v9x_d3d_ga102_colour_fill(
-                              (const V9X_DD_SURFACE_LCL *)context->target,
-                              context->target_format, x1, y1, x2, y2,
-                              clear.color_value)) ||
+                filled = v9x_d3d_tiled_colour_fill(
+                             (const V9X_DD_SURFACE_LCL *)context->target,
+                             context->target_format, x1, y1, x2, y2,
+                             clear.color_value) ||
                          (v9x_d3d_engine_gen7() &&
                           v9x_d3d_hsw_color_fill(
                               (const V9X_DD_SURFACE_LCL *)context->target,
@@ -24101,7 +24120,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * that Glide reports no board: Mortal Kombat 4 and Tarzan took the
          * board it offered on the RTX 3080 and never tried Direct3D
          * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
-        return v9x_d3d_engine() == &v9x_d3d_engine_ga102
+        return v9x_d3d_engine() == &v9x_d3d_engine_ga102 ||
+                       v9x_d3d_engine() == &v9x_d3d_engine_gf108
                    ? V9X_R3D_RESULT_UNSUPPORTED
                    : V9X_R3D_RESULT_NOT_READY;
     }

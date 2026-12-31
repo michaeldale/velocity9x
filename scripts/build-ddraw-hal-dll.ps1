@@ -216,6 +216,14 @@ $sources = @(
     "src\chipsets\nvidia\gf108\gf108_gr_fw.c",
     "src\chipsets\nvidia\gf108\gf108_2d.c",
     "src\chipsets\nvidia\gf108\gf108_fb.c",
+    # Its Direct3D: the GA102's sources compiled again under GF108 names
+    # (gf108_d3d.h), with the Fermi shader encoder.
+    "src\chipsets\nvidia\gf108\gf108_shader.c",
+    "src\chipsets\nvidia\gf108\gf108_3d.c",
+    "src\chipsets\nvidia\gf108\gf108_d3d.c",
+    "src\chipsets\nvidia\gf108\gf108_ps11.c",
+    "src\display32\d3d\d3d_gf108_map.c",
+    "src\display32\d3d\d3d_gf108.c",
     # The GA102's 3D start-up at the first Direct3D use, from the owner's files:
     # the policy is host-tested against a model of the card.
     "src\display32\engines\eng_ga102_3d.c",

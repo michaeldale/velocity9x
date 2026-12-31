@@ -259,6 +259,7 @@ static void test_engine_caps_match_engine_type(void)
                         chip->engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515 ||
                         chip->engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380 ||
                         chip->engine_type == V9X_DD_ENGINE_TYPE_NV34 ||
+                        chip->engine_type == V9X_DD_ENGINE_TYPE_GF100 ||
                         chip->engine_type == V9X_DD_ENGINE_TYPE_GA102);
         }
     }

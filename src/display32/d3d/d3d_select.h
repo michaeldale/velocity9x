@@ -80,6 +80,9 @@
 /* The GeForce RTX 3080's Ampere 3D class on its graphics engine
  * (d3d_ga102.c, Step 5 of docs\plans\nvidia-ga102-3d.md). */
 #define V9X_D3D_SELECT_GA102     29ul
+/* The GeForce GT 630's Fermi 3D class on its graphics engine (d3d_gf108.c,
+ * Phase 5 of docs\plans\nvidia-gf108-gt630.md). */
+#define V9X_D3D_SELECT_GF108     30ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The
