@@ -345,6 +345,21 @@ static void test_small_rows(void)
                   masks[10u + index].red == 0ul);
         small_geometry(row, 640u, 480u, 16u, 1280u);
     }
+    /* The Cezanne's 256-byte lines: the carrier's follow a wider row, and
+     * are its own again over a row of 320. */
+    v9x_mode_rows_pitch_by_rule(&table[10], 3u, V9X_HW16_PITCH_ROUND_256,
+                                0u);
+    MODECHECK(table[10].pitch == 768u && table[11].pitch == 512u);
+    small_geometry(&table[10], 640u, 480u, 16u, 1536u);
+    small_geometry(&table[11], 640u, 480u, 16u, 1280u);
+    /* The height is told from what is shown, whatever the line. */
+    MODECHECK(v9x_vbe_small_height(320u, 320u, 64000ul) == 200u);
+    MODECHECK(v9x_vbe_small_height(320u, 512u, 122880ul) == 240u);
+    MODECHECK(v9x_vbe_small_height(640u, 768u, 307200ul) == 400u);
+    MODECHECK(v9x_vbe_small_height(640u, 640u, 256000ul) == 400u);
+    MODECHECK(v9x_vbe_small_height(640u, 640u, 307200ul) == 0u);
+    MODECHECK(v9x_vbe_small_height(640u, 768u, 368640ul) == 0u);
+    MODECHECK(v9x_vbe_small_height(1024u, 1024u, 786432ul) == 0u);
     small_geometry(&table[8], 800u, 600u, 16u, 1600u);
     small_geometry(&table[4], 640u, 480u, 16u, 1280u);
     /* Not twice; and no further than there is room. */

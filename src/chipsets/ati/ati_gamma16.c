@@ -294,7 +294,8 @@ extern unsigned short V9X_LEAF_FAR v9x_dce_register_window(
 
 /* cezanne_palette16.c: DCN 2.1 has no indexed plane and a way of its own. */
 extern unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
-    const unsigned char *table);
+    const unsigned char *table, unsigned short width, unsigned short height,
+    unsigned short pitch);
 
 /* Whether this card's 256-colour rows are carried by 16 bpp modes. */
 static unsigned short v9x_ati_carried = 0u;
@@ -317,34 +318,15 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
     rows = v9x_vbe_carried_rows(table, masks, publication, count, capacity);
     if (rows != count) {
         v9x_ati_carried = 1u;
-        /* The Cezanne's scaler is told its size in other registers. */
-        if (device != &v9x_soc15_cezanne_device) {
-            rows = v9x_vbe_small_rows(table, masks, publication, rows,
-                                      capacity);
-        }
+        rows = v9x_vbe_small_rows(table, masks, publication, rows, capacity);
     }
     return rows;
 }
 
-/* ddi.c's: the mode being shown. The rows below 640x480 are told by them
- * alone, as no division is to be had here (leaf16.h). */
+/* ddi.c's: the mode being shown. */
 extern unsigned long v9x_active_visible_bytes;
 extern unsigned short v9x_active_width;
-
-/* The height of the small row being shown, 0 for any other. */
-static unsigned short v9x_ati_small_height(void)
-{
-    if (v9x_active_width == 640u && v9x_active_visible_bytes == 256000ul) {
-        return 400u;
-    }
-    if (v9x_active_width != 320u) {
-        return 0u;
-    }
-    if (v9x_active_visible_bytes == 76800ul) {
-        return 240u;
-    }
-    return v9x_active_visible_bytes == 64000ul ? 200u : 0u;
-}
+extern unsigned short v9x_active_pitch;
 
 /*
  * The palette of a carried row. GDI's first one after the mode set finds the
@@ -373,10 +355,11 @@ static unsigned short v9x_ati_load_palette_carried(
         V9xEngineWrite(V9X_DCE_GRPH_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
         V9xEngineWrite(V9X_DCE_GRPH_CONTROL,
                        plane & ~(V9X_DCE_GRPH_DEPTH | V9X_DCE_GRPH_FORMAT));
-        height = v9x_ati_small_height();
+        height = v9x_vbe_small_height(v9x_active_width, v9x_active_pitch,
+                                      v9x_active_visible_bytes);
         if (height != 0u) {
             V9xEngineWrite(V9X_DCE_GRPH_PITCH,
-                           (unsigned long)v9x_active_width);
+                           (unsigned long)v9x_active_pitch);
             V9xEngineWrite(V9X_DCE_GRPH_X_END,
                            (unsigned long)v9x_active_width);
             V9xEngineWrite(V9X_DCE_GRPH_Y_END, (unsigned long)height);
@@ -414,7 +397,11 @@ unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
 
     if (table != 0 && v9x_ati_carried != 0u) {
         if (device == &v9x_soc15_cezanne_device) {
-            return v9x_cezanne_palette_load(table);
+            return v9x_cezanne_palette_load(
+                table, v9x_active_width,
+                v9x_vbe_small_height(v9x_active_width, v9x_active_pitch,
+                                     v9x_active_visible_bytes),
+                v9x_active_pitch);
         }
         return v9x_dce_register_window(device) != 0u
                    ? v9x_ati_load_palette_carried(table, start, count)

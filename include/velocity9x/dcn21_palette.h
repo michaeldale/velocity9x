@@ -40,6 +40,15 @@
 #define V9X_DCN21_FORMAT_RGB565             0x00000003ul
 #define V9X_DCN21_FORMAT_MONO_8             0x00000078ul
 
+/* The plane's line, in pixels, and the part of it the scaler stretches over
+ * the panel, height high; its ratio it works out by itself, as the BIOS
+ * leaves it (DSCL_AUTOCAL 1, ratios 0, M-VEYK4N). A part smaller than the
+ * mode is by reading only. */
+#define V9X_DCN21_HUBPREQ0_PITCH            0x0eb1cul
+#define V9X_DCN21_HUBP0_VIEWPORT            0x0eaa8ul
+#define V9X_DCN21_DSCL0_AUTOCAL             0x106f4ul
+#define V9X_DCN21_AUTOCAL_SCALE             0x00000001ul
+
 /* OTG0's update lock and its answer. */
 #define V9X_DCN21_OTG0_UPDATE_LOCK          0x1412cul
 #define V9X_DCN21_UPDATE_LOCK               0x00000001ul

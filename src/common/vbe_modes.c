@@ -845,6 +845,21 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
     return count;
 }
 
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_height(v9x_u16 width, v9x_u16 pitch,
+                                          v9x_u32 visible_bytes)
+{
+    v9x_u16 size;
+
+    for (size = 0u; size < V9X_SMALL_SIZES; ++size) {
+        if (width == v9x_small_sizes[size][0] &&
+            visible_bytes ==
+                V9X_LEAF_MUL16(pitch, v9x_small_sizes[size][1])) {
+            return v9x_small_sizes[size][1];
+        }
+    }
+    return 0u;
+}
+
 void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
                                            v9x_u16 *width,
                                            v9x_u16 *height, v9x_u16 *bpp,
@@ -860,7 +875,9 @@ void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
     if ((row->vbe_mode & V9X_MODE_CARRIED_SMALL) != 0u) {
         *width = V9X_SMALL_CARRIER_WIDTH;
         *height = V9X_SMALL_CARRIER_HEIGHT;
-        *pitch = V9X_SMALL_CARRIER_WIDTH;
+        if (*pitch < V9X_SMALL_CARRIER_WIDTH) {
+            *pitch = V9X_SMALL_CARRIER_WIDTH;
+        }
     }
     *bpp = 16u;
     *pitch = (v9x_u16)(*pitch << 1);

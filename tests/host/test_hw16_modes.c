@@ -1382,9 +1382,9 @@ static void test_avivo_palette_writes_lut_a(void)
 static void test_carried_palette(void)
 {
     static unsigned char table[256][4];
-    V9X_HW16_MODE modes[4];
-    struct v9x_mode_masks masks[4];
-    unsigned char publication[4];
+    V9X_HW16_MODE modes[5];
+    struct v9x_mode_masks masks[5];
+    unsigned char publication[5];
     unsigned int index;
 
     for (index = 0u; index < 256u; ++index) {
@@ -1408,7 +1408,7 @@ static void test_carried_palette(void)
     HCHECK("ati", v9x_ati_carried_rows(&v9x_r600_rv630_device, modes, masks,
                                        publication, 1u, 4u) == 1u);
     HCHECK("ati", v9x_ati_carried_rows(&v9x_soc15_cezanne_device, modes,
-                                       masks, publication, 1u, 4u) == 2u);
+                                       masks, publication, 1u, 5u) == 5u);
     HCHECK("ati", v9x_ati_carried_rows(&v9x_vi_carrizo_device, modes, masks,
                                        publication, 1u, 4u) == 4u);
 
@@ -1440,6 +1440,7 @@ static void test_carried_palette(void)
      * part of it the scaler stretches under the scaler's. */
     v9x_test_dce_plane = 0x0a10800aul;
     v9x_active_width = 320u;
+    v9x_active_pitch = 320u;
     v9x_active_visible_bytes = 64000ul;
     v9x_test_engine_count = 0u;
     HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 1u);

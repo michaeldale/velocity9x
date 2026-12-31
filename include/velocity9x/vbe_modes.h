@@ -452,12 +452,18 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
 
 /*
  * The geometry of the mode the BIOS sets for a row: the row's own, or its
- * carrier's.
+ * carrier's, whose line is twice the row's in bytes, so the same in pixels,
+ * and never shorter than 640 of them.
  */
 void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
                                            v9x_u16 *width,
                                            v9x_u16 *height, v9x_u16 *bpp,
                                            v9x_u16 *pitch);
+
+/* The height of the small row being shown, 0 for any other: WIDTH, PITCH and
+ * the bytes the picture takes, as a 16-bit driver keeps them. */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_height(v9x_u16 width, v9x_u16 pitch,
+                                          v9x_u32 visible_bytes);
 
 /*
  * Rows at a built-in panel's own size, for a chip whose VBE has no mode

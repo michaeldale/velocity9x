@@ -54,6 +54,7 @@ static const struct v9x_cezanne_expect v9x_cezanne_expected[] = {
     { V9X_DCN21_HUBP0_SURFACE_CONFIG, V9X_DCN21_FORMAT_MASK,
       V9X_DCN21_FORMAT_RGB565 },
     { V9X_DCN21_DSCL0_TAP_CONTROL, 0x77ul, 0x11ul },
+    { V9X_DCN21_DSCL0_AUTOCAL, 3ul, V9X_DCN21_AUTOCAL_SCALE },
     { V9X_DCN21_CM0_DGAM_CONTROL, 7ul, 0ul },
     { V9X_DCN21_CM0_ICSC_CONTROL, 3ul, 0ul },
     { V9X_DCN21_CM0_GAMUT_REMAP, 3ul, 0ul },
@@ -66,13 +67,16 @@ static const struct v9x_cezanne_expect v9x_cezanne_expected[] = {
     (sizeof(v9x_cezanne_expected) / sizeof(v9x_cezanne_expected[0]))
 
 /* What the path is put back to, in the order it is written. The plane's
- * format is last: only leaving writes it, a mode set brought its own. */
+ * format, line and part are last: only leaving writes them, a mode set
+ * brought its own. */
 static const unsigned long v9x_cezanne_saved_at[] = {
     V9X_DCN21_CNVC0_PIXEL_FORMAT, V9X_DCN21_CNVC0_FORMAT_CONTROL,
     V9X_DCN21_DSCL0_2TAP_CONTROL, V9X_DCN21_CM0_ICSC_CONTROL,
     V9X_DCN21_CM0_DGAM_CONTROL, V9X_DCN21_CM0_CONTROL,
-    V9X_DCN21_HUBP0_SURFACE_CONFIG
+    V9X_DCN21_HUBP0_SURFACE_CONFIG, V9X_DCN21_HUBPREQ0_PITCH,
+    V9X_DCN21_HUBP0_VIEWPORT
 };
+#define V9X_CEZANNE_OF_THE_MODE 3u
 #define V9X_CEZANNE_SAVED \
     (sizeof(v9x_cezanne_saved_at) / sizeof(v9x_cezanne_saved_at[0]))
 static unsigned long v9x_cezanne_saved[V9X_CEZANNE_SAVED];
@@ -154,7 +158,10 @@ static void v9x_cezanne_weights(void)
 }
 
 /* From the 16 bpp plane the carrier's mode set left to bytes. */
-static unsigned short v9x_cezanne_take(const unsigned char *table)
+static unsigned short v9x_cezanne_take(const unsigned char *table,
+                                       unsigned short width,
+                                       unsigned short height,
+                                       unsigned short pitch)
 {
     unsigned long scaler;
     unsigned short index;
@@ -202,6 +209,11 @@ static unsigned short v9x_cezanne_take(const unsigned char *table)
     V9xDcnWrite(V9X_DCN21_HUBP0_SURFACE_CONFIG,
                 (v9x_cezanne_saved[6] & ~V9X_DCN21_FORMAT_MASK) |
                     V9X_DCN21_FORMAT_MONO_8);
+    if (height != 0u) {
+        V9xDcnWrite(V9X_DCN21_HUBPREQ0_PITCH, (unsigned long)pitch);
+        V9xDcnWrite(V9X_DCN21_HUBP0_VIEWPORT,
+                    ((unsigned long)height << 16) | width);
+    }
     v9x_cezanne_unlock();
     v9x_cezanne_on = 1u;
     return 1u;
@@ -228,12 +240,14 @@ static void v9x_cezanne_put_back(unsigned short count)
 
 /*
  * GDI's palette, all 256 entries of it: the RAM not shown holds an older
- * one. 0, with nothing written, when the registers cannot be reached or
+ * one. HEIGHT is 0 for a row of its carrier's size; for a smaller one the
+ * scaler stretches WIDTH by HEIGHT pixels of lines PITCH bytes long. 0, with nothing written, when the registers cannot be reached or
  * are not in the state the way was measured in; the caller's default route
  * then loads the VGA's table, which this plane does not use.
  */
 unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
-    const unsigned char *table)
+    const unsigned char *table, unsigned short width, unsigned short height,
+    unsigned short pitch)
 {
     unsigned long ram_b;
 
@@ -241,7 +255,7 @@ unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
         return 0u;
     }
     if (v9x_cezanne_on == 0u) {
-        return v9x_cezanne_take(table);
+        return v9x_cezanne_take(table, width, height, pitch);
     }
     ram_b = (v9x_cezanne_read(V9X_DCN21_CM0_DGAM_CONTROL) & 7ul) ==
                     V9X_DCN21_DGAM_MODE_RAM_A
@@ -257,7 +271,7 @@ unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
 /* After every mode set by the BIOS (cezanne_audio16.c). */
 void V9X_LEAF_FAR v9x_cezanne_palette_mode_set(void)
 {
-    v9x_cezanne_put_back(V9X_CEZANNE_SAVED - 1u);
+    v9x_cezanne_put_back(V9X_CEZANNE_SAVED - V9X_CEZANNE_OF_THE_MODE);
 }
 
 /* The ati family's leave_mode hook (hw16.h). */
