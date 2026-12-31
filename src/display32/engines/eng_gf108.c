@@ -1,6 +1,7 @@
 /*
- * NVIDIA GF108 (GeForce GT 630) 2D for V9XHAL.DLL: DirectDraw's fills and
- * copies inside video memory, through the graphics engine's class 902Dh.
+ * NVIDIA GF108 (GeForce GT 630) for V9XHAL.DLL: DirectDraw's fills and
+ * copies inside video memory, through the graphics engine's class 902Dh, and
+ * the channel Direct3D draws through (d3d\d3d_gf108.c).
  *
  * Registers through BAR0, which the 16-bit side had the mini-VDD map
  * (gf108_hw16.c). The engine's two microcontrollers run nouveau's microcode
@@ -34,6 +35,12 @@
  *   surface it takes whole. In passes it could not, so such a copy goes
  *   through scratch memory in bands (v9x_ga102_band).
  *
+ * Direct3D's draws go into the same ring and are counted by the same
+ * numbers. What a draw reads lies in the region's stream, a ring of its own
+ * (ga102_d3d.h); its tiled surfaces lie past the 64 MiB, where the page
+ * table maps memory by kind and the CPU does not reach. Changing between the
+ * classes of the one engine is the engine's to wait for.
+ *
  * A wait that runs out, or an error the engine stops with, raises
  * idle_timeouts, writes V9XGF108.TXT, switches the engine off, gives it up
  * for the session and declines to the CPU.
@@ -42,6 +49,7 @@
 #include "velocity9x/gf108_chan.h"
 #include "velocity9x/gf108_gr.h"
 #include "velocity9x/gf108_fb.h"
+#include "velocity9x/gf108_d3d.h"
 #include "velocity9x/diagpaths.h"
 
 /* BAR0 as the mini-VDD maps it. */
@@ -126,6 +134,12 @@ static DWORD v9x_gf108_units;
  * state, 2 the structures, 3 graphics, 4 the host unit, 5 the page table,
  * 6 the first drawing state, 7 the channel, 8 the check. */
 static DWORD v9x_gf108_stage;
+/* Whether the card has the memory Direct3D's surfaces are to lie in: 0 not
+ * asked yet, 1 it has, 2 it has not. */
+static DWORD v9x_gf108_roomy;
+/* What Direct3D's draws are written to, and the last number seen done. */
+static struct v9x_ga102_stream v9x_gf108_stream;
+static DWORD v9x_gf108_done;
 static struct v9x_gf108_gr v9x_gf108_gr_state;
 static v9x_u32 v9x_gf108_structs[V9X_GF108_STRUCT_WORDS];
 
@@ -219,26 +233,19 @@ static int v9x_gf108_wait_pending(DWORD limit)
 }
 
 /*
- * One ring entry: method words, which end by writing serial + 1 at the
- * semaphore. The caller has made sure the ring has room. The words, the
- * entry and any surface the CPU just wrote sit in write-combining buffers,
- * so they are pushed out before GP_PUT, whose write is what the host acts
- * on.
+ * One ring entry for method words already at address, which end by writing
+ * serial + 1 at the semaphore. The caller has made sure the ring has room.
+ * The words, the entry and any surface the CPU just wrote sit in
+ * write-combining buffers, so they are pushed out before GP_PUT, whose write
+ * is what the host acts on.
  */
-static void v9x_gf108_submit(const v9x_u32 *words, DWORD count)
+static void v9x_gf108_ring(DWORD address, DWORD count)
 {
-    DWORD slot = V9X_GF108_PUSH + (v9x_gf108_put % V9X_GF108_SLOTS) *
-                 V9X_GF108_SLOT_BYTES;
-    volatile DWORD *target = v9x_gf108_region(slot);
     volatile DWORD *ring = v9x_gf108_region(V9X_GF108_GPFIFO +
                                             v9x_gf108_put * 8ul);
     v9x_u32 entry[2];
-    DWORD index;
 
-    for (index = 0ul; index < count; ++index) {
-        target[index] = words[index];
-    }
-    v9x_gf108_gp_entry(V9X_GF108_REGION_START + slot, count, entry);
+    v9x_gf108_gp_entry(address, count, entry);
     ring[0] = entry[0];
     ring[1] = entry[1];
     v9x_wc_drain();
@@ -250,6 +257,19 @@ static void v9x_gf108_submit(const v9x_u32 *words, DWORD count)
                       V9X_GF108_CHANNEL_ID * V9X_GF108_USERD_PAGE +
                       V9X_GF108_USERD_GP_PUT) = v9x_gf108_put;
     v9x_wc_drain();
+}
+
+static void v9x_gf108_submit(const v9x_u32 *words, DWORD count)
+{
+    DWORD slot = V9X_GF108_PUSH + (v9x_gf108_put % V9X_GF108_SLOTS) *
+                 V9X_GF108_SLOT_BYTES;
+    volatile DWORD *target = v9x_gf108_region(slot);
+    DWORD index;
+
+    for (index = 0ul; index < count; ++index) {
+        target[index] = words[index];
+    }
+    v9x_gf108_ring(V9X_GF108_REGION_START + slot, count);
 }
 
 /*
@@ -427,8 +447,95 @@ static int v9x_gf108_start_host(void)
     return 1;
 }
 
-/* The structures, the page table over all 64 MiB, clear USERD pages and
- * clear buffers. */
+/* Direct3D's memory past the 64 MiB: a place in the engine's space, the
+ * video memory of the same number, and the kind of its pages. */
+static const struct {
+    DWORD start;
+    DWORD bytes;
+    DWORD kind;
+} v9x_gf108_tiled[] = {
+    { V9X_GF108_VM_POOL, V9X_GF108_VM_POOL_BYTES, V9X_GF108_KIND_COLOUR },
+    { V9X_GF108_VM_ZETA16, V9X_GF108_VM_SLOTS * V9X_GF108_VM_ZETA16_BYTES,
+      V9X_GF108_KIND_Z16 },
+    { V9X_GF108_VM_VERTEX_CACHE, V9X_GF108_VM_VERTEX_CACHE_BYTES, 0ul },
+    { V9X_GF108_VM_COLOUR, V9X_GF108_VM_SLOTS * V9X_GF108_VM_SLOT_BYTES,
+      V9X_GF108_KIND_COLOUR },
+    { V9X_GF108_VM_ZETA, V9X_GF108_VM_SLOTS * V9X_GF108_VM_SLOT_BYTES,
+      V9X_GF108_KIND_S8Z24 }
+};
+
+/* The page tables past the first, each for 64 MiB. */
+#define V9X_GF108_TABLES \
+    (V9X_GF108_VM_END / V9X_GF108_TABLE_REACH - 1ul)
+
+typedef char v9x_gf108_3d_fits[
+    V9X_GF108_VM_POOL == V9X_GF108_MAP_BYTES &&
+    V9X_GF108_VM_POOL + V9X_GF108_VM_POOL_BYTES <= V9X_GF108_VM_ZETA16 &&
+    V9X_GF108_VM_ZETA16 + V9X_GF108_VM_SLOTS * V9X_GF108_VM_ZETA16_BYTES <=
+        V9X_GF108_VM_VERTEX_CACHE &&
+    V9X_GF108_VM_VERTEX_CACHE + V9X_GF108_VM_VERTEX_CACHE_BYTES <=
+        V9X_GF108_VM_COLOUR &&
+    V9X_GF108_VM_COLOUR + V9X_GF108_VM_SLOTS * V9X_GF108_VM_SLOT_BYTES <=
+        V9X_GF108_VM_ZETA &&
+    V9X_GF108_VM_ZETA + V9X_GF108_VM_SLOTS * V9X_GF108_VM_SLOT_BYTES <=
+        V9X_GF108_VM_END &&
+    V9X_GF108_REGION_SCRATCH + V9X_GF108_SCRATCH_BYTES <=
+        V9X_GF108_REGION_STREAM &&
+    V9X_GF108_REGION_STREAM + V9X_GA102_STREAM_BYTES <=
+        V9X_GF108_REGION_CODE &&
+    V9X_GF108_REGION_CODE + V9X_GF108_CODE_BYTES <=
+        V9X_GF108_REGION_TABLES &&
+    V9X_GF108_REGION_TABLES + V9X_GF108_TABLES * V9X_GF108_TABLE_BYTES <=
+        V9X_GF108_REGION_BYTES ? 1 : -1];
+
+/* What the end of the card's memory is left for: its BIOS keeps PRAMIN in
+ * the last MiB (docs\decisions\2026-12-27-gf108-register-probe.md). */
+#define V9X_GF108_TOP_BYTES      0x01000000ul
+
+static int v9x_gf108_has_room(void)
+{
+    DWORD bytes;
+
+    if (v9x_gf108_roomy == 0ul) {
+        bytes = v9x_gf108_vram_bytes(v9x_gf108_read32(V9X_GF108_PART0_MIB),
+                                     v9x_gf108_read32(V9X_GF108_PART1_MIB));
+        v9x_gf108_roomy = bytes >= V9X_GF108_VM_END + V9X_GF108_TOP_BYTES ?
+                          1ul : 2ul;
+    }
+    return v9x_gf108_roomy == 1ul;
+}
+
+/* The tables for that memory. An address in none of the pieces faults. */
+static void v9x_gf108_write_tables(void)
+{
+    volatile DWORD *target = v9x_gf108_region(V9X_GF108_REGION_TABLES);
+    v9x_u32 entry[2];
+    DWORD piece = 0ul;
+    DWORD at;
+    DWORD index = 0ul;
+
+    for (at = V9X_GF108_MAP_BYTES; at < V9X_GF108_VM_END;
+         at += V9X_GF108_PAGE_BYTES) {
+        while (piece + 1ul < sizeof(v9x_gf108_tiled) /
+                             sizeof(v9x_gf108_tiled[0]) &&
+               at >= v9x_gf108_tiled[piece + 1ul].start) {
+            ++piece;
+        }
+        entry[0] = 0ul;
+        entry[1] = 0ul;
+        if (at - v9x_gf108_tiled[piece].start <
+            v9x_gf108_tiled[piece].bytes) {
+            v9x_gf108_pages(at, 1ul, entry);
+            entry[1] |= V9X_GF108_PTE_KIND(v9x_gf108_tiled[piece].kind);
+        }
+        target[index] = entry[0];
+        target[index + 1ul] = entry[1];
+        index += 2ul;
+    }
+}
+
+/* The structures, the page table over all 64 MiB and what Direct3D has past
+ * them, clear USERD pages and clear buffers. */
 static int v9x_gf108_write_region(void)
 {
     volatile DWORD *target = v9x_gf108_region(0ul);
@@ -442,6 +549,16 @@ static int v9x_gf108_write_region(void)
     }
     v9x_gf108_gr_instance(v9x_gf108_structs, V9X_GF108_REGION_START +
                                              V9X_GF108_REGION_STATE);
+    if (v9x_gf108_has_room()) {
+        for (index = 0ul; index < V9X_GF108_TABLES; ++index) {
+            v9x_gf108_chan_table(v9x_gf108_structs,
+                                 (index + 1ul) * V9X_GF108_TABLE_REACH,
+                                 V9X_GF108_REGION_START +
+                                 V9X_GF108_REGION_TABLES +
+                                 index * V9X_GF108_TABLE_BYTES);
+        }
+        v9x_gf108_write_tables();
+    }
     for (index = 0ul; index < V9X_GF108_STRUCT_WORDS; ++index) {
         target[index] = v9x_gf108_structs[index];
     }
@@ -584,6 +701,8 @@ static int v9x_gf108_bring_up(void)
 
     v9x_gf108_put = 0ul;
     v9x_gf108_serial = 0ul;
+    v9x_gf108_done = 0ul;
+    v9x_ga102_stream_reset(&v9x_gf108_stream, 0ul);
     v9x_gf108_queued = 0ul;
     v9x_gf108_started = 1ul;
     v9x_gf108_stage = 2ul;
@@ -792,6 +911,11 @@ int v9x_gf108_offered(void)
     return v9x_gf108_given_up == 0ul && v9x_gf108_ready();
 }
 
+int v9x_gf108_failed(void)
+{
+    return v9x_gf108_given_up != 0ul;
+}
+
 /* A channel from nothing, or the engine given up. */
 static int v9x_gf108_restart(void)
 {
@@ -829,7 +953,8 @@ static int v9x_gf108_validated(void)
         (v9x_hal->engine.flags & V9X_DD_ENGINE_STATUS_VALIDATED) != 0ul;
 }
 
-static int v9x_gf108_wait_idle(int wait)
+/* Everything on the channel done; not wait only asks. */
+static int v9x_gf108_drain(int wait)
 {
     if (!v9x_gf108_validate()) {
         return 0;
@@ -864,6 +989,17 @@ static int v9x_gf108_wait_idle(int wait)
     }
     v9x_gf108_queued = 0ul;
     return 1;
+}
+
+/* What Direct3D drew goes back to the surfaces first, for a caller who only
+ * asks too: there is no asking the engine to go on with it later. */
+static int v9x_gf108_wait_idle(int wait)
+{
+    if (!v9x_gf108_validate()) {
+        return 0;
+    }
+    (void)v9x_d3d_gf108_resolve();
+    return v9x_gf108_drain(wait);
 }
 
 /* CANBLT is the non-blocking idle poll, as on the Trio. */
@@ -965,8 +1101,21 @@ static int v9x_gf108_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     DWORD passes;
     int result;
 
-    if (data == 0 || !v9x_gf108_validate() ||
-        !v9x_gf108_place(data->lpDDDestSurface, offset, data->rDest,
+    if (data == 0 || !v9x_gf108_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    /* Direct3D's own Z buffers are tiled, in memory DirectDraw does not know
+     * of: filling one is a draw. The software engine's are not. */
+    if (data->lpDDDestSurface != 0 &&
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul &&
+        v9x_d3d_gf108_depth_fill(data->lpDDDestSurface, data->rDest,
+                                 data->bltFX.dwFillColor, 0ul) ==
+            V9X_BLT_DONE) {
+        return V9X_BLT_DONE;
+    }
+    v9x_d3d_gf108_target_written(offset);
+    (void)v9x_d3d_gf108_resolve();
+    if (!v9x_gf108_place(data->lpDDDestSurface, offset, data->rDest,
                          bytes_per_pixel, &blt.dest, &blt.dest_pitch)) {
         return V9X_BLT_DECLINED;
     }
@@ -990,6 +1139,21 @@ static int v9x_gf108_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
         v9x_present_note_submission();
     }
     return result;
+}
+
+/* A D24S8 buffer's depth or stencil alone; nothing else is filled so. */
+static int v9x_gf108_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                                 DWORD mask, int wait)
+{
+    (void)offset;
+    (void)wait;
+    if (data == 0 || mask == 0ul || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul ||
+        !v9x_gf108_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_gf108_depth_fill(data->lpDDDestSurface, data->rDest,
+                                    data->bltFX.dwFillColor, mask);
 }
 
 /* One operation over both surfaces whole, which is what an overlapping copy
@@ -1072,8 +1236,11 @@ static int v9x_gf108_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     DWORD passes = 0ul;
     int result;
 
-    if (data == 0 || !v9x_gf108_validate() ||
-        !v9x_gf108_place(data->lpDDSrcSurface, source_offset, data->rSrc,
+    if (data == 0 || !v9x_gf108_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    (void)v9x_d3d_gf108_resolve();
+    if (!v9x_gf108_place(data->lpDDSrcSurface, source_offset, data->rSrc,
                          bytes_per_pixel, &blt.source, &blt.source_pitch) ||
         !v9x_gf108_place(data->lpDDDestSurface, destination_offset,
                          data->rDest, bytes_per_pixel, &blt.dest,
@@ -1119,6 +1286,126 @@ static int v9x_gf108_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     return result;
 }
 
+/* ---- The 3D half (ddhal_internal.h). ---- */
+
+int v9x_gf108_3d_possible(void)
+{
+    return v9x_gf108_offered() && v9x_gf108_has_room();
+}
+
+int v9x_gf108_copies_done(void)
+{
+    return 1;
+}
+
+/*
+ * The generation is the count of channels started: another one knows nothing
+ * of what was put on the last. The units are asked for only while nothing is
+ * queued, once in a frame at least: a look across the bus at each draw would
+ * cost more than most draws.
+ */
+int v9x_gf108_3d_ready(DWORD *generation)
+{
+    if (!v9x_gf108_3d_possible() || !v9x_gf108_validate()) {
+        return 0;
+    }
+    if (v9x_gf108_queued == 0ul && !v9x_gf108_units_hold()) {
+        if (v9x_gf108_refused()) {
+            v9x_gf108_give_up(V9X_GF108_FAULT_IDLE);
+            return 0;
+        }
+        if (!v9x_gf108_restart()) {
+            return 0;
+        }
+    }
+    *generation = v9x_hal->engine.reset_count;
+    return 1;
+}
+
+/* Until the channel is done with number. */
+static int v9x_gf108_reach(DWORD number)
+{
+    if (!v9x_gf108_wait_pending(v9x_gf108_serial - number)) {
+        v9x_gf108_give_up(V9X_GF108_FAULT_IDLE);
+        return 0;
+    }
+    v9x_gf108_done = v9x_gf108_serial - v9x_gf108_pending();
+    return 1;
+}
+
+int v9x_gf108_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address)
+{
+    v9x_u32 offset;
+    v9x_u32 number;
+    DWORD outcome;
+
+    if (v9x_gf108_up == 0ul) {
+        return 0;
+    }
+    /* Room in the ring, for this and what DirectDraw may add. */
+    if (v9x_gf108_serial - v9x_gf108_done >= V9X_GF108_QUEUE_MAX &&
+        !v9x_gf108_reach(v9x_gf108_serial - V9X_GF108_QUEUE_MAX + 1ul)) {
+        return 0;
+    }
+    /* Fills and copies are numbered here too, and take none of it. */
+    v9x_gf108_stream.submitted = v9x_gf108_serial;
+    for (;;) {
+        outcome = v9x_ga102_stream_take(&v9x_gf108_stream, bytes,
+                                        v9x_gf108_done, &offset, &number);
+        if (outcome == V9X_GA102_STREAM_OK) {
+            break;
+        }
+        if (outcome != V9X_GA102_STREAM_WAIT || !v9x_gf108_reach(number)) {
+            return 0;
+        }
+    }
+    *memory = v9x_gf108_region(V9X_GF108_REGION_STREAM + offset);
+    *address = V9X_GF108_REGION_START + V9X_GF108_REGION_STREAM + offset;
+    return 1;
+}
+
+int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
+                        struct v9x_ga102_push *push, int settle)
+{
+    DWORD semaphore = V9X_GF108_REGION_START + V9X_GF108_SEMAPHORE;
+    DWORD number = v9x_gf108_serial + 1ul;
+    DWORD index;
+
+    if (settle) {
+        v9x_ga102_push_release(push, semaphore, number);
+    } else {
+        v9x_ga102_push_3d_release(push, semaphore, number);
+    }
+    /* Nothing went out, so its number is not used up either. */
+    if (v9x_gf108_up == 0ul || push->overflow != 0ul) {
+        return 0;
+    }
+    for (index = 0ul; index < push->count; ++index) {
+        memory[index] = push->words[index];
+    }
+    v9x_gf108_stream.submitted = v9x_gf108_serial;
+    (void)v9x_ga102_stream_note(&v9x_gf108_stream);
+    v9x_gf108_ring(address, push->count);
+    return 1;
+}
+
+int v9x_gf108_3d_idle(void)
+{
+    return v9x_gf108_up == 0ul || v9x_gf108_drain(1);
+}
+
+volatile DWORD *v9x_gf108_3d_code(DWORD *address)
+{
+    *address = V9X_GF108_REGION_START + V9X_GF108_REGION_CODE;
+    return v9x_gf108_region(V9X_GF108_REGION_CODE);
+}
+
+/* No Direct3D without the memory for it. */
+static DWORD v9x_gf108_caps_withheld(void)
+{
+    return v9x_gf108_3d_possible() ? 0ul : V9X_DD_ENGINE_CAP_D3D;
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_gf108 = {
     v9x_gf108_ready,
     v9x_gf108_validate,
@@ -1127,5 +1414,8 @@ const V9X_ENGINE32_OPS v9x_engine32_gf108 = {
     v9x_gf108_wait_idle,
     v9x_gf108_fill,
     v9x_gf108_copy,
-    V9X_GF108_2D_DEST_ALIGN
+    V9X_GF108_2D_DEST_ALIGN,
+    v9x_gf108_fill_masked,
+    0,                      /* direct3d_used: the first fill starts it */
+    v9x_gf108_caps_withheld
 };

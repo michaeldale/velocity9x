@@ -76,3 +76,10 @@ From dispbench (`F7-` with `DB3D` for DirectX 7):
 
 Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, runs
 `20261229-215105` and `-215116`.
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+K00YFN6C fails on the t630, HD 4600, HD 7570 and VMware, through DirectX 7 and 9, and is
+claimed there.

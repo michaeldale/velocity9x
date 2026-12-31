@@ -49,3 +49,16 @@ Fixed means no `hangs` with `upload=COPY-RECT`.
 
 Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, run `20261230-145557`, the `.JNL`
 files.
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+| Card | DirectX 9, `upload=COPY-RECT` |
+|---|---|
+| VMware (`20261231-150253`) | 10 of 10 draw nothing more, as on the GMA 950 |
+| t630 (`20261231-150536`) | 10 of 10; DB3D8 itself ended twice, at the first two cases |
+| HD 4600 (`20261231-150400`) | DB3D8 ended at the first two cases, three times; the other 8 and what follows them were not reached |
+
+So on the t630 and the HD 4600 it can end the program and not only its device. Where it
+ended was not looked into: the PCs stayed up, and no fault address was kept.

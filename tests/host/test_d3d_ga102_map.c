@@ -600,7 +600,7 @@ static void test_texture_refusals(void)
     texture[0].height = 4097ul;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE);
     texture[0].height = 32ul;
-    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    draw.texture.op = V9X_R3D_TEXOP_DECALMASK;
     CHECK(map() == V9X_D3D_GA102_REFUSE_TEXTURE_OP);
     draw.texture.op = V9X_R3D_TEXOP_DECAL;
     draw.texture.address = V9X_R3D_ADDRESS_MIRRORONCE + 1ul;
@@ -810,6 +810,15 @@ static void test_combine(void)
     CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
           state.combine.color[0] == V9X_GA102_D3D_COLOR_REPLACE &&
           state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_REPLACE);
+    /* Direct3D 5's two that keep the vertex's alpha. */
+    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[0] == V9X_GA102_D3D_COLOR_DECAL &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_FRAGMENT);
+    draw.texture.op = V9X_R3D_TEXOP_ADD;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE &&
+          state.combine.color[0] == V9X_GA102_D3D_COLOR_ADD &&
+          state.combine.alpha[0] == V9X_GA102_D3D_ALPHA_FRAGMENT);
     /* A doubled stage 0 is stated beside its DX5 blend, whose alpha it
      * keeps: Hitman 2 lights most of what it draws so. */
     draw.texture.color_op = V9X_R3D_COLOROP_MODULATE2X;

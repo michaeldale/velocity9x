@@ -587,6 +587,30 @@ extern const V9X_ENGINE32_OPS v9x_engine32_gf108;
  * failed. v9x_engine32 then answers none and its page flips, which need
  * none, go on. */
 int v9x_gf108_offered(void);
+/* Only the latter. */
+int v9x_gf108_failed(void);
+/* Its 3D half, for d3d\d3d_gf108.c: the RTX 3080's functions below, by this
+ * chip's name, on the one channel its fills and copies use too. possible:
+ * there is an engine, and memory past DirectDraw's for tiled surfaces. A
+ * segment is taken, filled and submitted in turn, with nothing between. */
+struct v9x_ga102_push;
+int v9x_gf108_3d_possible(void);
+int v9x_gf108_3d_ready(DWORD *generation);
+int v9x_gf108_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address);
+int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
+                        struct v9x_ga102_push *push, int settle);
+int v9x_gf108_3d_idle(void);
+volatile DWORD *v9x_gf108_3d_code(DWORD *address);
+int v9x_gf108_copies_done(void);
+/* d3d\d3d_gf108.c, for eng_gf108.c and d3d_core.c, likewise. resolve
+ * leaves its copies queued. */
+int v9x_d3d_gf108_resolve(void);
+void v9x_d3d_gf108_target_written(DWORD offset);
+int v9x_d3d_gf108_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD layout,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel);
+int v9x_d3d_gf108_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
+                             DWORD value, DWORD mask);
 /* engines\eng_ga102_3d.c: starts the RTX 3080's graphics engine, once in a
  * Windows start, or checks that it still draws. For eng_ga102.c, whose
  * ready() must have said yes. */

@@ -26,14 +26,16 @@
 #define V9X_GF108_PART1_MIB 0x0011120cul
 
 /*
- * The graphics engine's own memory: the last 2 MiB of those 64. The first
+ * The graphics engine's own memory: the last 6 MiB of those 64. The first
  * MiB is the channel's (gf108_chan.h), the second the engine's buffers
  * (gf108_gr.h), a channel's drawing state and, in what is left, the scratch
- * for the overlapping copies that need one. DirectDraw's heap ends where it
+ * for the overlapping copies that need one. Then Direct3D's (gf108_d3d.h):
+ * the words, tables and vertices of its draws, its programs, and the page
+ * tables for the memory past these 64 MiB. DirectDraw's heap ends where it
  * starts. The two fault buffers lie on multiples of their size, as nouveau
  * places them.
  */
-#define V9X_GF108_REGION_BYTES  0x00200000ul
+#define V9X_GF108_REGION_BYTES  0x00600000ul
 #define V9X_GF108_REGION_START  (V9X_GF108_MAP_BYTES - V9X_GF108_REGION_BYTES)
 #define V9X_GF108_REGION_FAULT_WRITE 0x00100000ul
 #define V9X_GF108_REGION_FAULT_READ  0x00120000ul
@@ -45,6 +47,10 @@
 #define V9X_GF108_REGION_LIST        0x00184000ul
 #define V9X_GF108_REGION_SCRATCH     0x00185000ul
 #define V9X_GF108_SCRATCH_BYTES      0x0007b000ul
+#define V9X_GF108_REGION_STREAM      0x00200000ul
+#define V9X_GF108_REGION_CODE        0x00400000ul
+#define V9X_GF108_CODE_BYTES         0x00080000ul
+#define V9X_GF108_REGION_TABLES      0x00480000ul
 
 /* V9X_GF108_REGION_START, or 0 when less than the whole span is mapped or
  * the screen needs part of the region: then no engine. */

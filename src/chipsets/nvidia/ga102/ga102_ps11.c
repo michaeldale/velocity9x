@@ -46,7 +46,9 @@
 #define V9X_GA102_PS11_R_RESULT      52ul
 #define V9X_GA102_PS11_R_RESULT2     56ul
 #define V9X_GA102_PS11_R_SOURCE      60ul
+#ifndef V9X_GA102_PS11_R_DEPTH            /* gf108_d3d.h has its own */
 #define V9X_GA102_PS11_R_DEPTH       63ul
+#endif
 
 #define V9X_GA102_PS11_STAGES        4ul
 /* The varying whose reciprocal is w. */
@@ -54,7 +56,9 @@
 /* The predicate the selects and kills use. */
 #define V9X_GA102_PS11_PRED          0ul
 /* As ga102_d3d.c's programs: two registers over those named. */
+#ifndef V9X_GA102_PS11_REGS_KEPT
 #define V9X_GA102_PS11_REGS_KEPT     2ul
+#endif
 
 /* Floats' bits. */
 #define V9X_GA102_PS11_HALF          0x3f000000ul

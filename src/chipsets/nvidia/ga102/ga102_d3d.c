@@ -295,6 +295,7 @@ static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
  * alpha. */
 #define V9X_GA102_D3D_HEADER_SRGB    0x00400000ul
 
+#ifndef V9X_GA102_AS_GF108
 int v9x_ga102_d3d_header(v9x_u32 *header,
                          const struct v9x_ga102_d3d_texture *texture)
 {
@@ -360,6 +361,7 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
     header[7] = last << V9X_GA102_D3D_VIEW_LAST_SHIFT;
     return 1;
 }
+#endif
 
 /* Linear light conversion on, and two font filter bits, as ga102_3d.c. */
 #define V9X_GA102_D3D_SAMPLER_BASE   0x00026000ul
@@ -367,7 +369,12 @@ int v9x_ga102_d3d_header(v9x_u32 *header,
 #define V9X_GA102_D3D_WRAP_P_SHIFT   6u
 /* Cube edges spanned; filters in 2:0, 5:4 and 7:6, 1 nearest, 2 linear,
  * between levels 1 none, 2 nearest, 3 linear. */
+#ifdef V9X_GA102_AS_GF108
+/* No such bit here (Mesa's g80_texture.xml.h): a method for all samplers. */
+#define V9X_GA102_D3D_FILTER_BASE    0ul
+#else
 #define V9X_GA102_D3D_FILTER_BASE    0x00000200ul
+#endif
 #define V9X_GA102_D3D_MIN_SHIFT      4u
 #define V9X_GA102_D3D_MIP_SHIFT      6u
 /* The largest level of detail, 4.8 fixed point in bits 23:12. */
@@ -907,7 +914,13 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 #define V9X_GA102_D3D_INDEX_BUFFER         0x17c8ul
 #define V9X_GA102_D3D_INDEX_BYTES          0x17d8ul
 #define V9X_GA102_D3D_INDEX_FIRST          0x17dcul
+#ifdef V9X_GA102_AS_GF108
+/* Where a stream's last byte is, not its size (cl9097.h's
+ * SET_VERTEX_STREAM_LIMIT_A). */
+#define V9X_GA102_D3D_STREAM_LIMIT         0x1f00ul
+#else
 #define V9X_GA102_D3D_STREAM_SIZE          0x0600ul
+#endif
 #define V9X_GA102_D3D_COLOR_TARGET         0x0800ul
 #define V9X_GA102_D3D_VIEWPORT_SCALE       0x0a00ul
 #define V9X_GA102_D3D_VIEWPORT_CLIP        0x0c00ul
@@ -1085,7 +1098,9 @@ static void v9x_ga102_d3d_push_zeta(struct v9x_ga102_push *push,
                       run, 3ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_LAYER, 0ul);
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_Z_COMPRESSION, 0ul);
+#ifndef V9X_GA102_AS_GF108
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SPARSE, 0ul);
+#endif
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_ZETA_SELECT, 1ul);
 }
 
@@ -1276,9 +1291,15 @@ static void v9x_ga102_d3d_push_stream(struct v9x_ga102_push *push,
                                 stream * V9X_GA102_D3D_STREAM_STRIDE, 0ul),
                       run, 3ul);
     run[0] = 0ul;
+#ifdef V9X_GA102_AS_GF108
+    run[1] = address + count * stride - 1ul;
+    v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_LIMIT +
+                                               stream * 8ul, 0ul), run, 2ul);
+#else
     run[1] = count * stride;
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_SIZE +
                                                stream * 8ul, 0ul), run, 2ul);
+#endif
 }
 
 /*
@@ -1362,7 +1383,7 @@ static v9x_status v9x_ga102_d3d_push_state(
     if (status != V9X_STATUS_OK) {
         return status;
     }
-    run[0] = vertex_bytes;
+    run[0] = V9X_GA102_CONSTANT_SIZE(vertex_bytes);
     run[1] = 0ul;
     run[2] = parts->vertex_constants;
     v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_CONSTANT_BUFFER,
@@ -1416,6 +1437,7 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
                                    V9X_STATUS_OK;
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* ---- A draw whose vertices the chip fetches. ---- */
 
 int v9x_ga102_d3d_attribute(v9x_u32 type, v9x_u32 stream, v9x_u32 offset,
@@ -1610,6 +1632,7 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
 }
+#endif
 
 v9x_status v9x_ga102_d3d_push_clear_zeta(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *zeta,
@@ -1784,6 +1807,13 @@ v9x_u32 v9x_ga102_stream_note(struct v9x_ga102_stream *stream)
 /* A linear surface it writes needs rows and a base on 128 bytes, as nvk's
  * nvk_cmd_draw.c asserts of a linear render target; one it reads does not. */
 #define V9X_GA102_D3D_2D_DST_ALIGN         128ul
+#ifdef V9X_GA102_AS_GF108
+/* And one it reads a base on 64, where the later chip takes 32: measured on
+ * M-WR8B90 (docs\decisions\2026-12-31-gf108-driver-2d.md). */
+#define V9X_GA102_D3D_2D_SRC_ALIGN         64ul
+#else
+#define V9X_GA102_D3D_2D_SRC_ALIGN         V9X_GA102_D3D_LINEAR_ALIGN
+#endif
 /* The sample point is the start itself, not half a step past it. */
 #define V9X_GA102_D3D_2D_ORIGIN_CORNER     1ul
 #define V9X_GA102_D3D_2D_HALF              0x80000000ul
@@ -1805,8 +1835,8 @@ static int v9x_ga102_d3d_copyable(const struct v9x_ga102_d3d_surface *surface,
                    0ul &&
                (surface->pitch & (V9X_GA102_D3D_TILE_BYTES - 1ul)) == 0ul;
     }
-    return ((surface->address | surface->pitch) &
-            (V9X_GA102_D3D_LINEAR_ALIGN - 1ul)) == 0ul;
+    return (surface->address & (V9X_GA102_D3D_2D_SRC_ALIGN - 1ul)) == 0ul &&
+           (surface->pitch & (V9X_GA102_D3D_LINEAR_ALIGN - 1ul)) == 0ul;
 }
 
 static void v9x_ga102_d3d_run_2d(struct v9x_ga102_push *push, v9x_u32 method,

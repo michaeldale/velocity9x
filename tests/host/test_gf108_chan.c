@@ -132,26 +132,26 @@ static void test_driver_layout(void)
     v9x_u32 region_start = V9X_GF108_REGION_START;
 
     CHECK(v9x_gf108_region_start(0x04000000ul, 0x00300000ul) ==
-          0x03e00000ul);
-    CHECK(v9x_gf108_region_start(0x04000000ul, 0x03e00000ul) ==
-          0x03e00000ul);
-    CHECK(v9x_gf108_region_start(0x04000000ul, 0x03e00001ul) == 0ul);
+          0x03a00000ul);
+    CHECK(v9x_gf108_region_start(0x04000000ul, 0x03a00000ul) ==
+          0x03a00000ul);
+    CHECK(v9x_gf108_region_start(0x04000000ul, 0x03a00001ul) == 0ul);
     CHECK(v9x_gf108_region_start(0x03fffffful, 0x00300000ul) == 0ul);
-    CHECK(v9x_gf108_surface_fits(0ul, 0x03e00000ul) != 0u);
-    CHECK(v9x_gf108_surface_fits(0x03dfffffu, 1ul) != 0u);
-    CHECK(v9x_gf108_surface_fits(0x03dfffffu, 2ul) == 0u);
-    CHECK(v9x_gf108_surface_fits(0x03e00000ul, 1ul) == 0u);
+    CHECK(v9x_gf108_surface_fits(0ul, 0x03a00000ul) != 0u);
+    CHECK(v9x_gf108_surface_fits(0x039fffffu, 1ul) != 0u);
+    CHECK(v9x_gf108_surface_fits(0x039fffffu, 2ul) == 0u);
+    CHECK(v9x_gf108_surface_fits(0x03a00000ul, 1ul) == 0u);
     CHECK(v9x_gf108_surface_fits(0ul, 0ul) == 0u);
     CHECK(v9x_gf108_surface_fits(4ul, 0xfffffffful) == 0u);
 
     CHECK(v9x_gf108_chan_build(region_start, CHANNEL, region,
                                V9X_GF108_STRUCT_WORDS) == V9X_STATUS_OK);
-    CHECK(word_at(0x1000ul) == 0ul && word_at(0x1004ul) == 0x0003e201ul);
-    CHECK(word_at(0x008ul) == 0x03e81000ul);
-    CHECK(word_at(0x200ul) == 0x03e01000ul);
+    CHECK(word_at(0x1000ul) == 0ul && word_at(0x1004ul) == 0x0003a201ul);
+    CHECK(word_at(0x008ul) == 0x03a81000ul);
+    CHECK(word_at(0x200ul) == 0x03a01000ul);
     v9x_gf108_pages(region_start, 1ul, entry);
-    CHECK(entry[0] == 0x0003e001ul && entry[1] == 0ul);
-    CHECK(V9X_GF108_PTE_OFFSET(region_start) == 0x1f000ul);
+    CHECK(entry[0] == 0x0003a001ul && entry[1] == 0ul);
+    CHECK(V9X_GF108_PTE_OFFSET(region_start) == 0x1d000ul);
 }
 
 static void test_refusals(void)

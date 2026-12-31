@@ -137,3 +137,11 @@ Fixed means every row right and nothing else in the 414 changed.
 Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, runs
 `20261229-215105` and `-215116` (DirectX 7 and 8), `-215225` and `-215232`
 (DirectX 9).
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+The t630, HD 4600, HD 7570 and VMware have it as well: complement, alpha replicate and
+SPECULAR as an argument, the same 12 of the 414 cases on each. BLENDTEXTUREALPHA is wrong on
+the HD 4600 and HD 7570 also.

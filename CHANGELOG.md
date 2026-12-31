@@ -26,11 +26,21 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
-  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. Direct3D stays with the
-  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The graphics
+  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. DirectDraw programs get
+  58 MiB of video memory, 6 less than before. The graphics
   engine runs the nouveau project's microcode, which is in the package under its MIT
-  licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
+  licence (NOTICES.TXT). Every byte compared is right on one owner's card
   ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8 run on the card**, pixel
+  shaders 1.0 to 1.3 included; the CPU drew it before and still transforms the vertices.
+  On one owner's card 3DMark 2000 gives 3222 and 3DMark 2001 SE 2588, and the Rollcage demo
+  draws right. No other game run. **OpenGL and Glide no longer start on this card**, unless
+  you choose the CPU rasterizer for Direct3D on the Velocity9x Advanced tab
+  ([record](docs/decisions/2026-12-31-gf108-direct3d.md)).
+- **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
+  keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
+  as black rectangles without. Measured on the GT 630, not run on the RTX 3080
+  ([record](docs/issues/2026-12-31-texture-blends-not-claimed.md)).
 - **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
   (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
   the HD 2500's limits. From one owner's DOS survey; not run on one yet
@@ -46,7 +56,7 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
 - **`intel-gma` package, HD 2000 to HD 4600: every page of a full-screen game starts on a
   4 KiB step in video memory.** At 800x600 every second one did not, and two HD 4000s
-  flash there with vsync on. Right on an HD 4600; not yet run on an HD 4000
+  flashed there with vsync on. Gone on one of them, by its owner; the laptop is owed
   ([record](docs/issues/2026-12-31-github-102-x230-hd4000-dx9.md)).
 - **Every package with Direct3D: closing a Direct3D program no longer reads a surface that
   may be freed.** DxDiag faulted there on an HD 4000; found by reading, not reproduced.

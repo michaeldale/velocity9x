@@ -49,3 +49,12 @@ Fixed means no wrong case but those with `cwrite=`. C5.DBC has the alpha texture
 
 Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, runs `20261230-173156`, `-173518`, `-174031`,
 `-181447` and `-181611`; the own tests, `-181640`.
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+Of DBGL's own tests, OpenGL 1.1's BLEND (4 checks) fails on the t630, HD 4600, VMware and the
+HD 5450 on the `vbe` package as on the GMA 950: the quad is not drawn, on any of the five. DECAL of a texture with alpha fails on the HD 4600 and that HD 5450, and passes on the
+t630 and VMware. Two others fail on all five: the last levels of a 64x16 and of a 32x128
+texture (`GL.Tex.NonSquareMips`) show the level before them.
