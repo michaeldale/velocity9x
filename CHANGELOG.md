@@ -55,6 +55,10 @@ build identifier so exact guest-tested binaries remain traceable.
   and Half-Life draws right in OpenGL. Games that prefer Glide, such as Mortal Kombat 4 and
   Tarzan, now use it here
   ([record](docs/decisions/2026-12-31-ga102-opengl-and-glide.md)).
+- **Every package, on a processor with SSE4.1: Direct3D 8 and 9 games no longer stop for
+  seconds when they take a picture of the screen.** Max Payne did at 1920x1080 on an RTX
+  3080. The call took 2.4 seconds there and takes 0.1. Measured on that card with a test
+  program ([record](docs/issues/2027-01-01-max-payne-front-buffer-freeze.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

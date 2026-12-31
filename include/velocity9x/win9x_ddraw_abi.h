@@ -244,6 +244,7 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDBLT_LAST_PRESENTATION  0x20000000ul
 #define V9X_DDROP_SRCCOPY            0x00cc0020ul
 #define V9X_DDLOCK_WAIT              0x00000001ul
+#define V9X_DDLOCK_NOSYSLOCK         0x00000800ul
 #define V9X_DDLOCK_DONOTWAIT         0x00004000ul
 
 #define V9X_DDSD_CAPS                0x00000001ul
