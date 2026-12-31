@@ -119,7 +119,7 @@ title calls (`stub first-call`), so start with what testers' logs show.
 | State | `grGlideGetState`, `grGlideSetState` | A game that saves and restores gets nothing back. `GrState` has a fixed size in the game's memory: check that our state fits before copying it. |
 | Origin | `grSstOrigin` | Sets a field `grSstWinOpen` already takes. |
 | Anti-aliased | `grAADrawTriangle`, `grAADrawLine`, `grAADrawPoint`, the polygons | Draw them without the smoothing. Today they are missing from the picture. |
-| Clipped | `guDrawTriangleWithClip`, `guDrawPolygonVertexListWithClip` | The same. |
+| Clipped | none | Done 2026-12-31: `guDrawTriangleWithClip`, `guAADrawTriangleWithClip`, `guDrawPolygonVertexListWithClip` ([issue](../issues/2026-12-31-glide-clipped-triangles-not-drawn.md)). |
 | Fog | `guFogGenerateExp2`, `guFogGenerateLinear` | Formulas in the reference manual. |
 | Status | `grBufferNumPending`, `grSstVRetraceOn`, `grSstVideoLine` | A constant answer can hang a game that waits for a change. Read the real state. |
 

@@ -279,6 +279,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-31 Glide's three calls for triangles that run off the screen drew nothing, on every card, and Mortal Kombat 4 was black through it; written, right on the RTX 3080, no other card run](2026-12-31-glide-clipped-triangles-not-drawn.md)
 - [2026-12-30 GTS 250: a strip at the bottom goes black in games with two pages; the page was given back some 40 lines before the monitor had finished it, measured and fixed on a 9500 GT, seen gone by the GTS 250's owner (GitHub 100)](2026-12-30-gts250-bottom-strip-cleared-while-shown.md)
 - [2026-12-30 GTS 250 and 9500 GT: textures stretched into stripes and shadows out of place, the sampler cache was never flushed; fixed, measured on a 9500 GT and seen right by the GTS 250's owner (GitHub 100)](2026-12-30-nv50-stale-sampler-stretches-textures.md)
 - [2026-12-30 RTX 3080 (M-Y594FB): models missing in Portal and Episode Two; pixel shaders marked 2.0 with r12 and up, with oC1 to oC3, or past the 1,024th were refused; fixed for every card, the HD 4600 still refuses 66 of Portal's](2026-12-30-portal-pixel-shaders-refused.md)

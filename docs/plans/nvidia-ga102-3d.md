@@ -270,7 +270,11 @@ Gate: `V9XD32`'s rows, 3DMark 99 or 2000, and one game.
 
 ### Step 6: the rest, each on its own decision
 
-OpenGL and Glide through the existing layers; textures outside the visible
+**OpenGL and Glide ran 2026-12-31**
+([record](../decisions/2026-12-31-ga102-opengl-and-glide.md)). DirectX 8 and 9 and
+vertices are done too ([plan](nvidia-ga102-dx8-dx9.md)).
+
+As first listed: OpenGL and Glide through the existing layers; textures outside the visible
 window; pixel shaders for DirectX 8 and 9; vertex work on the chip.
 
 ## Risks

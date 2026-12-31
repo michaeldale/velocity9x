@@ -1642,13 +1642,8 @@ static int v9x_dd_opengl_advertised(void)
     if (v9x_dd_block() == 0) {
         return 0;
     }
-    /* The RTX 3080's engine has no render interface yet, which the ICD
-     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md). */
-    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
-        (v9x_dd_shared->engine.engine_caps &
-         V9X_DD_ENGINE_CAP_D3D_SOFTWARE) == 0ul) {
-        return 0;
-    }
+    /* An RTX 3080 without NVIDIA's files has had the bit taken out
+     * (caps_withheld), so no ICD is named there. */
     return (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul
         ? 1 : 0;
 }

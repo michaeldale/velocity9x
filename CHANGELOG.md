@@ -50,9 +50,17 @@ build identifier so exact guest-tested binaries remain traceable.
   most. Checked in the display's registers on one owner's card; nobody has looked at the
   monitor yet, and no game has been run at that size
   ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
+- **`nvidia` package, GeForce RTX 3080: OpenGL and Glide run on the card**, with NVIDIA's
+  firmware files in place as for Direct3D. The Quake 3 demo gives 98.9 fps in 800x600x32,
+  and Half-Life draws right in OpenGL. Games that prefer Glide, such as Mortal Kombat 4 and
+  Tarzan, now use it here
+  ([record](docs/decisions/2026-12-31-ga102-opengl-and-glide.md)).
+- **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
+  triangles that run off the screen drew nothing. Run on the RTX 3080 only
+  ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).
 - **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
   keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
-  as black rectangles without. Measured on the GT 630, not run on the RTX 3080
+  as black rectangles without. Measured on both
   ([record](docs/issues/2026-12-31-texture-blends-not-claimed.md)).
 - **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
   (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with

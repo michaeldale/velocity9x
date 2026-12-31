@@ -1,0 +1,390 @@
+3 pid=FFFFE78B t=702144 grSstQueryBoards#1 config=007AA1B0 -> boards=1
+4 pid=FFFFE78B t=702145 grGlideInit#1 
+5 pid=FFFFE78B t=702145 grSstQueryHardware#1 config=007AA1B0 -> voodoo fb=4MiB tmus=1 tmu0=2MiB
+6 pid=FFFFE78B t=702145 grSstSelect#1 sst=0
+7 pid=FFFFE78B t=702145 grTexCalcMemRequired#1 lodmin=0 lodmax=0 aspect=3 format=10 -> 131072
+8 pid=FFFFE78B t=702145 grTexMinAddress#1 tmu=0 -> 00000000
+9 pid=FFFFE78B t=702145 grTexMinAddress#2 tmu=0 -> 00000000
+10 pid=FFFFE78B t=702145 grTexMinAddress#3 tmu=0 -> 00000000
+11 pid=FFFFE78B t=702145 grTexMinAddress#4 tmu=0 -> 00000000
+12 pid=FFFFE78B t=702145 grTexMinAddress#5 tmu=0 -> 00000000
+13 pid=FFFFE78B t=702145 grTexMinAddress#6 tmu=0 -> 00000000
+14 pid=FFFFE78B t=702145 grTexMinAddress#7 tmu=0 -> 00000000
+15 pid=FFFFE78B t=702145 grTexMinAddress#8 tmu=0 -> 00000000
+16 pid=FFFFE78B t=702145 grTexMinAddress#9 tmu=0 -> 00000000
+17 pid=FFFFE78B t=702145 grTexMinAddress#10 tmu=0 -> 00000000
+18 pid=FFFFE78B t=702145 grTexMinAddress#11 tmu=0 -> 00000000
+19 pid=FFFFE78B t=702145 grTexMinAddress#12 tmu=0 -> 00000000
+20 pid=FFFFE78B t=702145 grTexMinAddress#13 tmu=0 -> 00000000
+21 pid=FFFFE78B t=702145 grTexMinAddress#14 tmu=0 -> 00000000
+22 pid=FFFFE78B t=702145 grTexMinAddress#15 tmu=0 -> 00000000
+23 pid=FFFFE78B t=702145 grTexMinAddress#16 tmu=0 -> 00000000
+24 pid=FFFFE78B t=702145 grTexMinAddress#17 tmu=0 -> 00000000
+25 pid=FFFFE78B t=702145 grTexMaxAddress#1 tmu=0 -> 00200000
+26 pid=FFFFE78B t=702147 device: window=000002F0 ours=0
+27 pid=FFFFE78B t=702269 device: describe result=0 engine=21 generation=21
+28 pid=FFFFE78B t=702269 device: target formats=00000002 texture formats=0000001A hw max=4096
+29 pid=FFFFE78B t=702269 device: open 640x480 buffers=3
+30 pid=FFFFE78B t=702269 device: target 555=0
+31 pid=FFFFE78B t=702270 grSstWinOpen#1 hwnd=00000000 res=7 refresh=0 cformat=0 origin=0 colbuf=2 auxbuf=0 -> 1
+32 pid=FFFFE78B t=702270 stub first-call grDisableAllEffects
+33 pid=FFFFE78B t=702270 grDitherMode#1 mode=00000002
+34 pid=FFFFE78B t=702270 grClipWindow#1 min=0,0 max=640,480
+35 pid=FFFFE78B t=702270 grBufferClear#1 color=00000000 alpha=00 depth=FFFF
+36 pid=FFFFE78B t=702306 grBufferSwap#1 interval=0
+37 pid=FFFFE78B t=702306 capture frame after swap 1
+38 pid=FFFFE78B t=702306 grBufferClear#2 color=00000000 alpha=00 depth=FFFF
+39 pid=FFFFE78B t=702306 grBufferSwap#2 interval=0
+40 pid=FFFFE78B t=702306 capture frame after swap 2
+41 pid=FFFFE78B t=702306 grBufferClear#3 color=00000000 alpha=00 depth=FFFF
+42 pid=FFFFE78B t=702306 grBufferSwap#3 interval=0
+43 pid=FFFFE78B t=702308 grTexCombine#1 tmu=0 rgb=1,0 alpha=0,0 invert=0,0
+44 pid=FFFFE78B t=702308 grColorCombine#1 func=3 factor=1 local=0 other=1 invert=0
+45 pid=FFFFE78B t=702308 grAlphaCombine#1 func=1 factor=0 local=0 other=2 invert=0
+46 pid=FFFFE78B t=702308 grTexFilterMode#1 tmu=0 min=1 mag=1
+47 pid=FFFFE78B t=702308 grTexMipMapMode#1 tmu=0 mode=0 lodblend=0
+48 pid=FFFFE78B t=702308 grChromakeyMode#1 mode=00000001
+49 pid=FFFFE78B t=702308 grChromakeyValue#1 color=00000000
+50 pid=FFFFE78B t=702308 grCullMode#1 mode=00000000
+51 pid=FFFFE78B t=702308 grBufferClear#4 color=00000000 alpha=00 depth=FFFF
+52 pid=FFFFE78B t=702309 grTexDownloadMipMap#1 tmu=0 addr=00000000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+53 pid=FFFFE78B t=702309 grTexDownloadMipMap#2 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+54 pid=FFFFE78B t=702309 grTexDownloadMipMap#3 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+55 pid=FFFFE78B t=702309 grTexDownloadMipMap#4 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+56 pid=FFFFE78B t=702310 grTexDownloadMipMap#5 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+57 pid=FFFFE78B t=702310 grTexDownloadMipMap#6 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+58 pid=FFFFE78B t=702310 grTexDownloadMipMap#7 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+59 pid=FFFFE78B t=702311 grTexDownloadMipMap#8 tmu=0 addr=000E0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+60 pid=FFFFE78B t=702311 grTexDownloadMipMap#9 tmu=0 addr=00100000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+61 pid=FFFFE78B t=702311 grTexDownloadMipMap#10 tmu=0 addr=00120000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+62 pid=FFFFE78B t=702312 grTexDownloadMipMap#11 tmu=0 addr=00140000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+63 pid=FFFFE78B t=702312 grTexDownloadMipMap#12 tmu=0 addr=00160000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+64 pid=FFFFE78B t=702312 grTexDownloadMipMap#13 tmu=0 addr=00180000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+65 pid=FFFFE78B t=702313 grTexDownloadMipMap#14 tmu=0 addr=001A0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+66 pid=FFFFE78B t=702313 grTexDownloadMipMap#15 tmu=0 addr=001C0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+67 pid=FFFFE78B t=702314 grTexDownloadMipMap#16 tmu=0 addr=001E0000 evenodd=3 lod=0..0 aspect=3 format=10 data=011AF934
+68 pid=FFFFE78B t=702314 grBufferSwap#4 interval=1
+69 pid=FFFFE78B t=702314 grGammaCorrectionValue#1 gamma-bits=3F800000
+70 pid=FFFFE78B t=702359 grBufferSwap#5 interval=1
+71 pid=FFFFE78B t=702374 grBufferSwap#6 interval=1
+72 pid=FFFFE78B t=702864 grTexSource#1 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+73 pid=FFFFE78B t=702864 stub first-call guDrawTriangleWithClip
+74 pid=FFFFE78B t=702864 grTexSource#2 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+75 pid=FFFFE78B t=702865 grBufferSwap#7 interval=1
+76 pid=FFFFE78B t=702865 grBufferSwap#8 interval=1
+77 pid=FFFFE78B t=702880 grBufferSwap#9 interval=1
+78 pid=FFFFE78B t=702895 grBufferSwap#10 interval=1
+79 pid=FFFFE78B t=702910 grBufferSwap#11 interval=1
+80 pid=FFFFE78B t=702925 grBufferSwap#12 interval=1
+81 pid=FFFFE78B t=702940 grBufferSwap#13 interval=1
+82 pid=FFFFE78B t=702955 grBufferSwap#14 interval=1
+83 pid=FFFFE78B t=702970 grBufferSwap#15 interval=1
+84 pid=FFFFE78B t=702985 grBufferSwap#16 interval=1
+85 pid=FFFFE78B t=703000 grBufferSwap#17 interval=1
+86 pid=FFFFE78B t=703015 grBufferSwap#18 interval=1
+87 pid=FFFFE78B t=703030 grBufferSwap#19 interval=1
+88 pid=FFFFE78B t=703045 grBufferSwap#20 interval=1
+89 pid=FFFFE78B t=703060 grBufferSwap#21 interval=1
+90 pid=FFFFE78B t=703075 grBufferSwap#22 interval=1
+91 pid=FFFFE78B t=703090 grBufferSwap#23 interval=1
+92 pid=FFFFE78B t=703105 grBufferSwap#24 interval=1
+93 pid=FFFFE78B t=706406 grTexSource#475 tmu=0 addr=00000000 evenodd=3 lod=0..0 aspect=3 format=10
+94 pid=FFFFE78B t=706991 grTexSource#479 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+95 pid=FFFFE78B t=706991 grTexSource#480 tmu=0 addr=000E0000 evenodd=3 lod=0..0 aspect=3 format=10
+96 pid=FFFFE78B t=706992 grTexSource#484 tmu=0 addr=001E0000 evenodd=3 lod=0..0 aspect=3 format=10
+97 pid=FFFFE78B t=717107 census periodic swaps=925
+98 pid=FFFFE78B t=717107 census   draws: drawn=1850 refused=0 culled=0 skipped-textured=0
+99 pid=FFFFE78B t=717107 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+100 pid=FFFFE78B t=717107 census   draws: surfaces-lost=0
+101 pid=FFFFE78B t=717107 census   sources: calls=4528 refills=0 new=6
+102 pid=FFFFE78B t=717107 census   cycles(Mc): frame=47010 entry=0 prepare=0 upload=0 submit=127 swap=29 clear=130 batches=925
+103 pid=FFFFE78B t=717107 census   batch ends: full=0 texture=0 state=0
+104 pid=FFFFE78B t=717107 census   grAlphaCombine calls=1 lines=1
+105 pid=FFFFE78B t=717107 census   grBufferClear calls=925 lines=4
+106 pid=FFFFE78B t=717107 census   grBufferSwap calls=925 lines=24
+107 pid=FFFFE78B t=717107 census   grChromakeyMode calls=1 lines=1
+108 pid=FFFFE78B t=717107 census   grChromakeyValue calls=1 lines=1
+109 pid=FFFFE78B t=717107 census   grClipWindow calls=1 lines=1
+110 pid=FFFFE78B t=717107 census   grColorCombine calls=1 lines=1
+111 pid=FFFFE78B t=717107 census   grCullMode calls=1 lines=1
+112 pid=FFFFE78B t=717107 census   grDisableAllEffects calls=1 lines=0
+113 pid=FFFFE78B t=717107 census   grDitherMode calls=1 lines=1
+114 pid=FFFFE78B t=717107 census   grGammaCorrectionValue calls=1 lines=1
+115 pid=FFFFE78B t=717107 census   grGlideInit calls=1 lines=1
+116 pid=FFFFE78B t=717107 census   grSstQueryBoards calls=1 lines=1
+117 pid=FFFFE78B t=717107 census   grSstQueryHardware calls=1 lines=1
+118 pid=FFFFE78B t=717107 census   grSstSelect calls=1 lines=1
+119 pid=FFFFE78B t=717107 census   grSstWinOpen calls=1 lines=1
+120 pid=FFFFE78B t=717107 census   grTexCalcMemRequired calls=1 lines=1
+121 pid=FFFFE78B t=717107 census   grTexCombine calls=1 lines=1
+122 pid=FFFFE78B t=717107 census   grTexDownloadMipMap calls=32 lines=16
+123 pid=FFFFE78B t=717107 census   grTexFilterMode calls=1 lines=1
+124 pid=FFFFE78B t=717107 census   grTexMaxAddress calls=1 lines=1
+125 pid=FFFFE78B t=717107 census   grTexMinAddress calls=17 lines=17
+126 pid=FFFFE78B t=717107 census   grTexMipMapMode calls=1 lines=1
+127 pid=FFFFE78B t=717107 census   grTexSource calls=4528 lines=6
+128 pid=FFFFE78B t=717107 census   guDrawTriangleWithClip calls=126554 lines=0
+129 pid=FFFFE78B t=730239 capture frame after swap 1800
+130 pid=FFFFE78B t=730254 grBufferClear#1801 color=00000000 alpha=00 depth=FFFF
+131 pid=FFFFE78B t=730254 grTexSource#9779 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+132 pid=FFFFE78B t=730254 grTexSource#9780 tmu=0 addr=000E0000 evenodd=3 lod=0..0 aspect=3 format=10
+133 pid=FFFFE78B t=730254 grTexSource#9781 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+134 pid=FFFFE78B t=730254 grTexSource#9782 tmu=0 addr=000E0000 evenodd=3 lod=0..0 aspect=3 format=10
+135 pid=FFFFE78B t=730254 grTexSource#9783 tmu=0 addr=00000000 evenodd=3 lod=0..0 aspect=3 format=10
+136 pid=FFFFE78B t=730254 grTexSource#9784 tmu=0 addr=001E0000 evenodd=3 lod=0..0 aspect=3 format=10
+137 pid=FFFFE78B t=730255 grBufferSwap#1801 interval=1
+138 pid=FFFFE78B t=732117 census periodic swaps=1925
+139 pid=FFFFE78B t=732117 census   draws: drawn=3850 refused=0 culled=0 skipped-textured=0
+140 pid=FFFFE78B t=732117 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+141 pid=FFFFE78B t=732117 census   draws: surfaces-lost=0
+142 pid=FFFFE78B t=732117 census   sources: calls=10528 refills=0 new=6
+143 pid=FFFFE78B t=732117 census   cycles(Mc): frame=47674 entry=0 prepare=0 upload=0 submit=18 swap=21 clear=21 batches=1000
+144 pid=FFFFE78B t=732117 census   batch ends: full=0 texture=0 state=0
+145 pid=FFFFE78B t=732117 census   grAlphaCombine calls=1 lines=1
+146 pid=FFFFE78B t=732117 census   grBufferClear calls=1925 lines=5
+147 pid=FFFFE78B t=732117 census   grBufferSwap calls=1925 lines=25
+148 pid=FFFFE78B t=732117 census   grChromakeyMode calls=1 lines=1
+149 pid=FFFFE78B t=732117 census   grChromakeyValue calls=1 lines=1
+150 pid=FFFFE78B t=732117 census   grClipWindow calls=1 lines=1
+151 pid=FFFFE78B t=732117 census   grColorCombine calls=1 lines=1
+152 pid=FFFFE78B t=732117 census   grCullMode calls=1 lines=1
+153 pid=FFFFE78B t=732117 census   grDisableAllEffects calls=1 lines=0
+154 pid=FFFFE78B t=732117 census   grDitherMode calls=1 lines=1
+155 pid=FFFFE78B t=732117 census   grGammaCorrectionValue calls=1 lines=1
+156 pid=FFFFE78B t=732117 census   grGlideInit calls=1 lines=1
+157 pid=FFFFE78B t=732117 census   grSstQueryBoards calls=1 lines=1
+158 pid=FFFFE78B t=732117 census   grSstQueryHardware calls=1 lines=1
+159 pid=FFFFE78B t=732117 census   grSstSelect calls=1 lines=1
+160 pid=FFFFE78B t=732117 census   grSstWinOpen calls=1 lines=1
+161 pid=FFFFE78B t=732117 census   grTexCalcMemRequired calls=1 lines=1
+162 pid=FFFFE78B t=732117 census   grTexCombine calls=1 lines=1
+163 pid=FFFFE78B t=732117 census   grTexDownloadMipMap calls=32 lines=16
+164 pid=FFFFE78B t=732117 census   grTexFilterMode calls=1 lines=1
+165 pid=FFFFE78B t=732117 census   grTexMaxAddress calls=1 lines=1
+166 pid=FFFFE78B t=732117 census   grTexMinAddress calls=17 lines=17
+167 pid=FFFFE78B t=732117 census   grTexMipMapMode calls=1 lines=1
+168 pid=FFFFE78B t=732117 census   grTexSource calls=10528 lines=12
+169 pid=FFFFE78B t=732117 census   guDrawTriangleWithClip calls=312554 lines=0
+170 pid=FFFFE78B t=734483 grTexSource#11321 tmu=0 addr=00100000 evenodd=3 lod=0..0 aspect=3 format=10
+171 pid=FFFFE78B t=734483 grTexSource#11322 tmu=0 addr=00120000 evenodd=3 lod=0..0 aspect=3 format=10
+172 pid=FFFFE78B t=746080 grTexSource#12596 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+173 pid=FFFFE78B t=746080 grTexSource#12597 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+174 pid=FFFFE78B t=747130 census periodic swaps=2889
+175 pid=FFFFE78B t=747130 census   draws: drawn=5778 refused=0 culled=0 skipped-textured=0
+176 pid=FFFFE78B t=747130 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+177 pid=FFFFE78B t=747130 census   draws: surfaces-lost=0
+178 pid=FFFFE78B t=747130 census   sources: calls=12807 refills=1 new=10
+179 pid=FFFFE78B t=747130 census   cycles(Mc): frame=47683 entry=0 prepare=0 upload=0 submit=17 swap=21 clear=20 batches=964
+180 pid=FFFFE78B t=747130 census   batch ends: full=0 texture=0 state=0
+181 pid=FFFFE78B t=747130 census   grAlphaCombine calls=1 lines=1
+182 pid=FFFFE78B t=747130 census   grBufferClear calls=2889 lines=5
+183 pid=FFFFE78B t=747130 census   grBufferSwap calls=2889 lines=25
+184 pid=FFFFE78B t=747130 census   grChromakeyMode calls=1 lines=1
+185 pid=FFFFE78B t=747130 census   grChromakeyValue calls=1 lines=1
+186 pid=FFFFE78B t=747130 census   grClipWindow calls=1 lines=1
+187 pid=FFFFE78B t=747130 census   grColorCombine calls=1 lines=1
+188 pid=FFFFE78B t=747130 census   grCullMode calls=1 lines=1
+189 pid=FFFFE78B t=747130 census   grDisableAllEffects calls=1 lines=0
+190 pid=FFFFE78B t=747130 census   grDitherMode calls=1 lines=1
+191 pid=FFFFE78B t=747130 census   grGammaCorrectionValue calls=1 lines=1
+192 pid=FFFFE78B t=747130 census   grGlideInit calls=1 lines=1
+193 pid=FFFFE78B t=747130 census   grSstQueryBoards calls=1 lines=1
+194 pid=FFFFE78B t=747130 census   grSstQueryHardware calls=1 lines=1
+195 pid=FFFFE78B t=747130 census   grSstSelect calls=1 lines=1
+196 pid=FFFFE78B t=747130 census   grSstWinOpen calls=1 lines=1
+197 pid=FFFFE78B t=747130 census   grTexCalcMemRequired calls=1 lines=1
+198 pid=FFFFE78B t=747130 census   grTexCombine calls=1 lines=1
+199 pid=FFFFE78B t=747130 census   grTexDownloadMipMap calls=35 lines=16
+200 pid=FFFFE78B t=747130 census   grTexFilterMode calls=1 lines=1
+201 pid=FFFFE78B t=747130 census   grTexMaxAddress calls=1 lines=1
+202 pid=FFFFE78B t=747130 census   grTexMinAddress calls=17 lines=17
+203 pid=FFFFE78B t=747130 census   grTexMipMapMode calls=1 lines=1
+204 pid=FFFFE78B t=747130 census   grTexSource calls=12807 lines=16
+205 pid=FFFFE78B t=747130 census   guDrawTriangleWithClip calls=514873 lines=0
+206 pid=FFFFE78B t=754840 grAlphaBlendFunction#1 rgb=4,4 alpha=4,0
+207 pid=FFFFE78B t=754844 grAlphaBlendFunction#2 rgb=4,0 alpha=4,0
+208 pid=FFFFE78B t=754844 grTexSource#14300 tmu=0 addr=00180000 evenodd=3 lod=0..0 aspect=3 format=10
+209 pid=FFFFE78B t=754844 grAlphaBlendFunction#4 rgb=5,1 alpha=0,0
+210 pid=FFFFE78B t=754859 grTexSource#14308 tmu=0 addr=00140000 evenodd=3 lod=0..0 aspect=3 format=10
+211 pid=FFFFE78B t=754875 grTexSource#14319 tmu=0 addr=00160000 evenodd=3 lod=0..0 aspect=3 format=10
+212 pid=FFFFE78B t=758722 grTexSource#16276 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+213 pid=FFFFE78B t=759267 capture frame after swap 3600
+214 pid=FFFFE78B t=759282 grBufferClear#3601 color=00000000 alpha=00 depth=FFFF
+215 pid=FFFFE78B t=759283 grTexSource#21451 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+216 pid=FFFFE78B t=759283 grTexSource#21452 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+217 pid=FFFFE78B t=759283 grTexSource#21453 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+218 pid=FFFFE78B t=759283 grTexSource#21454 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+219 pid=FFFFE78B t=759283 grTexSource#21455 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+220 pid=FFFFE78B t=759283 grTexSource#21456 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+221 pid=FFFFE78B t=759283 grTexSource#21457 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+222 pid=FFFFE78B t=759283 grTexSource#21458 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+223 pid=FFFFE78B t=759283 grTexSource#21459 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+224 pid=FFFFE78B t=759283 grTexSource#21460 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+225 pid=FFFFE78B t=759283 grTexSource#21461 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+226 pid=FFFFE78B t=759283 grTexSource#21462 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+227 pid=FFFFE78B t=759283 grTexSource#21463 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+228 pid=FFFFE78B t=759283 grTexSource#21464 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+229 pid=FFFFE78B t=759283 grTexSource#21465 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+230 pid=FFFFE78B t=759283 grTexSource#21466 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+231 pid=FFFFE78B t=759283 grTexSource#21467 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+232 pid=FFFFE78B t=759283 grTexSource#21468 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+233 pid=FFFFE78B t=759283 grTexSource#21469 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+234 pid=FFFFE78B t=759283 grTexSource#21470 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+235 pid=FFFFE78B t=759283 grTexSource#21471 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+236 pid=FFFFE78B t=759283 grTexSource#21472 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+237 pid=FFFFE78B t=759283 grTexSource#21473 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+238 pid=FFFFE78B t=759283 grTexSource#21474 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+239 pid=FFFFE78B t=759283 grTexSource#21475 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+240 pid=FFFFE78B t=759283 grTexSource#21476 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+241 pid=FFFFE78B t=759283 grTexSource#21477 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+242 pid=FFFFE78B t=759283 grTexSource#21478 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+243 pid=FFFFE78B t=759283 grTexSource#21479 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+244 pid=FFFFE78B t=759283 grTexSource#21480 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+245 pid=FFFFE78B t=759283 grTexSource#21481 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+246 pid=FFFFE78B t=759283 grTexSource#21482 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+247 pid=FFFFE78B t=759283 grTexSource#21483 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+248 pid=FFFFE78B t=759283 grTexSource#21484 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+249 pid=FFFFE78B t=759283 grTexSource#21485 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+250 pid=FFFFE78B t=759283 grTexSource#21486 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+251 pid=FFFFE78B t=759283 grTexSource#21487 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+252 pid=FFFFE78B t=759283 grTexSource#21488 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+253 pid=FFFFE78B t=759283 grTexSource#21489 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+254 pid=FFFFE78B t=759283 grTexSource#21490 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+255 pid=FFFFE78B t=759283 grTexSource#21491 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+256 pid=FFFFE78B t=759283 grTexSource#21492 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+257 pid=FFFFE78B t=759283 grTexSource#21493 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+258 pid=FFFFE78B t=759283 grTexSource#21494 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+259 pid=FFFFE78B t=759283 grTexSource#21495 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+260 pid=FFFFE78B t=759283 grTexSource#21496 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+261 pid=FFFFE78B t=759283 grTexSource#21497 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+262 pid=FFFFE78B t=759283 grTexSource#21498 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+263 pid=FFFFE78B t=759283 grTexSource#21499 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+264 pid=FFFFE78B t=759283 grTexSource#21500 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+265 pid=FFFFE78B t=759283 grTexSource#21501 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+266 pid=FFFFE78B t=759283 grTexSource#21502 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+267 pid=FFFFE78B t=759283 grTexSource#21503 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+268 pid=FFFFE78B t=759283 grTexSource#21504 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+269 pid=FFFFE78B t=759283 grTexSource#21505 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+270 pid=FFFFE78B t=759283 grTexSource#21506 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+271 pid=FFFFE78B t=759283 grTexSource#21507 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+272 pid=FFFFE78B t=759283 grTexSource#21508 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+273 pid=FFFFE78B t=759283 grTexSource#21509 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+274 pid=FFFFE78B t=759283 grTexSource#21510 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+275 pid=FFFFE78B t=759283 grTexSource#21511 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+276 pid=FFFFE78B t=759283 grTexSource#21512 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+277 pid=FFFFE78B t=759283 grTexSource#21513 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+278 pid=FFFFE78B t=759283 grTexSource#21514 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+279 pid=FFFFE78B t=759283 grTexSource#21515 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+280 pid=FFFFE78B t=759283 grTexSource#21516 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+281 pid=FFFFE78B t=759283 grTexSource#21517 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+282 pid=FFFFE78B t=759283 grTexSource#21518 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+283 pid=FFFFE78B t=759283 grTexSource#21519 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+284 pid=FFFFE78B t=759283 grTexSource#21520 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+285 pid=FFFFE78B t=759283 grTexSource#21521 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+286 pid=FFFFE78B t=759283 grTexSource#21522 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+287 pid=FFFFE78B t=759283 grTexSource#21523 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+288 pid=FFFFE78B t=759283 grTexSource#21524 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+289 pid=FFFFE78B t=759283 grTexSource#21525 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+290 pid=FFFFE78B t=759283 grTexSource#21526 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+291 pid=FFFFE78B t=759283 grTexSource#21527 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+292 pid=FFFFE78B t=759283 grTexSource#21528 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+293 pid=FFFFE78B t=759283 grTexSource#21529 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+294 pid=FFFFE78B t=759283 grTexSource#21530 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+295 pid=FFFFE78B t=759283 grTexSource#21531 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+296 pid=FFFFE78B t=759283 grTexSource#21532 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+297 pid=FFFFE78B t=759283 grTexSource#21533 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+298 pid=FFFFE78B t=759283 grTexSource#21534 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+299 pid=FFFFE78B t=759283 grTexSource#21535 tmu=0 addr=001E0000 evenodd=3 lod=0..0 aspect=3 format=10
+300 pid=FFFFE78B t=759283 grTexSource#21536 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+301 pid=FFFFE78B t=759283 grTexSource#21537 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+302 pid=FFFFE78B t=759283 grTexSource#21538 tmu=0 addr=001E0000 evenodd=3 lod=0..0 aspect=3 format=10
+303 pid=FFFFE78B t=759283 grTexSource#21539 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+304 pid=FFFFE78B t=759283 grTexSource#21540 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+305 pid=FFFFE78B t=759283 grTexSource#21541 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+306 pid=FFFFE78B t=759283 grTexSource#21542 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+307 pid=FFFFE78B t=759283 grTexSource#21543 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+308 pid=FFFFE78B t=759283 grTexSource#21544 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+309 pid=FFFFE78B t=759283 grTexSource#21545 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+310 pid=FFFFE78B t=759283 grTexSource#21546 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+311 pid=FFFFE78B t=759283 grTexSource#21547 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+312 pid=FFFFE78B t=759283 grTexSource#21548 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+313 pid=FFFFE78B t=759283 grTexSource#21549 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+314 pid=FFFFE78B t=759283 grTexSource#21550 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+315 pid=FFFFE78B t=759283 grTexSource#21551 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+316 pid=FFFFE78B t=759283 grTexSource#21552 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+317 pid=FFFFE78B t=759283 grTexSource#21553 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+318 pid=FFFFE78B t=759283 grTexSource#21554 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+319 pid=FFFFE78B t=759283 grTexSource#21555 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+320 pid=FFFFE78B t=759283 grTexSource#21556 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+321 pid=FFFFE78B t=759283 grTexSource#21557 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+322 pid=FFFFE78B t=759283 grTexSource#21558 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+323 pid=FFFFE78B t=759283 grTexSource#21559 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+324 pid=FFFFE78B t=759283 grTexSource#21560 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+325 pid=FFFFE78B t=759283 grTexSource#21561 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+326 pid=FFFFE78B t=759283 grTexSource#21562 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+327 pid=FFFFE78B t=759283 grTexSource#21563 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+328 pid=FFFFE78B t=759283 grTexSource#21564 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+329 pid=FFFFE78B t=759283 grTexSource#21565 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+330 pid=FFFFE78B t=759283 grTexSource#21566 tmu=0 addr=00040000 evenodd=3 lod=0..0 aspect=3 format=10
+331 pid=FFFFE78B t=759283 grTexSource#21567 tmu=0 addr=00020000 evenodd=3 lod=0..0 aspect=3 format=10
+332 pid=FFFFE78B t=759283 grTexSource#21568 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+333 pid=FFFFE78B t=759283 grTexSource#21569 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+334 pid=FFFFE78B t=759283 grTexSource#21570 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+335 pid=FFFFE78B t=759283 grTexSource#21571 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+336 pid=FFFFE78B t=759283 grTexSource#21572 tmu=0 addr=00060000 evenodd=3 lod=0..0 aspect=3 format=10
+337 pid=FFFFE78B t=759283 grTexSource#21573 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+338 pid=FFFFE78B t=759283 grTexSource#21574 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+339 pid=FFFFE78B t=759283 grTexSource#21575 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+340 pid=FFFFE78B t=759283 grTexSource#21576 tmu=0 addr=000C0000 evenodd=3 lod=0..0 aspect=3 format=10
+341 pid=FFFFE78B t=759283 grTexSource#21577 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+342 pid=FFFFE78B t=759283 grTexSource#21578 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+343 pid=FFFFE78B t=759283 grTexSource#21579 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+344 pid=FFFFE78B t=759283 grTexSource#21580 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+345 pid=FFFFE78B t=759283 grTexSource#21581 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+346 pid=FFFFE78B t=759283 grTexSource#21582 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+347 pid=FFFFE78B t=759283 grTexSource#21583 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+348 pid=FFFFE78B t=759283 grTexSource#21584 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+349 pid=FFFFE78B t=759283 grTexSource#21585 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+350 pid=FFFFE78B t=759283 grTexSource#21586 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+351 pid=FFFFE78B t=759283 grTexSource#21587 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+352 pid=FFFFE78B t=759283 grTexSource#21588 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+353 pid=FFFFE78B t=759283 grTexSource#21589 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+354 pid=FFFFE78B t=759283 grTexSource#21590 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+355 pid=FFFFE78B t=759283 grTexSource#21591 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+356 pid=FFFFE78B t=759283 grTexSource#21592 tmu=0 addr=00080000 evenodd=3 lod=0..0 aspect=3 format=10
+357 pid=FFFFE78B t=759283 grTexSource#21593 tmu=0 addr=000A0000 evenodd=3 lod=0..0 aspect=3 format=10
+358 pid=FFFFE78B t=759283 grTexSource#21594 tmu=0 addr=00000000 evenodd=3 lod=0..0 aspect=3 format=10
+359 pid=FFFFE78B t=759284 grBufferSwap#3601 interval=1
+360 pid=FFFFE78B t=762141 census periodic swaps=3780
+361 pid=FFFFE78B t=762141 census   draws: drawn=7560 refused=0 culled=0 skipped-textured=0
+362 pid=FFFFE78B t=762141 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+363 pid=FFFFE78B t=762141 census   draws: surfaces-lost=0
+364 pid=FFFFE78B t=762141 census   sources: calls=44754 refills=10 new=14
+365 pid=FFFFE78B t=762141 census   cycles(Mc): frame=47700 entry=0 prepare=0 upload=0 submit=16 swap=19 clear=19 batches=891
+366 pid=FFFFE78B t=762141 census   batch ends: full=0 texture=0 state=0
+367 pid=FFFFE78B t=762141 census   grAlphaBlendFunction calls=1124 lines=3
+368 pid=FFFFE78B t=762141 census   grAlphaCombine calls=1 lines=1
+369 pid=FFFFE78B t=762141 census   grBufferClear calls=3780 lines=6
+370 pid=FFFFE78B t=762141 census   grBufferSwap calls=3780 lines=26
+371 pid=FFFFE78B t=762141 census   grChromakeyMode calls=1 lines=1
+372 pid=FFFFE78B t=762141 census   grChromakeyValue calls=1 lines=1
+373 pid=FFFFE78B t=762141 census   grClipWindow calls=1 lines=1
+374 pid=FFFFE78B t=762141 census   grColorCombine calls=1 lines=1
+375 pid=FFFFE78B t=762141 census   grCullMode calls=1 lines=1
+376 pid=FFFFE78B t=762141 census   grDisableAllEffects calls=1 lines=0
+377 pid=FFFFE78B t=762141 census   grDitherMode calls=1 lines=1
+378 pid=FFFFE78B t=762141 census   grGammaCorrectionValue calls=1 lines=1
+379 pid=FFFFE78B t=762141 census   grGlideInit calls=1 lines=1
+380 pid=FFFFE78B t=762141 census   grSstQueryBoards calls=1 lines=1
+381 pid=FFFFE78B t=762141 census   grSstQueryHardware calls=1 lines=1
+382 pid=FFFFE78B t=762141 census   grSstSelect calls=1 lines=1
+383 pid=FFFFE78B t=762141 census   grSstWinOpen calls=1 lines=1
+384 pid=FFFFE78B t=762141 census   grTexCalcMemRequired calls=1 lines=1
+385 pid=FFFFE78B t=762141 census   grTexCombine calls=1 lines=1
+386 pid=FFFFE78B t=762141 census   grTexDownloadMipMap calls=54 lines=16
+387 pid=FFFFE78B t=762141 census   grTexFilterMode calls=1 lines=1
+388 pid=FFFFE78B t=762141 census   grTexMaxAddress calls=1 lines=1
+389 pid=FFFFE78B t=762141 census   grTexMinAddress calls=17 lines=17
+390 pid=FFFFE78B t=762141 census   grTexMipMapMode calls=1 lines=1
+391 pid=FFFFE78B t=762141 census   grTexSource calls=44754 lines=164
+392 pid=FFFFE78B t=762141 census   guDrawTriangleWithClip calls=775358 lines=0
