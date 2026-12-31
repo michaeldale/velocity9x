@@ -771,6 +771,9 @@ volatile unsigned char *v9x_avivo_register_window(void)
     return v9x_test_avivo_refused ? 0 : v9x_test_avivo_registers;
 }
 
+/* ddi.c's: the mode being shown. */
+unsigned long v9x_active_visible_bytes = 307200ul;
+
 /* dce_window16.c's window, for the 256-colour rows a BIOS does not have. */
 static unsigned int v9x_test_dce_refused = 0u;
 unsigned short v9x_dce_register_window(const V9X_HW16_DEVICE *device)
@@ -1407,7 +1410,7 @@ static void test_carried_palette(void)
     HCHECK("ati", v9x_ati_carried_rows(&v9x_soc15_cezanne_device, modes,
                                        masks, publication, 1u, 4u) == 2u);
     HCHECK("ati", v9x_ati_carried_rows(&v9x_vi_carrizo_device, modes, masks,
-                                       publication, 1u, 4u) == 2u);
+                                       publication, 1u, 4u) == 4u);
 
     v9x_test_dce_refused = 1u;
     HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 0u);
@@ -1432,6 +1435,28 @@ static void test_carried_palette(void)
     HCHECK("ati", v9x_test_engine_offsets[9] == 0x69e4u &&
                       v9x_test_engine_values[9] == 255ul);
     HCHECK("ati", v9x_test_engine_values[10] == 0x3ff00202ul);
+
+    /* 320x200: the plane's line and corner under the same lock, and the
+     * part of it the scaler stretches under the scaler's. */
+    v9x_test_dce_plane = 0x0a10800aul;
+    v9x_active_width = 320u;
+    v9x_active_visible_bytes = 64000ul;
+    v9x_test_engine_count = 0u;
+    HCHECK("ati", v9x_hw16_ati.load_palette(&table[0][0], 0u, 256u) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 275u);
+    for (index = 0u; index < 9u; ++index) {
+        static const unsigned long small[9][2] = {
+            { 0x6844ul, 0x10000ul }, { 0x6804ul, 0x0a108008ul },
+            { 0x6818ul, 320ul }, { 0x6834ul, 320ul }, { 0x6838ul, 200ul },
+            { 0x6844ul, 0ul }, { 0x6d44ul, 0x10000ul },
+            { 0x6d74ul, 0x014000c8ul }, { 0x6d44ul, 0ul }
+        };
+
+        HCHECK("ati", v9x_test_engine_offsets[index] == small[index][0] &&
+                          v9x_test_engine_values[index] == small[index][1]);
+    }
+    v9x_active_width = 0u;
+    v9x_active_visible_bytes = 307200ul;
     v9x_test_active_device = 0;
 }
 

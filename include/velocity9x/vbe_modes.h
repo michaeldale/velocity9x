@@ -421,6 +421,13 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
 #define V9X_MODE_CARRIED_8BPP ((v9x_u16)0x1000u)
 
 /*
+ * With it: a carried row smaller than its carrier, which is the 640x480
+ * mode of 16 bpp and 1280 bytes a line. The family shows the row's pixels
+ * over the whole of that mode's picture by the display engine's scaler.
+ */
+#define V9X_MODE_CARRIED_SMALL ((v9x_u16)0x2000u)
+
+/*
  * 256-colour rows for a card whose BIOS has none (the t630's and other
  * recent Radeons', docs\issues\2026-12-31-no-256-colours-on-newer-
  * radeons.md): for each published 16 bpp row one of 8 bpp, carried, appended.
@@ -431,6 +438,26 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_carried_rows(V9X_HW16_MODE *table,
                                           struct v9x_mode_masks *masks,
                                           v9x_u8 *publication, v9x_u16 count,
                                           v9x_u16 capacity);
+
+/*
+ * After them, 640x400, 320x240 and 320x200 at 8 bpp for a family whose
+ * scaler can enlarge them (V9X_MODE_CARRIED_SMALL), packed. Only beside a
+ * published carried 640x480 row of 640 bytes a line, and never a size the
+ * table publishes already. Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
+                                        struct v9x_mode_masks *masks,
+                                        v9x_u8 *publication, v9x_u16 count,
+                                        v9x_u16 capacity);
+
+/*
+ * The geometry of the mode the BIOS sets for a row: the row's own, or its
+ * carrier's.
+ */
+void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
+                                           v9x_u16 *width,
+                                           v9x_u16 *height, v9x_u16 *bpp,
+                                           v9x_u16 *pitch);
 
 /*
  * Rows at a built-in panel's own size, for a chip whose VBE has no mode

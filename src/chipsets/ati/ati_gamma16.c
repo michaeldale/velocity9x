@@ -317,8 +317,33 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
     rows = v9x_vbe_carried_rows(table, masks, publication, count, capacity);
     if (rows != count) {
         v9x_ati_carried = 1u;
+        /* The Cezanne's scaler is told its size in other registers. */
+        if (device != &v9x_soc15_cezanne_device) {
+            rows = v9x_vbe_small_rows(table, masks, publication, rows,
+                                      capacity);
+        }
     }
     return rows;
+}
+
+/* ddi.c's: the mode being shown. The rows below 640x480 are told by them
+ * alone, as no division is to be had here (leaf16.h). */
+extern unsigned long v9x_active_visible_bytes;
+extern unsigned short v9x_active_width;
+
+/* The height of the small row being shown, 0 for any other. */
+static unsigned short v9x_ati_small_height(void)
+{
+    if (v9x_active_width == 640u && v9x_active_visible_bytes == 256000ul) {
+        return 400u;
+    }
+    if (v9x_active_width != 320u) {
+        return 0u;
+    }
+    if (v9x_active_visible_bytes == 76800ul) {
+        return 240u;
+    }
+    return v9x_active_visible_bytes == 64000ul ? 200u : 0u;
 }
 
 /*
@@ -327,7 +352,10 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
  * same pixels a line, half the bytes, so GRPH_PITCH, which counts pixels,
  * stays. Measured by the t630's own picture sum, which is the same for 256
  * squares shown so and as 32 bpp pixels (EG8BPP, docs\issues\
- * 2026-12-31-no-256-colours-on-newer-radeons.md). The next mode set by the
+ * 2026-12-31-no-256-colours-on-newer-radeons.md). A small row is also given
+ * its own line and corner, and the scaler stretches that much over the
+ * carrier's picture; the table comes before the scaler, so what it mixes
+ * are colours. The next mode set by the
  * BIOS undoes it, and the palette after that one does it again.
  */
 static unsigned short v9x_ati_load_palette_carried(
@@ -335,6 +363,7 @@ static unsigned short v9x_ati_load_palette_carried(
 {
     const unsigned char *entry;
     unsigned long plane;
+    unsigned short height;
 
     if (v9x_ati_dce_live() == 0u) {
         return 0u;
@@ -344,7 +373,22 @@ static unsigned short v9x_ati_load_palette_carried(
         V9xEngineWrite(V9X_DCE_GRPH_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
         V9xEngineWrite(V9X_DCE_GRPH_CONTROL,
                        plane & ~(V9X_DCE_GRPH_DEPTH | V9X_DCE_GRPH_FORMAT));
+        height = v9x_ati_small_height();
+        if (height != 0u) {
+            V9xEngineWrite(V9X_DCE_GRPH_PITCH,
+                           (unsigned long)v9x_active_width);
+            V9xEngineWrite(V9X_DCE_GRPH_X_END,
+                           (unsigned long)v9x_active_width);
+            V9xEngineWrite(V9X_DCE_GRPH_Y_END, (unsigned long)height);
+        }
         V9xEngineWrite(V9X_DCE_GRPH_UPDATE, 0ul);
+        if (height != 0u) {
+            V9xEngineWrite(V9X_DCE_SCL_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
+            V9xEngineWrite(V9X_DCE_VIEWPORT_SIZE,
+                           ((unsigned long)v9x_active_width << 16) |
+                               height);
+            V9xEngineWrite(V9X_DCE_SCL_UPDATE, 0ul);
+        }
     }
     v9x_ati_dce_lut_open(start);
     entry = table + start * 4u;     /* RGBQUAD: blue, green, red, reserved */
