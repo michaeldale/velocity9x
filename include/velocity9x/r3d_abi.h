@@ -321,6 +321,8 @@ typedef struct v9x_r3d_abi_state {
 /* The GeForce RTX 3080's Ampere engine (d3d_ga102.c), 2026-12-28. The render
  * interface is refused on it so far (v9x_r3d_engine). */
 #define V9X_R3D_ABI_ENGINE_GA102    21ul
+/* The GeForce GT 630's Fermi engine (d3d_gf108.c), 2026-12-31. */
+#define V9X_R3D_ABI_ENGINE_GF108    22ul
 
 typedef struct v9x_r3d_abi_describe {
     v9x_u32 struct_bytes;

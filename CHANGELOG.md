@@ -31,12 +31,14 @@ build identifier so exact guest-tested binaries remain traceable.
   engine runs the nouveau project's microcode, which is in the package under its MIT
   licence (NOTICES.TXT). Every byte compared is right on one owner's card
   ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
-- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8 run on the card**, pixel
-  shaders 1.0 to 1.3 included; the CPU drew it before and still transforms the vertices.
-  On one owner's card 3DMark 2000 gives 3222 and 3DMark 2001 SE 2588, and the Rollcage demo
-  draws right. No other game run. **OpenGL and Glide no longer start on this card**, unless
-  you choose the CPU rasterizer for Direct3D on the Velocity9x Advanced tab
-  ([record](docs/decisions/2026-12-31-gf108-direct3d.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8, OpenGL and Glide run on
+  the card**, with pixel shaders 1.0 to 1.3 and hardware transform and lighting for
+  DirectX 7 and 8, vertex shaders 1.1 included. The CPU did all of it before. On one
+  owner's card 3DMark 2001 SE gives 5002, and the Rollcage demo draws right in its Direct3D
+  and its Glide build.
+  The Quake 3 demo draws right too, at 44 fps in 800x600
+  ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
+  [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
 - **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
   keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
   as black rectangles without. Measured on the GT 630, not run on the RTX 3080

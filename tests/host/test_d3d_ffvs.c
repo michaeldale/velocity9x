@@ -197,6 +197,9 @@ static void ff_ga102(const char *name, const V9X_SM_PROGRAM *program,
     ff_failures += v9x_ga102_check_fixed(
         name, program, (const float (*)[4])&ff_constants, V9X_R3D_TNL_VEC4S,
         &with, 1.0e-4f);
+    ff_failures += v9x_gf108_check_fixed(
+        name, program, (const float (*)[4])&ff_constants, V9X_R3D_TNL_VEC4S,
+        &with, 1.0e-4f);
 }
 
 /*

@@ -1643,10 +1643,8 @@ static int v9x_dd_opengl_advertised(void)
         return 0;
     }
     /* The RTX 3080's engine has no render interface yet, which the ICD
-     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md), nor the
-     * GT 630's (Phase 6 of docs\plans\nvidia-gf108-gt630.md). */
-    if ((v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 ||
-         v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GF100) &&
+     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md). */
+    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
         (v9x_dd_shared->engine.engine_caps &
          V9X_DD_ENGINE_CAP_D3D_SOFTWARE) == 0ul) {
         return 0;

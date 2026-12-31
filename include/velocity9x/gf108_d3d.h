@@ -13,6 +13,8 @@
  *   gf108_3d.c     ga102_3d.c      the shader header and the setup
  *   gf108_d3d.c    ga102_d3d.c     surfaces, tables, programs, draws
  *   gf108_ps11.c   ga102_ps11.c    DirectX 8's pixel shaders
+ *   gf108_vs.c     ga102_ps20.c    vertex programs, by way of its own
+ *                                  registers
  *   d3d_gf108.c    d3d_ga102.c     the DirectDraw side
  *   d3d_gf108_map.c d3d_ga102_map.c the neutral draw to state
  *
@@ -78,6 +80,9 @@
 #define v9x_ga102_program_vertex v9x_gf108_program_vertex
 #define v9x_ga102_ps11_build v9x_gf108_ps11_build
 #define v9x_ga102_ps11_constants v9x_gf108_ps11_constants
+#define v9x_ga102_ps20_build v9x_gf108_ps20_build
+#define v9x_ga102_ps20_constants v9x_gf108_ps20_constants
+#define v9x_ga102_ps20_scan v9x_gf108_ps20_scan
 #define v9x_ga102_push_2d_copy v9x_gf108_3d_push_2d_copy
 #define v9x_ga102_push_2d_fill v9x_gf108_3d_push_2d_fill
 #define v9x_ga102_push_2d_setup v9x_gf108_3d_push_2d_setup
@@ -141,6 +146,8 @@
 #define v9x_ga102_stream_take v9x_gf108_stream_take
 #define v9x_ga102_texture_header v9x_gf108_texture_header
 #define v9x_ga102_tiled_offset v9x_gf108_tiled_offset
+#define v9x_ga102_vs_build v9x_gf108_vs_build
+#define v9x_ga102_vs_constants v9x_gf108_vs_constants
 
 #include "velocity9x/ga102_shader.h"
 #include "velocity9x/ga102_3d.h"
@@ -195,6 +202,11 @@
 #define V9X_GF108_KIND_COLOUR        0xfeul
 #define V9X_GF108_KIND_Z16           0x01ul
 #define V9X_GF108_KIND_S8Z24         0x11ul
+
+/* dst = the word of c<buffer> at offset plus register index, a count of
+ * bytes. ga102_sh_constants' place, a word at a time. */
+void v9x_gf108_sh_indexed(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 index,
+                          v9x_u32 buffer, v9x_u32 offset);
 
 /*
  * What the 3D class is told once, after v9x_ga102_push_3d_setup: where the

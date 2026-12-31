@@ -228,6 +228,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gf108\gf108_3d.c',
         'src\chipsets\nvidia\gf108\gf108_d3d.c',
         'src\chipsets\nvidia\gf108\gf108_ps11.c',
+        'src\chipsets\nvidia\gf108\gf108_vs.c',
         # Rage 128 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rage128\r128_2d.c',
         # Rage 128 3D: CCE state and primitive packet streams, no I/O.
@@ -762,6 +763,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ts_vs.c',
         'tests\host\test_ga102_ps20.c',
         'tests\host\test_ga102_vs.c',
+        'tests\host\test_gf108_vs.c',
         # DirectX 8's vertex shaders as DirectX 9's, by the same test.
         'src\display32\d3d\d3d_vs11_sm.c',
         'tests\host\test_eg_3d.c',

@@ -2416,6 +2416,8 @@ static int v9x_d3d_ga102_draw_shader9(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
+#endif
+
 /*
  * DirectX 9's and the fixed function's vertices on the chip, slice 8: the
  * application's own, fetched as they lie, under vs's program (ga102_vs.h) and
@@ -2998,6 +3000,7 @@ static int v9x_d3d_ga102_fetched_body(V9X_D3D_GA102_RUN *run,
                                       address);
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* d3d_internal.h, draw_shader9_vs. Declined with -1 for what it is not given
  * and -5 for the state or a texture; the rest as above. */
 static int v9x_d3d_ga102_vs_body(const V9X_R3D_DRAW *draw,
@@ -3039,6 +3042,8 @@ static int v9x_d3d_ga102_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
+
+#endif
 
 /*
  * DirectX 7 and 8: object-space vertices under the fixed function, with the
@@ -3477,7 +3482,6 @@ static int v9x_d3d_ga102_draw_vs11(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
-#endif
 
 /* ---- Z buffers. ---- */
 
@@ -4275,11 +4279,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     v9x_d3d_ga102_accepts,
     0,                                  /* draw_indexed */
     0,                                  /* draw_tnl */
-#ifdef V9X_GA102_AS_GF108
-    0,                                  /* tnl_available */
-#else
     v9x_d3d_ga102_ready,                /* tnl_available */
-#endif
     v9x_d3d_ga102_lock_surface,         /* lock_surface: DXT levels */
     v9x_d3d_ga102_unlock_surface,
     v9x_d3d_ga102_draw_shader,
@@ -4297,11 +4297,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* indexed_available */
     0,                                  /* surface_access */
     0,                                  /* draw_indexed_fvf */
-    0,                                  /* draw_tnl_fvf */
-    0,                                  /* draw_shader_tnl */
+    v9x_d3d_ga102_draw_tnl_fvf,
+    v9x_d3d_ga102_draw_shader_tnl,
     0,                                  /* vertex_buffer */
     0,                                  /* vertex_resident */
-    0,                                  /* draw_vs11 */
+    v9x_d3d_ga102_draw_vs11,
     1ul                                 /* ps11_extended */
 #else
     1ul,                                /* ddi9 */

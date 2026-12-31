@@ -1437,7 +1437,6 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
                                    V9X_STATUS_OK;
 }
 
-#ifndef V9X_GA102_AS_GF108
 /* ---- A draw whose vertices the chip fetches. ---- */
 
 int v9x_ga102_d3d_attribute(v9x_u32 type, v9x_u32 stream, v9x_u32 offset,
@@ -1551,10 +1550,18 @@ static void v9x_ga102_d3d_push_fetch(struct v9x_ga102_push *push,
                                     index * V9X_GA102_D3D_STREAM_STRIDE,
                                     0ul), run, 3ul);
         run[0] = 0ul;
+#ifdef V9X_GA102_AS_GF108
+        run[1] = fetch->stream[index].address + fetch->stream[index].bytes -
+                 1ul;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_LIMIT +
+                                                   index * 8ul, 0ul), run,
+                          2ul);
+#else
         run[1] = fetch->stream[index].bytes;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_SIZE +
                                                    index * 8ul, 0ul), run,
                           2ul);
+#endif
     }
 }
 
@@ -1593,7 +1600,7 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
     const struct v9x_ga102_program *vertex,
     const struct v9x_ga102_program *pixel)
 {
-    v9x_u32 run[2];
+    v9x_u32 run[4];
     v9x_status status;
 
     if (!v9x_ga102_d3d_fetchable(fetch)) {
@@ -1611,12 +1618,21 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
 
     if (fetch->index_address != 0ul) {
         run[0] = 0ul;
+#ifdef V9X_GA102_AS_GF108
+        /* The last byte's address follows (SET_INDEX_BUFFER_C). */
+        run[1] = fetch->index_address;
+        run[2] = 0ul;
+        run[3] = fetch->index_address + fetch->count * 2ul - 1ul;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_BUFFER,
+                                                   0ul), run, 4ul);
+#else
         run[1] = fetch->count * 2ul;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_SIZE,
                                                    0ul), run, 2ul);
         run[1] = fetch->index_address;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_BUFFER,
                                                    0ul), run, 2ul);
+#endif
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_INDEX_BYTES, 1ul);
     }
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_BEGIN, fetch->topology);
@@ -1632,7 +1648,6 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
 }
-#endif
 
 v9x_status v9x_ga102_d3d_push_clear_zeta(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *zeta,

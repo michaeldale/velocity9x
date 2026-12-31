@@ -392,7 +392,12 @@ static void v11_compare(const char *name, const V9X_VS11_PROGRAM *p,
             }
             v9x_vs11_run(p, (const float (*)[4])v11_c,
                          (const float (*)[4])v11_v[vtx], &want[vtx]);
-            /* The same for the GeForce RTX 3080's translation. */
+            /* The same for the GeForce RTX 3080's translation, and the
+             * GT 630's. */
+            v11_failures += v9x_gf108_check_vs11(
+                name, p, (const float (*)[4])v11_c,
+                (const float (*)[4])v11_v[vtx], o->texture_from, o->fog,
+                v11_tolerance);
             v11_failures += v9x_ga102_check_vs11(
                 name, p, (const float (*)[4])v11_c,
                 (const float (*)[4])v11_v[vtx], o->texture_from, o->fog,

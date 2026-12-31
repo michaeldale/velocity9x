@@ -22491,12 +22491,11 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
-    /* The RTX 3080's engine serves Direct3D alone so far (Step 6 of
-     * docs\plans\nvidia-ga102-3d.md), and so does the GT 630's (Phase 6 of
-     * docs\plans\nvidia-gf108-gt630.md). */
+    /* The RTX 3080's engine serves Direct3D alone until OpenGL and Glide,
+     * which the GT 630 draws by the same code, have run on that card
+     * (Step 6 of docs\plans\nvidia-ga102-3d.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
-        ops->draw == 0 || ops == &v9x_d3d_engine_ga102 ||
-        ops == &v9x_d3d_engine_gf108) {
+        ops->draw == 0 || ops == &v9x_d3d_engine_ga102) {
         return 0;
     }
     return ops;
@@ -23516,6 +23515,26 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
     return V9X_R3D_RESULT_OK;
 }
 
+/* A rectangle of a render-interface clear's colour. tiled asks for it in the
+ * copy the RTX 3080 and the GT 630 draw in, which is nothing where the engine
+ * keeps none: see v9x_r3d_clear_body. */
+static int v9x_d3d_colour_tiled(void);
+static int v9x_d3d_tiled_colour_fill(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD layout, LONG x1, LONG y1, LONG x2,
+                                     LONG y2, DWORD pixel);
+
+static int v9x_r3d_fill_color(const V9X_R3D_CLEAR *clear, int tiled, LONG x1,
+                              LONG y1, LONG x2, LONG y2, DWORD packed)
+{
+    if (tiled) {
+        return clear->format != V9X_R3D_FORMAT_XRGB1555 &&
+               v9x_d3d_tiled_colour_fill(
+                   (const V9X_DD_SURFACE_LCL *)v9x_r3d_context.target,
+                   clear->format, x1, y1, x2, y2, packed);
+    }
+    return v9x_hal_color_fill(v9x_r3d_context.target, x1, y1, x2, y2, packed);
+}
+
 /*
  * The colour part of a render-interface clear through the engine's
  * DDBLT_COLORFILL, as Clear2 sends its colour (v9x_hal_color_fill), the
@@ -23526,7 +23545,7 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
  * rectangle was filled; 0 leaves the colour to the CPU clear.
  */
 static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
-                                      const V9X_R3D_CLEAR *clear)
+                                      const V9X_R3D_CLEAR *clear, int tiled)
 {
     DWORD rgb = clear->color_value;
     DWORD packed;
@@ -23556,9 +23575,8 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         return 0;
     }
     if (request->rect_count == 0ul) {
-        return v9x_hal_color_fill(v9x_r3d_context.target, 0l, 0l,
-                                  (LONG)clear->width, (LONG)clear->height,
-                                  packed);
+        return v9x_r3d_fill_color(clear, tiled, 0l, 0l, (LONG)clear->width,
+                                  (LONG)clear->height, packed);
     }
     for (index = 0ul; index < request->rect_count; ++index) {
         const V9X_R3D_ABI_RECT *rect = &request->rects[index];
@@ -23566,7 +23584,7 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         if (rect->right <= rect->left || rect->bottom <= rect->top) {
             continue;
         }
-        if (!v9x_hal_color_fill(v9x_r3d_context.target, (LONG)rect->left,
+        if (!v9x_r3d_fill_color(clear, tiled, (LONG)rect->left,
                                 (LONG)rect->top, (LONG)rect->right,
                                 (LONG)rect->bottom, packed)) {
             return 0;
@@ -23606,20 +23624,6 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     if (result != V9X_R3D_RESULT_OK) {
         return result;
     }
-    /* The CPU writes the colour into the linear target: an engine holding
-     * a copy of it (the NV50's tiled shadow) gives its drawing back and
-     * lets the copy go, or the next draw would go on over the stale copy
-     * and the clear be lost. Before the drain, which then waits for that
-     * copy-back too. */
-    if (request->clear_color != 0ul && v9x_r3d_context.target != 0) {
-        v9x_d3d_surface_written(v9x_r3d_context.target);
-    }
-    /* The CPU writes both surfaces; anything the engine still owes them has
-     * to land first, or it would land on top of the clear. */
-    result = v9x_r3d_drain();
-    if (result != V9X_R3D_RESULT_OK) {
-        return result;
-    }
     clear.color = (void *)(v9x_hal->fb.linear_base +
                            v9x_r3d_context.target_offset);
     clear.color_pitch = v9x_r3d_context.pitch;
@@ -23656,6 +23660,30 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     clear.write_depth = request->write_depth;
     clear.rects = (const V9X_R3D_CLEAR_RECT *)request->rects;
     clear.rect_count = request->rect_count;
+    /* First in the copy the engine draws in, if it keeps one: queued behind
+     * the frame's draws, where the way below gives the copy back, waits and
+     * has the next draw load it again. */
+    if (clear.clear_color != 0ul &&
+        v9x_r3d_clear_color_engine(request, &clear, 1)) {
+        clear.clear_color = 0ul;
+    }
+    /* The CPU writes the colour into the linear target: an engine holding
+     * a copy of it (the NV50's tiled shadow) gives its drawing back and
+     * lets the copy go, or the next draw would go on over the stale copy
+     * and the clear be lost. Before the drain, which then waits for that
+     * copy-back too. */
+    if (clear.clear_color != 0ul && v9x_r3d_context.target != 0) {
+        v9x_d3d_surface_written(v9x_r3d_context.target);
+    }
+    /* The CPU writes both surfaces; anything the engine still owes them has
+     * to land first, or it would land on top of the clear. Where the colour
+     * is tiled the depth is too, and is filled behind the draws. */
+    if (clear.clear_color != 0ul || !v9x_d3d_colour_tiled()) {
+        result = v9x_r3d_drain();
+        if (result != V9X_R3D_RESULT_OK) {
+            return result;
+        }
+    }
     /* ABI 9: a depth surface with a stencil has its depth and stencil
      * written apart, each keeping the other's bits; the clear below then
      * does the colour alone. */
@@ -23687,7 +23715,7 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
         clear.clear_depth = 0ul;
     }
     if (clear.clear_color != 0ul &&
-        v9x_r3d_clear_color_engine(request, &clear)) {
+        v9x_r3d_clear_color_engine(request, &clear, 0)) {
         clear.clear_color = 0ul;
     }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
@@ -23767,6 +23795,13 @@ static void v9x_d3d_clear2_note_refused(DWORD where,
     v9x_d3d_ddi7_log_always("clear2-refused-size", size, depth_size,
                             context != 0 ? context->depth_offset : 0ul,
                             context != 0 ? context->target_offset : 0ul);
+}
+
+static int v9x_d3d_colour_tiled(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops == &v9x_d3d_engine_ga102 || ops == &v9x_d3d_engine_gf108;
 }
 
 /* The NVIDIA engines that draw in a tiled copy of the target clear it there,
@@ -24120,8 +24155,7 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * that Glide reports no board: Mortal Kombat 4 and Tarzan took the
          * board it offered on the RTX 3080 and never tried Direct3D
          * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
-        return v9x_d3d_engine() == &v9x_d3d_engine_ga102 ||
-                       v9x_d3d_engine() == &v9x_d3d_engine_gf108
+        return v9x_d3d_engine() == &v9x_d3d_engine_ga102
                    ? V9X_R3D_RESULT_UNSUPPORTED
                    : V9X_R3D_RESULT_NOT_READY;
     }
@@ -24313,9 +24347,12 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         name = "Velocity9x VMware SVGA3D";
     } else if (ops == &v9x_d3d_engine_ga102) {
         /* Not reached while v9x_r3d_engine refuses it: named for the day it
-         * is not. No hw_texture branch below. */
+         * is not. */
         out->engine = V9X_R3D_ABI_ENGINE_GA102;
         name = "Velocity9x GeForce RTX 3080";
+    } else if (ops == &v9x_d3d_engine_gf108) {
+        out->engine = V9X_R3D_ABI_ENGINE_GF108;
+        name = "Velocity9x GeForce GT 630";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers
@@ -24516,6 +24553,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * CPU, the engine refused every textured draw, and Quake 3 and
          * Quake II drew a black window (M-BXMFA8, 2026-11-15). Powers of
          * two until another shape is measured. */
+        out->hw_texture_size_max = ops->limits->texture_size_max;
+        out->hw_texture_size_min = ops->limits->texture_size_min;
+        out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
+    } else if (ops == &v9x_d3d_engine_ga102 ||
+               ops == &v9x_d3d_engine_gf108) {
+        /* The RTX 3080's and the GT 630's, on the GeForce 210's terms: CPU
+         * levels are refused (d3d_ga102_map.c) and there is no fallback. */
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;

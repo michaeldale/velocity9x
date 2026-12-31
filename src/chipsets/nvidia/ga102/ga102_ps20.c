@@ -98,8 +98,11 @@
 #define V9X_GA102_PS20_PRED_IN       1ul
 #define V9X_GA102_PS20_PRED_P0       2ul
 #define V9X_GA102_PS20_PRED_INDEX    6ul
-/* As ga102_ps11.c: two registers over those named. */
+/* As ga102_ps11.c: two registers over those named. The GF108's build has its
+ * own (gf108_vs.c). */
+#ifndef V9X_GA102_PS20_REGS_KEPT
 #define V9X_GA102_PS20_REGS_KEPT     2ul
+#endif
 
 /* The version's registers (um\d3dhal.h). 1.4 has six temporaries, 1.1 to
  * 1.3 two and four texture registers, 2.0 twelve and 3.0 thirty-two. */
