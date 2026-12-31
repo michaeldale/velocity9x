@@ -1,7 +1,7 @@
 # No 256-colour games on the t630 and the Cezanne: their BIOSes have no 8 bpp mode
 
 Date: 2026-12-31. Status: open. 640x480, 800x600 and 1024x768 work on the t630 since `2cbb25d02`;
-the smaller sizes and the Cezanne are left. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
+the Cezanne has it in the driver, not run; the smaller sizes are left. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
 biggest gap left on their Ryzen.
 
 ## Why
@@ -118,8 +118,25 @@ rounded to eight bits. By reading, that is the last bit of some levels, 1/255 ag
 not measured. Nobody has compared them by eye either: the picture held for the owner was one of
 the wrong variants.
 
-Left for the driver: the added rows on this card, the plane, table and weights after the mode set,
-their return for the next mode, the palette on every change, and Direct3D and flips at 8 bpp.
+### In the driver, `7f21fc9b5`: not run on the Cezanne
+
+The card gets the t630's added rows. `cezanne_palette16.c` does the rest:
+
+- GDI's first palette after the mode set changes the plane, the converter, the scaler's weights and
+  the table together, under the timing generator's lock. Later palettes go into the
+  other of the two degamma stores and are then switched to, so a fade does not write the one
+  shown. DCNPAL used only the first store; the second is by Linux's code.
+- **Leaving is ours to do.** The BIOS's 16 bpp mode has the converter at the 32 bpp format, so it seems
+  not to write it. The path is put back after every mode set, and before a DOS
+  box or the end of Windows takes the screen (`leave_mode`, until now the `vm` family's).
+- If a register is not as it was measured, nothing is written, and the colours would be wrong.
+
+Tested here: the register writes against a model on the host. The t630 and the
+HD 5450 have this build; no release test verdict changed and `dd256.c` reports as before on both.
+`_TEXT` of the `ati` package has 16 bytes left.
+
+To run on M-VEYK4N: [`dd256cz.c`](../probe/cezanne-256-colours-2026-12-31/dd256cz.c), then a DOS box out of a
+256-colour desktop and back, then a game. Not looked at: Direct3D at 8 bpp there.
 
 ## Still open: the small sizes
 
