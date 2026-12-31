@@ -30,6 +30,10 @@
  * and scanout: the audio DTOs, the azalia pin, and each DIG encoder's
  * mode and HDMI/AFMT/DP packet state ([Audio], [Dig0]-[Dig5]); still
  * read-only (docs\plans\display-audio-hdmi-dp.md Phase 0).
+ *
+ * /fit reads what decides how a mode fills the monitor instead: each display
+ * controller's surface, scaler, border and timing registers, raw, under
+ * [Mmio]; still read-only (docs\plans\ati-image-size.md step 1).
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -58,6 +62,7 @@
 #define V9X_DEVICE_CAICOS    0x6778ul
 #define V9X_DEVICE_JUNIPER   0x68b8ul
 #define V9X_DEVICE_TRINITY   0x9901ul
+#define V9X_DEVICE_TURKS     0x675dul
 
 #define V9X_ST_ATI             0x00000001ul
 #define V9X_ST_BASE_INVALID    0x00000002ul
@@ -648,6 +653,32 @@ static void v9x_request_build(int trinity, int crtcs)
     }
 }
 
+/* /fit: each controller's surface registers a mode sets, its scaler block and
+ * its timing block, as the VxD's windows have them. 52 to a controller. */
+static void v9x_request_build_fit(void)
+{
+    static const DWORD ranges[][2] = {
+        { 0x6800ul, 0x6804ul }, { 0x6810ul, 0x6814ul },
+        { 0x6818ul, 0x681cul }, { 0x6834ul, 0x683cul },
+        { 0x6d00ul, 0x6d90ul }, { 0x6e00ul, 0x6e24ul },
+        { 0x6e34ul, 0x6e38ul }, { 0x6e70ul, 0x6e74ul }
+    };
+    DWORD crtc;
+    DWORD range;
+    DWORD offset;
+
+    v9x_request.count = 0ul;
+    for (crtc = 0ul; crtc < V9X_EG_CRTC_COUNT; ++crtc) {
+        for (range = 0ul; range < sizeof(ranges) / sizeof(ranges[0]);
+             ++range) {
+            for (offset = ranges[range][0]; offset < ranges[range][1];
+                 offset += 4ul) {
+                v9x_request_add(offset + v9x_crtc_offsets[crtc], "", "FIT");
+            }
+        }
+    }
+}
+
 /* One DIOC capture of v9x_request. Returns nonzero on a snapshot. */
 static int v9x_capture(void)
 {
@@ -739,7 +770,8 @@ static DWORD v9x_find_device(void)
             }
             device = id >> 16;
             if (device == V9X_DEVICE_CEDAR || device == V9X_DEVICE_CAICOS ||
-                device == V9X_DEVICE_JUNIPER || device == V9X_DEVICE_TRINITY) {
+                device == V9X_DEVICE_JUNIPER || device == V9X_DEVICE_TRINITY ||
+                device == V9X_DEVICE_TURKS) {
                 return config;
             }
         }
@@ -1314,6 +1346,9 @@ void __stdcall V9xEvergreenMmioEntry(void)
     if (audio) {
         v9x_text("Report", "Mode", "audio");
         v9x_request_build_audio();
+    } else if (!smu && v9x_switch("/fit")) {
+        v9x_text("Report", "Mode", "fit");
+        v9x_request_build_fit();
     } else {
         v9x_request_build(trinity, !smu);
     }
@@ -1331,6 +1366,11 @@ void __stdcall V9xEvergreenMmioEntry(void)
     v9x_key("Report", "MemSize", v9x_result.memsize);
     v9x_number("Report", "Accepted", v9x_result.accepted);
     v9x_publish_mmio();
+    if (!smu && !audio && v9x_switch("/fit")) {
+        v9x_text("Report", "Result", "COMPLETE");
+        WritePrivateProfileStringA(0, 0, 0, V9X_EGMM_PATH);
+        ExitProcess(0u);
+    }
     if (audio) {
         v9x_decode_audio_global();
         for (crtc = 0ul; crtc < V9X_EG_DIG_COUNT; ++crtc) {

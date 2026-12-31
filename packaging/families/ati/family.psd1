@@ -1466,6 +1466,10 @@
             # in LEAFCODE with edid.c, which the planner calls near.
             @{ Name = 'atom_vesa'; Path = 'src\common\atom_vesa.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'ati_timing16'; Path = 'src\display16\ati_timing16.c'; CodeSegment = 'LEAFCODE' }
+            # The border of a mode the patched BIOS scales: the arithmetic
+            # (pure) and the register part.
+            @{ Name = 'image_fit'; Path = 'src\common\image_fit.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'dce_fit16'; Path = 'src\chipsets\ati\dce_fit16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
             # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
             @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }

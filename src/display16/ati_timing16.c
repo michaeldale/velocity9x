@@ -36,6 +36,9 @@ extern DWORD v9x_minivdd_edid0;
 extern DWORD v9x_minivdd_edid1;
 extern DWORD v9x_minivdd_edid2;
 extern DWORD v9x_minivdd_edid3;
+/* dce_fit16.c, in this segment too: the border of a mode the BIOS scales. */
+const char * V9X_LEAF_FAR v9x_dce_fit_arm(const V9X_HW16_DEVICE *device,
+                                          unsigned short armed);
 /* modes16.c: the committed table. */
 extern V9X_HW16_MODE v9x_runtime_modes[];
 extern v9x_u8 v9x_runtime_publication[];
@@ -49,6 +52,9 @@ extern WORD v9x_runtime_count;
 #define V9X_TIMING_HW_SECTION "Velocity9xHardware"
 #define V9X_TIMING_HW_KEY "VbiosTiming"
 #define V9X_TIMING_HW_LIMIT_KEY "VbiosTimingLimit"
+/* What was done to the border: bios (left alone), set, fits, refused or
+ * no-window. */
+#define V9X_TIMING_HW_FIT_KEY "ImageFit"
 
 static const char *const v9x_timing_codes[] = {
     "?", "planned", "already", "no-edid", "not-rom", "no-table", "no-slot",
@@ -235,7 +241,7 @@ static void v9x_timing_keep(const char *key, v9x_u16 code)
                               V9X_TIMING_SYSTEM_INI);
 }
 
-void V9X_LEAF_FAR v9x_ati_plan_wide(void)
+void V9X_LEAF_FAR v9x_ati_plan_wide(const V9X_HW16_DEVICE *device)
 {
     WORD selector;
     v9x_u16 count;
@@ -275,4 +281,12 @@ void V9X_LEAF_FAR v9x_ati_plan_wide(void)
     if (limit_code != V9X_ATOM_VESA_NO_EDID) {
         v9x_timing_keep(V9X_ATOM_VESA_LIMIT_KEY, limit_code);
     }
+
+    /* A patched BIOS stretches the smaller sizes inside a border of its own:
+     * from here on each mode keeps its shape. */
+    WritePrivateProfileString(V9X_TIMING_HW_SECTION, V9X_TIMING_HW_FIT_KEY,
+                              v9x_dce_fit_arm(device,
+                                              limit_code ==
+                                              V9X_ATOM_VESA_ALREADY ? 1u : 0u),
+                              V9X_DIAG_HW_INI);
 }
