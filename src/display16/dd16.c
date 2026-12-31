@@ -1116,6 +1116,15 @@ static void v9x_dd_refresh_info(void)
     }
     shared->heaps[0].dwFlags = V9X_VIDMEM_ISLINEAR;
     shared->heaps[0].fpStart = shared->fb.linear_base + V9X_DD_HEAP_START;
+#ifdef V9X_INTEL_GMA_FAMILY
+    /* On a 4 KiB page from Sandy Bridge to Haswell, for the first back
+     * buffer to start on one (v9x_request_back_buffer_blocks, ddhal_core.c);
+     * the total below may then name up to a page too much. */
+    if (v9x_dd_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+        shared->heaps[0].fpStart =
+            (shared->heaps[0].fpStart + 0xffful) & 0xfffff000ul;
+    }
+#endif
     shared->heaps[0].fpEnd =
         shared->fb.linear_base + shared->fb.vram_bytes - 1ul;
     shared->heaps[0].ddsCaps = 0ul;

@@ -2028,18 +2028,28 @@ static void v9x_d3d_refresh_target(V9X_D3D_CONTEXT *context)
     }
 }
 
-static V9X_D3D_CONTEXT *v9x_d3d_context_from_handle(DWORD handle)
+/* The live context a handle names, nothing of its target read. */
+static V9X_D3D_CONTEXT *v9x_d3d_context_find(DWORD handle)
 {
     DWORD index;
 
     for (index = 0ul; index < V9X_D3D_CONTEXT_COUNT; ++index) {
         if ((DWORD)&v9x_d3d_contexts[index] == handle &&
             v9x_d3d_contexts[index].active != 0ul) {
-            v9x_d3d_refresh_target(&v9x_d3d_contexts[index]);
             return &v9x_d3d_contexts[index];
         }
     }
     return 0;
+}
+
+static V9X_D3D_CONTEXT *v9x_d3d_context_from_handle(DWORD handle)
+{
+    V9X_D3D_CONTEXT *context = v9x_d3d_context_find(handle);
+
+    if (context != 0) {
+        v9x_d3d_refresh_target(context);
+    }
+    return context;
 }
 
 /*
@@ -5122,7 +5132,10 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     v9x_d3d_dp2_forget_probes();
     V9X_DP2_RING_EVENT(V9X_DP2R_CONTEXT_DESTROY,
                        data != 0 ? data->dwhContext : 0ul, 0ul);
-    context = data != 0 ? v9x_d3d_context_from_handle(data->dwhContext) : 0;
+    /* Found, not refreshed: the target's surface can be freed memory by now,
+     * and a context that goes needs no address. DxDiag faulted here on an
+     * HD 4000 (report V9X-0C9YXV's V9XTRACE.INI, 1.14.0). */
+    context = data != 0 ? v9x_d3d_context_find(data->dwhContext) : 0;
     v9x_trace_enter(V9X_TRACE_D3D_CTXDESTROY,
                     data != 0 ? data->dwhContext : 0ul);
     if (context == 0) {
@@ -13106,6 +13119,42 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
 
 static DWORD v9x_d3d_ddi8_buffer_logged;
 
+/* Why draws lost their buffer: a handle with no entry, an entry with no
+ * memory or size, and memory that cannot be read. */
+#define V9X_D3D_LOST_NO_ENTRY   0u
+#define V9X_D3D_LOST_NO_MEMORY  1u
+#define V9X_D3D_LOST_UNREADABLE 2u
+
+static DWORD v9x_d3d_ddi8_lost[3];
+
+/*
+ * Counted, and written at every power of two past the log's shared
+ * allowance, which Need for Speed Most Wanted had spent before it lost
+ * 45,977 draws (report V9X-DECTJA): "dx8-lost" the three counts and the
+ * handle, "dx8-lost-at" what its entry held and the handles entered and
+ * retired since the start.
+ */
+static void v9x_d3d_ddi8_buffer_lost(unsigned int why, DWORD handle,
+                                     DWORD memory, DWORD bytes)
+{
+    DWORD total;
+
+    ++v9x_d3d_ddi8_lost[why];
+    total = v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_ENTRY] +
+            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_MEMORY] +
+            v9x_d3d_ddi8_lost[V9X_D3D_LOST_UNREADABLE];
+    if ((total & (total - 1ul)) != 0ul) {
+        return;
+    }
+    v9x_d3d_ddi7_log_always("dx8-lost",
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_ENTRY],
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_NO_MEMORY],
+                            v9x_d3d_ddi8_lost[V9X_D3D_LOST_UNREADABLE],
+                            handle);
+    v9x_d3d_ddi7_log_always("dx8-lost-at", memory, bytes,
+                            v9x_d3d_csex_entered, v9x_d3d_csex_retired);
+}
+
 static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
                                        DWORD handle, DWORD slot,
                                        DWORD *bytes)
@@ -13114,6 +13163,7 @@ static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
     const BYTE *memory;
 
     if (entry == 0) {
+        v9x_d3d_ddi8_buffer_lost(V9X_D3D_LOST_NO_ENTRY, handle, 0ul, 0ul);
         return 0;
     }
     /* A buffer the driver placed is where its last lock left it. */
@@ -13131,6 +13181,10 @@ static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
             v9x_d3d_ddi7_log("dx8-buffer", handle, (DWORD)memory,
                              entry->bytes, slot);
         }
+        v9x_d3d_ddi8_buffer_lost(memory == 0 || entry->bytes == 0ul
+                                     ? V9X_D3D_LOST_NO_MEMORY
+                                     : V9X_D3D_LOST_UNREADABLE,
+                                 handle, (DWORD)memory, entry->bytes);
         return 0;
     }
     *bytes = entry->bytes;

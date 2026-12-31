@@ -30,4 +30,14 @@ v9x_u16 v9x_surface_range_fits(v9x_u32 offset, v9x_u32 footprint,
                                v9x_u32 stolen_bytes, v9x_u32 pool_offset,
                                v9x_u32 pool_bytes, v9x_u32 pool_allowed);
 
+/* A page of the GTT, and the step of a Gen4 or later plane's base. */
+#define V9X_SURFACE_PAGE_BYTES ((v9x_u32)4096ul)
+
+/*
+ * The least rows, height or more, of pitch bytes each that are whole 4 KiB
+ * pages together: a buffer given that many ends where the next can start on
+ * a page. height itself for a pitch that is 0 or no multiple of 8.
+ */
+v9x_u32 v9x_surface_page_rows(v9x_u32 pitch, v9x_u32 height);
+
 #endif
