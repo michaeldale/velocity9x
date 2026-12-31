@@ -1,0 +1,17 @@
+mode hr=00000000
+mouse present 1, ShowCursor count 0, foreground is ours 1
+driver block 8ED4C000
+2 pages, pointer still             GDI's page: 0 of 118 with black round the pointer, at most 0 pixels, 0 older picture, 118 no pointer | other pages: 0 of 119, at most 0, 0 older, 119 no pointer | move 0 us, longest 0
+2 pages, moves while drawing       GDI's page: 0 of 118 with black round the pointer, at most 0 pixels, 0 older picture, 118 no pointer | other pages: 0 of 119, at most 0, 0 older, 119 no pointer | move 114 us, longest 161
+2 pages, moves after drawing       GDI's page: 0 of 118 with black round the pointer, at most 0 pixels, 0 older picture, 118 no pointer | other pages: 0 of 119, at most 0, 0 older, 119 no pointer | move 114 us, longest 255
+3 pages, moves while drawing       GDI's page: 0 of 79 with black round the pointer, at most 0 pixels, 0 older picture, 79 no pointer | other pages: 0 of 158, at most 0, 0 older, 158 no pointer | move 120 us, longest 1311
+3 pages, moves after drawing       GDI's page: 0 of 79 with black round the pointer, at most 0 pixels, 0 older picture, 79 no pointer | other pages: 0 of 158, at most 0, 0 older, 158 no pointer | move 119 us, longest 1311
+2 pages, painted once, pauses      22 pages: 7 with more than one arrow (at most 220 white pixels, one is 58), 14 with none | paused on GDI's page 4 times, the pointer did not follow 0
+3 pages, painted once, pauses      31 pages: 7 with more than one arrow (at most 174 white pixels, one is 58), 23 with none | paused on GDI's page 3 times, the pointer did not follow 0
+copied in, pointer still           no pointer in 2930 of 2930 reads, still none after 12 ms in 120 of 120 frames
+copied in, pointer moves           no pointer in 2881 of 2881 reads, still none after 12 ms in 120 of 120 frames
+copied from memory, still          no pointer in 2965 of 2965 reads, still none after 12 ms in 120 of 120 frames
+copied from memory, moves          no pointer in 2900 of 2900 reads, still none after 12 ms in 120 of 120 frames
+written by Lock, still             no pointer in 2924 of 2924 reads, still none after 12 ms in 120 of 120 frames
+written by Lock, moves             no pointer in 2929 of 2929 reads, still none after 12 ms in 120 of 120 frames
+RESULT DONE

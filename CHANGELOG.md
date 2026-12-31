@@ -22,7 +22,7 @@ build identifier so exact guest-tested binaries remain traceable.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
-  six sizes in another way, which has not run on one yet
+  six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
@@ -92,7 +92,8 @@ build identifier so exact guest-tested binaries remain traceable.
   t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
   0.03 to 0.18 ms where it took 1.8 or more. Its owner reports
   Settlers IV free of it. No NVIDIA card has been run on it.
-  Intel HD Graphics are not helped by it
+  Games in 256 colours that flip had no pointer at all and have it now, measured on the
+  HD 5450 and the t630. Intel HD Graphics are not helped by it
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
   bottom** of full-screen games that show two pages in turn. A page was cleared while
