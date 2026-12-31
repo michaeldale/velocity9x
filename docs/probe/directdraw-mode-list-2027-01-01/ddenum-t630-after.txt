@@ -1,0 +1,6 @@
+DirectDraw: 00000000, 12 modes: 6 at 8 bpp, 3 at 16, 3 at 32
+Windows: 12 modes, DirectDraw lacks 0
+set 640 x 480 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 800 x 600 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1024 x 768 x 32: 00000000, chain 00000000, last pixel 336699 right
+RESULT DONE

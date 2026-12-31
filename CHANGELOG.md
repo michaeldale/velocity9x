@@ -24,6 +24,11 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **Games are offered every resolution the card has.** On cards with more than 32 display
+  modes the driver left the rest out of the list DirectDraw games choose from, the large
+  32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit
+  colour, and now offers all 16. Measured on that card; no game tried
+  ([record](docs/issues/2027-01-01-directdraw-lacks-32-bpp-modes.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000 and the HP t630: the card draws the mouse
   pointer itself.** Programs that draw straight onto the screen no longer wipe it out or
   leave copies of it behind. Measured on a t630 and an HD 5450; no game tried. In 256
