@@ -432,6 +432,11 @@ struct v9x_vi_tl_draw {
      * PS input number params, one more, then reads the last of them
      * interpolated still. Below 32 params. */
     v9x_u32 flat_params;
+    /* APPENDED: with viewport, how many user clip planes, 6 at most, and
+     * each as float bits in clip space. The PA cuts what gives less than 0
+     * against one, z_clip or not. */
+    v9x_u32 planes;
+    v9x_u32 plane[6][4];
 };
 
 /* tl_draw's cull, Direct3D's D3DCULL values. */

@@ -95,6 +95,15 @@
  * DX_LINEAR_ATTR_CLIP_ENA (bit 24), attributes clipped linearly, as
  * radeonsi sets it for Direct3D. */
 #define VI_CLIP_CNTL_DX_Z           0x01080000ul
+/* The same with z left alone: ZCLIP_NEAR_DISABLE and ZCLIP_FAR_DISABLE
+ * (bits 26 and 27), for a draw whose user planes alone cut. */
+#define VI_CLIP_CNTL_NO_Z           0x0c000000ul
+/* The user clip planes, X Y Z W each, and UCP_ENA_n (PA_CL_CLIP_CNTL bit
+ * n): the PA cuts where the VS's position times the plane is below 0. At
+ * one place from GFX6 to GFX9 (gfx_6_0_d.h, gfx_8_0_d.h, gc_9_0_offset.h
+ * PA_CL_UCP_0_X), and radeonsi's use of them (si_emit_clip_regs). */
+#define VI_PA_CL_UCP_0_X            0xa16ful
+#define VI_CLIP_PLANES              6ul
 /* PA_CL_GB_VERT_CLIP_ADJ, _DISC_ADJ, HORZ_CLIP_ADJ, _DISC_ADJ: with no
  * viewport scale, x / W is in pixels, so 8192.0 (the caps' guard band,
  * coordinate_limit) keeps x and y from being clipped or discarded inside
@@ -1815,7 +1824,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           (draw->vertex1_low & 3ul) != 0ul ||
           draw->vertex1_stride == 0ul || (draw->vertex1_stride & 3ul) != 0ul ||
           draw->vertex1_stride > VI_GFX6_STRIDE_MAX)) ||
-        (draw->ps_table_low != 0ul && draw->texture_low != 0ul)) {
+        (draw->ps_table_low != 0ul && draw->texture_low != 0ul) ||
+        draw->planes > VI_CLIP_PLANES) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     params = draw->params != 0ul ? draw->params : VI_TL_PARAMS;
@@ -1923,9 +1933,18 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[3] = VI_FLOAT_ONE;
         v9x_vi_pm4_set_context(stream, VI_PA_CL_GB_VERT_CLIP_ADJ, values,
                                4ul);
-        v9x_vi_context1(stream, VI_PA_CL_CLIP_CNTL,
-                        draw->z_clip != 0ul ? VI_CLIP_CNTL_DX_Z
-                                            : VI_CLIP_CNTL_DISABLED);
+        if (draw->planes != 0ul) {
+            v9x_vi_pm4_set_context(stream, VI_PA_CL_UCP_0_X, draw->plane[0],
+                                   draw->planes * 4ul);
+            v9x_vi_context1(stream, VI_PA_CL_CLIP_CNTL,
+                            VI_CLIP_CNTL_DX_Z |
+                            (draw->z_clip != 0ul ? 0ul : VI_CLIP_CNTL_NO_Z) |
+                            ((1ul << draw->planes) - 1ul));
+        } else {
+            v9x_vi_context1(stream, VI_PA_CL_CLIP_CNTL,
+                            draw->z_clip != 0ul ? VI_CLIP_CNTL_DX_Z
+                                                : VI_CLIP_CNTL_DISABLED);
+        }
         values[0] = VI_WINDOW_OFFSET_DISABLE | draw->vport_rect[0] |
                     (draw->vport_rect[1] << 16);
         values[1] = draw->vport_rect[2] | (draw->vport_rect[3] << 16);

@@ -1,10 +1,11 @@
 # RTX 3080: Episode Two's water is not to be seen
 
 Date: 2027-01-01. Machine: M-Y594FB, GeForce RTX 3080 (`10DE:2216`), Windows 98
-SE, `nvidia` package. **Status: fixed on this card, boot 145, `ga102-clip-1`; its
-owner has not looked at it yet. Radeons with DirectX 9 vertex shaders on the card
-(GCN and TeraScale) claim no clip planes either, by reading, and are likely to show
-the same; none was run.**
+SE, `nvidia` package. **Status: fixed. The owner says the water "renders very nicely
+... with refractions and reflections". Radeons with DirectX 9 vertex shaders on the
+card (GCN and TeraScale) claimed no clip planes either; they cut to them since the
+same day, held to Microsoft's software device on two cards. No Source game has been
+run on a Radeon, before or after.**
 
 The owner reported that in Half-Life 2: Episode Two (DirectX 9) water is present but
 not visible, and nothing is reflected in it. Their quicksave stands in it at the
@@ -65,10 +66,41 @@ of view and projection, the code the processor path had
 - Episode Two at the save, same view:
   [before and after](../probe/ga102-clip-planes-2027-01-01/episode-two-water.png).
 
-Not run: a fixed-function draw under a plane in the world, two or more planes on the
-card, and Portal and Half-Life 2, which now take real planes too.
+Not run: Portal and Half-Life 2, which now take real planes too.
 
-## Left
+## The Radeons
 
-GCN and TeraScale: `d3d_vi.c` and `d3d_eg.c` have no planes. Both chips take clip
-distances from the vertex shader as well.
+GCN (`d3d_vi.c`) and TeraScale (`d3d_eg.c`) claimed none, so the engine would take
+the same way round there. These chips need no shader change: they hold six planes in
+registers (`PA_CL_UCP_0_X`, `285BCh`) and cut the position against each that
+`PA_CL_CLIP_CNTL` enables (bits 5:0). The address is the same in Linux's headers for
+GFX6 to GFX9 and for Evergreen, and Mesa's radeonsi and r600 use them so.
+
+**The first build cut nothing** (t630 boot 144, HD 5450 boot 245). Case 5 differed on
+1,049 and 1,050 pixels, exactly the part of the quad the software device leaves out,
+on two unlike chips. The registers were not at fault. The core took the planes from
+`context->tnl`, which only an engine with DirectX 7 hardware transform has; the RTX
+3080 has one and the Radeons do not. They now come from the vertex processing state
+(`context->vp`), which the fixed function's programs are made from already, on every
+engine.
+
+V9XD9 has two cases more: 18, planes 0, 2 and 5 at once under a vertex shader with
+plane 1 set and left off, and 19, the same planes in the world for the fixed function
+under a turned and moved view. Pixels of 4,096 that differ from the software device
+([reports](../probe/radeon-clip-planes-2027-01-01/)):
+
+| | Case 5, one plane | Case 18, three | Case 19, in the world |
+|---|---|---|---|
+| t630, GCN 3, first build, boot 144 | 1,049 | 833 | 1,146 |
+| t630, boot 145 | 0 | 0 | 0 |
+| HD 5450, TeraScale 2, first build, boot 245 | 1,050 | 816 | 1,146 |
+| HD 5450, boot 247 | 0 | 0 | 0 |
+| RTX 3080, planes from the same place, boot 155 | 0 | 0 | 0 |
+
+V9XD9, its `/hwvs` and `/lost` runs and V9XD32 at the desktop's depth pass on both
+Radeons.
+
+Not run: a Source game on any Radeon; GCN 1, GCN 2 and the Ryzen's Vega; the HD
+5570 to HD 7570. A point under a plane is cut as the square it is drawn as on the
+Radeons, and kept or dropped whole on the RTX 3080; neither is tested, and the caps
+do not claim it (`CLIPPLANESCALEDPOINTS`).

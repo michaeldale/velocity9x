@@ -10178,6 +10178,10 @@ static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
  *      out below vertex shader 3.0. Until 2026-12-28 its shader not being
  *      made ended the whole test, so on the GCN cards (2.0) nothing was
  *      drawn and the FAIL said nothing
+ *  18  as 1, cut by user planes 0, 2 and 5 at once, 1 set and left off;
+ *      this and 19 left out where six are not claimed
+ *  19  as 3, cut by the same planes, given in the world, under a view
+ *      that turns and moves them
  *
  * HwVs9CaseN is the number of pixels that differ by more than 8 in a
  * channel; an edge may round to another pixel, so up to
@@ -10187,16 +10191,19 @@ static void d9_hwvs_texgen(D9_OBJECT *d3d, HWND window, int hardware)
 #define D9_TS_PROJECTION 3ul
 #define D9_RS_FOGENABLE 28ul
 #define D9_RS_FOGCOLOR 34ul
-#define D9_HW9_CASES 18ul
+#define D9_HW9_CASES 20ul
 #define D9_HW9_CASE_VS30 17ul
 #define D9_HW9_CASE_PLANE 5ul
+#define D9_HW9_CASE_PLANES 18ul
+#define D9_HW9_CASE_PLANES_FF 19ul
 #define D9_VS_3_0 0xfffe0300ul
 
 /* A case asking for what the HAL does not claim tests nothing. */
 static int d9_hw9_left_out(DWORD c)
 {
     return (c == D9_HW9_CASE_VS30 && d9_vs_version < D9_VS_3_0) ||
-           (c == D9_HW9_CASE_PLANE && d9_clip_planes == 0ul);
+           (c == D9_HW9_CASE_PLANE && d9_clip_planes == 0ul) ||
+           (c >= D9_HW9_CASE_PLANES && d9_clip_planes < 6ul);
 }
 #define DEV9_SET_VERTEX_SHADER_CONSTANT_I 96
 #define DEV9_SET_VERTEX_SHADER_CONSTANT_B 98
@@ -10522,6 +10529,20 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         0.0f, 0.0f, 0.5f, 0.5f,    0.0f, 0.0f, 0.25f, 1.0f
     };
     static const float plane[4] = { 1.0f, 0.5f, 0.0f, 0.1f };
+    /* Planes 0, 2 and 5, with 1 set and left off: in clip space under the
+     * shader, in the world for the fixed function, whose view turns and
+     * moves them. */
+    static const DWORD plane_at[4] = { 0ul, 1ul, 2ul, 5ul };
+    static const float planes[4][4] = {
+        { 1.0f, 0.5f, 0.0f, 0.5f },    { 0.0f, 0.0f, 0.0f, -1.0f },
+        { 0.2f, -1.0f, 0.3f, 0.4f },   { -1.0f, 0.1f, -0.2f, 0.6f }
+    };
+    static const float view[2][16] = {
+        { 0.8f, 0.6f, 0.0f, 0.0f,    -0.6f, 0.8f, 0.0f, 0.0f,
+          0.0f, 0.0f, 1.0f, 0.0f,    0.1f, -0.05f, 0.0f, 1.0f },
+        { 1.0f, 0.0f, 0.0f, 0.0f,    0.0f, 1.0f, 0.0f, 0.0f,
+          0.0f, 0.0f, 1.0f, 0.0f,    0.0f, 0.0f, 0.0f, 1.0f }
+    };
     float positions[12];
     DWORD rest[12];
     D9_HW9_VERTEX list[6];
@@ -10628,7 +10649,7 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         device, D9_TS_PROJECTION, projection);
     for (c = 0ul; failed != 0xfffffffful && c < D9_HW9_CASES; ++c) {
         int buffers = c == 4ul || c == 7ul;
-        int fixed = c == 3ul || c == 7ul;
+        int fixed = c == 3ul || c == 7ul || c == D9_HW9_CASE_PLANES_FF;
         HRESULT hr;
 
         if (d9_hw9_left_out(c)) {
@@ -10637,7 +10658,7 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
             device, 0ul, 0, D9_CLEAR_TARGET, 0xff103050ul, 1.0f, 0ul);
         ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
-        if (c == 3ul || c == 9ul) {
+        if (c == 3ul || c == 9ul || c == D9_HW9_CASE_PLANES_FF) {
             ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
                 device, D9_FVF_XYZ | D9_FVF_DIFFUSE | D9_FVF_TEX1);
         } else {
@@ -10647,6 +10668,7 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(
             device, fixed ? 0 : vs[c == 8ul ? 1 : c == 12ul ? 3
                                    : c == 16ul ? 4 : c == 17ul ? 5
+                                   : c == D9_HW9_CASE_PLANES ? 0
                                    : c >= 10ul ? 2 : 0]);
         if (c == 10ul || c == 11ul) {
             ((d9_ps_const_i_fn)
@@ -10658,13 +10680,26 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
         }
         ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
             device, c == 0ul || c == 7ul || c == 14ul ? 0
-                    : c == 2ul ? ps[1] : c == 3ul ? ps[2]
+                    : c == 2ul ? ps[1]
+                    : c == 3ul || c == D9_HW9_CASE_PLANES_FF ? ps[2]
                     : c == 15ul ? ps[3] : c == 17ul ? ps[4] : ps[0]);
         if (c == 5ul) {
             ((d9_clip_plane_fn)device->vtbl[DEV9_SET_CLIP_PLANE])(device, 0ul,
                                                                   plane);
             ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
                 device, D9_RS_CLIPPLANEENABLE, 1ul);
+        }
+        if (c >= D9_HW9_CASE_PLANES) {
+            for (i = 0ul; i < 4ul; ++i) {
+                ((d9_clip_plane_fn)device->vtbl[DEV9_SET_CLIP_PLANE])(
+                    device, plane_at[i], planes[i]);
+            }
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_CLIPPLANEENABLE, 0x25ul);
+            if (fixed) {
+                ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                    device, 2ul /* D3DTS_VIEW */, view[0]);
+            }
         }
         if (c == 6ul) {
             ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
@@ -10695,6 +10730,10 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
             device, D9_RS_CLIPPLANEENABLE, 0ul);
         ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
             device, D9_RS_FOGENABLE, 0ul);
+        if (c == D9_HW9_CASE_PLANES_FF) {
+            ((d9_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                device, 2ul /* D3DTS_VIEW */, view[1]);
+        }
         if (hr != 0 || !d9_hw9_grab(device, seen[c])) {
             failed |= 1ul << c;
         }

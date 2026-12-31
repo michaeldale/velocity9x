@@ -1190,6 +1190,26 @@ static void test_vertex(void)
           reg_value(buffer, stream.count, 0x28814ul) == 0x1806ul &&
           find_reg(buffer, stream.count, 0x286d4ul) == stream.count);
 
+    /* User clip planes: PA_CL_UCP_0_X on, and UCP_ENA a bit each. */
+    CHECK(find_reg(buffer, stream.count, 0x285bcul) == stream.count);
+    vertex.planes = 2ul;
+    for (n = 0ul; n < 8ul; ++n) {
+        vertex.plane[n / 4ul][n % 4ul] = 0x51ul + n;
+    }
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count) &&
+          reg_value(buffer, stream.count, 0x28810ul) == 0x0d080003ul);
+    for (n = 0ul; n < 8ul; ++n) {
+        CHECK(reg_value(buffer, stream.count, 0x285bcul + 4ul * n) ==
+              0x51ul + n);
+    }
+    vertex.planes = 7ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    vertex.planes = 0ul;
+
     /* The draw, from the vertices in order and by indices. */
     v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
     v9x_eg_3d_draw_vertex(&stream, &vertex, 0xful);
@@ -1378,6 +1398,10 @@ static void roll_draw(struct any_draw *draw)
     draw->vertex.z_clip = roll(2ul);
     draw->vertex.cull = 1ul + roll(3ul);
     draw->vertex.flat = roll(4ul) == 0ul ? 1ul : 0ul;
+    draw->vertex.planes = roll(4ul) == 0ul ? 1ul + roll(6ul) : 0ul;
+    for (n = 0ul; n < 4ul * draw->vertex.planes; ++n) {
+        draw->vertex.plane[n / 4ul][n % 4ul] = roll(3ul);
+    }
     draw->vertex.primitive = V9X_EG_PRIM_TRIANGLE_LIST;
     draw->vertex.count = 9ul;
 }

@@ -63,6 +63,11 @@ build identifier so exact guest-tested binaries remain traceable.
   reflects.** The driver told the game that the card has no user clip planes; DirectX 9
   programs get six, cut on the card. Seen in one saved game
   ([record](docs/issues/2027-01-01-episode-two-water-invisible.md)).
+- **`ati` package, HD 5000 and later cards that run DirectX 9 vertex shaders: user clip
+  planes.** Games built on Half-Life 2's engine would have lost their water's
+  reflections there as on the RTX 3080 above. The cutting is exact on a Radeon HD 5450
+  and an HP t630; no such game has been run on a Radeon
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md#the-radeons)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

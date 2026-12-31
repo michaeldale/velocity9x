@@ -2,8 +2,8 @@
 
 Date: 2027-01-01. Machine: M-Y594FB, GeForce RTX 3080 (`10DE:2216`), Windows 98
 SE, `nvidia` package. **Status: fixed for Direct3D 8 and 9 programs on every card
-whose processor has SSE4.1; measured on this one, boot 143. The game has not been
-played on it yet.**
+whose processor has SSE4.1; measured on this one, boot 143. The owner finds the game
+"completely smooth now without pauses".**
 
 The owner reported freezes of a few seconds in Max Payne (Direct3D 8, 1920x1080),
 and that the benchmark mod's exploding truck scene shows one. They played it under

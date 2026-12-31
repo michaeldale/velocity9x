@@ -1918,6 +1918,34 @@ static void test_tl_viewport(void)
         at = find_context_last(buffer, stream.count, 0xa204ul);
         CHECK(at != 0ul && buffer[at] == 0x00090000ul);
 
+        /* User clip planes: PA_CL_UCP_0_X on, UCP_ENA a bit each, and the
+         * clipper on for them alone when z is not to be cut (ZCLIP_NEAR_
+         * and _FAR_DISABLE). None: no plane is written. */
+        CHECK(find_context_last(buffer, stream.count, 0xa16ful) == 0ul);
+        draw.planes = 2ul;
+        for (at = 0ul; at < 8ul; ++at) {
+            draw.plane[at / 4ul][at % 4ul] = 0x51ul + at;
+        }
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x0d080003ul);
+        at = find_context_last(buffer, stream.count, 0xa16ful);
+        CHECK(at != 0ul && memcmp(&buffer[at], draw.plane, 32u) == 0);
+        draw.z_clip = 1ul;
+        draw.planes = 6ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x0108003ful);
+        draw.planes = 7ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        draw.planes = 0ul;
+        draw.z_clip = 0ul;
+
         /* No cull: the common state's 0 holds. */
         draw.cull = V9X_VI_CULL_NONE;
         v9x_vi_pm4_init(&stream, buffer, 2048ul);
