@@ -1665,7 +1665,7 @@ static WORD v9x_fill_gdi_info(V9X_GDI_INFO FAR *info,
  */
 static void v9x_release_hardware(void)
 {
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
     if (v9x_hw16.leave_mode != 0) {
         v9x_hw16.leave_mode();
     }

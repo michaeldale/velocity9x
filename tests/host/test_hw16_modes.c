@@ -1404,6 +1404,8 @@ static void test_carried_palette(void)
     publication[0] = V9X_MODE_PUB_PUBLISHED;
     HCHECK("ati", v9x_ati_carried_rows(&v9x_r600_rv630_device, modes, masks,
                                        publication, 1u, 4u) == 1u);
+    HCHECK("ati", v9x_ati_carried_rows(&v9x_soc15_cezanne_device, modes,
+                                       masks, publication, 1u, 4u) == 2u);
     HCHECK("ati", v9x_ati_carried_rows(&v9x_vi_carrizo_device, modes, masks,
                                        publication, 1u, 4u) == 2u);
 

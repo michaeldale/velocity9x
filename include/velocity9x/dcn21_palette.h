@@ -29,6 +29,7 @@
 #define VELOCITY9X_DCN21_PALETTE_H
 
 #include "velocity9x/types.h"
+#include "velocity9x/dcn21_scanout.h"
 
 /* Plane format, in both places (offsets as dcn21_scanout.h's). */
 #define V9X_DCN21_HUBP0_SURFACE_CONFIG      0x0ea94ul
@@ -36,7 +37,13 @@
 #define V9X_DCN21_CNVC0_FORMAT_CONTROL      0x10640ul
 #define V9X_DCN21_FORMAT_EXPAND_ZERO        0x00000001ul
 #define V9X_DCN21_FORMAT_MASK               0x0000007ful
+#define V9X_DCN21_FORMAT_RGB565             0x00000003ul
 #define V9X_DCN21_FORMAT_MONO_8             0x00000078ul
+
+/* OTG0's update lock and its answer. */
+#define V9X_DCN21_OTG0_UPDATE_LOCK          0x1412cul
+#define V9X_DCN21_UPDATE_LOCK               0x00000001ul
+#define V9X_DCN21_UPDATE_LOCKED             0x00000100ul
 
 /* Pipe 0's scaler: the weights' RAM and the built-in two-tap weights. */
 #define V9X_DCN21_DSCL0_COEF_SELECT         0x106a8ul
@@ -60,13 +67,24 @@
 #define V9X_DCN21_CM0_DGAM_INDEX            0x107e0ul
 #define V9X_DCN21_CM0_DGAM_DATA             0x107e4ul
 #define V9X_DCN21_CM0_DGAM_WRITE_EN         0x107e8ul
-#define V9X_DCN21_CM0_MEM_PWR_CTRL          0x10988ul
+/* The later stages, which must be off, and the multiplier, 1.0. */
+#define V9X_DCN21_CM0_GAMUT_REMAP           0x107a0ul
+#define V9X_DCN21_CM0_BLNDGAM_CONTROL       0x1088cul
+#define V9X_DCN21_CM0_HDR_MULTIPLIER        0x10984ul
+#define V9X_DCN21_CM0_SHAPER_CONTROL        0x1099cul
+#define V9X_DCN21_CM0_3DLUT_MODE            0x10a80ul
+#define V9X_DCN21_HDR_ONE                   0x0001f000ul
 #define V9X_DCN21_CM_BYPASS                 0x00000001ul
 #define V9X_DCN21_ICSC_MODE_A               0x00000001ul
 #define V9X_DCN21_DGAM_MODE_RAM_A           0x00000003ul
+#define V9X_DCN21_DGAM_MODE_RAM_B           0x00000004ul
 #define V9X_DCN21_DGAM_WRITE_RGB_RAM_A      0x00000007ul
+#define V9X_DCN21_DGAM_WRITE_RAM_B          0x00000010ul
 
 #define V9X_DCN21_PALETTE_SETUP_COUNT       26u
+/* From this entry on they are RAM A's; RAM B's are as many bytes on. */
+#define V9X_DCN21_PALETTE_SETUP_RAM         6u
+#define V9X_DCN21_DGAM_RAM_B                0x00050ul
 
 struct v9x_dcn21_write {
     v9x_u32 offset;

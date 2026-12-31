@@ -45,7 +45,7 @@ void __loadds FAR PASCAL V9xScreenSwitch(WORD function)
         /* The hardware cursor would overlay the DOS screen. */
         V9xCursorHide();
 #endif
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
         /* The family's own mode would hide the DOS screen (hw16.h). */
         if (v9x_hw16.leave_mode != 0) {
             v9x_hw16.leave_mode();

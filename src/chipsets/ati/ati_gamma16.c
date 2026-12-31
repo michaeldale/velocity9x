@@ -78,6 +78,7 @@ extern const V9X_HW16_DEVICE v9x_evergreen_trinity_device;
 extern const V9X_HW16_DEVICE v9x_si_oland_device;
 extern const V9X_HW16_DEVICE v9x_cik_mullins_device;
 extern const V9X_HW16_DEVICE v9x_vi_carrizo_device;
+extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
 
 #define V9X_ATI_DAC_REGS        0x04c0u
 #define V9X_ATI_DAC_DATA        0x04c1u
@@ -291,12 +292,16 @@ static unsigned short v9x_ati_load_gamma_dce(unsigned long register_bytes,
 extern unsigned short V9X_LEAF_FAR v9x_dce_register_window(
     const V9X_HW16_DEVICE *device);
 
+/* cezanne_palette16.c: DCN 2.1 has no indexed plane and a way of its own. */
+extern unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
+    const unsigned char *table);
+
 /* Whether this card's 256-colour rows are carried by 16 bpp modes. */
 static unsigned short v9x_ati_carried = 0u;
 
 /*
- * The DCE rows' half of the panel_rows hook (hw16.h; rs880_panel16.c asks
- * here): 256-colour rows where the BIOS has none (vbe_modes.h
+ * The DCE rows' and the Cezanne's half of the panel_rows hook (hw16.h;
+ * rs880_panel16.c asks here): 256-colour rows where the BIOS has none (vbe_modes.h
  * v9x_vbe_carried_rows).
  */
 unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
@@ -306,7 +311,7 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
 {
     unsigned short rows;
 
-    if (!v9x_ati_dce_row(device)) {
+    if (!v9x_ati_dce_row(device) && device != &v9x_soc15_cezanne_device) {
         return count;
     }
     rows = v9x_vbe_carried_rows(table, masks, publication, count, capacity);
@@ -364,6 +369,9 @@ unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
     const unsigned char *entry;
 
     if (table != 0 && v9x_ati_carried != 0u) {
+        if (device == &v9x_soc15_cezanne_device) {
+            return v9x_cezanne_palette_load(table);
+        }
         return v9x_dce_register_window(device) != 0u
                    ? v9x_ati_load_palette_carried(table, start, count)
                    : 0u;

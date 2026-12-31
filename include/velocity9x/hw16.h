@@ -697,7 +697,7 @@ typedef struct v9x_hw16_ops {
         unsigned short count);
 #endif
 
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
 
     /*
      * A full-screen DOS box is taking the display (INT 2Fh AX=4001h,
@@ -711,7 +711,9 @@ typedef struct v9x_hw16_ops {
      * done from the driver, which knows the registers. Also called when
      * the driver stops driving the display (ddi.c v9x_release_hardware):
      * Restart in MS-DOS mode, shutdown, a failed Enable. Present under the
-     * same define.
+     * same define, or V9X_HW16_LEAVE_MODE alone: the Cezanne's BIOS sets
+     * its modes, but leaves the colour path of a 256-colour one as it is
+     * (cezanne_palette16.c).
      */
     void (V9X_LEAF_FAR *leave_mode)(void);
 #endif
