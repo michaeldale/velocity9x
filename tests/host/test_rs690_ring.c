@@ -223,6 +223,30 @@ static void test_start_and_stop(void)
           list.values[1] == 0ul);
 }
 
+/* What may be written before the read pointer is met, and that a full ring
+ * is never taken for an empty one. */
+static void test_free(void)
+{
+    v9x_u32 write;
+    v9x_u32 read;
+
+    CHECK(v9x_rs690_ring_free(0ul, 0ul, 65536ul) == 65520ul);
+    CHECK(v9x_rs690_ring_free(1024ul, 1024ul, 65536ul) == 65520ul);
+    CHECK(v9x_rs690_ring_free(0ul, 16ul, 65536ul) == 65504ul);
+    CHECK(v9x_rs690_ring_free(16ul, 0ul, 65536ul) == 0ul);
+    CHECK(v9x_rs690_ring_free(32ul, 0ul, 65536ul) == 16ul);
+    CHECK(v9x_rs690_ring_free(16ul, 65520ul, 65536ul) == 16ul);
+    for (read = 0ul; read < 1024ul; read += 5ul) {
+        for (write = 0ul; write < 1024ul; ++write) {
+            v9x_u32 room = v9x_rs690_ring_free(read, write, 1024ul);
+            v9x_u32 gap = (read - write) & 1023ul;
+
+            CHECK(room % 16ul == 0ul && room < 1024ul);
+            CHECK(gap == 0ul || room < gap);
+        }
+    }
+}
+
 /* The file's first and last bytes, so a byte-order slip in the generator
  * shows. The generator checks the whole file's hash. */
 static void test_microcode(void)
@@ -241,6 +265,7 @@ unsigned int v9x_run_rs690_ring_tests(void)
     test_refusals();
     test_fence_and_padding();
     test_start_and_stop();
+    test_free();
     test_microcode();
     return failures;
 }

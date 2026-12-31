@@ -372,6 +372,23 @@ static void test_desktop_offset(void)
 
 /* The heap's size from the chip's registers: base, CONFIG_APER_0_BASE,
  * CONFIG_APER_SIZE, CONFIG_MEMSIZE. */
+/* The command ring off the top of the heap: 4 KiB aligned for the CP, above
+ * the screen, or not at all. */
+static void test_ring_reserve(void)
+{
+    CHECK(v9x_rs690_ring_reserve(0x01000000ul, 960000ul) == 0x00fc0000ul);
+    CHECK(v9x_rs690_ring_reserve(0x04000000ul, 0x00500000ul) ==
+          0x03fc0000ul);
+    /* An odd size: down to a whole ring. */
+    CHECK(v9x_rs690_ring_reserve(0x01012345ul, 960000ul) == 0x00fc0000ul);
+    /* The screen's last byte may be the one before the ring. */
+    CHECK(v9x_rs690_ring_reserve(0x01000000ul, 0x00fc0000ul) ==
+          0x00fc0000ul);
+    CHECK(v9x_rs690_ring_reserve(0x01000000ul, 0x00fc0001ul) == 0ul);
+    CHECK(v9x_rs690_ring_reserve(0x00040000ul, 0ul) == 0ul);
+    CHECK(v9x_rs690_ring_reserve(0ul, 0ul) == 0ul);
+}
+
 static void test_map_bytes(void)
 {
     /* M-GB8KRE as its register probe read it: 128 MiB of memory behind a
@@ -447,6 +464,7 @@ unsigned int v9x_run_rs690_2d_tests(void)
     test_status();
     test_desktop_offset();
     test_map_bytes();
+    test_ring_reserve();
     test_scanout_address();
     return failures;
 }

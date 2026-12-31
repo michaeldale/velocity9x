@@ -10,9 +10,11 @@
  * eng_r128.c is the model; the register file is the Radeon one.
  *
  * The engine takes direct register writes while the CP's queues are off,
- * which is how VBE leaves them and how nothing in this driver changes them
- * (docs\decisions\2026-11-04-rs690-register-probe.md). Validation checks
- * that, checks CONFIG_MEMSIZE answers through the window (the RS690 keeps
+ * which is how VBE leaves them (docs\decisions\2026-11-04-rs690-register-
+ * probe.md). On the RS690 the first 3D draw of a mode starts the CP on a
+ * command ring (rs690_cp.c); from then on the 2D operations here go through
+ * it too, and the idle wait is the ring's fence. Validation has the CP off
+ * again, checks CONFIG_MEMSIZE answers through the window (the RS690 keeps
  * no configuration copy to check instead), reads the frame buffer's GPU
  * address from HDP_FB_LOCATION, then writes the builder's init list once
  * per mode.
@@ -80,6 +82,9 @@ static DWORD v9x_rs690_fb_offset;
  * heap-words-zeroed-once.md). GDI does not drive this engine
  * (gdi_accel.c has no RS690 path), so this flag sees every 2D operation. */
 static int v9x_rs690_2d_pending;
+
+/* Set once this mode's first 3D draw has asked for the command ring. */
+static int v9x_rs690_cp_tried;
 
 static int v9x_rs690_ready(void)
 {
@@ -185,9 +190,6 @@ static int v9x_rs690_validate(void)
     if (memsize == 0ul || memsize > V9X_RS690_MEMSIZE_MAX) {
         return 0;
     }
-    if (v9x_rs690_cp_off(v9x_rs690_read32(V9X_RS690_CP_CSQ_CNTL)) == 0ul) {
-        return 0;
-    }
     /* CONFIG_APER_0_BASE is BAR0 on the RS690, the X1300 and the X600
      * (docs\decisions\2026-11-04-rs690-register-probe.md, 2026-11-21-rv515-
      * register-probe.md, 2026-12-08-rv380-x600-survey.md). */
@@ -211,10 +213,14 @@ static int v9x_rs690_validate(void)
             return 0;
         }
     }
+    if (!v9x_rs690_cp_settle(v9x_rs690_fb_base + v9x_rs690_fb_offset)) {
+        return 0;
+    }
     if (v9x_rs690_build_init(v9x_rs690_read32(V9X_RS690_DP_DATATYPE),
                              &init) != V9X_STATUS_OK) {
         return 0;
     }
+    v9x_rs690_cp_tried = 0;
     if (!v9x_rs690_poll_idle(V9X_RS690_WAIT_SPINS)) {
         return 0;
     }
@@ -294,6 +300,16 @@ static int v9x_rs690_wait_idle(int wait)
         v9x_trace_flush_fault(V9X_RS690_FAULT_TAG, V9X_RS690_RBBM_STATUS);
         return 0;
     }
+    /* The fence flushes the 2D cache and waits for both engines, so there
+     * is nothing left to write here. */
+    if (v9x_rs690_cp_running()) {
+        if (!v9x_rs690_cp_drain(wait)) {
+            return 0;
+        }
+        v9x_rs690_dirty = 0;
+        v9x_rs690_2d_pending = 0;
+        return 1;
+    }
     reads = wait ? V9X_RS690_WAIT_SPINS : V9X_RS690_QUICK_READS;
     if (v9x_rs690_poll_idle(reads) &&
         (!v9x_rs690_dirty || v9x_rs690_flush(reads))) {
@@ -311,20 +327,29 @@ static int v9x_rs690_wait_idle(int wait)
     return 0;
 }
 
-static void v9x_rs690_emit(const struct v9x_rs690_blt *blt)
+static int v9x_rs690_emit(const struct v9x_rs690_blt *blt)
 {
     DWORD index;
 
     /* The source or destination may hold CPU writes still in the
      * write-combining buffers: GDI's, or a surface just unlocked. */
     v9x_wc_drain();
-    for (index = 0ul; index < blt->count; ++index) {
-        v9x_rs690_write32(blt->offsets[index], blt->values[index]);
+    if (v9x_rs690_cp_running()) {
+        if (!v9x_rs690_cp_put_writes(blt->offsets, blt->values,
+                                     blt->count)) {
+            return 0;
+        }
+        v9x_rs690_cp_kick();
+    } else {
+        for (index = 0ul; index < blt->count; ++index) {
+            v9x_rs690_write32(blt->offsets[index], blt->values[index]);
+        }
+        (void)v9x_rs690_read32(V9X_RS690_RBBM_STATUS);
     }
-    (void)v9x_rs690_read32(V9X_RS690_RBBM_STATUS);
     v9x_rs690_dirty = 1;
     v9x_rs690_2d_pending = 1;
     v9x_present_note_submission();
+    return 1;
 }
 
 static int v9x_rs690_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
@@ -357,7 +382,9 @@ static int v9x_rs690_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     if (!v9x_rs690_wait_idle(wait)) {
         return V9X_BLT_BUSY;
     }
-    v9x_rs690_emit(&blt);
+    if (!v9x_rs690_emit(&blt)) {
+        return V9X_BLT_DECLINED;
+    }
 
     /* The fill destinations' MC addresses, lowest and highest, in the
      * indexed-range fields this engine leaves unused, for the T15 hunt
@@ -414,7 +441,9 @@ static int v9x_rs690_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     if (!v9x_rs690_wait_idle(wait)) {
         return V9X_BLT_BUSY;
     }
-    v9x_rs690_emit(&blt);
+    if (!v9x_rs690_emit(&blt)) {
+        return V9X_BLT_DECLINED;
+    }
     return V9X_BLT_DONE;
 }
 
@@ -476,6 +505,10 @@ int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address)
  * there (/hnofill), and in Rollcage the wait before every draw was about
  * 38% of the draws' CPU time (docs\decisions\2026-11-06-rs690-rollcage-
  * and-idle-wait.md).
+ *
+ * The same wait stays in front of a draw that goes through the ring:
+ * whether the CP's WAIT_UNTIL holds a draw behind a fill has not been
+ * measured.
  */
 int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset)
 {
@@ -484,6 +517,15 @@ int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset)
     }
     if (v9x_rs690_2d_pending && !v9x_rs690_wait_idle(1)) {
         return 0;
+    }
+    /* The first draw of a mode: the engine idle, then the CP. A ring that
+     * cannot be started leaves the draw to register writes. */
+    if (!v9x_rs690_cp_tried) {
+        if (!v9x_rs690_wait_idle(1)) {
+            return 0;
+        }
+        v9x_rs690_cp_tried = 1;
+        v9x_rs690_cp_start(v9x_rs690_fb_base + v9x_rs690_fb_offset);
     }
     *fb_gpu_base = v9x_rs690_fb_base;
     *desktop_offset = v9x_rs690_fb_offset;

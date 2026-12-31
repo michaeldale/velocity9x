@@ -9,8 +9,8 @@
  * Sources: Linux radeon r100.c (r100_cp_init, r100_cp_load_microcode,
  * r100_cp_disable, r100_ring_test), r300.c (r300_ring_start), r300d.h for
  * the packets, xf86-video-ati 6.14.6 radeon_exa_render.c for the immediate
- * draw. Plan: docs\plans\ati-rs690-command-ring.md. Nothing here has run on
- * a chip yet.
+ * draw. Plan: docs\plans\ati-rs690-command-ring.md. V9XRING.EXE ran all
+ * of it on an HP t5730 (2026-12-28); rs690_cp.c is the driver's use.
  */
 #include "velocity9x/rs690_2d.h"
 #include "velocity9x/rs690_3d.h"
@@ -89,6 +89,12 @@ v9x_status v9x_rs690_ring_build_stop(struct v9x_rs690_3d_list *list);
 void v9x_rs690_ring_put_writes(struct v9x_rs690_ring_stream *stream,
                                const v9x_u32 *offsets, const v9x_u32 *values,
                                v9x_u32 count);
+
+/* Dwords that may be written behind write_pointer before the read pointer
+ * is met, in whole steps of the write pointer, so that a full ring never
+ * looks like an empty one. ring_dwords is a power of two. */
+v9x_u32 v9x_rs690_ring_free(v9x_u32 read_pointer, v9x_u32 write_pointer,
+                            v9x_u32 ring_dwords);
 
 /* The first packet after a start: 2D and 3D wait for one another
  * (r300_ring_start's ISYNC_CNTL). */

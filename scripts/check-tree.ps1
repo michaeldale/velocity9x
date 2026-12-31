@@ -231,6 +231,7 @@ $required = @(
     "scripts\gen-rs690-microcode.ps1",
     "src\chipsets\ati\rs690\rs690_hw16.c",
     "src\display32\engines\eng_rs690.c",
+    "src\display32\engines\rs690_cp.c",
     "include\velocity9x\r6_dma.h",
     "src\chipsets\ati\r600\r6_dma.c",
     "src\display32\engines\eng_r6.c",

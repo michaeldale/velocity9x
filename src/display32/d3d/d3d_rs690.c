@@ -1,5 +1,6 @@
 /*
- * ATI Radeon X1200 IGP (RS690) Direct3D engine, by register writes.
+ * ATI Radeon X1200 IGP (RS690) Direct3D engine, by command ring or register
+ * writes.
  *
  * Phase 5 of docs\plans\ati-rs690-x1200.md. The register values come from
  * src\chipsets\ati\rs690\rs690_3d.c and the translation from the neutral
@@ -10,8 +11,10 @@
  * -z-blend-probe.md). This file resolves DirectDraw surfaces, places
  * textures and Z buffers, and writes.
  *
- * There is no CP: every state and vertex dword is a register write over
- * BAR2, the vertices to SE_PORT_DATA0 behind VAP_VF_CNTL, each run of 16
+ * On the RS690 the state and the vertices go through the command ring
+ * (engines\rs690_cp.c) when it runs. Otherwise, and always on the X1300 and
+ * X600, there is no CP: every state and vertex dword is a register write
+ * over BAR2, the vertices to SE_PORT_DATA0 behind VAP_VF_CNTL, each run of 16
  * behind a wait for that many free FIFO entries, as the probe wrote them.
  * eng_rs690.c owns the engine: its validation writes the 3D init once per
  * mode, and its idle wait (Lock, flips, blits) finds the drawing done,
@@ -185,6 +188,9 @@ static int v9x_d3d_rs690_write_writes(const v9x_u32 *offsets,
 {
     DWORD index;
 
+    if (v9x_rs690_cp_running()) {
+        return v9x_rs690_cp_put_writes(offsets, values, count);
+    }
     for (index = 0ul; index < count; ++index) {
         if (index % V9X_D3D_RS690_FIFO_BATCH == 0ul &&
             !v9x_d3d_rs690_room(V9X_D3D_RS690_FIFO_BATCH)) {
@@ -774,9 +780,9 @@ static int v9x_d3d_rs690_accepts(const V9X_R3D_DRAW *draw)
  * makes it (d3d_virge.c), and marked dirty on Unlock, a Blt into the
  * texture, TextureSwap and SetColorKey. Every level the sampler reads is
  * rewritten. A level's own Unlock marks that level, not the texture the
- * key is on, so a mip level written alone is the gap. Called after
- * v9x_rs690_3d_begin, which leaves the engine idle, so no draw is reading
- * the texels. Incoming's keyed draws, all refused before, are what this
+ * key is on, so a mip level written alone is the gap. The engine is waited
+ * for before the first texel changes: v9x_rs690_3d_begin does not wait for
+ * earlier draws, which may be reading them. Incoming's keyed draws, all refused before, are what this
  * is for (M-5CAPM3, 2026-11-21).
  */
 static void v9x_d3d_rs690_apply_key(const V9X_R3D_DRAW *draw)
@@ -809,6 +815,7 @@ static void v9x_d3d_rs690_apply_key(const V9X_R3D_DRAW *draw)
     if (key == 0 || key->dirty == 0ul) {
         return;
     }
+    (void)v9x_wait_idle(1);
     bytes = (resolved.format == V9X_RS690_TEXFMT_ARGB8888 ||
              resolved.format == V9X_RS690_TEXFMT_XRGB8888) ? 4ul : 2ul;
 
@@ -913,6 +920,11 @@ static int v9x_d3d_rs690_write_run(const V9X_R3D_VERTEX *vertices,
     DWORD dwords = triangles * 3ul * V9X_RS690_TL_VERTEX_DWORDS;
     DWORD index;
 
+    if (v9x_rs690_cp_running()) {
+        return v9x_rs690_cp_put_draw(
+            v9x_rs690_3d_vf_cntl(V9X_RS690_PRIM_TRIANGLES, triangles * 3ul),
+            words, uv1, triangles * 3ul);
+    }
     if (!v9x_d3d_rs690_room(1ul)) {
         return 0;
     }
@@ -970,6 +982,8 @@ static int v9x_d3d_rs690_draw(const V9X_R3D_DRAW *draw,
                               const V9X_R3D_VERTEX *vertices,
                               DWORD triangle_count)
 {
+    static const v9x_u32 wait_offset = V9X_RS690_WAIT_UNTIL;
+    static const v9x_u32 wait_value = V9X_RS690_WAIT_2D_IDLECLEAN;
     struct v9x_rs690_3d_list finish;
     v9x_u32 reason;
     DWORD at = 0ul;
@@ -1032,10 +1046,9 @@ static int v9x_d3d_rs690_draw(const V9X_R3D_DRAW *draw,
      * reference writes it, though with the CP off it was measured not to
      * hold the 3D engine back (v9x_rs690_3d_begin's comment). */
     v9x_wc_drain();
-    if (!v9x_d3d_rs690_room(1ul)) {
+    if (!v9x_d3d_rs690_write_writes(&wait_offset, &wait_value, 1ul)) {
         return 0;
     }
-    v9x_d3d_rs690_write(V9X_RS690_WAIT_UNTIL, V9X_RS690_WAIT_2D_IDLECLEAN);
     if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515) {
         if (!v9x_d3d_rs690_write_writes(v9x_d3d_rv515_list.offsets,
                                         v9x_d3d_rv515_list.values,
@@ -1071,6 +1084,12 @@ static int v9x_d3d_rs690_draw(const V9X_R3D_DRAW *draw,
     (void)v9x_rs690_build_3d_finish(&finish);
     if (!v9x_d3d_rs690_write_list(&finish)) {
         return 0;
+    }
+    /* M64BlendDraws, which this engine does not use otherwise: the draws
+     * that went through the command ring. */
+    if (v9x_rs690_cp_running()) {
+        v9x_rs690_cp_kick();
+        ++v9x_hal->d3d_diagnostics.m64_blend_draws;
     }
     v9x_present_note_submission();
 

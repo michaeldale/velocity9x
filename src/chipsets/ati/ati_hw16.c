@@ -55,6 +55,11 @@ unsigned long v9x_cedar_measure_video_memory(unsigned long mapped_bytes,
                                              unsigned long reported_bytes);
 extern const V9X_HW16_DEVICE v9x_vi_carrizo_device;
 extern const V9X_HW16_DEVICE v9x_rs690_device;
+/* rs690_memory16.c (LEAFCODE): the X1200's command ring off the top of its
+ * heap; every other row keeps the whole. */
+unsigned long V9X_LEAF_FAR v9x_rs690_reserve_video_memory(
+    const V9X_HW16_DEVICE *device, unsigned long usable_bytes,
+    unsigned long visible_bytes);
 /* rs690_memory16.c (LEAFCODE): the registers its mapping was sized from. */
 const char * V9X_LEAF_FAR v9x_rs690_memory_diagnostic(unsigned short index,
                                                       const char **key);
@@ -451,6 +456,13 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
 #define V9X_ATI_VB_SPAN_BYTES     0x04000000ul
 #define V9X_ATI_VB_SPAN_MAP_BYTES 0x0C000000ul
 
+static unsigned long v9x_ati_reserve_video_memory(unsigned long usable_bytes,
+                                                  unsigned long visible_bytes)
+{
+    return v9x_rs690_reserve_video_memory(v9x_hw16_active_device(),
+                                          usable_bytes, visible_bytes);
+}
+
 static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
                                                   unsigned long reported_bytes)
 {
@@ -532,9 +544,10 @@ const V9X_HW16_OPS v9x_hw16 = {
      * family deliberately does not claim - installs the vbe package.
      */
     0u,
-    /* identify_without_pci, reserve_video_memory, unalias_pitch: none.
-     * measure_video_memory for the Evergreen heap. place_desktop: none. */
-    0, 0, 0u, v9x_ati_measure_video_memory, 0,
+    /* identify_without_pci, unalias_pitch: none. reserve_video_memory for
+     * the X1200's command ring. measure_video_memory for the Evergreen
+     * heap. place_desktop: none. */
+    0, v9x_ati_reserve_video_memory, 0u, v9x_ati_measure_video_memory, 0,
     /*
      * Gamma through the DAC table. ATI's own driver for this family
      * (MACXW4.DRV 4.11.2474) exports DDIGAMMARAMP and acts only above

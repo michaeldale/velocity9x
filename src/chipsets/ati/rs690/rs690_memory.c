@@ -22,3 +22,20 @@ v9x_u32 V9X_LEAF_FAR v9x_rs690_map_bytes(v9x_u32 physical_base,
     }
     return bytes;
 }
+
+v9x_u32 V9X_LEAF_FAR v9x_rs690_ring_reserve(v9x_u32 usable_bytes,
+                                            v9x_u32 visible_bytes)
+{
+    v9x_u32 start;
+
+    if (usable_bytes <= V9X_RS690_RING_RESERVE_BYTES) {
+        return 0ul;
+    }
+    /* Down to a whole ring, so the start has the CP's 4 KiB alignment. */
+    start = (usable_bytes - V9X_RS690_RING_RESERVE_BYTES) &
+            ~(V9X_RS690_RING_RESERVE_BYTES - 1ul);
+    if (start < visible_bytes) {
+        return 0ul;
+    }
+    return start;
+}

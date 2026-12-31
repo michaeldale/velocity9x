@@ -108,6 +108,13 @@ v9x_status v9x_rs690_ring_build_stop(struct v9x_rs690_3d_list *list)
     return V9X_STATUS_OK;
 }
 
+v9x_u32 v9x_rs690_ring_free(v9x_u32 read_pointer, v9x_u32 write_pointer,
+                            v9x_u32 ring_dwords)
+{
+    return ((read_pointer - write_pointer - 1ul) & (ring_dwords - 1ul)) &
+           ~(V9X_RS690_RING_ALIGN_DWORDS - 1ul);
+}
+
 v9x_u32 v9x_rs690_ring_draw_header(v9x_u32 vertex_dwords)
 {
     /* A packet's count is its payload less one: the VF_CNTL and the
