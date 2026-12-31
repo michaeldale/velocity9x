@@ -32,6 +32,13 @@
 #define V9X_DCE_CUR_ON                  0x00000101ul
 #define V9X_DCE_CUR_UPDATE_LOCK         0x00010000ul
 
+/* Whose the screen is, for dce_cursor16.c, from shadow16.c's
+ * v9x_pointer_screen: no device is enabled; a DOS box or DirectDraw has it
+ * (the DIB Engine's BUSY); this driver's. */
+#define V9X_POINTER_SCREEN_NONE         0u
+#define V9X_POINTER_SCREEN_BUSY         1u
+#define V9X_POINTER_SCREEN_OURS         2u
+
 /* The page on screen, whose upper bits are the frame buffer's own address:
  * BAR0 is 256 MiB and so aligned (as the HAL has it, eng_vi.c). */
 #define V9X_DCE_GRPH_PRIMARY            0x6810u
