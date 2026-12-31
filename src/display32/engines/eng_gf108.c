@@ -49,6 +49,7 @@
 #include "velocity9x/gf108_chan.h"
 #include "velocity9x/gf108_gr.h"
 #include "velocity9x/gf108_fb.h"
+#include "velocity9x/gf108_clk.h"
 #include "velocity9x/gf108_d3d.h"
 #include "velocity9x/diagpaths.h"
 
@@ -677,6 +678,180 @@ static int v9x_gf108_check(void)
     return 1;
 }
 
+/*
+ * The graphics clock from the BIOS's middle level to its top one
+ * (gf108_clk.h; docs\decisions\2026-12-31-gf108-clocks-filters-and-1440x900.md).
+ * Run while graphics is off, before the engine is first started. Whatever
+ * the plan does not recognise leaves the clock where it was.
+ *
+ * nouveau waits for nothing between the voltage and the clock. Here the
+ * voltage gets a few milliseconds.
+ */
+#define V9X_GF108_CLK_SETTLE_READS 4000ul
+
+/* Asked once for each load of this DLL: the outcome does not change. */
+static DWORD v9x_gf108_clock_asked;
+/* Where in BAR0 the BIOS image is, for the reader below. */
+static DWORD v9x_gf108_rom_base;
+
+static v9x_u8 v9x_gf108_rom_byte(v9x_u32 at)
+{
+    return (v9x_u8)(v9x_gf108_read32(v9x_gf108_rom_base + (at & ~3ul)) >>
+                    ((at & 3ul) * 8ul));
+}
+
+static void v9x_gf108_read_clock(struct v9x_gf108_clk_regs *regs)
+{
+    regs->straps = v9x_gf108_read32(V9X_GF108_CLK_STRAPS);
+    regs->ref0_ctrl = v9x_gf108_read32(V9X_GF108_CLK_REF0_CTRL);
+    regs->ref0_coef = v9x_gf108_read32(V9X_GF108_CLK_REF0_COEF);
+    regs->ref1_ctrl = v9x_gf108_read32(V9X_GF108_CLK_REF1_CTRL);
+    regs->ref1_coef = v9x_gf108_read32(V9X_GF108_CLK_REF1_COEF);
+    regs->select = v9x_gf108_read32(V9X_GF108_CLK_SELECT);
+    regs->source = v9x_gf108_read32(V9X_GF108_CLK_SOURCE);
+    regs->divider = v9x_gf108_read32(V9X_GF108_CLK_DIVIDER);
+    regs->output = v9x_gf108_read32(V9X_GF108_CLK_OUTPUT);
+    regs->mem_source = v9x_gf108_read32(V9X_GF108_CLK_MEM_SOURCE);
+    regs->mem_divider = v9x_gf108_read32(V9X_GF108_CLK_MEM_DIVIDER);
+    regs->mem_select = v9x_gf108_read32(V9X_GF108_CLK_MEM_SELECT);
+    regs->gpio_0_7 = v9x_gf108_read32(V9X_GF108_CLK_GPIO_0_7);
+}
+
+static void v9x_gf108_fault_line(HANDLE file, const char *key, DWORD value);
+
+static void v9x_gf108_clock_text(HANDLE file, const char *text)
+{
+    DWORD length = 0ul;
+    DWORD written;
+
+    while (text[length] != '\0') {
+        ++length;
+    }
+    (void)WriteFile(file, text, length, &written, 0);
+}
+
+static void v9x_gf108_clock_number(HANDLE file, const char *key, DWORD value)
+{
+    char digits[12];
+    char text[16];
+    DWORD count = 0ul;
+    DWORD at = 0ul;
+
+    v9x_gf108_clock_text(file, key);
+    do {
+        digits[count++] = (char)('0' + (value % 10ul));
+        value /= 10ul;
+    } while (value != 0ul && count < sizeof(digits));
+    while (count != 0ul) {
+        text[at++] = digits[--count];
+    }
+    text[at++] = '\r';
+    text[at++] = '\n';
+    text[at] = '\0';
+    v9x_gf108_clock_text(file, text);
+}
+
+/* V9XN5CLK.INI, which the settings page and V9XTRACE read for the 9500 GT:
+ * the same section and keys, core half the shaders' clock as this chip has
+ * it. */
+static void v9x_gf108_write_clock(const char *result,
+                                  const struct v9x_gf108_clk_regs *before,
+                                  const struct v9x_gf108_clk_level *level)
+{
+    struct v9x_gf108_clk_regs regs;
+    struct v9x_gf108_clk_khz was;
+    struct v9x_gf108_clk_khz now;
+    HANDLE file;
+
+    v9x_gf108_read_clock(&regs);
+    v9x_gf108_clk_read(before, &was);
+    v9x_gf108_clk_read(&regs, &now);
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    file = CreateFileA(V9X_DIAG_NV50_CLOCK_INI, GENERIC_WRITE, 0, 0,
+                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    v9x_gf108_clock_text(file, "[Nv50Clock]\r\nChip=gf108\r\nResult=");
+    v9x_gf108_clock_text(file, result);
+    v9x_gf108_clock_text(file, "\r\n");
+    v9x_gf108_clock_number(file, "CoreKHzBefore=", was.shader / 2ul);
+    v9x_gf108_clock_number(file, "ShaderKHzBefore=", was.shader);
+    v9x_gf108_clock_number(file, "CoreKHz=", now.shader / 2ul);
+    v9x_gf108_clock_number(file, "ShaderKHz=", now.shader);
+    v9x_gf108_clock_number(file, "MemoryKHz=", now.memory);
+    v9x_gf108_clock_number(file, "PerfShaderKHz=", level->shader_khz);
+    v9x_gf108_clock_number(file, "PerfMemoryKHz=", level->memory_khz);
+    v9x_gf108_clock_number(file, "PerfMicrovolts=", level->microvolts);
+    v9x_gf108_clock_number(file, "MicrovoltsBefore=",
+                           v9x_gf108_clk_voltage(level, before->gpio_0_7));
+    v9x_gf108_clock_number(file, "Microvolts=",
+                           v9x_gf108_clk_voltage(level, regs.gpio_0_7));
+    v9x_gf108_clock_number(file, "TemperatureC=",
+                           v9x_gf108_read32(V9X_GF108_CLK_TEMPERATURE) &
+                           0xfful);
+    v9x_gf108_fault_line(file, "GpioBefore", before->gpio_0_7);
+    v9x_gf108_fault_line(file, "Gpio", regs.gpio_0_7);
+    v9x_gf108_fault_line(file, "DividerBefore", before->divider);
+    v9x_gf108_fault_line(file, "Divider", regs.divider);
+    CloseHandle(file);
+}
+
+static void v9x_gf108_raise_clock(void)
+{
+    static const char *const results[] = {
+        "raised", "already", "no-level", "kept-state", "kept-voltage",
+        "kept-target"
+    };
+    struct v9x_gf108_clk_regs before;
+    struct v9x_gf108_clk_level level;
+    struct v9x_gf108_clk_op ops[V9X_GF108_CLK_OPS_MAX];
+    const char *result;
+    v9x_u32 at;
+    v9x_u32 count;
+    v9x_u32 code;
+    v9x_u32 index;
+    DWORD reads;
+
+    if (v9x_gf108_clock_asked != 0ul) {
+        return;
+    }
+    v9x_gf108_clock_asked = 1ul;
+    v9x_gf108_read_clock(&before);
+    if (v9x_gf108_clk_rom_at(v9x_gf108_read32(V9X_GF108_CLK_ROM_PLACE),
+                             v9x_gf108_read32(V9X_GF108_CLK_PRAMIN_AT),
+                             &at) == V9X_TRUE) {
+        v9x_gf108_rom_base = V9X_GF108_CLK_PRAMIN + at;
+        v9x_gf108_clk_read_level(v9x_gf108_rom_byte, &level);
+    } else {
+        level.found = 0ul;
+        level.shader_khz = 0ul;
+        level.memory_khz = 0ul;
+        level.microvolts = 0ul;
+        level.lines = 0ul;
+    }
+    code = v9x_gf108_clk_plan(&before, &level, ops, &count);
+    result = results[code];
+    for (index = 0ul; index < count; ++index) {
+        v9x_gf108_write32(ops[index].offset, ops[index].value);
+        (void)v9x_gf108_read32(ops[index].offset);
+        if (ops[index].settle == 0ul) {
+            continue;
+        }
+        for (reads = 0ul; reads < V9X_GF108_CLK_SETTLE_READS; ++reads) {
+            (void)v9x_gf108_read32(V9X_GF108_PTIMER);
+        }
+        /* The clock follows only a voltage that reads back as asked for. */
+        if (v9x_gf108_clk_voltage(&level, v9x_gf108_read32(
+                V9X_GF108_CLK_GPIO_0_7)) < level.microvolts) {
+            v9x_gf108_write32(V9X_GF108_CLK_GPIO_0_7, before.gpio_0_7);
+            result = "kept-voltage-refused";
+            break;
+        }
+    }
+    v9x_gf108_write_clock(result, &before, &level);
+}
+
 static int v9x_gf108_bring_up(void)
 {
     v9x_gf108_up = 0ul;
@@ -710,6 +885,8 @@ static int v9x_gf108_bring_up(void)
         return 0;
     }
     v9x_gf108_stage = 3ul;
+    v9x_gf108_switch(V9X_GF108_GR_UNITS, 0ul);
+    v9x_gf108_raise_clock();
     if (!v9x_gf108_start_engine()) {
         return 0;
     }

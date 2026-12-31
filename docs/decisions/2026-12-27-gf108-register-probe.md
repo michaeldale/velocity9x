@@ -38,6 +38,10 @@ Only PTIMER's low word changed between the two reads.
 
 ## Clocks
 
+**Corrected 2026-12-31**
+([record](2026-12-31-gf108-clocks-filters-and-1440x900.md)): the 810 MHz below is the
+shaders' clock, half of what the board is rated for; the rest of the core ran at 405.
+
 With the 27 MHz crystal the straps name (`8040408A & 00400040h` =
 `00400000h`), nouveau's `gf100_clk_read` gives:
 

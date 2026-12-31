@@ -18,6 +18,7 @@
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/gt218_reserve.h"
 #include "velocity9x/gf108_fb.h"
+#include "velocity9x/leaf16.h"
 
 /* enable16.c, filled in by the tier-0 stage-3 default from VBE 4F00h. */
 extern unsigned long v9x_vbe_vram_reported;
@@ -48,6 +49,8 @@ extern const V9X_HW16_DEVICE v9x_g92_0615_device;
 extern const V9X_HW16_DEVICE v9x_gf108_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
 extern const V9X_HW16_DEVICE v9x_ga102_device;
+/* nvidia_vbios16.c, in LEAFCODE: the monitor's own 1440x900. */
+extern void V9X_LEAF_FAR v9x_nvidia_plan_mode(void);
 /* gf108_hw16.c: BAR0, to read registers through; 0 when refused. */
 extern unsigned long v9x_gf108_control_window(void);
 /* gf108_hw16.c and ga102_hw16.c: the heap cut short of the copy engine's
@@ -255,6 +258,10 @@ static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("PramdacGeneralBefore555", number);
     v9x_nvidia_format_u32(number, v9x_nvidia_general_after);
     write("PramdacGeneralAfter555", number);
+    /* The one BIOS whose mode table has been read; it writes its own key. */
+    if (device == &v9x_gf108_device) {
+        v9x_nvidia_plan_mode();
+    }
 }
 
 /*

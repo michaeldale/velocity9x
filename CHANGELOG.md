@@ -34,11 +34,22 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8, OpenGL and Glide run on
   the card**, with pixel shaders 1.0 to 1.3 and hardware transform and lighting for
   DirectX 7 and 8, vertex shaders 1.1 included. The CPU did all of it before. On one
-  owner's card 3DMark 2001 SE gives 5002, and the Rollcage demo draws right in its Direct3D
+  owner's card 3DMark 2001 SE gives 5651, and the Rollcage demo draws right in its Direct3D
   and its Glide build.
   The Quake 3 demo draws right too, at 44 fps in 800x600
   ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
   [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): the 3D core runs at its rated clock.** The
+  card starts at half of it, and the driver now takes the level its own BIOS lists for
+  full 3D work, 810 MHz core and 1,620 MHz shader at 1.08 V. 3DMark 2001 SE goes from 5002
+  to 5651 and the chip reached 63 degrees in it, on one owner's card. The memory stays at
+  the clock the BIOS set
+  ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): a 1440x900 monitor gets 1440x900**, at 8, 16
+  and 32 bpp, from the second restart after installing. The card's BIOS offers 1280x800 at
+  most. Checked in the display's registers on one owner's card; nobody has looked at the
+  monitor yet, and no game has been run at that size
+  ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
 - **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
   keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
   as black rectangles without. Measured on the GT 630, not run on the RTX 3080

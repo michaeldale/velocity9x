@@ -131,6 +131,8 @@ $required = @(
     "src\chipsets\nvidia\gf108\gf108_d3d.c",
     "src\chipsets\nvidia\gf108\gf108_ps11.c",
     "src\chipsets\nvidia\gf108\gf108_vs.c",
+    "include\velocity9x\gf108_clk.h",
+    "src\chipsets\nvidia\gf108\gf108_clk.c",
     "src\display32\d3d\d3d_gf108.c",
     "src\display32\d3d\d3d_gf108_map.c",
     "tests\host\gf108_sh_sim.h",
@@ -138,6 +140,10 @@ $required = @(
     "tests\host\test_gf108_d3d.c",
     "tests\host\test_gf108_ps11.c",
     "tests\host\test_gf108_vs.c",
+    "include\velocity9x\nv_vbios.h",
+    "src\common\nv_vbios.c",
+    "src\display16\nvidia_vbios16.c",
+    "tests\host\test_gf108_clk.c",
     "src\chipsets\nvidia\nv34\nv34_hw16.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",
     "src\display16\gdi_nv34.c",
@@ -577,6 +583,8 @@ $allowedOsBoundaries = @(
     # its record to SYSTEM.INI and V9XHW.INI with the Win16 profile API;
     # the plan itself is OS-free in src\common\atom_vesa.c.
     (Join-Path $repoRoot "src\display16\ati_timing16.c"),
+    # The same for the GT 630's mode table; its plan is src\common\nv_vbios.c.
+    (Join-Path $repoRoot "src\display16\nvidia_vbios16.c"),
     # Built-in panel controls: panel16.c reads the saved profile with the
     # Win16 profile API, and intel_hsw_mmio16.c allocates the selector the
     # Haswell register window is read through. The profile format and the
@@ -2456,6 +2464,7 @@ if ($debugHeader -notmatch '#define V9X_DEBUG_KEY\s+"DebugOutput"' -or
 $debugExempt = @{
     'd3d_dp2_ring.c' = 1    # the Dp2Capture key asks for it
     'eng_nv50.c'     = 1    # V9XN5CLK.INI, which the settings page reads
+    'eng_gf108.c'    = 1    # the same file, for the GT 630
     'ddhal_core.c'   = 2    # v9x_debug_file itself, and V9XTRACE's frame grab
 }
 foreach ($file in Get-ChildItem -LiteralPath (

@@ -8,7 +8,7 @@ still owed from Phase 2: a person who sees the flipped picture.** **Phase 3
 ran 2026-12-31 from a probe, gate met
 ([record](../decisions/2026-12-31-gf108-copy-engine.md)); the driver copies with
 it since the same day ([record](../decisions/2026-12-31-gf108-driver-copies.md)).** Phases 4
-and 5 ran the same day, and OpenGL, Glide and vertices of Phase 6. The generic `vbe` package is the fallback
+and 5 ran the same day, and Phase 6 too, which ends the plan's work. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless
 Phase 1's record measured them.
@@ -218,10 +218,13 @@ Direct3D sources compiled a second time for this class. 3DMark 2000 3222,
 
 **OpenGL, Glide and DirectX 7 and 8 vertices ran 2026-12-31**
 ([record](../decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)):
-3DMark 2001 SE 5002, from 2588. Left: bilinear and mipmap checks,
-the engine clock (nouveau has GF100 clock code; read-only first, writes
-only if Phase 1 shows a low boot clock), the display's 1440x900 by the
-native-modes plan.
+3DMark 2001 SE 5002, from 2588.
+
+**The filters, the engine clock and 1440x900 followed the same day**
+([record](../decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)): the core
+ran at half its rated clock and is raised to the BIOS's top level (5651), and the
+monitor's size comes from a change to the BIOS's tables in memory. Owed over all
+phases: a person's look, games at 1440x900, a full-screen DOS box.
 
 ## Risks
 
