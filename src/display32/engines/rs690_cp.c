@@ -1,7 +1,8 @@
 /*
  * The Radeon X1200 IGP's (RS690) command processor for V9XHAL.DLL: started
- * for the first Direct3D draw of a mode and left running, so vertices are
- * written to write-combined memory instead of one register at a time.
+ * for the first Direct3D draw and left running until the context ends, so
+ * vertices are written to write-combined memory instead of one register at
+ * a time.
  *
  * V9XRING.EXE measured it on an HP t5730 (docs\plans\ati-rs690-command-
  * ring.md): the CP fetches from a ring in video memory, 49 of 50 test
@@ -169,7 +170,7 @@ static void v9x_rs690_cp_write_record(DWORD tag)
 }
 
 /* The CP off and the engine back to direct writes. */
-static void v9x_rs690_cp_stop(void)
+void v9x_rs690_cp_stop(void)
 {
     struct v9x_rs690_3d_list list;
 
@@ -441,7 +442,7 @@ int v9x_rs690_cp_settle(DWORD desktop_gpu)
 }
 
 /*
- * The CP on the ring, for the first draw of a mode: V9XRING's order. The
+ * The CP on the ring, for the first draw: V9XRING's order. The
  * caller has the engine idle and its 3D init written. A CP that does not
  * answer the ring test is stopped, and the draw goes by registers.
  */

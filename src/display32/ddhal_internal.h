@@ -1019,6 +1019,11 @@ int v9x_rs690_cp_put_draw(DWORD vf_cntl, const DWORD *vertices,
                           const DWORD *uv1, DWORD vertex_count);
 void v9x_rs690_cp_kick(void);
 int v9x_rs690_cp_drain(int wait);
+/* The CP off when a Direct3D context ends, everything drained; the next
+ * draw starts it again. Nothing on another engine. In eng_rs690.c. */
+void v9x_rs690_cp_rest(void);
+/* The CP off, after a drain. */
+void v9x_rs690_cp_stop(void);
 /* The Radeon 9250's (RV280) legacy CRTC, in engines/rv280_scanout.c:
  * active only for ATI_RV280 or ATI_RV380 stamped with
  * V9X_DD_ENGINE_CAP_FLIP. Written

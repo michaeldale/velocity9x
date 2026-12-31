@@ -11,9 +11,9 @@
  *
  * The engine takes direct register writes while the CP's queues are off,
  * which is how VBE leaves them (docs\decisions\2026-11-04-rs690-register-
- * probe.md). On the RS690 the first 3D draw of a mode starts the CP on a
- * command ring (rs690_cp.c); from then on the 2D operations here go through
- * it too, and the idle wait is the ring's fence. Validation has the CP off
+ * probe.md). On the RS690 the first 3D draw starts the CP on a command
+ * ring (rs690_cp.c); until the context ends the 2D operations here go
+ * through it too, and the idle wait is the ring's fence. Validation has the CP off
  * again, checks CONFIG_MEMSIZE answers through the window (the RS690 keeps
  * no configuration copy to check instead), reads the frame buffer's GPU
  * address from HDP_FB_LOCATION, then writes the builder's init list once
@@ -83,7 +83,8 @@ static DWORD v9x_rs690_fb_offset;
  * (gdi_accel.c has no RS690 path), so this flag sees every 2D operation. */
 static int v9x_rs690_2d_pending;
 
-/* Set once this mode's first 3D draw has asked for the command ring. */
+/* Set once a 3D draw has asked for the command ring, until the context
+ * ends or the mode changes. */
 static int v9x_rs690_cp_tried;
 
 static int v9x_rs690_ready(void)
@@ -518,7 +519,7 @@ int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset)
     if (v9x_rs690_2d_pending && !v9x_rs690_wait_idle(1)) {
         return 0;
     }
-    /* The first draw of a mode: the engine idle, then the CP. A ring that
+    /* The first draw: the engine idle, then the CP. A ring that
      * cannot be started leaves the draw to register writes. */
     if (!v9x_rs690_cp_tried) {
         if (!v9x_rs690_wait_idle(1)) {
@@ -531,6 +532,21 @@ int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset)
     *desktop_offset = v9x_rs690_fb_offset;
     v9x_rs690_dirty = 1;
     return 1;
+}
+
+/*
+ * A Direct3D context has ended and everything is drained. What comes next
+ * is often a mode set from the 16-bit side, which knows nothing of the CP,
+ * and a mode set beside a running one hung the Rage 128 (d3d_core.c,
+ * v9x_d3d_context_drain), so it goes off here; the next draw starts it.
+ */
+void v9x_rs690_cp_rest(void)
+{
+    if (!v9x_rs690_cp_running() || !v9x_rs690_wait_idle(1)) {
+        return;
+    }
+    v9x_rs690_cp_stop();
+    v9x_rs690_cp_tried = 0;
 }
 
 /* CANBLT is the non-blocking idle poll, as on the Rage 128. */
