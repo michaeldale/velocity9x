@@ -1,7 +1,7 @@
 # No 256-colour games on the t630 and the Cezanne: their BIOSes have no 8 bpp mode
 
 Date: 2026-12-31. Status: open. 640x480, 800x600 and 1024x768 work on the t630 since `2cbb25d02`;
-640x400, 320x240 and 320x200 do since `268a114a3`. The Cezanne has all six in the driver, not run. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
+640x400, 320x240 and 320x200 do since `268a114a3`. The Cezanne has all six too, measured; no game has been reported on it yet. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
 biggest gap left on their Ryzen.
 
 ## Why
@@ -196,3 +196,22 @@ part and the palette right; a sheared picture gives another sum.
 
 The t630 and the HD 5450 have this build: `dd256.c` reports as before on both, and no release test
 verdict changed.
+
+## On M-VEYK4N with the driver, `9c6a3187a`, boot 387: all six sizes
+
+Installed with one restart, 9 of 9 files; the release tests pass but for the known `V9XD32 /bpp16`.
+
+- **The picture is right.** `dd256cz.c`'s sums ([report](../probe/cezanne-256-colours-2026-12-31/dd256cz-veyk4n.txt)) and
+  the same squares in true colour ([`refcz.c`](../probe/cezanne-256-colours-2026-12-31/refcz-veyk4n.txt)) are equal at each size:
+  640x480, 1024x768, 640x400 and 320x240 `15AFC858 7BCC`, 800x600 `EB75C858 7BCC`, 320x200
+  `B252C858 7BCC`. So the lines, the part the scaler stretches and the palette are as meant.
+- No wrong byte in fills and copies; 60 flips in 969 to 975 ms at every size.
+- **Both degamma stores work:** the palette turned round and back restores the first sum.
+- **The way out works:** a read-only look afterwards finds the colour path as before, and the
+  desktop is whole.
+- `DCHUBP_CNTL` reads `300F0002` after the tests, where it read `100F0002` in the morning's look. By
+  Linux's header bits 28 to 30 are the underflow status, which stays set until it is cleared. When it
+  was set, and whether by these modes, was not established; no sum showed a disturbed picture.
+
+The two pictures go through the same table, so this does not compare the shades with the plain desktop's.
+Owed: a game (Anno 1602 asked of the owner), a DOS box out of a 256-colour desktop, the owner's eye.

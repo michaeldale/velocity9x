@@ -11,7 +11,7 @@ build identifier so exact guest-tested binaries remain traceable.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
-  six sizes in another way, which has not run on one yet
+  six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
