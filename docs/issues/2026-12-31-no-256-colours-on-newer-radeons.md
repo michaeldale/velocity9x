@@ -1,7 +1,7 @@
 # No 256-colour games on the t630 and the Cezanne: their BIOSes have no 8 bpp mode
 
 Date: 2026-12-31. Status: open. 640x480, 800x600 and 1024x768 work on the t630 since `2cbb25d02`;
-the Cezanne has it in the driver, not run; the smaller sizes are left. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
+640x400, 320x240 and 320x200 do since `268a114a3`. The Cezanne has the larger sizes in the driver, not run. M-VEYK4N's owner names 256-colour games (Anno 1602, some Infogrames titles) as the
 biggest gap left on their Ryzen.
 
 ## Why
@@ -154,3 +154,26 @@ To run on M-VEYK4N: [`dd256cz.c`](../probe/cezanne-256-colours-2026-12-31/dd256c
   whole screen, and the t630's picture sum changes and returns (`scltry.c`). It does not repeat pixels
   exactly: on the t630 the sums differ from the same picture doubled by hand, in width, in height
   and in both (`sclsum.c`), so expect a softer picture.
+
+## The small sizes in the driver, `268a114a3`
+
+A card with the added rows also gets 640x400, 320x240 and 320x200, each over the BIOS's 640x480
+mode. The first palette gives the plane its own line and corner, and `VIEWPORT_SIZE` tells the scaler
+how much of it to stretch. The colour table comes before the scaler here, so what it mixes are colours.
+
+On the t630:
+
+- `dd256.c` finds a flip chain at all six sizes, no wrong byte in fills and copies, and 60 flips in
+  965 to 980 ms ([report](../probe/amd-256-colours-without-bios-2026-12-31/dd256-t630-268a114a3.txt)).
+- **The stretched picture is right:** the same squares in true colour, stretched by the same registers
+  (`smallref.c`), give the same sum at 640x480, 640x400, 320x240 and 320x200
+  ([report](../probe/amd-256-colours-without-bios-2026-12-31/smallref-t630.txt)).
+- **Quake 2 at 320x240** sets a linear mode instead of falling back to Mode X, and its picture sum
+  changes where it stood at 0
+  ([its page](../probe/amd-256-colours-without-bios-2026-12-31/t630-quake2-320x240-256-colours.png)).
+- No release test verdict changed. The HD 5450 gets no added rows and reports as before.
+
+Not covered: the HD 5450 still has no flip chain at 320x200, as its BIOS lists 256-colour modes
+but not that one. The Cezanne gets no small rows: its scaler takes its size elsewhere.
+A 4:3 picture fills the screen as 640x480 does; 320x200 and 640x400 are stretched to the same height,
+as a VGA monitor showed them. Nobody has looked at the t630's monitor.
