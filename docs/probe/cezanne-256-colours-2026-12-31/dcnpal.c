@@ -10,6 +10,8 @@
  *   D  C with the half step and a straight table  (the table alone)
  *   E  the same squares as bytes, MONO_8 and the palette in the table
  *
+ * From B on the output is rounded to eight bits a channel (FMT0), as the sum
+ * covers twelve and the ways differ in the last of them.
  * D equal to B proves the table; E equal to B proves 256 colours. E is tried
  * with each way of telling the chip the format. Every register it writes is
  * read first and put back, and the mode is left at the end. With /hold B and
@@ -116,11 +118,85 @@ static int square(int x, int y)
     return (y * 16 / HEIGHT) * 16 + x * 16 / WIDTH;
 }
 
+/* What is on the page now: 0 squares in true colour, 1 as bytes. */
+static int g_bytes;
+
+/* Pixels that are not what was drawn: another program's window over the
+ * squares spoiled the second run's sums (2026-12-31). */
+static DWORD spoiled(void)
+{
+    BYTE c[3];
+    DWORD count = 0;
+    int x, y;
+
+    for (y = 0; y < HEIGHT; ++y) {
+        if (g_bytes) {
+            volatile DWORD *row =
+                (volatile DWORD *)(g_page + y * (g_pitch / 4));
+            for (x = 0; x < WIDTH; x += 4) {
+                if (row[x / 4] != (DWORD)square(x, y) * 0x01010101ul) {
+                    ++count;
+                }
+            }
+        } else {
+            volatile DWORD *row = (volatile DWORD *)(g_page + y * g_pitch);
+            for (x = 0; x < WIDTH; ++x) {
+                colour(square(x, y), c);
+                if ((row[x] & 0xffffff) !=
+                    (((DWORD)c[0] << 16) | ((DWORD)c[1] << 8) | c[2])) {
+                    ++count;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_SETCURSOR) {
+        SetCursor(0);
+        return TRUE;
+    }
+    if (m == WM_ERASEBKGND) {
+        return 1;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+/* Over everything, so that nothing else draws where the squares are. */
+static HWND cover(void)
+{
+    WNDCLASSA c;
+    HWND w;
+    MSG m;
+    int i;
+
+    zero((DWORD *)&c, sizeof(c) / 4);
+    c.lpfnWndProc = window_proc;
+    c.hInstance = GetModuleHandleA(0);
+    c.lpszClassName = "DcnPal";
+    RegisterClassA(&c);
+    w = CreateWindowExA(WS_EX_TOPMOST, "DcnPal", "DcnPal",
+                        WS_POPUP | WS_VISIBLE, 0, 0, WIDTH, HEIGHT, 0, 0,
+                        c.hInstance, 0);
+    SetForegroundWindow(w);
+    SetFocus(w);
+    for (i = 0; i < 40; ++i) {
+        while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) {
+            DispatchMessageA(&m);
+        }
+        Sleep(10);
+    }
+    return w;
+}
+
 static void draw_true(void)
 {
     BYTE c[3];
     int x, y;
 
+    g_bytes = 0;
     for (y = 0; y < HEIGHT; ++y) {
         volatile DWORD *row = (volatile DWORD *)(g_page + y * g_pitch);
         for (x = 0; x < WIDTH; ++x) {
@@ -135,6 +211,7 @@ static void draw_bytes(void)
 {
     int x, y;
 
+    g_bytes = 1;
     for (y = 0; y < HEIGHT; ++y) {
         volatile BYTE *row = g_page + y * (g_pitch / 4);
         for (x = 0; x < WIDTH; ++x) {
@@ -205,11 +282,12 @@ static int report(const char *name, int reference)
         g_reference = a;
         g_reference_b = b;
     }
-    wsprintfA(line, "%s: sum %08lX %04lX%s, %s | hubp %08lX state %08lX cnvc %08lX/%08lX scl %08lX/%08lX cm %08lX icsc %08lX dgam %08lX/%08lX",
+    wsprintfA(line, "%s: sum %08lX %04lX%s, %s, spoiled %lu | hubp %08lX state %08lX cnvc %08lX/%08lX scl %08lX/%08lX cm %08lX icsc %08lX dgam %08lX/%08lX",
               name, a, b, a == again ? "" : " MOVING",
               reference ? "the reference"
                         : a == g_reference && b == g_reference_b
                               ? "EQUAL" : "different",
+              spoiled(),
               R(0x0ea94), R(0x0eacc), R(0x1063c), R(0x10640), R(0x106b0),
               R(0x106bc), R(0x10768), R(0x1076c), R(0x107dc), R(0x107e8));
     put(line);
@@ -239,9 +317,15 @@ static void read_all(const char *name)
 
 static int refused(const V9X_DD_SHARED *s)
 {
+    char line[200];
+
     if (!s || !s->engine.control_linear_base ||
         s->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_SOC15) {
-        put("REFUSED: not the Cezanne's engine; nothing was written");
+        wsprintfA(line, "REFUSED: not the Cezanne's engine; nothing was written (block %08lX registers %08lX engine %lu caps %08lX)",
+                  (DWORD)s, s ? s->engine.control_linear_base : 0,
+                  s ? s->engine.engine_type : 0,
+                  s ? s->engine.engine_caps : 0);
+        put(line);
         return 1;
     }
     return 0;
@@ -257,7 +341,7 @@ static void run(int hold)
         { V9X_DCN21_FORMAT_MONO_8, 8, 0 }
     };
     char line[120];
-    int i, equal, shown = 0;
+    int i;
 
     /* The sum: window A and B alike, continuous, then on. */
     R(0x140a8) = (DWORD)1900 << 16;
@@ -269,7 +353,9 @@ static void run(int hold)
     draw_true();
     report("A true colour, BIOS weights", 1);
     weights();
-    report("B true colour, repeated pixels", 1);
+    report("B1 true colour, repeated pixels", 1);
+    R(0x13404) = 0x13;                          /* round to 8 bits */
+    report("B true colour, repeated pixels, 8 bits", 1);
     if (hold) {
         Sleep(5000);
     }
@@ -309,16 +395,22 @@ static void run(int hold)
         unlock();
         wsprintfA(line, "E bytes, plane %02lX converter %02lX expansion %lu",
                   formats[i][0], formats[i][1], formats[i][2]);
-        equal = report(line, 0);
-        if (hold && (equal || i == 3) && !shown) {
-            shown = 1;
+        report(line, 0);
+        /* The first way is the right one. Runs 1 to 3 held the last. */
+        if (hold && i == 0) {
             Sleep(5000);
         }
     }
 }
 
+typedef HRESULT (__stdcall *CREATE)(void *, void **, void *);
+
 void __stdcall DcnPalMain(void)
 {
+    HMODULE library;
+    HWND over;
+    CREATE create;
+    void *object = 0;
     const V9X_DD_SHARED *s;
     DEVMODEA mode;
     LONG set;
@@ -328,8 +420,27 @@ void __stdcall DcnPalMain(void)
     g_out = CreateFileA("C:\\V9XDIAG\\DCNPAL.TXT", GENERIC_WRITE,
                         FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     s = shared_block();
+    wsprintfA(line, "at start: block %08lX registers %08lX engine %lu",
+              (DWORD)s, s ? s->engine.control_linear_base : 0,
+              s ? s->engine.engine_type : 0);
+    put(line);
+    /* The block's engine half may wait for a DirectDraw object. */
+    library = LoadLibraryA("DDRAW.DLL");
+    create = library ? (CREATE)GetProcAddress(library, "DirectDrawCreate") : 0;
+    wsprintfA(line, "DirectDrawCreate %08lX",
+              create ? (DWORD)create(0, &object, 0) : 0xfffffffful);
+    put(line);
+    s = shared_block();
     if (refused(s)) {
         ExitProcess(2);
+    }
+    /* /look stops here, before anything is written. */
+    if (lstrcmpiA(GetCommandLineA() + lstrlenA(GetCommandLineA()) - 5,
+                  "/look") == 0) {
+        g_mmio = (volatile BYTE *)s->engine.control_linear_base;
+        read_all("look");
+        put("RESULT LOOK");
+        ExitProcess(0);
     }
 
     zero((DWORD *)&mode, sizeof(mode) / 4);
@@ -340,6 +451,9 @@ void __stdcall DcnPalMain(void)
     mode.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
     set = ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN);
     Sleep(1500);
+    if (create) {
+        create(0, &object, 0);      /* the mode set may have emptied it */
+    }
     s = shared_block();
     if (set != DISP_CHANGE_SUCCESSFUL || refused(s) ||
         GetSystemMetrics(SM_CXSCREEN) != WIDTH || s->fb.pitch < WIDTH * 4) {
@@ -352,7 +466,7 @@ void __stdcall DcnPalMain(void)
     g_page = (volatile BYTE *)s->fb.linear_base;
     g_pitch = s->fb.pitch;
     SetCursorPos(WIDTH - 2, HEIGHT - 2);
-    Sleep(300);
+    over = cover();
 
     read_all("before");
     /* One controller live, the page it shows the first of the frame buffer,
@@ -389,6 +503,7 @@ void __stdcall DcnPalMain(void)
         R(g_saved_at[i]) = g_saved[i];
     }
 
+    DestroyWindow(over);
     ChangeDisplaySettingsA(0, 0);
     InvalidateRect(0, 0, TRUE);
     put("RESULT DONE");

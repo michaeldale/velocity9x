@@ -3,17 +3,22 @@
  * indexed plane format (navi10_enum.h SURFACE_PIXEL_FORMAT lists none and
  * Linux refuses SURFACE_PIXEL_FORMAT_GRPH_PALETA_256_COLORS there).
  *
- * NOT MEASURED: read from Linux v6.12 (dcn20_dpp_cm.c, dcn10_cm_common.c,
- * dcn10_dpp_dscl.c, dpp.h, dcn_2_1_0_offset.h and _sh_mask.h). The parts:
+ * Read from Linux v6.12 (dcn20_dpp_cm.c, dcn10_cm_common.c,
+ * dcn10_dpp_dscl.c, dpp.h, dcn_2_1_0_offset.h and _sh_mask.h), and MEASURED
+ * by hand on M-VEYK4N (2026-12-31, DCNPAL): 256 squares as bytes give the
+ * controller's picture sum of the same squares in true colour through the
+ * same table (docs\issues\2026-12-31-no-256-colours-on-newer-radeons.md).
+ * The parts:
  *
- * - MONO_8 (78h) is an 8-bit grey plane, so a pixel's byte arrives in red,
- *   green and blue alike. Whether the chip shows it at all is the first
- *   thing to measure; Linux never uses it.
+ * - MONO_8 (78h) is an 8-bit grey plane: a pixel's byte arrives in red,
+ *   green and blue alike. Linux never uses it. The plane and the converter
+ *   both need it, and the converter must fill with zeroes.
  * - The degamma RAM has a table a channel, looked up by power-of-two
  *   regions of up to 128 even segments. A region from each of 2^-9 to 2^-1
  *   gives 1, 1, 2, 4 ... 128 entries: 256, one for each value, when the
  *   value V reaches it as (V + 1/2) / 256. The input matrix's offset adds
- *   the half. An entry's delta is written 0, so nothing is interpolated.
+ *   the half. The table starts one region lower, as its start counts as
+ *   outside. An entry's delta is written 0, so nothing is interpolated.
  * - The video BIOS runs the panel at one size and stretches every mode to it
  *   in pipe 0's scaler, which comes before the table (docs\decisions\
  *   2026-12-20-cezanne-dcn21-overlay-sequence.md): two mixed values would
@@ -29,6 +34,7 @@
 #define V9X_DCN21_HUBP0_SURFACE_CONFIG      0x0ea94ul
 #define V9X_DCN21_CNVC0_PIXEL_FORMAT        0x1063cul
 #define V9X_DCN21_CNVC0_FORMAT_CONTROL      0x10640ul
+#define V9X_DCN21_FORMAT_EXPAND_ZERO        0x00000001ul
 #define V9X_DCN21_FORMAT_MASK               0x0000007ful
 #define V9X_DCN21_FORMAT_MONO_8             0x00000078ul
 
@@ -60,7 +66,6 @@
 #define V9X_DCN21_DGAM_MODE_RAM_A           0x00000003ul
 #define V9X_DCN21_DGAM_WRITE_RGB_RAM_A      0x00000007ul
 
-#define V9X_DCN21_PALETTE_REGIONS           9u
 #define V9X_DCN21_PALETTE_SETUP_COUNT       26u
 
 struct v9x_dcn21_write {

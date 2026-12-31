@@ -71,7 +71,7 @@ On the t630, `dd256.c` through DirectDraw. Before, all six sizes were refused
 Not run: a DOS box in and out of a 256-colour mode, and any other Radeon without 8 bpp modes.
 Nobody has looked at the t630's monitor.
 
-## The Cezanne: a way by the headers, not yet run
+## The Cezanne: a way by the headers, shown by hand
 
 DCN 2.1 has no indexed plane format (`navi10_enum.h`), so the t630's way is closed. What
 Linux v6.12's headers and code offer instead, written down in
@@ -89,9 +89,37 @@ Linux v6.12's headers and code offer instead, written down in
 The arithmetic is host tested against that reading. Nothing calls it yet.
 [`dcnpal.c`](../probe/cezanne-256-colours-2026-12-31/dcnpal.c) tries the links one by one by hand
 and compares the controller's own picture sums: repeated pixels, the colour block, the table with
-true colour, then bytes. It has not run on the Cezanne; on the t630 it refuses, as it should.
+true colour, then bytes. On the t630 it refuses, as it should.
 
-If the chip shows no grey plane, what is left is a converted copy of each frame by the CPU.
+### Run by hand on M-VEYK4N, 2026-12-31: it works
+
+1024x768 on the 2560x1440 panel, driver `fcac8199a`, no restart; the owner knew. Reports:
+[run 1](../probe/cezanne-256-colours-2026-12-31/dcnpal-veyk4n-run1.txt),
+[run 2](../probe/cezanne-256-colours-2026-12-31/dcnpal-veyk4n-run2.txt),
+[run 3](../probe/cezanne-256-colours-2026-12-31/dcnpal-veyk4n-run3.txt).
+
+- **Run 3:** 256 squares as bytes with the palette in the table, and the same squares in true
+  colour through a straight table: `FF500543 A7F0` both. So the grey plane reaches all three
+  channels and each value finds its own entry. The plane and the converter both need 78h, and
+  the converter must fill with zeroes (`FORMAT_CONTROL` bit 0 set). The other three ways differ.
+- **Value 0 came out black in run 1.** It landed exactly on the table's start, which the chip takes
+  as below the table. Red agreed there, as the test's red for 0 is 0; green and blue did
+  not. The start is now one power of two lower, and the host test has the rule.
+- **Put back:** the first picture's sum is `CE949116 951D` at the start and at the end. Of 45
+  registers one differs: `SCL_MODE` (106B0h) points at the other store of weights, which
+  the built-in weights leave unused.
+- **Run 2 does not count:** its first and last pictures differ from each other and from the other
+  runs. Most likely the owner's chat window was drawn over the squares. Run 3 covers the
+  screen and found no pixel changed.
+
+**Not shown:** that the colours are exactly those of the true-colour desktop. The straight table and
+no table differ in the sum (`FF500543 A7F0` and `03B8D0B1 5ADC`), also with the output
+rounded to eight bits. By reading, that is the last bit of some levels, 1/255 against repeated bits; it was
+not measured. Nobody has compared them by eye either: the picture held for the owner was one of
+the wrong variants.
+
+Left for the driver: the added rows on this card, the plane, table and weights after the mode set,
+their return for the next mode, the palette on every change, and Direct3D and flips at 8 bpp.
 
 ## Still open: the small sizes
 

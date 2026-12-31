@@ -9,8 +9,10 @@
 #define V9X_DCN21_CSC_ONE       0x2000ul
 #define V9X_DCN21_CSC_HALF_STEP 0x0010ul
 
-/* The table's corners: 2^-9 with twelve bits of mantissa, 1.0 with ten. */
-#define V9X_DCN21_CORNER_START  0x16000ul
+/* The table's corners: 2^-10 with twelve bits of mantissa, 1.0 with ten.
+ * Not 2^-9, where value 0 arrives: the chip takes the start itself as below
+ * the table (M-VEYK4N, 2026-12-31: value 0 came out black). */
+#define V9X_DCN21_CORNER_START  0x15000ul
 #define V9X_DCN21_CORNER_END    0x07c00ul
 
 /* Two regions: each one's first entry and the log2 of its segments. */
@@ -45,12 +47,13 @@ const struct v9x_dcn21_write
     { 0x10810ul, 0ul },
     { 0x10814ul, V9X_DCN21_CORNER_END },
     { 0x10818ul, 0ul },
-    /* Regions 2^-9 to 2^-1, then the unused ones past the last entry. */
-    { 0x1081cul, V9X_DCN21_REGION_PAIR(0u, 0u, 1u, 0u) },
-    { 0x10820ul, V9X_DCN21_REGION_PAIR(2u, 1u, 4u, 2u) },
-    { 0x10824ul, V9X_DCN21_REGION_PAIR(8u, 3u, 16u, 4u) },
-    { 0x10828ul, V9X_DCN21_REGION_PAIR(32u, 5u, 64u, 6u) },
-    { 0x1082cul, V9X_DCN21_REGION_PAIR(128u, 7u, 256u, 0u) },
+    /* Regions 2^-10, which no value reaches, to 2^-1, then the unused ones
+     * past the last entry. */
+    { 0x1081cul, V9X_DCN21_REGION_PAIR(0u, 0u, 0u, 0u) },
+    { 0x10820ul, V9X_DCN21_REGION_PAIR(1u, 0u, 2u, 1u) },
+    { 0x10824ul, V9X_DCN21_REGION_PAIR(4u, 2u, 8u, 3u) },
+    { 0x10828ul, V9X_DCN21_REGION_PAIR(16u, 4u, 32u, 5u) },
+    { 0x1082cul, V9X_DCN21_REGION_PAIR(64u, 6u, 128u, 7u) },
     { 0x10830ul, V9X_DCN21_REGION_PAIR(256u, 0u, 256u, 0u) },
     { 0x10834ul, V9X_DCN21_REGION_PAIR(256u, 0u, 256u, 0u) },
     { 0x10838ul, V9X_DCN21_REGION_PAIR(256u, 0u, 256u, 0u) }
@@ -69,8 +72,9 @@ v9x_u32 v9x_dcn21_palette_level(v9x_u8 level)
         scaled <<= 1;
         --exponent;
     }
-    /* 1.f with its twelve bits as an integer, divided by 255 as 1/256 + 1/256^2 +
-     * 1/256^3: this module goes into a 16-bit segment with no divide. */
+    /* 1.f with its twelve bits as an integer, divided by 255 as 1/256 +
+     * 1/256^2 + 1/256^3: this module goes into a 16-bit segment with no
+     * divide. */
     scaled <<= V9X_DCN21_FLOAT_MANTISSA;
     scaled = (scaled + (scaled >> 8) + (scaled >> 16) + 128ul) >> 8;
     return ((v9x_u32)exponent << V9X_DCN21_FLOAT_MANTISSA) |

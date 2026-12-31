@@ -72,7 +72,9 @@ static int pal_lookup(double x)
     v9x_u32 pair;
     unsigned int region;
 
-    if (x < start) {
+    /* The start itself counts as below it: on M-VEYK4N (2026-12-31,
+     * DCNPAL) value 0 came out black with the start at exactly its place. */
+    if (x <= start) {
         return -1;
     }
     for (region = 0u; region < 15u && x >= start * 2.0; ++region) {
