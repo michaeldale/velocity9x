@@ -19,7 +19,7 @@
 /* The display ABI header is this unit's one OS boundary; it brings in
  * <windows.h>. */
 #include "win9x_display_abi.h"
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
 #include "velocity9x/hw16.h"
 #endif
 
