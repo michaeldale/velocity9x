@@ -572,8 +572,55 @@ static void test_atom_vesa_knows_the_bridges(void)
     ATOMVCHECK(v9x_atom_vesa_pam1(0x1002u, 0x5a14u) == 0u);
 }
 
+/* The memory lock is the processor's on AMD, whatever the chipset. */
+static void test_atom_vesa_knows_the_processors(void)
+{
+    /* No AMD processor: the bridge decides, as before. */
+    ATOMVCHECK(v9x_atom_vesa_lock(0x8086u, 0x0150u, 0u) == 0x81u);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x8086u, 0x3405u, 0u) == 0u);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x10deu, 0x03ecu, 0u) == 0u);
+    /* M-P2BQPT's Athlon II (10h) on nForce, W9QI0DAD's FX-6300 (15h). */
+    ATOMVCHECK(v9x_atom_vesa_lock(0x10deu, 0x03ecu, 0x10u) ==
+               V9X_ATOM_VESA_LOCK_AMD);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x1002u, 0x5a14u, 0x15u) ==
+               V9X_ATOM_VESA_LOCK_AMD);
+    /* The ends: K7 has no such bits, and Zen is not claimed. */
+    ATOMVCHECK(v9x_atom_vesa_lock(0x1022u, 0u, 0x06u) == 0u);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x1022u, 0u, 0x0fu) ==
+               V9X_ATOM_VESA_LOCK_AMD);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x1022u, 0u, 0x16u) ==
+               V9X_ATOM_VESA_LOCK_AMD);
+    ATOMVCHECK(v9x_atom_vesa_lock(0x1022u, 0u, 0x17u) == 0u);
+}
+
+/* M-P2BQPT's plan again, through the AMD lock: the MSR's low byte, 68h below
+ * C8000h and 69h from there, and the read and write bits of its page. */
+static void test_atom_vesa_wide_plans_for_amd(void)
+{
+    struct v9x_atom_vesa_patch limit;
+    struct v9x_atom_vesa_patch timing;
+    v9x_u8 edid[128];
+    v9x_u16 code;
+    char text[V9X_ATOM_VESA_TEXT_BYTES];
+
+    make_rom_12();
+    make_edid_4k(edid, dell_standard);
+    ATOMVCHECK(v9x_atom_vesa_plan_wide(rom, ROM_BYTES, edid, small_modes, 1u,
+                                       V9X_ATOM_VESA_LOCK_AMD, &limit,
+                                       &timing, &code) ==
+               V9X_ATOM_VESA_PLANNED);
+    ATOMVCHECK(code == V9X_ATOM_VESA_PLANNED);
+    v9x_atom_vesa_format(&limit, text);
+    ATOMVCHECK(strcmp(text, "22C4 68 18 4006 8107") == 0);
+    ATOMVCHECK(timing.pam_register ==
+               (WIDE_ENTRY_AT(3u) < 0x8000u ? 0x68u : 0x69u));
+    ATOMVCHECK(timing.pam_rw == 0x18u);
+}
+
 unsigned int v9x_run_atom_vesa_tests(void)
 {
+    test_atom_vesa_knows_the_processors();
+    test_atom_vesa_wide_plans_for_amd();
     test_atom_vesa_wide_plans_both();
     test_atom_vesa_wide_limit_alone();
     test_atom_vesa_wide_stops_at_the_clock();

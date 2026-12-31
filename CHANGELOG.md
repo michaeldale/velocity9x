@@ -6,6 +6,11 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.15.0 - not yet released
 
+- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1.14.0's 1600x1200 and
+  1920x1080 reach PCs with an AMD processor**, Athlon 64 to the FX and Jaguar
+  generations, whatever the board. Only some Intel boards had them. The write to the
+  BIOS's copy in memory is measured on an FX-6300 with an HD 5450; no 4K monitor has
+  run it yet ([record](docs/decisions/2026-12-31-amd-shadow-write.md)).
 - **`ati` package, HP t630: games in 256 colours work** at 640x480, 800x600 and 1024x768.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them

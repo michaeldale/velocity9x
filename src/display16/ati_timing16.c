@@ -71,6 +71,46 @@ WORD v9x_timing_bridge_word(WORD config_register);
     value [cx] \
     modify [ax bx cx dx];
 
+/*
+ * CPUID's family, the extended one added, on an AMD processor; 0 on any
+ * other. Only the Evergreen and GCN plan asks, whose cards are PCI Express,
+ * so the processor has CPUID. The 32-bit registers are kept whole: a Win16
+ * caller's compiler does not know of their upper halves.
+ */
+WORD v9x_timing_amd_family(void);
+#pragma aux v9x_timing_amd_family = \
+    ".586" \
+    "push eax" \
+    "push ebx" \
+    "push ecx" \
+    "push edx" \
+    "xor si,si" \
+    "xor eax,eax" \
+    "cpuid" \
+    "cmp ebx,68747541h" \
+    "jne done" \
+    "cmp edx,69746e65h" \
+    "jne done" \
+    "cmp ecx,444d4163h" \
+    "jne done" \
+    "mov eax,1" \
+    "cpuid" \
+    "mov si,ax" \
+    "shr si,8" \
+    "and si,15" \
+    "cmp si,15" \
+    "jne done" \
+    "shr eax,20" \
+    "and ax,0ffh" \
+    "add si,ax" \
+    "done:" \
+    "pop edx" \
+    "pop ecx" \
+    "pop ebx" \
+    "pop eax" \
+    value [si] \
+    modify [si];
+
 static void v9x_timing_note(const char *text)
 {
     WritePrivateProfileString(V9X_TIMING_HW_SECTION, V9X_TIMING_HW_KEY, text,
@@ -201,12 +241,13 @@ void V9X_LEAF_FAR v9x_ati_plan_wide(void)
     v9x_u16 count;
     v9x_u16 limit_code;
     v9x_u16 timing_code;
-    v9x_u8 pam1 = v9x_atom_vesa_pam1(v9x_timing_bridge_word(0u),
-                                     v9x_timing_bridge_word(2u));
+    v9x_u8 pam1 = v9x_atom_vesa_lock(v9x_timing_bridge_word(0u),
+                                     v9x_timing_bridge_word(2u),
+                                     v9x_timing_amd_family());
 
     /* Nothing is planned on a board whose shadow cannot be opened: the
-     * mini-VDD refuses another maker's bridge, but writes whatever register
-     * an Intel one is given. */
+     * mini-VDD refuses another maker's bridge or processor, but writes
+     * whatever register an Intel bridge is given. */
     if (pam1 == 0u) {
         v9x_timing_report(V9X_TIMING_HW_LIMIT_KEY, V9X_ATOM_VESA_NO_BRIDGE,
                           &v9x_timing_limit);

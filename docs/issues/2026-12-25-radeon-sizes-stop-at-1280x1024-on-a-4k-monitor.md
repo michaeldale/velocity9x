@@ -49,3 +49,12 @@ With the 8400 GS, 1024x768 fills a 16:9 screen instead of showing as 4:3. The
 Radeons got 1:1 and aspect scaling for the same complaint (GitHub 82); `nvidia`
 has nothing like it. Whether the card or the monitor does the stretching is not
 known.
+
+## 2026-12-31: the HD 7570 PC can be written now
+
+M-P2BQPT has an AMD processor on an NVIDIA board, where the fix answered
+`no-bridge`. The driver can now write the BIOS copy on AMD processors, measured on an
+FX-6300 with an HD 5450
+([record](../decisions/2026-12-31-amd-shadow-write.md)). Not run on M-P2BQPT yet. Its
+owner reports the monitor receiving 1280x1024 with the desktop at 1280x960, as the
+record of 2026-12-30 worked out from the BIOS.

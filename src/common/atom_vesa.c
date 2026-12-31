@@ -49,6 +49,11 @@
 #define V9X_AV_PAM2_START       ((v9x_u16)0x8000u)
 #define V9X_AV_PAM_HALF_BIT     ((v9x_u16)0x4000u)
 #define V9X_AV_PAM_HALF_MASK    ((v9x_u16)0xc000u)
+/* A fixed-range MTRR's byte covers one 4 KiB page. */
+#define V9X_AV_PAGE_MASK        ((v9x_u16)0xf000u)
+/* The AMD families v9x_atom_vesa_lock takes. */
+#define V9X_AV_AMD_FAMILY_FIRST ((v9x_u16)0x0fu)
+#define V9X_AV_AMD_FAMILY_LAST  ((v9x_u16)0x16u)
 
 #define V9X_AV_NONE             ((v9x_u16)0xffffu)
 
@@ -398,15 +403,19 @@ static void v9x_av_zero(struct v9x_atom_vesa_patch *patch)
 }
 
 /* Where a write of patch->byte_count bytes at `at` goes, and the bytes there
- * now. V9X_FALSE when it crosses a PAM half. */
+ * now. V9X_FALSE when it crosses what one step opens: a PAM half, or on AMD
+ * a 4 KiB page. 69h follows 68h as PAM2 follows PAM1, and at the same
+ * offset. */
 static v9x_u16 v9x_av_place(const v9x_u8 *rom, v9x_u16 at, v9x_u8 pam1,
                             v9x_u16 byte_count,
                             struct v9x_atom_vesa_patch *patch)
 {
     v9x_u16 last = (v9x_u16)(at + byte_count - 1u);
+    v9x_u16 amd = pam1 == V9X_ATOM_VESA_LOCK_AMD ? V9X_TRUE : V9X_FALSE;
+    v9x_u16 mask = amd == V9X_TRUE ? V9X_AV_PAGE_MASK : V9X_AV_PAM_HALF_MASK;
     v9x_u16 index;
 
-    if ((at & V9X_AV_PAM_HALF_MASK) != (last & V9X_AV_PAM_HALF_MASK)) {
+    if ((at & mask) != (last & mask)) {
         return V9X_FALSE;
     }
     patch->rom_offset = at;
@@ -414,6 +423,9 @@ static v9x_u16 v9x_av_place(const v9x_u8 *rom, v9x_u16 at, v9x_u8 pam1,
     patch->pam_register = (v9x_u8)(at < V9X_AV_PAM2_START ? pam1 : pam1 + 1u);
     patch->pam_rw = (at & V9X_AV_PAM_HALF_BIT) != 0u ? V9X_AV_PAM_HIGH_RW
                                                      : V9X_AV_PAM_LOW_RW;
+    if (amd == V9X_TRUE) {
+        patch->pam_rw = V9X_ATOM_VESA_LOCK_AMD_RW;
+    }
     for (index = 0u; index < byte_count; ++index) {
         patch->old_bytes[index] = rom[at + index];
     }
@@ -779,6 +791,19 @@ v9x_u8 V9X_LEAF_FAR v9x_atom_vesa_pam1(v9x_u16 vendor, v9x_u16 device)
     default:
         return 0u;
     }
+}
+
+v9x_u8 V9X_LEAF_FAR v9x_atom_vesa_lock(v9x_u16 vendor, v9x_u16 device,
+                                       v9x_u16 amd_family)
+{
+    if (amd_family == 0u) {
+        return v9x_atom_vesa_pam1(vendor, device);
+    }
+    if (amd_family < V9X_AV_AMD_FAMILY_FIRST ||
+        amd_family > V9X_AV_AMD_FAMILY_LAST) {
+        return 0u;
+    }
+    return V9X_ATOM_VESA_LOCK_AMD;
 }
 
 static v9x_u16 v9x_av_hex(char *text, v9x_u16 at, v9x_u16 value,
