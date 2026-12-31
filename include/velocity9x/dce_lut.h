@@ -25,8 +25,18 @@
 #define V9X_DCE_GRPH_CONTROL            0x6804u
 #define V9X_DCE_GRPH_DEPTH              0x00000003ul
 #define V9X_DCE_GRPH_FORMAT             0x00000700ul
+#define V9X_DCE_GRPH_PITCH              0x6818u  /* pixels */
+#define V9X_DCE_GRPH_X_END              0x6834u
+#define V9X_DCE_GRPH_Y_END              0x6838u
 #define V9X_DCE_GRPH_UPDATE             0x6844u
 #define V9X_DCE_GRPH_UPDATE_LOCK        0x00010000ul
+
+/* The part of the plane that fills the picture, width high; the scaler
+ * works its ratio out by itself as the VBE leaves it. Its own lock.
+ * MEASURED on both PCs: half of each shows a quarter of the desktop
+ * over the whole screen (2026-12-31, SCLTRY). */
+#define V9X_DCE_VIEWPORT_SIZE           0x6d74u
+#define V9X_DCE_SCL_UPDATE              0x6d44u
 
 #define V9X_DCE_DC_LUT_RW_MODE          0x69e0u
 #define V9X_DCE_DC_LUT_RW_INDEX         0x69e4u

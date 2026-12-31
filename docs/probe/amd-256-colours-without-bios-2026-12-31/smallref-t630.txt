@@ -1,0 +1,9 @@
+exclusive 00000000
+640x480x32 00000000
+640 x 480 true colour: sum 7C8AA7CB A208 plane 0A10800A pitch 640
+640 x 480 true colour: sum 7C8AA7CB A208 plane 0A10800A pitch 640
+640 x 400 true colour: sum 5D38B256 0CDD plane 0A10800A pitch 640
+320 x 200 true colour: sum 5D64DC20 C3D8 plane 0A10800A pitch 640
+320 x 240 true colour: sum C4A2CD5C 2582 plane 0A10800A pitch 640
+320 x 240 true colour: sum C4A2CD5C 2582 plane 0A10800A pitch 640
+RESULT DONE

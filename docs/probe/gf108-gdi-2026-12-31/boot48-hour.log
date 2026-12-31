@@ -1,0 +1,208 @@
+start 2026-12-31 12:13:29
+12:13:32 boot 48
+12:13:32 round 1 640x480x8
+12:13:39   msw exit=0 ms=3 Result=PASS
+12:13:54   ddp exit=0 ms=7752 Result=COMPLETE
+12:14:18   bltx exit=0 ms=16702 Bpp=8 CasesBad=0 Result=PASS
+12:14:33   gdit exit=0 ms=7832 Result=DONE FillSolid256Us=42 CopyScreen256Us=58
+12:14:39   gdi exit=0 ms=9 Result=PASS
+12:14:52   ddtm exit=0 ms=4773 FillVideo512Ns=82546 VideoVideo512Ns=85144 Result=DONE
+12:15:14 round 2 800x600x16
+12:15:21   msw exit=0 ms=441 Result=PASS
+12:15:37   ddp exit=0 ms=7437 Result=COMPLETE
+12:16:28   bltx exit=0 ms=39512 Bpp=16 CasesBad=0 Result=PASS
+12:16:48   gdit exit=0 ms=7845 Result=DONE FillSolid256Us=143 CopyScreen256Us=146
+12:17:01   gdi exit=0 ms=8 Result=PASS
+12:17:18   ddtm exit=0 ms=5053 FillVideo512Ns=163569 VideoVideo512Ns=166721 Result=DONE
+12:17:40 round 3 1024x768x32
+12:17:47   msw exit=0 ms=528 Result=PASS
+12:18:06   ddp exit=0 ms=9983 Result=COMPLETE
+12:19:11   bltx exit=0 ms=59622 Bpp=32 CasesBad=0 Result=PASS
+12:19:27   gdit exit=0 ms=7833 Result=DONE FillSolid256Us=153 CopyScreen256Us=158
+12:19:35   gdi exit=0 ms=6 Result=PASS
+12:19:51   ddtm exit=0 ms=5669 FillVideo512Ns=326409 VideoVideo512Ns=329859 Result=DONE
+12:20:19   d32 exit=1 ms=17788 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:20:42 round 4 800x600x8
+12:20:51   msw exit=0 ms=288 Result=PASS
+12:21:09   ddp exit=0 ms=9801 Result=COMPLETE
+12:21:36   bltx exit=0 ms=18259 Bpp=8 CasesBad=0 Result=PASS
+12:21:52   gdit exit=0 ms=7827 Result=DONE FillSolid256Us=66 CopyScreen256Us=48
+12:21:58   gdi exit=0 ms=8 Result=PASS
+12:22:11   ddtm exit=0 ms=4919 FillVideo512Ns=82540 VideoVideo512Ns=85289 Result=DONE
+12:22:34 round 5 640x480x8
+12:22:40   msw exit=0 ms=240 Result=PASS
+12:22:53   ddp exit=0 ms=7380 Result=COMPLETE
+12:23:18   bltx exit=0 ms=16590 Bpp=8 CasesBad=0 Result=PASS
+12:23:32   gdit exit=0 ms=7830 Result=DONE FillSolid256Us=41 CopyScreen256Us=56
+12:23:39   gdi exit=0 ms=8 Result=PASS
+12:23:52   ddtm exit=0 ms=4631 FillVideo512Ns=82546 VideoVideo512Ns=85144 Result=DONE
+12:24:15 round 6 800x600x16
+12:24:22   msw exit=0 ms=358 Result=PASS
+12:24:36   ddp exit=0 ms=7476 Result=COMPLETE
+12:25:14   bltx exit=0 ms=30844 Bpp=16 CasesBad=0 Result=PASS
+12:25:29   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=124 CopyScreen256Us=118
+12:25:35   gdi exit=0 ms=6 Result=PASS
+12:25:48   ddtm exit=0 ms=4984 FillVideo512Ns=163469 VideoVideo512Ns=166801 Result=DONE
+12:26:12   d32 exit=1 ms=14888 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:26:34 round 7 1024x768x32
+12:26:41   msw exit=0 ms=559 Result=PASS
+12:27:03   ddp exit=0 ms=10066 Result=COMPLETE
+12:28:13   bltx exit=0 ms=63719 Bpp=32 CasesBad=0 Result=PASS
+12:28:27   gdit exit=0 ms=7837 Result=DONE FillSolid256Us=129 CopyScreen256Us=131
+12:28:33   gdi exit=0 ms=7 Result=PASS
+12:28:48   ddtm exit=0 ms=5172 FillVideo512Ns=325370 VideoVideo512Ns=329854 Result=DONE
+12:29:11 round 8 800x600x8
+12:29:19   msw exit=0 ms=297 Result=PASS
+12:29:33   ddp exit=0 ms=7304 Result=COMPLETE
+12:29:58   bltx exit=0 ms=17925 Bpp=8 CasesBad=0 Result=PASS
+12:30:12   gdit exit=0 ms=7821 Result=DONE FillSolid256Us=65 CopyScreen256Us=48
+12:30:18   gdi exit=0 ms=9 Result=PASS
+12:30:32   ddtm exit=0 ms=4812 FillVideo512Ns=82583 VideoVideo512Ns=85289 Result=DONE
+12:30:54 round 9 640x480x8
+12:31:01   msw exit=0 ms=230 Result=PASS
+12:31:14   ddp exit=0 ms=7352 Result=COMPLETE
+12:31:39   bltx exit=0 ms=16165 Bpp=8 CasesBad=0 Result=PASS
+12:31:53   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=40 CopyScreen256Us=57
+12:32:00   gdi exit=0 ms=7 Result=PASS
+12:32:13   ddtm exit=0 ms=4878 FillVideo512Ns=82546 VideoVideo512Ns=85145 Result=DONE
+12:32:34   d32 exit=1 ms=14689 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:32:57 round 10 800x600x16
+12:33:03   msw exit=0 ms=365 Result=PASS
+12:33:20   ddp exit=0 ms=7440 Result=COMPLETE
+12:34:10   bltx exit=0 ms=40095 Bpp=16 CasesBad=0 Result=PASS
+12:34:26   gdit exit=0 ms=7836 Result=DONE FillSolid256Us=123 CopyScreen256Us=119
+12:34:32   gdi exit=0 ms=5 Result=PASS
+12:34:46   ddtm exit=0 ms=4972 FillVideo512Ns=163468 VideoVideo512Ns=166723 Result=DONE
+12:35:08 round 11 1024x768x32
+12:35:17   msw exit=0 ms=577 Result=PASS
+12:35:36   ddp exit=0 ms=9312 Result=COMPLETE
+12:36:44   bltx exit=0 ms=59626 Bpp=32 CasesBad=0 Result=PASS
+12:36:59   gdit exit=0 ms=7826 Result=DONE FillSolid256Us=157 CopyScreen256Us=156
+12:37:07   gdi exit=0 ms=8 Result=PASS
+12:37:20   ddtm exit=0 ms=5241 FillVideo512Ns=325355 VideoVideo512Ns=329876 Result=DONE
+12:37:43 round 12 800x600x8
+12:37:51   msw exit=0 ms=272 Result=PASS
+12:38:10   ddp exit=0 ms=9110 Result=COMPLETE
+12:38:35   bltx exit=0 ms=18333 Bpp=8 CasesBad=0 Result=PASS
+12:38:49   gdit exit=0 ms=7837 Result=DONE FillSolid256Us=64 CopyScreen256Us=50
+12:38:56   gdi exit=0 ms=7 Result=PASS
+12:39:09   ddtm exit=0 ms=4795 FillVideo512Ns=82540 VideoVideo512Ns=85288 Result=DONE
+12:39:36   d32 exit=1 ms=18024 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:39:58 round 13 640x480x8
+12:40:05   msw exit=0 ms=247 Result=PASS
+12:40:18   ddp exit=0 ms=7370 Result=COMPLETE
+12:40:42   bltx exit=0 ms=15926 Bpp=8 CasesBad=0 Result=PASS
+12:40:56   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=45 CopyScreen256Us=57
+12:41:02   gdi exit=0 ms=7 Result=PASS
+12:41:16   ddtm exit=0 ms=4883 FillVideo512Ns=82588 VideoVideo512Ns=85148 Result=DONE
+12:41:39 round 14 800x600x16
+12:41:46   msw exit=0 ms=345 Result=PASS
+12:42:00   ddp exit=0 ms=7407 Result=COMPLETE
+12:42:36   bltx exit=0 ms=29781 Bpp=16 CasesBad=0 Result=PASS
+12:42:51   gdit exit=0 ms=7832 Result=DONE FillSolid256Us=121 CopyScreen256Us=123
+12:43:03   gdi exit=0 ms=10 Result=PASS
+12:43:18   ddtm exit=0 ms=4985 FillVideo512Ns=164141 VideoVideo512Ns=166804 Result=DONE
+12:43:42 round 15 1024x768x32
+12:43:50   msw exit=0 ms=533 Result=PASS
+12:44:05   ddp exit=0 ms=7868 Result=COMPLETE
+12:45:16   bltx exit=0 ms=60900 Bpp=32 CasesBad=0 Result=PASS
+12:45:32   gdit exit=0 ms=7837 Result=DONE FillSolid256Us=154 CopyScreen256Us=155
+12:45:40   gdi exit=0 ms=10 Result=PASS
+12:45:56   ddtm exit=0 ms=5460 FillVideo512Ns=325329 VideoVideo512Ns=330164 Result=DONE
+12:46:24   d32 exit=1 ms=18963 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:46:47 round 16 800x600x8
+12:46:53   msw exit=0 ms=268 Result=PASS
+12:47:08   ddp exit=0 ms=7341 Result=COMPLETE
+12:47:34   bltx exit=0 ms=20698 Bpp=8 CasesBad=0 Result=PASS
+12:47:48   gdit exit=0 ms=7830 Result=DONE FillSolid256Us=65 CopyScreen256Us=49
+12:47:55   gdi exit=0 ms=8 Result=PASS
+12:48:08   ddtm exit=0 ms=4790 FillVideo512Ns=82540 VideoVideo512Ns=85332 Result=DONE
+12:48:31 round 17 640x480x8
+12:48:37   msw exit=0 ms=261 Result=PASS
+12:48:51   ddp exit=0 ms=7292 Result=COMPLETE
+12:49:15   bltx exit=0 ms=16236 Bpp=8 CasesBad=0 Result=PASS
+12:49:29   gdit exit=0 ms=7828 Result=DONE FillSolid256Us=44 CopyScreen256Us=62
+12:49:35   gdi exit=0 ms=9 Result=PASS
+12:49:48   ddtm exit=0 ms=4658 FillVideo512Ns=82814 VideoVideo512Ns=85188 Result=DONE
+12:50:11 round 18 800x600x16
+12:50:17   msw exit=0 ms=352 Result=PASS
+12:50:31   ddp exit=0 ms=7314 Result=COMPLETE
+12:51:14   bltx exit=0 ms=35843 Bpp=16 CasesBad=0 Result=PASS
+12:51:29   gdit exit=0 ms=7850 Result=DONE FillSolid256Us=119 CopyScreen256Us=121
+12:51:35   gdi exit=0 ms=7 Result=PASS
+12:51:48   ddtm exit=0 ms=4983 FillVideo512Ns=164141 VideoVideo512Ns=166721 Result=DONE
+12:52:12   d32 exit=1 ms=14633 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:52:35 round 19 1024x768x32
+12:52:41   msw exit=0 ms=530 Result=PASS
+12:53:00   ddp exit=0 ms=9428 Result=COMPLETE
+12:54:11   bltx exit=0 ms=61178 Bpp=32 CasesBad=0 Result=PASS
+12:54:26   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=139 CopyScreen256Us=135
+12:54:31   gdi exit=0 ms=5 Result=PASS
+12:54:44   ddtm exit=0 ms=5179 FillVideo512Ns=325329 VideoVideo512Ns=330498 Result=DONE
+12:55:07 round 20 800x600x8
+12:55:13   msw exit=0 ms=249 Result=PASS
+12:55:28   ddp exit=0 ms=7505 Result=COMPLETE
+12:55:57   bltx exit=0 ms=20096 Bpp=8 CasesBad=0 Result=PASS
+12:56:11   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=65 CopyScreen256Us=49
+12:56:17   gdi exit=0 ms=6 Result=PASS
+12:56:30   ddtm exit=0 ms=4815 FillVideo512Ns=82583 VideoVideo512Ns=85287 Result=DONE
+12:56:53 round 21 640x480x8
+12:57:00   msw exit=0 ms=226 Result=PASS
+12:57:14   ddp exit=0 ms=7417 Result=COMPLETE
+12:57:47   bltx exit=0 ms=24692 Bpp=8 CasesBad=0 Result=PASS
+12:58:01   gdit exit=0 ms=7838 Result=DONE FillSolid256Us=43 CopyScreen256Us=53
+12:58:07   gdi exit=0 ms=9 Result=PASS
+12:58:20   ddtm exit=0 ms=4877 FillVideo512Ns=82728 VideoVideo512Ns=85160 Result=DONE
+12:58:43   d32 exit=1 ms=14665 T16Result=FAIL Failures=0x00000003 Result=FAIL
+12:59:05 round 22 800x600x16
+12:59:11   msw exit=0 ms=346 Result=PASS
+12:59:25   ddp exit=0 ms=7438 Result=COMPLETE
+13:00:02   bltx exit=0 ms=30355 Bpp=16 CasesBad=0 Result=PASS
+13:00:18   gdit exit=0 ms=7821 Result=DONE FillSolid256Us=122 CopyScreen256Us=121
+13:00:27   gdi exit=0 ms=10 Result=PASS
+13:00:42   ddtm exit=0 ms=5153 FillVideo512Ns=163468 VideoVideo512Ns=166778 Result=DONE
+13:01:05 round 23 1024x768x32
+13:01:12   msw exit=0 ms=531 Result=PASS
+13:01:32   ddp exit=0 ms=10099 Result=COMPLETE
+13:02:44   bltx exit=0 ms=64605 Bpp=32 CasesBad=0 Result=PASS
+13:02:58   gdit exit=0 ms=7820 Result=DONE FillSolid256Us=132 CopyScreen256Us=132
+13:03:04   gdi exit=0 ms=6 Result=PASS
+13:03:18   ddtm exit=0 ms=5189 FillVideo512Ns=325344 VideoVideo512Ns=329852 Result=DONE
+13:03:40 round 24 800x600x8
+13:03:51   msw exit=0 ms=303 Result=PASS
+13:04:13   ddp exit=0 ms=10401 Result=COMPLETE
+13:04:38   bltx exit=0 ms=18166 Bpp=8 CasesBad=0 Result=PASS
+13:04:53   gdit exit=0 ms=7836 Result=DONE FillSolid256Us=68 CopyScreen256Us=44
+13:05:00   gdi exit=0 ms=15 Result=PASS
+13:05:15   ddtm exit=0 ms=4811 FillVideo512Ns=82583 VideoVideo512Ns=85366 Result=DONE
+13:05:38   d32 exit=1 ms=14808 T16Result=FAIL Failures=0x00000003 Result=FAIL
+13:06:01 round 25 640x480x8
+13:06:08   msw exit=0 ms=256 Result=PASS
+13:06:22   ddp exit=0 ms=7291 Result=COMPLETE
+13:06:46   bltx exit=0 ms=16447 Bpp=8 CasesBad=0 Result=PASS
+13:07:00   gdit exit=0 ms=7825 Result=DONE FillSolid256Us=45 CopyScreen256Us=58
+13:07:06   gdi exit=0 ms=7 Result=PASS
+13:07:19   ddtm exit=0 ms=4863 FillVideo512Ns=82588 VideoVideo512Ns=85144 Result=DONE
+13:07:42 round 26 800x600x16
+13:07:48   msw exit=0 ms=357 Result=PASS
+13:08:05   ddp exit=0 ms=7391 Result=COMPLETE
+13:08:45   bltx exit=0 ms=30812 Bpp=16 CasesBad=0 Result=PASS
+13:09:00   gdit exit=0 ms=7819 Result=DONE FillSolid256Us=135 CopyScreen256Us=136
+13:09:07   gdi exit=0 ms=8 Result=PASS
+13:09:19   ddtm exit=0 ms=4845 FillVideo512Ns=163483 VideoVideo512Ns=166720 Result=DONE
+13:09:45 round 27 1024x768x32
+13:09:51   msw exit=0 ms=532 Result=PASS
+13:10:05   ddp exit=0 ms=7612 Result=COMPLETE
+13:11:10   bltx exit=0 ms=57481 Bpp=32 CasesBad=0 Result=PASS
+13:11:27   gdit exit=0 ms=7813 Result=DONE FillSolid256Us=152 CopyScreen256Us=155
+13:11:35   gdi exit=0 ms=8 Result=PASS
+13:11:51   ddtm exit=0 ms=5647 FillVideo512Ns=325328 VideoVideo512Ns=329853 Result=DONE
+13:12:22   d32 exit=1 ms=21108 T16Result=FAIL Failures=0x00000003 Result=FAIL
+13:12:46 round 28 800x600x8
+13:12:53   msw exit=0 ms=259 Result=PASS
+13:13:07   ddp exit=0 ms=7431 Result=COMPLETE
+13:13:39   bltx exit=0 ms=26320 Bpp=8 CasesBad=0 Result=PASS
+13:13:55   gdit exit=0 ms=7835 Result=DONE FillSolid256Us=79 CopyScreen256Us=46
+13:14:01   gdi exit=0 ms=7 Result=PASS
+13:14:14   ddtm exit=0 ms=4920 FillVideo512Ns=82540 VideoVideo512Ns=85332 Result=DONE
+13:14:39 DONE rounds=28 bad=0 boot 48

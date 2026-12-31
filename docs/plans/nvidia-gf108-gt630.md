@@ -165,7 +165,8 @@ change of the run. Owed: a person's look, a game, a full-screen DOS box.
 ### Phase 4: the graphics engine and 2D
 
 - nouveau's GF108 register pack, FECS and GPCCS microcode, context image.
-- Fill, copy and colour fill through 902Dh; GDI acceleration.
+- Fill, copy and colour fill through 902Dh; GDI acceleration (measured and
+  not built, below).
 
 This is the riskiest phase: many writes in a fixed order, and a falcon
 that stops says little about why. Read the falcon's own status mailbox
@@ -191,8 +192,12 @@ exact, overlapping ones included. What it changes for the driver:
 this engine, byte-exact at three depths, V9XDDP complete. It needed no more
 memory than the copy engine had, and draws 8 and 16 bpp as 32 where it can.
 
-Left of this phase: GDI, then the gate's hour of desktop. Owed from here on:
-a person's look, a game, a full-screen DOS box.
+**GDI stays on the CPU**, measured 2026-12-31
+([record](../decisions/2026-12-31-gf108-gdi-stays-in-the-shadow.md)): it
+draws in the screen shadow, whose reads are up to 1,275 times as fast as the
+card's memory. The engine cannot draw there, and could save at most half of a
+large copy. The gate's hour of desktop ran the same day, so this phase is
+done. Owed: a person's look, a game, a full-screen DOS box.
 
 ### Phase 5: Direct3D 7, then pixel shader 1.1 and DirectX 8
 

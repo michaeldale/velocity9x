@@ -17,11 +17,12 @@ build identifier so exact guest-tested binaries remain traceable.
   1920x1080, 1600x1200 and 1280x960 right. Full-screen DOS windows are not covered, and
   no game has been run
   ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)).
-- **`ati` package, HP t630: games in 256 colours work** at 640x480, 800x600 and 1024x768.
+- **`ati` package, HP t630: games in 256 colours work** at 320x200, 320x240, 640x400,
+  640x480, 800x600 and 1024x768.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
-  should get them too; none has been tried. 640x400 is still missing, and
-  320x200 and 320x240 are not known to show a picture
+  should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
+  six sizes in another way, which has not run on one yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
