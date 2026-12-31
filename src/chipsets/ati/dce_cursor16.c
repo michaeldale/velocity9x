@@ -32,8 +32,8 @@
  * buffer, way 2 with bit 2 for an offset from its start. */
 extern void __far __pascal V9xPointerWrite(v9x_u16 offset, v9x_u32 value);
 extern v9x_u32 __far __pascal V9xEngineRead(v9x_u16 offset);
-extern void __far __pascal V9xShadowRow(v9x_u32 offset, v9x_u16 bytes, void __far *row,
-                                    v9x_u16 way);
+extern void __far __pascal V9xShadowRow(v9x_u32 offset, v9x_u16 bytes,
+                                         void __far *row, v9x_u16 way);
 #define V9X_POINTER_ROW_WAY 6u
 
 /* ddi.c. */
@@ -47,7 +47,7 @@ extern v9x_u16 V9X_LEAF_FAR v9x_pointer_screen(void);
 extern const V9X_HW16_DEVICE * V9X_LEAF_FAR v9x_ati_dce_display(
     v9x_u16 *second, v9x_u16 *wide);
 /* dce_window16.c: V9xEngineSel over the register window; task time only. */
-extern unsigned v9x_s16 V9X_LEAF_FAR v9x_dce_register_window(
+extern v9x_u16 V9X_LEAF_FAR v9x_dce_register_window(
     const V9X_HW16_DEVICE *device);
 
 /* CURSORSHAPE as GDI passes it, the AND mask and the XOR image behind. */
