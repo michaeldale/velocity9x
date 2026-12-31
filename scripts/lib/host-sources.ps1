@@ -30,6 +30,8 @@ function Get-V9xHostSourceNames {
         'src\common\vbios_panel.c',
         # The AtomBIOS VESA timing patch (route M on ATI).
         'src\common\atom_vesa.c',
+        # How a scaled mode sits in what the monitor is sent.
+        'src\common\image_fit.c',
         'src\common\mtrr.c',
         # The AtomBIOS command-table interpreter (Oland clocks).
         'src\common\atombios.c',
@@ -255,6 +257,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\soc15\gfx9_clear_state.c',
         # Cezanne DCN 2.1 flips: the address arithmetic, no I/O.
         'src\chipsets\ati\soc15\dcn21_scanout.c',
+        # Cezanne 256 colours: the palette's number formats and layout, no I/O.
+        'src\chipsets\ati\soc15\dcn21_palette.c',
+        'src\chipsets\ati\soc15\cezanne_palette16.c',
         # Cezanne DCN 2.1 overlay: where a rectangle lands, no I/O.
         'src\chipsets\ati\soc15\dcn21_overlay.c',
         # Cezanne depth buffers: GFX9's SW_4KB_Z layout, no I/O.
@@ -588,12 +593,15 @@ function Get-V9xHostSourceNames {
         'tests\host\test_sdma41.c',
         'tests\host\test_gfx9_cp.c',
         'tests\host\test_dcn21_scanout.c',
+        'tests\host\test_dcn21_palette.c',
+        'tests\host\test_cezanne_palette.c',
         'tests\host\test_dcn21_overlay.c',
         'tests\host\test_gfx9_zorder.c',
         'tests\host\test_gfx9_standard.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_atom_vesa.c',
+        'tests\host\test_image_fit.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
         'tests\host\test_shadow.c',

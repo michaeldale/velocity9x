@@ -60,6 +60,8 @@ unsigned int v9x_run_gfxhub9_tests(void);
 unsigned int v9x_run_sdma41_tests(void);
 unsigned int v9x_run_gfx9_cp_tests(void);
 unsigned int v9x_run_dcn21_scanout_tests(void);
+unsigned int v9x_run_dcn21_palette_tests(void);
+unsigned int v9x_run_cezanne_palette_tests(void);
 /* tests\host\test_dcn21_overlay.c: the DCN 2.1 overlay's placement on
  * M-VEYK4N's desktop and panel, same convention. */
 unsigned int v9x_run_dcn21_overlay_tests(void);
@@ -81,6 +83,7 @@ unsigned int v9x_run_vbios_panel_tests(void);
 /* tests\host\test_atom_vesa.c: the AtomBIOS VESA timing patch, route M on
  * ATI, same convention. */
 unsigned int v9x_run_atom_vesa_tests(void);
+unsigned int v9x_run_image_fit_tests(void);
 
 /* tests\host\test_mtrr.c: the write-combining decision, over the MSR states
  * ring 0 reports, same convention. */
@@ -1791,12 +1794,15 @@ int main(int argc, char **argv)
     failures += v9x_run_sdma41_tests();
     failures += v9x_run_gfx9_cp_tests();
     failures += v9x_run_dcn21_scanout_tests();
+    failures += v9x_run_dcn21_palette_tests();
+    failures += v9x_run_cezanne_palette_tests();
     failures += v9x_run_dcn21_overlay_tests();
     failures += v9x_run_gfx9_zorder_tests();
     failures += v9x_run_gfx9_standard_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_atom_vesa_tests();
+    failures += v9x_run_image_fit_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();
     failures += v9x_run_update_proto_tests();

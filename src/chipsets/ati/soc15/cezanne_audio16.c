@@ -37,6 +37,12 @@ extern unsigned long __far __pascal V9xEgAudioRmw(
 
 /* eg_audio16.c: the DCE4 rows' hook. */
 void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device);
+/* dce_fit16.c: the border of a mode the BIOS scales. */
+const char * V9X_LEAF_FAR v9x_dce_fit_after_mode_set(
+    const V9X_HW16_DEVICE *device);
+
+/* cezanne_palette16.c: out of 256 colours, if the last mode was. */
+void V9X_LEAF_FAR v9x_cezanne_palette_mode_set(void);
 
 #define V9X_CEZANNE_VENDOR        0x1002u
 #define V9X_CEZANNE_DEVICE        0x1638u
@@ -120,10 +126,13 @@ void V9X_LEAF_FAR v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device)
 {
     if (device != 0 && device->vendor_id == V9X_CEZANNE_VENDOR &&
         device->device_id == V9X_CEZANNE_DEVICE) {
+        v9x_cezanne_palette_mode_set();
         v9x_dcn21_audio_after_mode_set();
         return;
     }
     v9x_eg_audio_after_mode_set(device);
+    /* Nothing but where the BIOS is patched for a 4K monitor. */
+    (void)v9x_dce_fit_after_mode_set(device);
 }
 
 /* For cezanne_hw16.c's diagnostics (DisplayAudio=). */

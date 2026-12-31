@@ -73,6 +73,7 @@ EG_DEVICE_CEDAR         equ 68f9h
 EG_DEVICE_CAICOS        equ 6778h
 EG_DEVICE_JUNIPER       equ 68b8h
 EG_DEVICE_TRINITY       equ 9901h
+EG_DEVICE_TURKS         equ 675dh
 EG_CFG_BAR2            equ 18h
 EG_CFG_BAR2_HIGH        equ 1ch
 EG_MMIO_BYTES           equ 00020000h
@@ -209,6 +210,17 @@ EGWindows label dword
     dd 112a0h, 112a4h
     dd 112d4h, 112d8h
     dd 112f4h, 112fch
+    ; The scaler and border, and the output timing (V9XEGMM /fit,
+    ; docs\plans\ati-image-size.md): 6D00h-6D8Fh, 6E00h-6E3Fh, each display
+    ; controller's.
+    dd 6d00h, 6d90h
+    dd 6e00h, 6e40h
+    dd 7900h, 7990h
+    dd 7a00h, 7a40h
+    dd 10500h, 10590h
+    dd 10600h, 10640h
+    dd 11100h, 11190h
+    dd 11200h, 11240h
     ; Display audio (V9XEGMM /audio, docs\plans\display-audio-hdmi-dp.md
     ; Phase 0): the audio DTOs, the azalia pin registers DCE4 keeps as
     ; plain MMIO (evergreend.h; Linux radeon_audio.c dce4_funcs reads them
@@ -499,6 +511,8 @@ BeginProc EG_Capture
     cmp     ax, EG_DEVICE_CAICOS
     je      short EG_Capture_Not_Trinity
     cmp     ax, EG_DEVICE_JUNIPER
+    je      short EG_Capture_Not_Trinity
+    cmp     ax, EG_DEVICE_TURKS
     je      short EG_Capture_Not_Trinity
     or      EGResult[4], EG_ST_NOT_ACCEPTED
     jmp     EG_Capture_Done

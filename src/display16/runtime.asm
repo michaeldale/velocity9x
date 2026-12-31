@@ -5268,6 +5268,40 @@ V9xEgAudioRmwDone:
     retf    12
 V9XEGAUDIORMW ENDP
 
+; void FAR PASCAL V9xDcnWrite(DWORD offset, DWORD value)
+;
+; One 32-bit write through V9xEgAudioSel and no read, for the Cezanne's
+; palette (cezanne_palette16.c): its RAMs' data ports step on a read too,
+; so V9XEGAUDIORMW's would skip entries. Nothing without a selector or
+; for an offset that is unaligned or past the window. offset at [bp+10],
+; value at [bp+6].
+PUBLIC V9XDCNWRITE
+V9XDCNWRITE PROC FAR
+    push    bp
+    mov     bp, sp
+    push    eax
+    push    ebx
+    push    es
+
+    mov     bx, V9xEgAudioSel
+    or      bx, bx
+    je      short V9xDcnWriteDone
+    mov     es, bx
+    mov     ebx, dword ptr [bp+10]
+    test    ebx, 3
+    jnz     short V9xDcnWriteDone
+    cmp     ebx, 0001fffch
+    ja      short V9xDcnWriteDone
+    mov     eax, dword ptr [bp+6]
+    mov     es:[ebx], eax
+V9xDcnWriteDone:
+    pop     es
+    pop     ebx
+    pop     eax
+    pop     bp
+    retf    8
+V9XDCNWRITE ENDP
+
 LEAFCODE ENDS
 
 .code

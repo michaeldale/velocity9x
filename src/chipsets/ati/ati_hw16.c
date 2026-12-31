@@ -71,6 +71,9 @@ extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 extern const V9X_HW16_DEVICE v9x_rv515_m52_device;
 extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
 extern const V9X_HW16_DEVICE v9x_rv380_x600_device;
+/* cezanne_palette16.c. */
+void V9X_LEAF_FAR v9x_cezanne_palette_leave(void);
+
 /* cezanne_hw16.c: the register and window map's outcome. */
 void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
 /* carrizo_hw16.c: the SDMA engine hook's outcome. */
@@ -89,7 +92,7 @@ void v9x_oland_publish_diagnostics(v9x_hw16_write_fn write);
 /* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan, and the
  * Evergreen and GCN 1 cards' for a monitor past a single link. */
 void V9X_LEAF_FAR v9x_rv515_plan_timing(void);
-void V9X_LEAF_FAR v9x_ati_plan_wide(void);
+void V9X_LEAF_FAR v9x_ati_plan_wide(const V9X_HW16_DEVICE *device);
 extern const V9X_HW16_DEVICE v9x_mach64_vt3_device;
 extern const V9X_HW16_DEVICE v9x_mach64_vt4_device;
 extern const V9X_HW16_DEVICE v9x_ati_4754_device;
@@ -431,7 +434,7 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
         device == &v9x_evergreen_redwood_device ||
         device == &v9x_evergreen_turks_device ||
         v9x_ati_si_row(device)) {
-        v9x_ati_plan_wide();
+        v9x_ati_plan_wide(device);
     }
 }
 
@@ -560,5 +563,9 @@ const V9X_HW16_OPS v9x_hw16 = {
 #if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
     /* The AVIVO rows' LUT, as the gamma ramp's (ati_gamma16.c). */
     , v9x_ati_load_palette
+#endif
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
+    /* The Cezanne out of 256 colours; every other row: nothing to do. */
+    , v9x_cezanne_palette_leave
 #endif
 };

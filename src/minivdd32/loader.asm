@@ -819,6 +819,13 @@ V9xVbiosOffset   dd 0
 V9xVbiosPam      dd 0
 V9xVbiosRw       dd 0
 V9xVbiosSavedPam dd 0
+; The AMD write's saved state (V9xMini_Vbios_Amd_Write).
+V9xVbiosAmdOk    dd 0
+V9xVbiosAmdCr0   dd 0
+V9xVbiosAmdSysLow dd 0
+V9xVbiosAmdSysHigh dd 0
+V9xVbiosAmdFixLow dd 0
+V9xVbiosAmdFixHigh dd 0
 V9xVbiosOld      db V9X_VBIOS_MAX_BYTES dup (0)
 V9xVbiosNew      db V9X_VBIOS_MAX_BYTES dup (0)
 V9xVbiosAppliedLine db 'V9X-MINI vbios panel patch applied', 13, 10
@@ -8728,7 +8735,8 @@ ENDIF
 ; nothing. Shadow RAM is unlocked through the one PAM half the record names
 ; (0:0.0 config 91h or 92h, or 81h or 82h on Ivy Bridge and Haswell; bits
 ; 03h or 30h), written, flushed, read back, and the PAM register is restored to the
-; value it had.
+; value it had. On an AMD processor the record names the processor's own
+; register for the page instead (V9xMini_Vbios_Amd_Write).
 ;
 ; Device_Init only, ring 0, before any VM can run the BIOS. Never fails the
 ; init.
@@ -8748,6 +8756,18 @@ V9X_VBIOS_SLOT_FIRST   equ 160h         ; the panel slots' VBE numbers
 V9X_VBIOS_SLOT_LAST    equ 171h
 V9X_VBIOS_RW_LOW       equ 03h
 V9X_VBIOS_RW_HIGH      equ 30h
+; On an AMD processor the record's PP and MM are the processor's instead
+; (atom_vesa.h v9x_atom_vesa_lock): the low byte of the fixed-range MTRR, 268h
+; for C0000h-C7FFFh or 269h for C8000h-CFFFFh, and its RdMem and WrMem bits.
+V9X_VBIOS_AMD_LOW      equ 68h
+V9X_VBIOS_AMD_HIGH     equ 69h
+V9X_VBIOS_AMD_RW       equ 18h
+V9X_VBIOS_AMD_RDMEM    equ 10h
+V9X_VBIOS_AMD_WRMEM    equ 08h
+V9X_VBIOS_AMD_EXT_LAST equ 7            ; family 0Fh + 7 = 16h
+V9X_VBIOS_AMD_SYSCFG   equ 0C0010010h
+V9X_VBIOS_AMD_FIX_DRAM equ 40000h       ; MtrrFixDramEn
+V9X_VBIOS_AMD_FIX_MODIFY equ 80000h     ; MtrrFixDramModEn
 V9X_PCI_HOST_BRIDGE    equ 80000000h    ; bus 0, device 0, function 0
 V9X_VBIOS_VENDOR_INTEL equ 8086h
 V9X_VBIOS_CONFIG_ADDRESS equ 0cf8h      ; PCI configuration mechanism 1
@@ -8893,6 +8913,201 @@ V9xMini_Vbios_Patch_Done:
     ret
 EndProc V9xMini_Vbios_Patch
 
+; Whether the record's bytes can be written on this processor: an AMD one of
+; family 0Fh to 16h whose fixed-range MTRRs are on and say where C0000h's
+; reads and writes go. The record names the MSR its offset lies in, and one
+; 4 KiB page holds all its bytes. CF when any of that is not so.
+BeginProc V9xMini_Vbios_Amd_Check
+    pushad
+
+    ; CPUID at all: a drive can be moved to an older PC with its SYSTEM.INI.
+    pushfd
+    pop     eax
+    mov     ecx, eax
+    xor     eax, 200000h                ; EFLAGS.ID
+    push    eax
+    popfd
+    pushfd
+    pop     eax
+    push    ecx
+    popfd
+    xor     eax, ecx
+    test    eax, 200000h
+    jz      V9xMini_Vbios_Amd_No
+
+    xor     eax, eax
+    cpuid
+    cmp     ebx, 68747541h              ; "AuthenticAMD"
+    jne     V9xMini_Vbios_Amd_No
+    cmp     edx, 69746E65h
+    jne     V9xMini_Vbios_Amd_No
+    cmp     ecx, 444D4163h
+    jne     V9xMini_Vbios_Amd_No
+
+    mov     eax, 1
+    cpuid
+    and     edx, 1020h                  ; MSR and MTRR
+    cmp     edx, 1020h
+    jne     V9xMini_Vbios_Amd_No
+    mov     ebx, eax
+    shr     ebx, 8
+    and     ebx, 0Fh
+    cmp     ebx, 0Fh                    ; K8 and later
+    jne     short V9xMini_Vbios_Amd_No
+    shr     eax, 20
+    and     eax, 0FFh
+    cmp     eax, V9X_VBIOS_AMD_EXT_LAST
+    ja      short V9xMini_Vbios_Amd_No
+
+    mov     ecx, 0FEh                   ; MTRRcap
+    rdmsr
+    test    eax, 100h                   ; FIX
+    jz      short V9xMini_Vbios_Amd_No
+    mov     ecx, 2FFh                   ; MTRRdefType
+    rdmsr
+    and     eax, 0C00h                  ; E and FE
+    cmp     eax, 0C00h
+    jne     short V9xMini_Vbios_Amd_No
+    mov     ecx, V9X_VBIOS_AMD_SYSCFG
+    rdmsr
+    test    eax, V9X_VBIOS_AMD_FIX_DRAM
+    jz      short V9xMini_Vbios_Amd_No
+
+    mov     eax, V9xVbiosOffset
+    mov     ecx, eax
+    shr     ecx, 15
+    add     ecx, V9X_VBIOS_AMD_LOW
+    cmp     ecx, V9xVbiosPam
+    jne     short V9xMini_Vbios_Amd_No
+    mov     ecx, eax
+    add     ecx, V9xVbiosLen
+    dec     ecx
+    xor     eax, ecx
+    test    eax, 0F000h
+    jnz     short V9xMini_Vbios_Amd_No
+
+    popad
+    clc
+    ret
+V9xMini_Vbios_Amd_No:
+    popad
+    stc
+    ret
+EndProc V9xMini_Vbios_Amd_Check
+
+; Flush the whole TLB, global pages included: it may hold the page's old
+; routing. V9xMini_Pat_Flush_Tlb goes by flags not collected yet here.
+; Interrupts are off. Changes EAX and EDX.
+BeginProc V9xMini_Vbios_Amd_Tlb
+    mov     eax, cr4
+    test    eax, 80h                    ; PGE
+    jz      short V9xMini_Vbios_Amd_Cr3
+    mov     edx, eax
+    and     eax, NOT 80h
+    mov     cr4, eax
+    mov     cr4, edx
+V9xMini_Vbios_Amd_Cr3:
+    mov     eax, cr3
+    mov     cr3, eax
+    ret
+EndProc V9xMini_Vbios_Amd_Tlb
+
+; EBP = the bytes in the ROM's window. Writes V9xVbiosNew there with the one
+; page's writes sent to memory, and puts everything back. ZF when the bytes
+; read back.
+;
+; Only a page whose reads already come from memory is opened: where they come
+; from the ROM chip there is no shadow, and opening it would write to memory
+; nobody reads. The caches are off (no-fill) for the whole of it, so nothing
+; is held under a routing that has changed and the read back is of memory.
+; Only this core is changed, and only this core writes.
+BeginProc V9xMini_Vbios_Amd_Write
+    pushad
+    mov     V9xVbiosAmdOk, 0
+    pushfd
+    cli
+    mov     eax, cr0
+    mov     V9xVbiosAmdCr0, eax
+    and     eax, NOT 20000000h          ; NW off
+    or      eax, 40000000h              ; CD on
+    mov     cr0, eax
+    wbinvd
+
+    ; The routing bits read as zero, and are not written, until SYSCFG says so.
+    mov     ecx, V9X_VBIOS_AMD_SYSCFG
+    rdmsr
+    mov     V9xVbiosAmdSysLow, eax
+    mov     V9xVbiosAmdSysHigh, edx
+    or      eax, V9X_VBIOS_AMD_FIX_MODIFY
+    wrmsr
+
+    mov     ebx, V9xVbiosPam
+    add     ebx, 200h                   ; the MSR
+    mov     ecx, ebx
+    rdmsr
+    mov     V9xVbiosAmdFixLow, eax
+    mov     V9xVbiosAmdFixHigh, edx
+
+    ; The page's byte: 0 to 3 in EAX, 4 to 7 in EDX.
+    mov     ecx, V9xVbiosOffset
+    shr     ecx, 12
+    and     ecx, 7
+    mov     esi, V9X_VBIOS_AMD_RDMEM
+    mov     edi, V9X_VBIOS_AMD_WRMEM
+    cmp     ecx, 4
+    jae     short V9xMini_Vbios_Amd_High
+    shl     ecx, 3
+    shl     esi, cl
+    shl     edi, cl
+    test    eax, esi
+    jz      short V9xMini_Vbios_Amd_Restore
+    or      eax, edi
+    jmp     short V9xMini_Vbios_Amd_Open
+V9xMini_Vbios_Amd_High:
+    sub     ecx, 4
+    shl     ecx, 3
+    shl     esi, cl
+    shl     edi, cl
+    test    edx, esi
+    jz      short V9xMini_Vbios_Amd_Restore
+    or      edx, edi
+V9xMini_Vbios_Amd_Open:
+    mov     ecx, ebx
+    wrmsr
+    call    V9xMini_Vbios_Amd_Tlb
+
+    cld
+    mov     esi, OFFSET32 V9xVbiosNew
+    mov     edi, ebp
+    mov     ecx, V9xVbiosLen
+    rep     movsb
+    wbinvd
+    mov     esi, ebp
+    mov     edi, OFFSET32 V9xVbiosNew
+    mov     ecx, V9xVbiosLen
+    repe    cmpsb
+    jne     short V9xMini_Vbios_Amd_Restore
+    mov     V9xVbiosAmdOk, 1
+
+V9xMini_Vbios_Amd_Restore:
+    mov     ecx, ebx
+    mov     eax, V9xVbiosAmdFixLow
+    mov     edx, V9xVbiosAmdFixHigh
+    wrmsr
+    mov     ecx, V9X_VBIOS_AMD_SYSCFG
+    mov     eax, V9xVbiosAmdSysLow
+    mov     edx, V9xVbiosAmdSysHigh
+    wrmsr
+    wbinvd
+    call    V9xMini_Vbios_Amd_Tlb
+    mov     eax, V9xVbiosAmdCr0
+    mov     cr0, eax
+    popfd
+    popad
+    cmp     V9xVbiosAmdOk, 1
+    ret
+EndProc V9xMini_Vbios_Amd_Write
+
 ; EDI = the record's key, EBX = its byte count (18, 8, 20, 26 or 2). Sets
 ; V9xVbiosApplied to 1 when the bytes were written or were there already.
 BeginProc V9xMini_Vbios_Apply
@@ -8939,6 +9154,10 @@ V9xMini_Vbios_Measured:
     je      short V9xMini_Vbios_Pam_Ok
     cmp     al, V9X_VBIOS_PAM_LOW_G7
     je      short V9xMini_Vbios_Pam_Ok
+    cmp     al, V9X_VBIOS_AMD_LOW
+    je      short V9xMini_Vbios_Pam_Ok
+    cmp     al, V9X_VBIOS_AMD_HIGH
+    je      short V9xMini_Vbios_Pam_Ok
     cmp     al, V9X_VBIOS_PAM_HIGH_G7
     jne     V9xMini_Vbios_Bad
 V9xMini_Vbios_Pam_Ok:
@@ -8949,6 +9168,8 @@ V9xMini_Vbios_Pam_Ok:
     call    V9xMini_Hex_Byte
     jc      V9xMini_Vbios_Bad
     cmp     al, V9X_VBIOS_RW_LOW
+    je      short V9xMini_Vbios_Rw_Ok
+    cmp     al, V9X_VBIOS_AMD_RW
     je      short V9xMini_Vbios_Rw_Ok
     cmp     al, V9X_VBIOS_RW_HIGH
     jne     V9xMini_Vbios_Bad
@@ -8972,12 +9193,23 @@ V9xMini_Vbios_Rw_Ok:
     cmp     eax, V9X_VBIOS_ROM_BYTES
     ja      V9xMini_Vbios_Bad
 
-    ; The PAM layout is Intel's: an Intel host bridge or nothing.
+    cmp     V9xVbiosRw, V9X_VBIOS_AMD_RW
+    jne     short V9xMini_Vbios_Intel
+    call    V9xMini_Vbios_Amd_Check
+    jc      V9xMini_Vbios_Bad
+    jmp     short V9xMini_Vbios_Map
+
+V9xMini_Vbios_Intel:
+    ; The PAM layout is Intel's: an Intel host bridge or nothing, and no AMD
+    ; register taken for one of its.
+    cmp     V9xVbiosPam, V9X_VBIOS_PAM_LOW_G7
+    jb      V9xMini_Vbios_Bad
     mov     eax, V9X_PCI_HOST_BRIDGE
     call    V9xMini_Vbios_Cfg_Read
     cmp     ax, V9X_VBIOS_VENDOR_INTEL
     jne     V9xMini_Vbios_Bad
 
+V9xMini_Vbios_Map:
     VMMcall _MapPhysToLinear,<V9X_VBIOS_ROM_PHYS,V9X_VBIOS_ROM_BYTES,0>
     cmp     eax, 0FFFFFFFFh
     je      V9xMini_Vbios_Bad
@@ -9002,6 +9234,13 @@ V9xMini_Vbios_Rw_Ok:
     jmp     V9xMini_Vbios_Report
 
 V9xMini_Vbios_Write:
+    cmp     V9xVbiosRw, V9X_VBIOS_AMD_RW
+    jne     short V9xMini_Vbios_Write_Pam
+    call    V9xMini_Vbios_Amd_Write
+    jne     V9xMini_Vbios_Readback
+    jmp     V9xMini_Vbios_Written
+
+V9xMini_Vbios_Write_Pam:
     ; Open the one half read-write: OR its two bits into the PAM byte, in the
     ; dword config cycle that holds it.
     mov     eax, V9xVbiosPam
@@ -9039,6 +9278,7 @@ V9xMini_Vbios_Write:
     popfd
     jne     short V9xMini_Vbios_Readback
 
+V9xMini_Vbios_Written:
     mov     V9xVbiosApplied, 1
     mov     esi, OFFSET32 V9xVbiosAppliedLine
     mov     ecx, V9xVbiosAppliedLineLength

@@ -1,6 +1,9 @@
 # Radeon: choose how a smaller mode fills the screen
 
-Date: 2026-12-24. Status: **proposed, nothing built, nothing run.**
+Date: 2026-12-24. Status: **proposed; no size option is built.** The two border
+registers and the arithmetic are in use since 2026-12-31 for one case, a BIOS patched
+for a 4K monitor, and read and written on an HD 7570: the scale ratio follows them
+([record](../decisions/2026-12-31-route-m-hd7570-4k-run.md)).
 
 GitHub issue 82 asks for this on Radeon cards whose BIOS always sends the
 monitor 1920x1080: a 1:1 picture, a full-height picture with the right
