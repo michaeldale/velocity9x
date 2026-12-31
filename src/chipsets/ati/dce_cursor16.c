@@ -45,9 +45,10 @@ extern V9X_DIB_ENGINE FAR *v9x_driver_pdevice;
 extern DWORD v9x_active_visible_bytes;
 
 /* ati_gamma16.c: the active chip when it has this display engine, else 0,
- * and where its second controller's registers are from the first's. */
+ * where its second controller's registers are from the first's, and whether
+ * the image's lines are 128 pixels long. */
 extern const V9X_HW16_DEVICE * V9X_LEAF_FAR v9x_ati_dce_display(
-    WORD *second);
+    WORD *second, WORD *wide);
 /* dce_window16.c: V9xEngineSel over the register window; task time only. */
 extern unsigned short V9X_LEAF_FAR v9x_dce_register_window(
     const V9X_HW16_DEVICE *device);
@@ -79,6 +80,7 @@ static volatile WORD v9x_pointer_busy;
 static volatile short v9x_pointer_x;
 static volatile short v9x_pointer_y;
 static DWORD v9x_pointer_row[V9X_DCE_CURSOR_SIDE];
+static WORD v9x_pointer_wide;
 static const char *v9x_pointer_state = "none";
 
 const char FAR * V9X_LEAF_FAR v9x_cursor_state_text(void)
@@ -119,7 +121,8 @@ static void v9x_pointer_off(void)
 static WORD v9x_pointer_ready(void)
 {
     WORD second;
-    const V9X_HW16_DEVICE *device = v9x_ati_dce_display(&second);
+    const V9X_HW16_DEVICE *device = v9x_ati_dce_display(&second,
+                                                        &v9x_pointer_wide);
 
     if (device == 0 || v9x_dce_register_window(device) == 0u) {
         v9x_pointer_state = "no-engine";
@@ -141,6 +144,7 @@ static WORD v9x_pointer_ready(void)
 static void v9x_pointer_on(void)
 {
     DWORD image = v9x_dce_cursor_offset(v9x_active_visible_bytes);
+    DWORD line = image;
     WORD row;
     short x;
     short y;
@@ -148,9 +152,17 @@ static void v9x_pointer_on(void)
     v9x_pointer_off();
     for (row = 0u; row < V9X_DCE_CURSOR_SIDE; ++row) {
         v9x_dce_cursor_row(&v9x_pointer_shape, row, v9x_pointer_row);
-        V9xShadowRow(image + V9X_LEAF_MUL16(row, V9X_DCE_CURSOR_ROW_BYTES),
-                     V9X_DCE_CURSOR_ROW_BYTES, (void FAR *)v9x_pointer_row,
-                     V9X_POINTER_ROW_WAY);
+        V9xShadowRow(line, V9X_DCE_CURSOR_ROW_BYTES,
+                     (void FAR *)v9x_pointer_row, V9X_POINTER_ROW_WAY);
+        line += V9X_DCE_CURSOR_ROW_BYTES;
+        if (v9x_pointer_wide != 0u) {
+            /* The line's other half: a row past the shape is clear. */
+            v9x_dce_cursor_row(&v9x_pointer_shape, V9X_DCE_CURSOR_SIDE,
+                               v9x_pointer_row);
+            V9xShadowRow(line, V9X_DCE_CURSOR_ROW_BYTES,
+                         (void FAR *)v9x_pointer_row, V9X_POINTER_ROW_WAY);
+            line += V9X_DCE_CURSOR_ROW_BYTES;
+        }
     }
 
     v9x_pointer_busy = 1u;
@@ -160,7 +172,9 @@ static void v9x_pointer_on(void)
     V9xPointerWrite(V9X_DCE_CUR_SURFACE_ADDRESS,
                     (V9xEngineRead(V9X_DCE_GRPH_PRIMARY) &
                      V9X_DCE_FRAME_BUFFER_MASK) + image);
-    V9xPointerWrite(V9X_DCE_CUR_SIZE, V9X_DCE_CURSOR_SIZE_VALUE);
+    V9xPointerWrite(V9X_DCE_CUR_SIZE,
+                    v9x_pointer_wide != 0u ? V9X_DCE_CURSOR_SIZE_WIDE
+                                           : V9X_DCE_CURSOR_SIZE_VALUE);
     V9xPointerWrite(V9X_DCE_CUR_UPDATE, 0ul);
     /* The mouse interrupt leaves the registers alone meanwhile, so again
      * when it moved. */
@@ -256,8 +270,9 @@ void FAR PASCAL V9xCursorRestore(void)
 DWORD V9X_LEAF_FAR v9x_pointer_heap_start(DWORD visible)
 {
     WORD second;
+    WORD wide;
 
-    if (v9x_ati_dce_display(&second) == 0) {
+    if (v9x_ati_dce_display(&second, &wide) == 0) {
         return visible;
     }
     return v9x_dce_cursor_offset(visible) + V9X_DCE_CURSOR_BYTES;

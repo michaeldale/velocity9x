@@ -38,12 +38,17 @@
 #define V9X_DCE_GRPH_PRIMARY_HIGH       0x681cu
 #define V9X_DCE_FRAME_BUFFER_MASK       0xf0000000ul
 
-/* The image: 64 x 64 pixels of 4 bytes, on a page of its own behind the
- * screen; DirectDraw's heap starts after it. */
+/* The image: 64 rows of 4-byte pixels, on a page of its own behind the
+ * screen; DirectDraw's heap starts after it. Its lines are 64 pixels long up
+ * to DCE 6 and 128 from DCE 8 on, whatever CUR_SIZE says. MEASURED on the
+ * t630 (DCE 11, 2026-12-31, PTRSCAN): with lines of 64, row 10 was shown as
+ * row 5. DCE 8 is by Linux, whose pointers are 128 wide from there on
+ * (CIK_CURSOR_WIDTH), and is set up as Linux does it. */
 #define V9X_DCE_CURSOR_SIDE             64u
 #define V9X_DCE_CURSOR_ROW_BYTES        256u
-#define V9X_DCE_CURSOR_BYTES            0x4000ul
+#define V9X_DCE_CURSOR_BYTES            0x8000ul
 #define V9X_DCE_CURSOR_SIZE_VALUE       0x003f003ful
+#define V9X_DCE_CURSOR_SIZE_WIDE        0x007f003ful
 
 /* Where the image is for a screen of VISIBLE bytes. */
 v9x_u32 V9X_LEAF_FAR v9x_dce_cursor_offset(v9x_u32 visible);
