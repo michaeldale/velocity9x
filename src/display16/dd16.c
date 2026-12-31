@@ -328,7 +328,6 @@ static DWORD v9x_dd_fourcc16[3] = {
 #endif
 static V9X_DDHAL_DDPALETTECALLBACKS v9x_dd_palette_callbacks16;
 static V9X_VIDMEM v9x_dd_heap16[2];
-static V9X_DDHALMODEINFO v9x_dd_modes16[V9X_DD_MODE_COUNT];
 
 static void v9x_dd_copy(void FAR *destination, const void FAR *source,
                         WORD bytes)
@@ -1154,7 +1153,6 @@ static void v9x_dd_refresh_info(void)
 WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
 {
     WORD result;
-    WORD index;
 
     if (v9x_dd_set_info == 0) {
         v9x_dd_trace("setinfo-callback-missing");
@@ -1164,9 +1162,8 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         return 0u;
     }
     v9x_dd_trace_event(V9X_TRACE_DD16_CREATEOBJECT, (DWORD)reset);
-    /* Refill on every driver-object refresh, not just at allocation: a live
-     * mode switch can move the desktop onto a row the previous subset cut,
-     * and the fill is what guarantees the active row a slot. */
+    /* Refill on every driver-object refresh, not just at allocation, so the
+     * list is what the display driver publishes now. */
     v9x_dd_fill_modes(v9x_dd_shared);
     v9x_dd_refresh_framebuffer();
     v9x_dd_refresh_info();
@@ -1177,8 +1174,9 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         return 0u;
     }
     /* DDRAW16 retains these 16:16 tables after SetInfo. Keep them in the
-     * display driver's DGROUP exactly like the Windows 98 S3 sample; the
-     * separately allocated shared selector remains only 16/32-bit state. */
+     * display driver's DGROUP like the Windows 98 S3 sample, but for the
+     * execute-buffer table and the mode list: the shared block's selector
+     * lives as long as the driver. */
     v9x_dd_copy(&v9x_dd_info16, &v9x_dd_shared->info,
                 sizeof(v9x_dd_info16));
     v9x_dd_copy(&v9x_dd_callbacks16, &v9x_dd_shared->dd_callbacks,
@@ -1191,10 +1189,6 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
                 sizeof(v9x_dd_palette_callbacks16));
     v9x_dd_copy(&v9x_dd_heap16[0], &v9x_dd_shared->heaps[0],
                 sizeof(v9x_dd_heap16));
-    for (index = 0u; index < (WORD)v9x_dd_shared->mode_count; ++index) {
-        v9x_dd_copy(&v9x_dd_modes16[index], &v9x_dd_shared->modes[index],
-                    sizeof(v9x_dd_modes16[index]));
-    }
     v9x_dd_info16.lpDDCallbacks = &v9x_dd_callbacks16;
     v9x_dd_info16.lpDDSurfaceCallbacks = &v9x_dd_surface_callbacks16;
     v9x_dd_info16.lpDDPaletteCallbacks = &v9x_dd_palette_callbacks16;
@@ -1215,7 +1209,9 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
     }
 #endif
     v9x_dd_info16.vmiData.pvmList = &v9x_dd_heap16[0];
-    v9x_dd_info16.lpModeInfo = &v9x_dd_modes16[0];
+    /* The mode list in place, as the execute-buffer table above: a copy of
+     * all 64 rows put intel-gma's DGROUP over its budget. */
+    v9x_dd_info16.lpModeInfo = &v9x_dd_shared->modes[0];
     v9x_dd_info16.hInstance =
         (DWORD)SELECTOROF((LPVOID)&v9x_dd_info16);
 
