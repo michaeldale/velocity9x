@@ -786,7 +786,7 @@ static void v9x_shadow_keep_under(short x, short y, short hot_x, short hot_y,
 
     if (v9x_flip_under == 0 || v9x_flip_draws == 0 || v9x_flip_newest == 0 ||
         *v9x_flip_draws == 0ul || width == 0u || height == 0u ||
-        (bytes != 2u && bytes != 4u)) {
+        (bytes != 1u && bytes != 2u && bytes != 4u)) {
         return;
     }
     if (slot >= V9X_FLIP_CURSOR_PAGES) {
