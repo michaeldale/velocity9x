@@ -1518,7 +1518,7 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). The restore is a CPU
  * write into the page that has left the screen, made where the flip is found
  * done, which every draw into that page waits for; engines
- * that queue their flips draw no cursor and keep nothing.
+ * that queue theirs get it later (v9x_flip_cursor_before_show).
  *
  * Drawn from the shared block itself, not a copy: the structure is 4,372
  * bytes, over this DLL's stack-frame limit, and a static copy would be as
@@ -1531,10 +1531,14 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * are on screen, in the shared block (V9X_DD_SHARED.flip_cursor_under): the
  * 16-bit side puts it back first when GDI's pointer moves in such a page
  * meanwhile. Two pages, as the monitor is sent the page before until a flip
- * is done; v9x_flip_cursor_newest is the one last drawn. Only the process
+ * is done; flip_cursor_newest is the one last drawn. Only the process
  * holding exclusive mode flips.
  */
-static DWORD v9x_flip_cursor_newest = 0ul;
+
+/* A queued flip's page has its cursor owed until the card has drawn it
+ * (v9x_flip_cursor_before_show). */
+static int v9x_flip_cursor_owed = 0;
+static DWORD v9x_flip_cursor_owed_offset = 0ul;
 
 static int v9x_flip_cursor_is_kept(void)
 {
@@ -1551,7 +1555,9 @@ static int v9x_flip_cursor_is_kept(void)
  * program's. */
 static void v9x_flip_cursor_drop(void)
 {
+    v9x_flip_cursor_owed = 0;
     if (v9x_hal != 0) {
+        v9x_hal->flip_cursor_draws = 0ul;
         v9x_hal->flip_cursor_under[0].saved = 0ul;
         v9x_hal->flip_cursor_under[1].saved = 0ul;
     }
@@ -1576,7 +1582,7 @@ static void v9x_flip_cursor_settled(void)
         return;
     }
     if (v9x_flip_cursor_settle(
-            v9x_hal->flip_cursor_under, v9x_flip_cursor_newest,
+            v9x_hal->flip_cursor_under, v9x_hal->flip_cursor_newest,
             (v9x_u8 *)v9x_hal->fb.linear_base, v9x_hal->fb.pitch,
             v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
             v9x_hal->fb.height) != 0ul) {
@@ -1588,8 +1594,13 @@ static void v9x_flip_cursor_settled(void)
 /* Both pages' cursors out: no page of the program's stays on screen. */
 static void v9x_flip_cursor_put_back(void)
 {
+    v9x_flip_cursor_owed = 0;
+    if (v9x_hal == 0) {
+        return;
+    }
+    v9x_hal->flip_cursor_draws = 0ul;
     v9x_flip_cursor_settled();
-    v9x_flip_cursor_newest ^= 1ul;
+    v9x_hal->flip_cursor_newest ^= 1ul;
     v9x_flip_cursor_settled();
 }
 
@@ -1604,7 +1615,7 @@ static void v9x_flip_cursor_into(DWORD offset)
      * such refresh (M-VEYK4N, 2026-12-30). */
     if (v9x_hal != 0 && v9x_hal->fb.linear_base != 0ul) {
         v9x_flip_cursor_retire(
-            v9x_hal->flip_cursor_under, &v9x_flip_cursor_newest,
+            v9x_hal->flip_cursor_under, &v9x_hal->flip_cursor_newest,
             (v9x_u8 *)v9x_hal->fb.linear_base, offset, v9x_hal->fb.pitch,
             v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
             v9x_hal->fb.height);
@@ -1637,12 +1648,31 @@ static void v9x_flip_cursor_into(DWORD offset)
                                    v9x_hal->fb.width, v9x_hal->fb.height);
         return;
     }
-    v9x_hal->flip_cursor_under[v9x_flip_cursor_newest].offset = offset;
+    v9x_hal->flip_cursor_under[v9x_hal->flip_cursor_newest].offset = offset;
     (void)v9x_flip_cursor_draw_saving(
-        cursor, &v9x_hal->flip_cursor_under[v9x_flip_cursor_newest],
+        cursor, &v9x_hal->flip_cursor_under[v9x_hal->flip_cursor_newest],
         (v9x_u8 *)(v9x_hal->fb.linear_base + offset), v9x_hal->fb.pitch,
         v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
         v9x_hal->fb.height);
+}
+
+/*
+ * A queued flip's page is drawn, and its address is about to be given to the
+ * display (eg_scanout.c): the one moment its cursor can go in, after the
+ * card's last pixel and before the monitor's first. At the Flip call itself
+ * the card may still be drawing, which is why the queued cards had no pointer
+ * there at all (docs\issues\2026-12-30-pointer-over-flipped-pages-square-and-
+ * missing.md). The pixels under it are read from the page, so the caller has
+ * made the card's writes visible to the CPU.
+ */
+void v9x_flip_cursor_before_show(void)
+{
+    if (!v9x_flip_cursor_owed) {
+        return;
+    }
+    v9x_flip_cursor_owed = 0;
+    v9x_flip_cursor_into(v9x_flip_cursor_owed_offset);
+    v9x_wc_drain();
 }
 
 /*
@@ -1999,7 +2029,13 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
             v9x_flip_cursor_put_back();
         } else if (!queued) {
             v9x_flip_cursor_into(offset);
+        } else if (v9x_eg_flip_queues()) {
+            /* These hand the page over themselves, once it is drawn. */
+            v9x_flip_cursor_owed_offset = offset;
+            v9x_flip_cursor_owed = 1;
         }
+        v9x_hal->flip_cursor_draws =
+            !logo && (!queued || v9x_eg_flip_queues()) ? 1ul : 0ul;
         v9x_wc_drain();
         /* The DirectDraw object a scanout may take a block from for an
          * unsynced flip (Haswell's copy target, hsw_scanout.c). */
@@ -2014,6 +2050,8 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
         }
         if (!logo && !(novsync != V9X_FALSE ? v9x_set_display_start_now(offset)
                                             : v9x_set_display_start(offset))) {
+            v9x_flip_cursor_owed = 0;
+            v9x_hal->flip_cursor_draws = 0ul;
             v9x_flip_cursor_settled();
             data->ddRVal = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.flip_declined;
@@ -3299,6 +3337,8 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
         return &v9x_engine32_nv50;
     case V9X_DD_ENGINE_TYPE_GA102:
         return &v9x_engine32_ga102;
+    case V9X_DD_ENGINE_TYPE_GF100:
+        return v9x_gf108_offered() ? &v9x_engine32_gf108 : 0;
     case V9X_DD_ENGINE_TYPE_ATI_RV280:
         return &v9x_engine32_rv280;
     case V9X_DD_ENGINE_TYPE_NV34:

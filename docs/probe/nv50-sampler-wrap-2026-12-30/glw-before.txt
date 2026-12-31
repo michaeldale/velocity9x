@@ -1,0 +1,11 @@
+Velocity9x | Velocity9x GeForce 9500 GT | 1.1.0
+all repeat                                   clamped that should repeat 0 of 2304 | repeats that should clamp 0 of 0 | not drawn 0, other 0 | frames with a fault 0 of 12
+all clamp                                    clamped that should repeat 0 of 0 | repeats that should clamp 0 of 2304 | not drawn 0, other 0 | frames with a fault 0 of 12
+one repeats, one clamps, two textures        clamped that should repeat 0 of 1152 | repeats that should clamp 1152 of 1152 | not drawn 0, other 0 | frames with a fault 12 of 12
+one repeats, one clamps, one texture         clamped that should repeat 0 of 1152 | repeats that should clamp 1152 of 1152 | not drawn 0, other 0 | frames with a fault 12 of 12
+one repeats, one clamps, 64 textures, mips   clamped that should repeat 64 of 1152 | repeats that should clamp 1056 of 1152 | not drawn 0, other 0 | frames with a fault 12 of 12
+half the frame repeats, then half clamps     clamped that should repeat 0 of 1152 | repeats that should clamp 1152 of 1152 | not drawn 0, other 0 | frames with a fault 12 of 12
+no second texture unit
+one frame repeats, the next clamps           clamped that should repeat 0 of 1152 | repeats that should clamp 0 of 1152 | not drawn 0, other 0 | frames with a fault 0 of 12
+glGetError 0
+RESULT DONE

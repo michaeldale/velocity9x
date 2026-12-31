@@ -385,3 +385,47 @@ v9x_u32 v9x_d3d_i9xx_volume_offset(const struct v9x_d3d_i9xx_voltree *tree,
                tree->pitch +
            z % per_row * tree->across[level];
 }
+
+v9x_u16 v9x_d3d_i9xx_layout_volume_locked(
+    v9x_u32 width, v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+    v9x_u16 stacked, v9x_u32 texel_bytes, struct v9x_d3d_i9xx_voltree *tree,
+    v9x_u32 *sampled)
+{
+    v9x_u32 slices = depth;
+    v9x_u32 level;
+
+    if (tree == 0 || sampled == 0) {
+        return V9X_FALSE;
+    }
+    *sampled = 0ul;
+    if (v9x_d3d_i9xx_layout_volume(width, height, depth, levels, stacked,
+                                   texel_bytes, tree) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    *sampled = levels;
+    if (stacked != V9X_FALSE || levels == 1ul) {
+        return V9X_TRUE;
+    }
+
+    *sampled = 1ul;
+    tree->rows = tree->down[0] * depth;
+    for (level = 1ul; level < levels; ++level) {
+        height = v9x_d3d_i9xx_dx9_half(height);
+        slices = v9x_d3d_i9xx_dx9_half(slices);
+        tree->first_row[level] = tree->rows;
+        tree->across[level] = 0ul;
+        tree->per_row[level] = 1ul;
+        tree->down[level] = height;
+        tree->rows += slices * height;
+    }
+    return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_i9xx_volume_slice_pitch(
+    const struct v9x_d3d_i9xx_voltree *tree, v9x_u32 level)
+{
+    if (tree == 0 || level >= tree->levels || tree->per_row[level] != 1ul) {
+        return 0ul;
+    }
+    return tree->down[level] * tree->pitch;
+}

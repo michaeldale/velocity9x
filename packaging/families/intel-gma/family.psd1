@@ -438,6 +438,12 @@
                 @{ DeviceId = '0152'
                    Name = 'Intel HD Graphics 2500 (Ivy Bridge)'
                    DeviceDesc = 'Velocity9x Intel HD Graphics 2500 (Ivy Bridge)' }
+                # The same GT1 behind a laptop's panel. From one DOS survey
+                # (report V9X-9AZES8); not run:
+                # docs\decisions\2026-12-31-ivybridge-gt1-mobile-0156.md.
+                @{ DeviceId = '0156'
+                   Name = 'Intel HD Graphics (Ivy Bridge GT1 mobile)'
+                   DeviceDesc = 'Velocity9x Intel HD Graphics (Ivy Bridge GT1 mobile)' }
             )
         }
         @{
@@ -528,6 +534,8 @@
             @{ Name = 'panel16'; Path = 'src\display16\panel16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'gm45_panel'; Path = 'src\chipsets\intel\gm45_panel.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'hsw_panel'; Path = 'src\chipsets\intel\hsw\hsw_panel.c'; CodeSegment = 'LEAFCODE' }
+            # The gamma ramp's palette, through the same accessors.
+            @{ Name = 'hsw_gamma'; Path = 'src\chipsets\intel\hsw\hsw_gamma.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_hsw_mmio16'; Path = 'src\display16\intel_hsw_mmio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_panel16'; Path = 'src\display16\intel_panel16.c'; CodeSegment = 'LEAFCODE' }
             # The after_mode_set hook: Haswell's scanout back to the desktop
@@ -614,6 +622,8 @@
                     'V9X_HW16_PANEL_CONTROLS',
                     # The after_mode_set hook (hw16.h): intel_scanout16.c.
                     'V9X_HW16_AFTER_MODE_SET',
+                    # load_gamma reaches its registers itself (ddi.c).
+                    'V9X_GAMMA_OWN_WINDOW',
                     # The SetCursor/MoveCursor entries are cursor16.c's.
                     'V9X_HW_CURSOR',
                     # Phase 5's sequencer and its submit path. Both are now
@@ -672,7 +682,7 @@
         Include = $false
         Folder = 'INTELGMA'
         Order = 4
-        HardwareIdHint = 'PCI 8086:27AE, 8086:27A2, 8086:2772, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0A0E, 8086:0162, 8086:0166, 8086:0152, 8086:0112, 8086:0122 or 8086:0126 exactly'
+        HardwareIdHint = 'PCI 8086:27AE, 8086:27A2, 8086:2772, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0A0E, 8086:0162, 8086:0166, 8086:0152, 8086:0156, 8086:0112, 8086:0122 or 8086:0126 exactly'
     }
 
     Vm = @{

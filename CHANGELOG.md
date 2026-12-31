@@ -4,13 +4,72 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.14.0 - not yet released
+## 1.15.0 - not yet released
 
-- **`ati` package: the Mobility Radeon HD 4570 (`1002:9553`) gets hardware
-  DirectDraw, Direct3D, OpenGL and Glide.** It ran on the generic `vbe` driver
-  before. On one tester's laptop every probe draws right and 3DMark 2000
-  completes at 1671. No game has been run, and there is no DirectX 9
-  ([record](docs/decisions/2026-12-29-m92-mobility-hd4570.md)).
+- **`ati` package, HP t630: games in 256 colours work** at 640x480, 800x600 and 1024x768.
+  Its BIOS has no such modes, so games that asked for one were refused. Measured with
+  Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
+  should get them too; none has been tried. 640x400 is still missing, and
+  320x200 and 320x240 are not known to show a picture
+  ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
+  card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
+  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. Direct3D stays with the
+  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The graphics
+  engine runs the nouveau project's microcode, which is in the package under its MIT
+  licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
+  ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
+- **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
+  (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
+  the HD 2500's limits. From one owner's DOS survey; not run on one yet
+  ([record](docs/decisions/2026-12-31-ivybridge-gt1-mobile-0156.md)).
+- **`nvidia` package, GeForce 9500 GT: the brightness control of 1.14.0 is taken out.** It
+  changed nothing on the monitor, as the card's owner found, and it can make Quake III
+  too dark in full screen, which counts on it. Brightness on this card is still to be solved
+  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
+- **`ati` package, Radeon HD 5000 to HD 8000 and the R7 of the HP t630: brightness
+  sliders work** in games that use DirectDraw's or Windows' brightness control. The
+  driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
+  HD 5450 down to the video output, also in Quake III
+  ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
+  work** the same way, but not on the laptop HD 4600. Measured on an HD 4600, also in Quake III
+  ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **`ati`, `nvidia` and `vbe` packages: full-screen games that use the Windows pointer
+  show it cleanly.**
+  Moving the mouse while the card was drawing left old picture or a black square round
+  the pointer. On GCN Radeons the pointer was missing from
+  most pages of such games and is there now. In our tests on an HD 5450, an HP
+  t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
+  0.03 to 0.18 ms where it took 1.8 or more. Its owner reports
+  Settlers IV free of it. No NVIDIA card has been run on it.
+  Intel HD Graphics are not helped by it
+  ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
+- **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
+  bottom** of full-screen games that show two pages in turn. A page was cleared while
+  the monitor still drew its last 40 lines. Measured before and after on a 9500 GT; the
+  GTS 250's owner reports it gone
+  ([record](docs/issues/2026-12-30-gts250-bottom-strip-cleared-while-shown.md)).
+- **`nvidia` package, GeForce 9500 GT, 9800 GT and GTS 250: textures no longer
+  stretch into stripes** in games such as Quake III. The card kept the first texture's
+  wrap setting for the rest of the frame. Measured on a 9500 GT; a GTS 250
+  owner reports Quake III and 3DMark 2001 SE's shadows right
+  ([record](docs/issues/2026-12-30-nv50-stale-sampler-stretches-textures.md)).
+
+## 1.14.0 - 2026-12-30
+
+- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
+  with pixel shaders to 3.0.** New for every Direct3D program on them are a
+  stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
+  filtering. DirectX 9 programs also get hardware transform and lighting and
+  vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
+  DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
+  processor working out the vertices they gave 553 and 2,395. 3DMark03's
+  processor score fell from 191 to 125. The Far Cry demo's level opens at
+  about 31 frames a second. An HD 7570 passes the same tests and runs
+  3DMark 2001 SE; no DirectX 9 game was run on it, and no other card tried
+  ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
+  [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **`intel-gma` package, HD 2500 and HD 4000 (Ivy Bridge): faster Direct3D,
   and DirectX 9 with shader model 3.0.** From sdz (GitHub PR 97). These chips
   now draw most of Direct3D the way the HD 4600 does. New on them are hardware
@@ -20,20 +79,90 @@ build identifier so exact guest-tested binaries remain traceable.
     2001 SE went from 7744 to 25827, 3DMark 2000 from 13963 to 26282 and
     3DMark 99 from 24442 to 43560. 3DMark03's game tests now run, at 3369. The
     HD 4600's scores did not change.
-  - The HD 2500 and the laptop HD 4000 (`8086:0166`) take the same path, and
-    no run on either is reported. No game's picture has been compared on an
-    HD 4000 for flicker, which the HD 4600 showed at high thread counts before
-    its fix.
-- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1600x1200 and
-  1920x1080**, where 1280x1024 was the largest size. For Intel boards with an
-  Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
-  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet
-  ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
-- **`nvidia` package: GeForce GTS 250 (`10DE:0615`) recognised**, on the
-  GeForce 9500 GT's path, at its start-up clocks (GitHub issue 100). The
-  GeForce 9800 GT, the same chip, gets page flips with it. Built from the
-  owner's survey; neither card has run
-  ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)).
+  - The HD 2500 takes the same path and passes the project's tests on one owner's
+    PC but for two float copies, which fail on the HD 4600 too; no game was run on
+    it. The laptop HD 4000 (`8086:0166`) has not run it. No game's picture has been
+    compared on an HD 4000 for flicker, which the HD 4600 showed at high thread
+    counts before its fix.
+- **`nvidia` package, GeForce RTX 3080: what follows needs twelve firmware files
+  from NVIDIA**, as Direct3D on this card has since 1.13.0. We don't ship them. The
+  [README](README.md#geforce-rtx-3080-nvidias-firmware-files) lists them, where to
+  get them and how to check them, and so does the package's `INSTALL.TXT` from this
+  release on. Without them the card does 2D and page flips only.
+- **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
+  Hitman 2 uses it throughout, and those surfaces were drawn at half the
+  brightness.
+- **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
+  1.3.** The card's drawing engine now runs them, with up to four textures and
+  environment and DOT3 bump mapping, cube maps, border colours, 16x
+  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
+  Nature test included
+  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
+- **`nvidia` package, GeForce RTX 3080: stencil buffers, and alpha kept in
+  32-bit render targets.** Games use the first for shadows and mirrors. Tested
+  with our own test program and 3DMark 2001 SE; no game that draws shadows this
+  way has been run
+  ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
+- **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
+  3.0.** New with it are volume textures, all five blend operations, blending
+  by a constant colour, two-sided stencil and textures up to 4096 pixels.
+  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there, and
+  F.E.A.R. draws without glitches by its owner's account, slowly when it was
+  tried, before the card worked out the vertices. No game known to use 3.0
+  shaders has been run
+  ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
+  [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
+- **`nvidia` package, GeForce RTX 3080: sRGB textures and targets**, for
+  DirectX 9 games that light in linear space. Portal with `-dxlevel 90` has its
+  HDR lighting, where it was far too bright. It stopped the card once before the
+  fix to locked textures below, and has not since
+  ([record](docs/issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)).
+- **`nvidia` package, GeForce RTX 3080: games have their vertices worked out by
+  the card.** Hardware transform and lighting for DirectX 7 to 9, and vertex
+  shaders: 1.1 in DirectX 8, up to 2.0 in DirectX 9. Half-Life 2's opening goes
+  from between 19 and 28 frames a second to a steady 29 at 1920x1080, and
+  3DMark 2001 SE from 8,610 to 13,108. Portal, which crashed before its menu,
+  starts. No DirectX 7 game was tried
+  ([DirectX 9](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md),
+  [7 and 8](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)).
+- **`nvidia` package, GeForce RTX 3080: float textures and render targets**
+  in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
+  range. The project's own tests pass on the card; no game that uses them has
+  been run
+  ([record](docs/decisions/2026-12-30-ga102-float-formats.md)).
+- **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
+  in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
+  A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
+  runs at 19 to 23. Other full-screen modes use the PC's memory and are as
+  before
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
+- **`nvidia` package, GeForce RTX 3080: games that clear the screen run
+  faster.** The card now does it where it draws, without copying the picture out
+  and in. 3DMark 2001 SE went from 7,116 to 8,645
+  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
+- **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
+  New are all five blend operations, blending by a constant colour, depth
+  bias, mip level bias, border and mirror-once textures, anisotropic filtering
+  up to 4x, and volume textures. DirectX 7 and 8 games are
+  offered depth bias too, which some use to keep a layer from flickering into
+  the surface under it.
+  - Tested with our own test program on a GMA 950. Half-Life, Unreal
+    Tournament and the UT2004 demo look right there. Of those only Unreal
+    Tournament's detail textures use depth bias, and they look the same
+    without it. The other three chips have not run any of this
+    ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
+- **`intel-gma` package, the same chips: a depth buffer no longer runs out of
+  video memory while there is room elsewhere.** 3DMark03 stopped at Game Test
+  4 with "Could not create render target depth-stencil surface". It asked for
+  640x480, a width the driver only tried in the chip's own small memory. That
+  test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
+  test needs, are new too
+  ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
+- **`intel-gma` package, the same chips: pixel shaders 1.2 to 1.4 in DirectX 9
+  no longer lose their results.** Surfaces lit by such shaders came out smooth
+  or solid white. 3DMark03's Game Tests 2 and 3 now show their textures and bump maps
+  on a GMA 950
+  ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
 - **`vbe` package: 3D in the mode Windows started in is drawn in system
   memory**, on a PC with 128 MB of RAM or more, as other full-screen modes
   have been since 1.13.0. On an i5-4570 3DMark 2000 at the desktop's own size
@@ -53,6 +182,15 @@ build identifier so exact guest-tested binaries remain traceable.
   The same cards as below; run with up to three extra cores, no game played
   ([Direct3D](docs/decisions/2026-12-30-velocitycore-in-every-build.md),
   [the others](docs/decisions/2026-12-30-opengl-and-glide-on-velocitycore.md)).
+  - **What it speeds up:** 3D that Velocity9x draws on the CPU, so the `vbe`
+    package first of all. Games your graphics chip draws, the desktop and DOS
+    programs are as fast as before.
+  - **How to check it:** after a game, `C:\V9XDIAG\V9XVC.INI` has a new date and
+    `Shared` is more than 0. During a game in a window, VelocityCore's panel shows
+    the extra cores at work. The
+    [README](README.md#velocitycore-more-cpu-cores-for-3d) has the details.
+  - VelocityCore is experimental and can lock up Windows: back up first.
+
   Replace any copy of `GLIDE2X.DLL`, `GLIDE3X.DLL` or `ATI3DCIF.DLL` in a
   game's folder with this release's, whatever your card: older ones no longer
   start.
@@ -86,95 +224,73 @@ build identifier so exact guest-tested binaries remain traceable.
   black. This is the `vbe` package, and cards without a 3D engine in the
   `nvidia` and `vm` packages. Seen on an i5-4570 with the `vbe` package only
   ([record](docs/decisions/2026-12-29-software-d3d-texture-alpha.md)).
+- **`ati` package: the Mobility Radeon HD 4570 (`1002:9553`) gets hardware
+  DirectDraw, Direct3D, OpenGL and Glide.** It ran on the generic `vbe` driver
+  before. On one tester's laptop every probe draws right and 3DMark 2000
+  completes at 1671. No game has been run, and there is no DirectX 9
+  ([record](docs/decisions/2026-12-29-m92-mobility-hd4570.md)).
+- **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1600x1200 and
+  1920x1080**, where 1280x1024 was the largest size. For Intel boards with an
+  Ivy Bridge, Haswell, GM965 or G33-class chipset only, and after the second
+  restart. Worked out from an HD 7570's video BIOS; not run on any PC yet. If the
+  screen stays dark after the second start, `RECOVER.TXT` has the way back
+  ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
+- **`nvidia` package: GeForce GTS 250 (`10DE:0615`) recognised**, on the
+  GeForce 9500 GT's path, at its start-up clocks (GitHub issue 100). The
+  GeForce 9800 GT, the same chip, gets page flips with it. Built from the
+  owner's survey; neither card has run
+  ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)).
+- **`intel-gma` package: the laptop HD Graphics 3000 (Sandy Bridge,
+  `8086:0126`) is recognised**, as the desktop one is (GitHub issue 96). On one
+  HP laptop 3DMark 2001 SE completes at 3535
+  ([record](docs/decisions/2026-12-29-hd3000-mobile-0126-claimed-unrun.md)).
+  - Where the video BIOS leaves out a Sandy Bridge screen's own size, such as
+    1366x768, the driver adds it after the second restart. Not run on any PC yet
+    ([record](docs/issues/2026-12-30-github-96-hd3000-laptop-panel-size.md)).
+- **`ati` package: the Radeon HD 6250 (`1002:9804`), recognised since 1.13.0, has
+  run.** On its owner's Lenovo G475 the desktop is right and 3DMark 2000 completes at
+  2141, on a test build of 1.13.0. What 1.14.0 adds to the HD 5000 to HD 7000 cards,
+  DirectX 9 among it, has not run on one (GitHub issue 95).
+- **`nvidia` package, GeForce 9500 GT and GeForce 210: moving windows in 32-bit
+  colour is done by the card.** The driver left it to the processor. On one 9500
+  GT a 256x256 screen copy went from 35.8 to 0.1 ms, as fast as in 16-bit colour.
+  Not run on a GeForce 210
+  ([record](docs/issues/2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)).
+- **`nvidia` package, GeForce 9500 GT: programs can set the screen's brightness**,
+  such as Unreal Tournament's slider. On one card the setting reaches its colour
+  table; no game has been tried
+  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
+- **`nvidia` package, GeForce 9500 GT: boards with other clocks than the one
+  measured can run at their own full speed.** The driver reads the speed, and the
+  voltage it needs, from the card's own BIOS, and raises the clocks only when the
+  voltage is already high enough or the board has only one. A board whose voltage
+  is too low stays at its start-up speed, as before. On one such card the clocks
+  went from 400/800 to 550/1350 MHz; no game has been run on it since
+  ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)).
 - **DirectX 8 games on cards offered DirectX 7: the sky no longer hides what
   is behind it.** Max Payne's first room had most of its walls missing on a
   GeForce RTX 3080 and is whole there now. The change is in code every such
   card shares; no other card has run it
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
-- **`nvidia` package, GeForce RTX 3080: the doubled texture blend is drawn.**
-  Hitman 2 uses it throughout, and those surfaces were drawn at half the
-  brightness.
-- **`intel-gma` package, GMA 900, 950, 3100 and 3150: more of DirectX 9.**
-  New are all five blend operations, blending by a constant colour, depth
-  bias, mip level bias, border and mirror-once textures, anisotropic filtering
-  up to 4x, and volume textures for pixel shaders. DirectX 7 and 8 games are
-  offered depth bias too, which some use to keep a layer from flickering into
-  the surface under it.
-  - Tested with our own test program on a GMA 950. Half-Life, Unreal
-    Tournament and the UT2004 demo look right there. Of those only Unreal
-    Tournament's detail textures use depth bias, and they look the same
-    without it. The other three chips have not run any of this
-    ([record](docs/decisions/2026-12-29-gen3-dx9-states.md)).
-- **`intel-gma` package, the same chips: a depth buffer no longer runs out of
-  video memory while there is room elsewhere.** 3DMark03 stopped at Game Test
-  4 with "Could not create render target depth-stencil surface". It asked for
-  640x480, a width the driver only tried in the chip's own small memory. That
-  test now runs on a GMA 950. 16-bit luminance textures, which 3DMark03's last
-  test needs, are new too
-  ([record](docs/decisions/2026-12-29-gen3-depth-of-any-width-in-the-pool.md)).
-- **`intel-gma` package, the same chips: pixel shaders 1.2 to 1.4 in DirectX 9
-  no longer lose their results.** Surfaces lit by such shaders came out smooth
-  or solid white. 3DMark03's Game Tests 2 and 3 now show their textures and bump maps
-  on a GMA 950
-  ([record](docs/decisions/2026-12-29-gen3-has-three-u-registers.md)).
-- **`nvidia` package, GeForce RTX 3080: DirectX 8, with pixel shaders up to
-  1.3.** The card's drawing engine now runs them, with up to four textures and
-  environment and DOT3 bump mapping, cube maps, border colours, 16x
-  anisotropic filtering and mip level bias. All of 3DMark 2001 SE runs, its
-  Nature test included
-  ([record](docs/decisions/2026-12-29-ga102-cube-maps-and-samplers.md)).
-- **`nvidia` package, GeForce RTX 3080: stencil buffers, and alpha kept in
-  32-bit render targets.** Games use the first for shadows and mirrors. Tested
-  with our own test program and 3DMark 2001 SE; no game that draws shadows this
-  way has been run
-  ([record](docs/decisions/2026-12-29-ga102-stencil-and-alpha-targets.md)).
-- **`nvidia` package, GeForce RTX 3080: DirectX 9, with pixel shaders up to
-  3.0.** New with it are volume textures, all five blend operations, blending
-  by a constant colour, two-sided stencil and textures up to 4096 pixels.
-  The project's DirectX 9 tests pass on the card. Half-Life 2 runs there, and
-  F.E.A.R. draws without glitches by its owner's account, slowly when it was
-  tried, before the next entry's change. No game known to
-  use 3.0 shaders has been run
-  ([2.0](docs/decisions/2026-12-29-ga102-directx9.md),
-  [3.0](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)).
-- **`nvidia` package, GeForce RTX 3080: sRGB textures and targets**, for
-  DirectX 9 games that light in linear space. Portal with `-dxlevel 90` has its
-  HDR lighting, where it was far too bright. It stopped the card once before the
-  next entry's fix, and has not since
-  ([record](docs/issues/2026-12-30-rtx3080-portal-directx-9-far-too-bright.md)).
+- **Fixed: missing models and a black screen in DirectX 9 games of the Source
+  engine**, such as Portal and Half-Life 2: Episode Two. Pixel shaders with many
+  registers, with several outputs, or past the 1,024th were refused, and so was
+  each copy of the screen a game asked for with a filter. In code every card
+  with DirectX 9 shares; the games were run on a GeForce RTX 3080 only, our
+  tests on an HD 4600 and a GCN Radeon too. The HD 4600 still refuses about
+  one in ten of Portal's shaders
+  ([shaders](docs/issues/2026-12-30-portal-pixel-shaders-refused.md),
+  [copies](docs/issues/2026-12-30-stretchrect-filter-refused.md)).
 - **Fixed: a part of a float, L16 or compressed texture locked by a game was
   handed out at a wrong address**, on every card that offers those formats. In
   Portal whole walls showed blocks of colour. Tested on an RTX 3080, an HD 4600
   and a GCN Radeon
   ([record](docs/issues/2026-12-30-float-texture-lock-address.md)).
-- **`nvidia` package, GeForce RTX 3080: games have their vertices worked out by
-  the card.** Hardware transform and lighting for DirectX 7 to 9, and vertex
-  shaders: 1.1 in DirectX 8, up to 2.0 in DirectX 9. Half-Life 2's opening goes
-  from between 19 and 28 frames a second to a steady 29 at 1920x1080, and
-  3DMark 2001 SE from 8,610 to 13,108. Portal, which crashed before its menu,
-  starts. No DirectX 7 game was tried
-  ([DirectX 9](docs/decisions/2026-12-30-ga102-vertices-on-the-chip.md),
-  [7 and 8](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md)).
-- **`nvidia` package, GeForce RTX 3080: float textures and render targets**
-  in DirectX 9, 16 and 32 bits a channel, which games use for high dynamic
-  range. The project's own tests pass on the card; no game that uses them has
-  been run
-  ([record](docs/decisions/2026-12-30-ga102-float-formats.md)).
 - **DirectX 8, and DirectX 9 on cards with pixel shaders 3.0: the farthest surface
   that can be drawn keeps its edges.** Rounding put a corner a hair past it, and the
   driver cut a sliver off. 3DMark03's fill-rate tests showed it as faint
   wedges. Seen right on a GeForce RTX 3080; no other card has run it
   ([issue](docs/issues/2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md)).
-- **`nvidia` package, GeForce RTX 3080: 94 MB for games' surfaces instead of 46**
-  in the mode Windows started in. At 1920x1080 the screens alone take 32 of it.
-  A part of Half-Life 2 that ran at 2 frames a second for want of texture memory
-  runs at 19 to 23. Other full-screen modes use the PC's memory and are as
-  before
-  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
-- **`nvidia` package, GeForce RTX 3080: games that clear the screen run
-  faster.** The card now does it where it draws, without copying the picture out
-  and in. 3DMark 2001 SE went from 7,116 to 8,645
-  ([issue](docs/issues/2026-12-29-rtx3080-half-life-2-waits-for-the-card.md)).
 - **Cards with pixel shaders: no more dots where a surface is drawn in two
   passes.** Max Payne showed white dots on a wall seen through a doorway. The
   two passes were cut to the doorway by different code and ended up a hair
@@ -184,7 +300,7 @@ build identifier so exact guest-tested binaries remain traceable.
   ask for that to be left out, and the driver ignored it for everything drawn
   through a pixel shader, so a wall could cover the picture when the camera
   stood inside it. 3DMark 2001 SE's archers are visible again. Tested on a
-  GeForce RTX 3080, a GMA 950 and two Radeons; not yet on an HD 4600
+  GeForce RTX 3080, an HD 4600, a GMA 950 and two Radeons
   ([issue](docs/issues/2026-12-29-rtx3080-dragothic-archers-covered.md)).
 - **All packages: 2D games that copy sprites with a transparent colour are much
   faster.** The driver read each sprite from video memory one byte at a time. It
@@ -200,8 +316,7 @@ build identifier so exact guest-tested binaries remain traceable.
   games that flip their pages.** Measured with a test program that moves the
   pointer every frame: on an HP t630 1 frame in 118 has it, 117 before; on an
   HD 5450 with two pages 2 in 237, 114 before. With three pages a line one pixel
-  high can still flash there. No game that uses the Windows pointer has been run
-  on it yet.
+  high can still flash there.
   On GCN Radeons the pointer is still missing from most pages of such games
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
   - The pointer also stays in the picture on screen until the next one has
@@ -209,6 +324,8 @@ build identifier so exact guest-tested binaries remain traceable.
     next refresh, and blinked. On a Ryzen with Radeon graphics it was gone after
     118 of 237 flips and is now after none. While it moves there, up to 10
     pixels of an older picture can show beside it.
+  - Not all of it is gone: that Ryzen's owner sees less flicker in Settlers IV,
+    but still some, and black squares.
 - **All packages: scrolling by an odd number of pixels is faster.** Where the
   processor does the copy, it moved single bytes unless both ends lined up. It now
   moves whole blocks. One such move of a 780x380 picture went from about 310 to
@@ -232,19 +349,6 @@ build identifier so exact guest-tested binaries remain traceable.
   confirms all of them right. The HD 4600 has run its checks with the change; no
   other card has
   ([issue](docs/issues/2026-12-28-rtx3080-first-games-faults.md)).
-
-- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9
-  with pixel shaders to 3.0.** New for every Direct3D program on them are a
-  stencil buffer, textures up to 4096 pixels, depth bias and anisotropic
-  filtering. DirectX 9 programs also get hardware transform and lighting and
-  vertex shaders 1.1 and 2.0, run by the card. On an HD 5450 the project's
-  DirectX 9 tests pass, 3DMark03 gives 1,694 and AquaMark 3 11,274; with the
-  processor working out the vertices they gave 553 and 2,395. 3DMark03's
-  processor score fell from 191 to 125. The Far Cry demo's level opens at
-  about 31 frames a second. An HD 7570 passes the same tests and runs
-  3DMark 2001 SE; no DirectX 9 game was run on it, and no other card tried
-  ([vertex shaders](docs/decisions/2026-12-29-terascale-vertex-shaders.md),
-  [speed](docs/decisions/2026-12-30-hd5450-far-cry-frame-time.md)).
 - **DirectX 9 programs with more than 256 pixel shaders no longer lose parts
   of the picture,** on every card that draws them: the Far Cry demo's trees and
   sea were missing. There is room for 1,024. On the same Radeons and on the GCN
@@ -253,29 +357,12 @@ build identifier so exact guest-tested binaries remain traceable.
   ground was flat. The game was run on an HD 5450; a test program shows both
   faults and both fixes on a GCN Radeon (R7E)
   ([record](docs/decisions/2026-12-30-hd5450-far-cry-demo.md)).
-- **`nvidia` package, GeForce 9500 GT and GeForce 210: moving windows in 32-bit
-  colour is done by the card.** The driver left it to the processor. On one 9500
-  GT a 256x256 screen copy went from 35.8 to 0.1 ms, as fast as in 16-bit colour.
-  Not run on a GeForce 210
-  ([record](docs/issues/2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)).
-- **`nvidia` package, GeForce 9500 GT: programs can set the screen's brightness**,
-  such as Unreal Tournament's slider. On one card the setting reaches its colour
-  table; no game has been tried
-  ([record](docs/issues/2026-12-03-github-39-nvidia-no-gamma-ramp.md)).
-- **`nvidia` package, GeForce 9500 GT: boards with other clocks than the one
-  measured can run at their own full speed.** The driver reads the speed, and the
-  voltage it needs, from the card's own BIOS, and raises the clocks only when the
-  voltage is already high enough or the board has only one. A board whose voltage
-  is too low stays at its start-up speed, as before. On one such card the clocks
-  went from 400/800 to 550/1350 MHz; no game has been run on it since
-  ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)).
-- **`intel-gma` package: the laptop HD Graphics 3000 (Sandy Bridge,
-  `8086:0126`) is recognised**, as the desktop one is (GitHub issue 96). On one
-  HP laptop 3DMark 2001 SE completes at 3535
-  ([record](docs/decisions/2026-12-29-hd3000-mobile-0126-claimed-unrun.md)).
-  - Where the video BIOS leaves out a Sandy Bridge screen's own size, such as
-    1366x768, the driver adds it after the second restart. Not run on any PC yet
-    ([record](docs/issues/2026-12-30-github-96-hd3000-laptop-panel-size.md)).
+- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN): text and pictures that take
+  only their shape from a texture are drawn.** They came out as solid blocks, as
+  every menu text in Grand Prix 4 does on a Radeon HD 6250 (GitHub issue 95). Its
+  owner's log shows the game drawing that way. Seen right with a test program on an
+  HD 5450; the game has not been run with it
+  ([record](docs/decisions/2026-12-29-terascale-decal-stage.md)).
 
 ## 1.13.1 - 2026-12-29
 

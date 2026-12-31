@@ -1,0 +1,7 @@
+desktop: caps hr=00000000 dwCaps2=000A1001 primary gamma 1 can calibrate 0
+  two halves                   GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  SetGammaRamp hr=00000000
+  line gone?                   GDI reads 1: 64=4000 128=6000 255=6000 | VGA DAC 128 = 96 96 96
+  as before                    GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  desktop after                GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+RESULT DONE

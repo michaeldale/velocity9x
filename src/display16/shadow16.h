@@ -95,7 +95,8 @@ void V9X_LEAF_FAR v9x_shadow16_attach_present(DWORD FAR *front,
  * rest of the block, whether or not the shadow itself is on. */
 void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
     struct v9x_flip_cursor FAR *cursor,
-    struct v9x_flip_cursor_under FAR *under);
+    struct v9x_flip_cursor_under FAR *under, DWORD FAR *newest,
+    DWORD FAR *draws);
 
 /* The screen PDEVICE's deBeginAccess and deEndAccess while the shadow is
  * active. */

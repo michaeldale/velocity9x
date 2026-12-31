@@ -242,6 +242,61 @@ static void test_display_size(void)
               V9X_DISPLAY_UNKNOWN);
 }
 
+/*
+ * The t630's table: the four 8 bpp rows of our own hidden, as its BIOS has
+ * none, and the 16 and 32 bpp ones it has. Each published 16 bpp row gets an
+ * 8 bpp one over the same mode at half the pitch.
+ */
+static void test_carried_rows(void)
+{
+    V9X_HW16_MODE table[12];
+    struct v9x_mode_masks masks[12];
+    v9x_u8 publication[12];
+    v9x_u16 index;
+
+    memset(masks, 0xff, sizeof(masks));
+    for (index = 0u; index < BASELINE_SEVEN_COUNT; ++index) {
+        table[index] = baseline_seven[index];
+        publication[index] = table[index].bits_per_pixel == 8u
+                                 ? V9X_MODE_PUB_HIDE_SCAN
+                                 : V9X_MODE_PUB_PUBLISHED;
+    }
+    table[5].pitch = 1664u;     /* 800x600x16, as the t630's BIOS has it */
+    table[7] = baseline_seven[6];
+    table[7].bits_per_pixel = 32u;
+    table[7].pitch = 4096u;
+    table[7].vbe_mode = 0x0123u;
+    publication[7] = V9X_MODE_PUB_PUBLISHED;
+
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 12u) ==
+              11u);
+    MODECHECK(table[8].width == 640u && table[8].height == 480u &&
+              table[8].bits_per_pixel == 8u && table[8].pitch == 640u &&
+              table[8].vbe_mode == (0x0111u | V9X_MODE_CARRIED_8BPP) &&
+              table[8].english_low == 254);
+    MODECHECK(table[9].width == 800u && table[9].pitch == 832u &&
+              table[9].vbe_mode == (0x0114u | V9X_MODE_CARRIED_8BPP));
+    MODECHECK(table[10].width == 1024u && table[10].pitch == 1024u &&
+              table[10].vbe_mode == (0x0117u | V9X_MODE_CARRIED_8BPP));
+    MODECHECK(publication[8] == V9X_MODE_PUB_PUBLISHED &&
+              publication[10] == V9X_MODE_PUB_PUBLISHED &&
+              publication[0] == V9X_MODE_PUB_HIDE_SCAN);
+    MODECHECK(masks[8].red == 0ul && masks[8].green == 0ul &&
+              masks[8].blue == 0ul);
+
+    /* Not twice, and not at all beside one 8 bpp row of the BIOS's own. */
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 11u, 12u) ==
+              11u);
+    publication[0] = V9X_MODE_PUB_PUBLISHED;
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 12u) == 8u);
+
+    /* A hidden 16 bpp row carries nothing; capacity stops the rest. */
+    publication[0] = V9X_MODE_PUB_HIDE_SCAN;
+    publication[4] = V9X_MODE_PUB_HIDE_SCAN;
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 9u) == 9u);
+    MODECHECK(table[8].width == 800u);
+}
+
 static void test_panel_rows(void)
 {
     V9X_HW16_MODE table[12];
@@ -1754,6 +1809,7 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_rows_pitch_by_rule();
     test_map_retry();
     test_panel_rows();
+    test_carried_rows();
     test_display_size();
     return modes_failures;
 }

@@ -79,4 +79,22 @@ v9x_u16 v9x_d3d_i9xx_layout_volume(v9x_u32 width, v9x_u32 height,
 v9x_u32 v9x_d3d_i9xx_volume_offset(const struct v9x_d3d_i9xx_voltree *tree,
                                    v9x_u32 level, v9x_u32 z);
 
+/*
+ * The layout for a volume a program may lock (D3DUSAGE_DYNAMIC). LockBox
+ * answers one slice pitch for a level, and the 945's layout has no such
+ * number for a level whose slices stand side by side. So level 0 keeps the
+ * sampler's place, and the levels below follow it a slice under another:
+ * the program can fill them all, and the sampler is to use level 0 alone.
+ * The 915's stacks are even at every level and stay as they are.
+ * *sampled is the levels the sampler may use.
+ */
+v9x_u16 v9x_d3d_i9xx_layout_volume_locked(
+    v9x_u32 width, v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+    v9x_u16 stacked, v9x_u32 texel_bytes, struct v9x_d3d_i9xx_voltree *tree,
+    v9x_u32 *sampled);
+/* A level's slice pitch in bytes, or 0 where its slices are not evenly
+ * apart. */
+v9x_u32 v9x_d3d_i9xx_volume_slice_pitch(
+    const struct v9x_d3d_i9xx_voltree *tree, v9x_u32 level);
+
 #endif /* VELOCITY9X_D3D_I9XX_DX9_H */

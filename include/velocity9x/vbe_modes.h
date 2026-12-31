@@ -412,6 +412,27 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     v9x_u8 *publication, v9x_u16 *first_published);
 
 /*
+ * A row of 8 bpp whose vbe_mode has this bit is carried: its mode number is
+ * the 16 bpp mode of the same size, set first, and the family then turns the
+ * plane to 8 bpp indexed over the same pixels. The bit is above every VBE
+ * mode number and is taken off before 4F02h. Such a row's pitch is half the
+ * carrier's.
+ */
+#define V9X_MODE_CARRIED_8BPP ((v9x_u16)0x1000u)
+
+/*
+ * 256-colour rows for a card whose BIOS has none (the t630's and other
+ * recent Radeons', docs\issues\2026-12-31-no-256-colours-on-newer-
+ * radeons.md): for each published 16 bpp row one of 8 bpp, carried, appended.
+ * None at all when the table publishes an 8 bpp row of the BIOS's own.
+ * Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_carried_rows(V9X_HW16_MODE *table,
+                                          struct v9x_mode_masks *masks,
+                                          v9x_u8 *publication, v9x_u16 count,
+                                          v9x_u16 capacity);
+
+/*
  * Rows at a built-in panel's own size, for a chip whose VBE has no mode
  * for it but which can scan a wider surface 1:1 over the timing the BIOS
  * already drives the panel with (the Mobility HD 4200: a 1366x768 panel,

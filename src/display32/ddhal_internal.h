@@ -582,6 +582,11 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
 extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
+extern const V9X_ENGINE32_OPS v9x_engine32_gf108;
+/* engines\eng_gf108.c: 0 where the GT 630 has no 2D engine to use, or it
+ * failed. v9x_engine32 then answers none and its page flips, which need
+ * none, go on. */
+int v9x_gf108_offered(void);
 /* engines\eng_ga102_3d.c: starts the RTX 3080's graphics engine, once in a
  * Windows start, or checks that it still draws. For eng_ga102.c, whose
  * ready() must have said yes. */
@@ -750,6 +755,7 @@ int v9x_nv3_set_display_start(DWORD byte_offset);
  * CR35, CR34<5:0> behind CR3F), in engines/eng_nv50.c: active only for
  * NV50, GF100 and GA102 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
+int v9x_nv50_in_vblank(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
 /* The FX 5200's start address (PCRTC 600800h, in bytes), in
  * engines/eng_nv34.c: active only for NV34 stamped with
@@ -888,6 +894,9 @@ int v9x_eg_flip_pending(void);
 int v9x_eg_flip_queues(void);
 int v9x_eg_set_display_start_now(DWORD byte_offset);
 void v9x_eg_flip_advance(void);
+/* The core's word for the page a queued flip is about to show, drawn: GDI's
+ * pointer goes into it (ddhal_core.c). */
+void v9x_flip_cursor_before_show(void);
 void v9x_eg_note_flip_done(void);
 void v9x_eg_scanout_reset(void);
 /* The Cezanne's DCN 2.1 HUBP0 and OTG0, in engines/soc15_scanout.c:
@@ -1130,6 +1139,9 @@ void v9x_vi_cp_note_dma(void);
  * (one read each, no wait). */
 void v9x_vi_frame_mark(DWORD *cp_fence, DWORD *dma_sequence);
 int v9x_vi_frame_done(DWORD cp_fence, DWORD dma_sequence);
+/* What the engines wrote, for the CPU to read, and what the CPU wrote, for
+ * the display (HDP's caches). */
+void v9x_vi_frame_visible(void);
 /* engines/eng_vi.c: the 4 MiB window's GPU address, as heap_address. */
 int v9x_vi_window_address(DWORD *high, DWORD *low);
 /* The Carrizo graphics CP, in engines/vi_cp.c, as Evergreen's above:

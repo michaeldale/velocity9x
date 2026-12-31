@@ -242,6 +242,11 @@ static int v9x_eg_flip_release(void)
     }
     v9x_eg_deferred = 0;
     if (v9x_eg_scanout_live()) {
+        /* The pointer, between the card's last pixel and the monitor's
+         * first. */
+        v9x_vi_frame_visible();
+        v9x_flip_cursor_before_show();
+        v9x_vi_frame_visible();
         v9x_eg_scanout_write(v9x_eg_deferred_high, v9x_eg_deferred_address,
                              v9x_eg_deferred_now);
     }

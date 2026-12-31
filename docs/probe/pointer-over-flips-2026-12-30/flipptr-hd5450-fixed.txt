@@ -1,0 +1,16 @@
+mode hr=00000000
+mouse present 75, ShowCursor count 0, foreground is ours 1
+driver block 8AF51000
+2 pages, still         flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 105 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, SetCursor     flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 105 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, two shapes    flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 33 to 105 (first 33: 0 black 0 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+3 pages, still         flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 105 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 105 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+3 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 0 (in GDI's page 0), not the pointer's picture 0, pixels 105 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+RESULT DONE

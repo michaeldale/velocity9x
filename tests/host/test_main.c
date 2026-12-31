@@ -418,6 +418,12 @@ unsigned int v9x_run_intel_hsw_fetch_tests(void);
 /* tests\host\test_d3d_cut.c: the depth cut for draws read in place. */
 unsigned int v9x_run_d3d_cut_tests(void);
 
+/* tests\host\test_d3d_vs9_funcs.c: DirectX 9's vertex shader functions. */
+unsigned int v9x_run_d3d_vs9_funcs_tests(void);
+
+/* tests\host\test_d3d_stretch.c: StretchRect's linear filter. */
+unsigned int v9x_run_d3d_stretch_tests(void);
+
 /* tests\host\test_intel_hsw_display.c: Haswell plane base and vblank. */
 unsigned int v9x_run_intel_hsw_display_tests(void);
 /* tests\host\test_panel_controls.c: the panel profile and the Haswell
@@ -517,6 +523,14 @@ unsigned int v9x_run_nv50_chan_tests(void);
 /* tests\host\test_ga102_chan.c: the RTX 3080's channel, page directory
  * and copy engine words against nouveau's and NVIDIA's encodings. */
 unsigned int v9x_run_ga102_chan_tests(void);
+
+/* tests\host\test_gf108_chan.c: the GT 630's channel, page directory and
+ * copy engine words against nouveau's encodings. */
+unsigned int v9x_run_gf108_chan_tests(void);
+
+/* tests\host\test_gf108_gr.c: its graphics start-up against nouveau's
+ * register writes, and the 2D class's words. */
+unsigned int v9x_run_gf108_gr_tests(void);
 
 /* The RTX 3080 3D host step: instruction words and schedules, shader
  * headers, state and draw words, and the owner-supplied file check. */
@@ -1899,6 +1913,8 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_pipe_tests();
     failures += v9x_run_intel_hsw_fetch_tests();
     failures += v9x_run_d3d_cut_tests();
+    failures += v9x_run_d3d_vs9_funcs_tests();
+    failures += v9x_run_d3d_stretch_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
     failures += v9x_run_intel_g4_tests();
@@ -1940,6 +1956,8 @@ int main(int argc, char **argv)
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
     failures += v9x_run_ga102_chan_tests();
+    failures += v9x_run_gf108_chan_tests();
+    failures += v9x_run_gf108_gr_tests();
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_d3d_tests();

@@ -23,8 +23,9 @@
 #include "velocity9x/ts_ps20.h"
 #include "velocity9x/ts_vs.h"
 
-#define V9X_TS20_TEMPS      12u
-#define V9X_TS20_TEMPS30    32u    /* r[]'s size too */
+/* 3.0's r0-r31, and 2.0's: a shader so marked may name what the caps
+ * offer (d3d_shader9.c, v9x_sm_limit). r[]'s size too. */
+#define V9X_TS20_TEMPS30    32u
 #define V9X_TS20_INPUTS30   10u
 #define V9X_TS20_SAMPLERS   16u
 #define V9X_TS20_TEXCOORDS  8u
@@ -360,8 +361,7 @@ static v9x_u32 v9x_ts20_index(const V9X_TS20_GEN *gen, const V9X_SM_REG *reg,
 {
     v9x_u32 index = (v9x_u32)reg->index + offset;
     v9x_u32 temps = gen->legacy != 0ul ? V9X_TS20_TEMPS11 :
-                    gen->ps1x != 0ul ? V9X_TS20_TEMPS14 :
-                    gen->sm3 != 0ul ? V9X_TS20_TEMPS30 : V9X_TS20_TEMPS;
+                    gen->ps1x != 0ul ? V9X_TS20_TEMPS14 : V9X_TS20_TEMPS30;
 
     if (reg->file == V9X_SM_FILE_TEMP && index < temps) {
         return index;

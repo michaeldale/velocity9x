@@ -861,6 +861,8 @@ typedef struct v9x_ddhalinfo {
  * DDK names it.
  */
 #define V9X_DDSCAPS2_VOLUME               0x00200000ul
+/* D3DUSAGE_DYNAMIC: a video-memory texture the program may lock. */
+#define V9X_DDSCAPS2_HINTDYNAMIC          0x00000004ul
 #define V9X_DD_SURFACE_MORE_CAPS4         0x3cul
 #define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
 #define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
@@ -5168,6 +5170,15 @@ typedef struct v9x_dd_shared {
      * 2026112001.
      */
     struct v9x_flip_cursor_under flip_cursor_under[V9X_FLIP_CURSOR_PAGES];
+    /*
+     * Which of the two is the page shown last, and whether the HAL draws the
+     * pointer into the pages the program now flips: written by the HAL, read
+     * by shadow16.c, which then leaves them alone (velocity9x\shadow.h,
+     * v9x_shadow_cursor_rests) and keeps in the first what it draws over
+     * itself. Appended 2026-12-30 within ABI 2026112001.
+     */
+    DWORD flip_cursor_newest;
+    DWORD flip_cursor_draws;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

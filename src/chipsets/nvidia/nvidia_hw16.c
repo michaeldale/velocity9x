@@ -50,7 +50,10 @@ extern const V9X_HW16_DEVICE v9x_nv34_device;
 extern const V9X_HW16_DEVICE v9x_ga102_device;
 /* gf108_hw16.c: BAR0, to read registers through; 0 when refused. */
 extern unsigned long v9x_gf108_control_window(void);
-/* ga102_hw16.c: the heap cut short of the copy engine's channel. */
+/* gf108_hw16.c and ga102_hw16.c: the heap cut short of the copy engine's
+ * channel. */
+extern unsigned long v9x_gf108_reserve_video_memory(
+    unsigned long usable_bytes, unsigned long visible_bytes);
 extern unsigned long v9x_ga102_reserve_video_memory(
     unsigned long usable_bytes, unsigned long visible_bytes);
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
@@ -287,6 +290,10 @@ static unsigned long v9x_nvidia_reserve_video_memory(
     if (v9x_nvidia_is_tesla()) {
         return v9x_gt218_reserve_video_memory(usable_bytes, visible_bytes);
     }
+    if (v9x_hw16_active_device() == &v9x_gf108_device) {
+        return v9x_gf108_reserve_video_memory(usable_bytes,
+                                              visible_bytes);
+    }
     if (v9x_hw16_active_device() == &v9x_ga102_device) {
         return v9x_ga102_reserve_video_memory(usable_bytes,
                                               visible_bytes);
@@ -321,9 +328,11 @@ static void v9x_nvidia_scan_out_555(void)
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
     unsigned long general;
 
-    /* The register below is a RIVA's; the RTX 3080 has none there, and its
+    /* The register below is a RIVA's; the GT 630 and the RTX 3080 have none
+     * there. The first has only ever scanned out 5:6:5, and the other's
      * 16 bpp modes are converted ones, 5:6:5 always. */
-    if (device == &v9x_ga102_device || !v9x_nvidia_open_registers(device)) {
+    if (device == &v9x_gf108_device || device == &v9x_ga102_device ||
+        !v9x_nvidia_open_registers(device)) {
         return;
     }
 
@@ -373,29 +382,6 @@ static unsigned long v9x_nvidia_measure_video_memory(
     return v9x_gt218_measure_video_memory(mapped_bytes, reported_bytes);
 }
 
-/* nvidia_gamma16.c, in LEAFCODE: which rows have a DAC the pixels go
- * through, and the writes. The ops table's hooks are near pointers, so they
- * point here and these call the bodies far. */
-extern unsigned short V9X_LEAF_FAR v9x_nvidia_load_gamma_leaf(
-    const unsigned char *table);
-extern unsigned short V9X_LEAF_FAR v9x_nvidia_gamma_device_leaf(
-    const V9X_HW16_DEVICE *device);
-
-static unsigned short v9x_nvidia_load_gamma(volatile unsigned char *registers,
-                                            unsigned long register_bytes,
-                                            const unsigned char *table)
-{
-    /* The VGA ports, not the register window. */
-    (void)registers;
-    (void)register_bytes;
-    return v9x_nvidia_load_gamma_leaf(table);
-}
-
-static unsigned short v9x_nvidia_gamma_device(const V9X_HW16_DEVICE *device)
-{
-    return v9x_nvidia_gamma_device_leaf(device);
-}
-
 const V9X_HW16_OPS v9x_hw16 = {
     "nvidia",
     v9x_nvidia_devices,
@@ -434,7 +420,5 @@ const V9X_HW16_OPS v9x_hw16 = {
     0u,
     /* 4F00h's size on the RIVA 128; the BAR1 mapping on the GT218. */
     v9x_nvidia_measure_video_memory,
-    v9x_nvidia_place_desktop,
-    v9x_nvidia_load_gamma,
-    v9x_nvidia_gamma_device
+    v9x_nvidia_place_desktop
 };

@@ -174,6 +174,21 @@ static DWORD FAR *v9x_shadow_serial;
 static DWORD v9x_shadow_mapped;
 static struct v9x_shadow_redirect v9x_shadow_redirect_state;
 
+/* Whether the HAL draws the pointer at each flip, and which of its two
+ * records is the page shown last (V9X_DD_SHARED.flip_cursor_draws, _newest);
+ * null until dd16.c attaches them. */
+static DWORD FAR *v9x_flip_draws;
+static DWORD FAR *v9x_flip_newest;
+static struct v9x_shadow_rest v9x_shadow_rest_state;
+
+/* The pointer call under way leaves the pages alone: decided before the DIB
+ * Engine runs, held to after it. */
+static WORD v9x_shadow_resting;
+
+/* The HAL's record taken out of the page by the lift under way, or
+ * V9X_FLIP_CURSOR_PAGES for none. */
+static WORD v9x_shadow_lifted_slot;
+
 /*
  * The page, in 256-byte units, that V9xShadowFlush copies to and
  * V9xShadowFetch reads from (runtime.asm): 0 for the GDI page. One word,
@@ -603,6 +618,11 @@ static void v9x_shadow_lift_hal(void)
         return;
     }
     for (page = 0u; page < V9X_FLIP_CURSOR_PAGES; ++page) {
+        if (v9x_flip_under[page].saved != 0ul &&
+            v9x_flip_under[page].offset ==
+                (DWORD)v9x_shadow_page << V9X_SHADOW_REDIRECT_PAGE_SHIFT) {
+            v9x_shadow_lifted_slot = page;
+        }
         v9x_shadow_lift_hal_one(&v9x_flip_under[page]);
     }
 }
@@ -709,6 +729,7 @@ static void v9x_shadow_lift_close(void)
  */
 static WORD v9x_shadow_lift_held(void)
 {
+    v9x_shadow_lifted_slot = V9X_FLIP_CURSOR_PAGES;
     if (v9x_shadow_lift_begin() == V9X_FALSE) {
         return V9X_FALSE;
     }
@@ -744,9 +765,105 @@ static void v9x_shadow_fetch_block(short x, short y, short hot_x,
     v9x_shadow_fetch(&block);
 }
 
+/*
+ * The pointer is about to be drawn at (x, y) into the page on screen while a
+ * paused program's page is there: what it covers goes into the HAL's record,
+ * so that the HAL takes it out again once the program has flipped that page
+ * away. The pointer calls leave the page alone from then on
+ * (v9x_shadow_cursor_rests), and a program that does not repaint it would keep
+ * the arrow. From the shadow, where the block has just been put right.
+ */
+static void v9x_shadow_keep_under(short x, short y, short hot_x, short hot_y,
+                                  WORD width, WORD height)
+{
+    struct v9x_flip_cursor_under FAR *under;
+    struct v9x_shadow_rect rect;
+    WORD slot = v9x_shadow_lifted_slot;
+    WORD bytes = (WORD)(v9x_shadow_bpp / 8u);
+    WORD row_bytes;
+    WORD row;
+    DWORD offset;
+
+    if (v9x_flip_under == 0 || v9x_flip_draws == 0 || v9x_flip_newest == 0 ||
+        *v9x_flip_draws == 0ul || width == 0u || height == 0u ||
+        (bytes != 2u && bytes != 4u)) {
+        return;
+    }
+    if (slot >= V9X_FLIP_CURSOR_PAGES) {
+        slot = (WORD)*v9x_flip_newest & 1u;
+        if (v9x_flip_under[slot].saved != 0ul) {
+            return;
+        }
+    }
+    rect.left = (v9x_s16)(x - hot_x);
+    rect.top = (v9x_s16)(y - hot_y);
+    rect.right = (v9x_s16)(rect.left + (v9x_s16)V9X_FLIP_CURSOR_SIDE);
+    rect.bottom = (v9x_s16)(rect.top + (v9x_s16)V9X_FLIP_CURSOR_SIDE);
+    if (rect.left < 0) {
+        rect.left = 0;
+    }
+    if (rect.top < 0) {
+        rect.top = 0;
+    }
+    if (rect.right > (v9x_s16)v9x_shadow_width) {
+        rect.right = (v9x_s16)v9x_shadow_width;
+    }
+    if (rect.bottom > (v9x_s16)v9x_shadow_height) {
+        rect.bottom = (v9x_s16)v9x_shadow_height;
+    }
+    if (rect.right <= rect.left || rect.bottom <= rect.top) {
+        return;
+    }
+
+    under = &v9x_flip_under[slot];
+    under->offset = (DWORD)v9x_shadow_page << V9X_SHADOW_REDIRECT_PAGE_SHIFT;
+    under->pitch = v9x_shadow_pitch;
+    under->bytes_per_pixel = bytes;
+    under->width = v9x_shadow_width;
+    under->height = v9x_shadow_height;
+    under->left = rect.left;
+    under->top = rect.top;
+    under->columns = (DWORD)(WORD)(rect.right - rect.left);
+    under->rows = (DWORD)(WORD)(rect.bottom - rect.top);
+    row_bytes = (WORD)V9X_LEAF_MUL16(rect.right - rect.left, bytes);
+    offset = V9X_LEAF_MUL16(rect.top, v9x_shadow_pitch) +
+             V9X_LEAF_MUL16(rect.left, bytes);
+    for (row = 0u; row < (WORD)(rect.bottom - rect.top); ++row) {
+        V9xShadowRow(offset, row_bytes,
+                     (void FAR *)&under->pixels[
+                         (WORD)V9X_LEAF_MUL16(row, row_bytes)],
+                     V9X_SHADOW_ROW_SHADOW_READ);
+        offset += v9x_shadow_pitch;
+    }
+    under->saved = 1ul;
+}
+
+/* Before each of the DIB Engine's pointer calls. */
+static WORD v9x_shadow_rests(void)
+{
+    v9x_shadow_resting = V9X_FALSE;
+#ifdef V9X_CONVERT_16BPP
+    if (v9x_convert_screen_pitch != 0ul) {
+        return V9X_FALSE;
+    }
+#endif
+    if (v9x_flip_draws == 0 || v9x_shadow_hold == 0 ||
+        v9x_shadow_front == 0 || v9x_shadow_serial == 0) {
+        return V9X_FALSE;
+    }
+    v9x_shadow_resting = v9x_shadow_cursor_rests(
+        &v9x_shadow_rest_state, *v9x_shadow_hold, *v9x_flip_draws,
+        *v9x_shadow_front, v9x_shadow_page, *v9x_shadow_serial);
+    return v9x_shadow_resting;
+}
+
 static void v9x_shadow_copy_cursor(void)
 {
     struct v9x_shadow_rect rect;
+
+    if (v9x_shadow_resting != V9X_FALSE) {
+        return;
+    }
 
     v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y,
                            v9x_cursor_hot_x, v9x_cursor_hot_y,
@@ -774,7 +891,8 @@ static void v9x_shadow_copy_trail(const struct v9x_shadow_rect *was,
 
     if (v9x_shadow_trail_moved(&v9x_cursor_trail, was, now,
                                v9x_shadow_screen_busy(), v9x_shadow_width,
-                               v9x_shadow_height, &copy) != V9X_FALSE) {
+                               v9x_shadow_height, &copy) != V9X_FALSE &&
+        v9x_shadow_resting == V9X_FALSE) {
         v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 4u, &copy);
         v9x_shadow_copy_alone(&copy);
     }
@@ -1023,8 +1141,13 @@ void V9X_LEAF_FAR v9x_shadow16_attach_stale(
 
 void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
     struct v9x_flip_cursor FAR *cursor,
-    struct v9x_flip_cursor_under FAR *under)
+    struct v9x_flip_cursor_under FAR *under, DWORD FAR *newest,
+    DWORD FAR *draws)
 {
+    v9x_flip_newest = newest;
+    v9x_flip_draws = draws;
+    v9x_shadow_rest_clear(&v9x_shadow_rest_state);
+    v9x_shadow_resting = V9X_FALSE;
     v9x_flip_cursor = cursor;
     v9x_flip_under = under;
 }
@@ -1473,12 +1596,19 @@ static void v9x_shadow_before_set_cursor(void FAR *shape)
                           v9x_cursor_y,
                           (v9x_s16)(cursor != 0 ? cursor->csWidth : 0),
                           (v9x_s16)(cursor != 0 ? cursor->csHeight : 0));
+    if (v9x_shadow_rests() != V9X_FALSE) {
+        return;
+    }
     if (v9x_shadow_lift_held() != V9X_FALSE) {
         if (cursor != 0 && cursor->csWidth > 0 && cursor->csHeight > 0) {
             v9x_shadow_fetch_block(v9x_cursor_x, v9x_cursor_y,
                                    cursor->csHotX, cursor->csHotY,
                                    (WORD)cursor->csWidth,
                                    (WORD)cursor->csHeight);
+            v9x_shadow_keep_under(v9x_cursor_x, v9x_cursor_y,
+                                  cursor->csHotX, cursor->csHotY,
+                                  (WORD)cursor->csWidth,
+                                  (WORD)cursor->csHeight);
         }
         return;
     }
@@ -1513,10 +1643,16 @@ static void v9x_shadow_before_move_cursor(WORD x, WORD y)
     }
     v9x_shadow_note_sides(V9X_SHADOW_EVENT_CURSOR, 1u, (v9x_s16)x,
                           (v9x_s16)y, 0, 0);
+    if (v9x_shadow_rests() != V9X_FALSE) {
+        return;
+    }
     if (v9x_shadow_lift_held() != V9X_FALSE) {
         v9x_shadow_fetch_block((short)x, (short)y, v9x_cursor_hot_x,
                                v9x_cursor_hot_y, v9x_cursor_width,
                                v9x_cursor_height);
+        v9x_shadow_keep_under((short)x, (short)y, v9x_cursor_hot_x,
+                              v9x_cursor_hot_y, v9x_cursor_width,
+                              v9x_cursor_height);
         return;
     }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
@@ -1536,7 +1672,13 @@ static void v9x_shadow_before_check_cursor(void)
 {
     struct v9x_shadow_rect now;
 
-    if (v9x_shadow_on == V9X_FALSE || v9x_shadow_lift_held() != V9X_FALSE) {
+    if (v9x_shadow_on == V9X_FALSE || v9x_shadow_rests() != V9X_FALSE) {
+        return;
+    }
+    if (v9x_shadow_lift_held() != V9X_FALSE) {
+        v9x_shadow_keep_under(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
+                              v9x_cursor_hot_y, v9x_cursor_width,
+                              v9x_cursor_height);
         return;
     }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,

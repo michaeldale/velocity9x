@@ -539,7 +539,8 @@ const V9X_HW16_OPS v9x_hw16 = {
      * ramp (docs\probe\a8u4i5-rage-xl-pal8-2026-10-14\run2-palread).
      */
     v9x_ati_load_gamma,
-    /* The Mach64-class rows' DAC and the AVIVO rows' LUT (ati_gamma16.c). */
+    /* The Mach64-class rows' DAC, the AVIVO rows' LUT and the DCE 4 to 11
+     * rows' (ati_gamma16.c). */
     v9x_ati_gamma_device
 #ifdef V9X_HW16_AFTER_MODE_SET
     /* HDMI audio on the DCE4 rows (HD 5450, 5570, 5770) and DP audio on

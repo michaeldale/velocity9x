@@ -749,6 +749,40 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_display_outcome(v9x_u16 source,
  * past its budget. Every 32-bit build and the host tests keep it. */
 #if !defined(_M_I86) || defined(V9X_HW16_PANEL_ROWS)
 
+v9x_u16 V9X_LEAF_FAR v9x_vbe_carried_rows(V9X_HW16_MODE *table,
+                                          struct v9x_mode_masks *masks,
+                                          v9x_u8 *publication, v9x_u16 count,
+                                          v9x_u16 capacity)
+{
+    v9x_u16 existing = count;
+    v9x_u16 index;
+    V9X_HW16_MODE *row;
+
+    for (index = 0u; index < existing; ++index) {
+        if (table[index].bits_per_pixel == 8u &&
+            (publication[index] & V9X_MODE_PUB_PUBLISHED) != 0u) {
+            return count;
+        }
+    }
+    for (index = 0u; index < existing && count < capacity; ++index) {
+        if (table[index].bits_per_pixel != 16u ||
+            (publication[index] & V9X_MODE_PUB_PUBLISHED) == 0u) {
+            continue;
+        }
+        row = &table[count];
+        *row = table[index];
+        row->bits_per_pixel = 8u;
+        row->pitch = (v9x_u16)(row->pitch >> 1);
+        row->vbe_mode = (v9x_u16)(row->vbe_mode | V9X_MODE_CARRIED_8BPP);
+        masks[count].red = 0ul;
+        masks[count].green = 0ul;
+        masks[count].blue = 0ul;
+        publication[count] = V9X_MODE_PUB_PUBLISHED;
+        ++count;
+    }
+    return count;
+}
+
 /* The depths a panel row is made at, in the order they are appended. */
 static const v9x_u16 v9x_panel_depths[] = { 8u, 16u, 32u };
 

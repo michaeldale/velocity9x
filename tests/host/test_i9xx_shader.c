@@ -557,7 +557,8 @@ static void test_licence(void)
  * `constants` constant registers; the licence's answer.
  */
 v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
-                                v9x_u32 units, v9x_u32 cubes, v9x_u32 sets,
+                                v9x_u32 units, v9x_u32 cubes,
+                                v9x_u32 volumes, v9x_u32 sets,
                                 v9x_u32 constants, v9x_u32 *where)
 {
     static struct shader_case c;
@@ -585,6 +586,7 @@ v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
     c.limits.kind = V9X_I9XX_SCENE_RUNTIME;
     c.shader.units = units;
     c.shader.cubes = cubes;
+    c.shader.volumes = volumes;
     c.shader.sets = sets;
     c.shader.constants = constants;
 

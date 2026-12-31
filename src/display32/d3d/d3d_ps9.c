@@ -156,9 +156,11 @@ static int v9x_d3d_ps9_run(const V9X_D3D_PS9_SHADER *entry,
 
 /*
  * The largest free run of the pool into *start and *length (0 when the
- * pool is full). A run starts at 0 or where a live one ends, and goes to
- * the next live start or the pool's end; slots is small, so every pair
- * is tried.
+ * pool is full); or, while the pool's end has room for the longest program,
+ * what lies past every live run. A run starts at 0 or where a live one ends,
+ * and goes to the next live start or the pool's end. Every pair is tried
+ * only once the pool has filled: at each of thousands of creations that
+ * would be seconds of a level's loading.
  */
 static void v9x_d3d_ps9_largest_run(const V9X_D3D_PS9_SHADER *table,
                                     v9x_u32 slots, const V9X_SM_INST *pool,
@@ -175,6 +177,18 @@ static void v9x_d3d_ps9_largest_run(const V9X_D3D_PS9_SHADER *table,
 
     *start = 0ul;
     *length = 0ul;
+    end = 0ul;
+    for (i = 0ul; i < slots; ++i) {
+        if (v9x_d3d_ps9_run(&table[i], pool, &run_start, &run_end) &&
+            run_end > end) {
+            end = run_end;
+        }
+    }
+    if (pool_size >= end && pool_size - end >= V9X_D3D_PS9_PROGRAM_MAX) {
+        *start = end;
+        *length = pool_size - end;
+        return;
+    }
     for (i = 0ul; i <= slots; ++i) {
         if (i == slots) {
             candidate = 0ul;
@@ -201,6 +215,54 @@ static void v9x_d3d_ps9_largest_run(const V9X_D3D_PS9_SHADER *table,
     }
 }
 
+/*
+ * Out with what the program writes to oC1-oC3. One render target is claimed
+ * (NumSimultaneousRTs), so it goes nowhere, and a game's shader may write
+ * them all the same; no engine then has to have a place for it.
+ */
+static void v9x_d3d_ps9_one_target(V9X_SM_PROGRAM *program)
+{
+    v9x_u32 kept = 0ul;
+    v9x_u32 n;
+
+    for (n = 0ul; n < program->count; ++n) {
+        const V9X_SM_INST *inst = &program->inst[n];
+
+        if ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+            inst->dst.file == V9X_SM_FILE_COLOROUT &&
+            inst->dst.index != 0u) {
+            continue;
+        }
+        if (kept != n) {
+            program->inst[kept] = *inst;
+        }
+        ++kept;
+    }
+    program->count = kept;
+}
+
+/*
+ * A live shader's slot, or null. The runtime counts a context's handles up
+ * from 1, so the handle's own place holds it unless another context's
+ * shader was there first: this runs at every draw.
+ */
+static V9X_D3D_PS9_SHADER *v9x_d3d_ps9_slot(V9X_D3D_PS9_SHADER *table,
+                                            v9x_u32 slots, const void *owner,
+                                            v9x_u32 handle)
+{
+    v9x_u32 i;
+    v9x_u32 at = slots != 0ul ? handle % slots : 0ul;
+
+    for (i = 0ul; i < slots; ++i) {
+        if (table[at].serial != 0ul && table[at].owner == owner &&
+            table[at].handle == handle) {
+            return &table[at];
+        }
+        at = at + 1ul == slots ? 0ul : at + 1ul;
+    }
+    return 0;
+}
+
 v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
                            V9X_SM_INST *pool, v9x_u32 pool_size,
                            v9x_u32 *serial, const void *owner,
@@ -212,20 +274,18 @@ v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
     v9x_u32 status;
     v9x_u32 start;
     v9x_u32 length;
+    v9x_u32 at;
     v9x_u32 i;
 
-    /* A live handle is replaced; otherwise the first free slot. */
-    for (i = 0ul; i < slots; ++i) {
-        if (table[i].owner == owner && table[i].handle == handle &&
-            table[i].serial != 0ul) {
-            slot = &table[i];
-            break;
-        }
-    }
+    /* A live handle is replaced; otherwise the first free slot from the
+     * handle's own place on, where v9x_d3d_ps9_find looks first. */
+    slot = v9x_d3d_ps9_slot(table, slots, owner, handle);
+    at = slots != 0ul ? handle % slots : 0ul;
     for (i = 0ul; slot == 0 && i < slots; ++i) {
-        if (table[i].serial == 0ul) {
-            slot = &table[i];
+        if (table[at].serial == 0ul) {
+            slot = &table[at];
         }
+        at = (at + 1ul) % slots;
     }
     if (slot == 0) {
         return V9X_D3D_PS9_FULL;
@@ -248,6 +308,7 @@ v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
     if (status != V9X_SM_OK) {
         return status;
     }
+    v9x_d3d_ps9_one_target(&slot->program);
     slot->program.room = slot->program.count;
     slot->owner = owner;
     slot->handle = handle;
@@ -262,15 +323,8 @@ const V9X_D3D_PS9_SHADER *v9x_d3d_ps9_find(const V9X_D3D_PS9_SHADER *table,
                                            v9x_u32 slots, const void *owner,
                                            v9x_u32 handle)
 {
-    v9x_u32 i;
-
-    for (i = 0ul; i < slots; ++i) {
-        if (table[i].serial != 0ul && table[i].owner == owner &&
-            table[i].handle == handle) {
-            return &table[i];
-        }
-    }
-    return 0;
+    return v9x_d3d_ps9_slot((V9X_D3D_PS9_SHADER *)table, slots, owner,
+                            handle);
 }
 
 void v9x_d3d_ps9_delete(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,

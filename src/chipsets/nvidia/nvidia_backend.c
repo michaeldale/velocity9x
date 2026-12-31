@@ -75,7 +75,7 @@ v9x_status v9x_nvidia_probe(
      * GeForce 9500 GT (G96), the GeForce 9800 GT and GTS 250 (G92, five ids,
      * not run),
      * the GeForce FX 5200 (NV34), the GeForce GT 630 (GF108, flips
-     * only) and the GeForce RTX 3080 (GA102, fills and copies) are the
+     * and copies) and the GeForce RTX 3080 (GA102, fills and copies) are the
      * 10DE parts claimed.
      */
     if (!((pci->vendor_id == V9X_PCI_VENDOR_NVIDIA_SGS &&

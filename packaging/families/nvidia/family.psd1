@@ -292,14 +292,16 @@
             Adapter = 'NVIDIA GeForce GT 630'
             ClockDetector = 'nvidia-gf108-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
-            # Fermi: no drawing engine until it has page tables, a channel
-            # and microcode (docs\plans\nvidia-gf108-gt630.md). Flips go
-            # through the GT218's VGA start address (eng_nv50.c), and GDI
-            # draws in the screen shadow.
-            Acceleration = 'none'
+            # Fermi: DirectDraw's fills and copies on the graphics engine,
+            # with nouveau's microcode (eng_gf108.c; NOTICES.TXT). No
+            # Direct3D yet (docs\plans\nvidia-gf108-gt630.md). Flips go
+            # through the
+            # GT218's VGA start address (eng_nv50.c), and GDI draws in the
+            # screen shadow.
+            Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'GF100'
-            EngineCaps = @('FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 14680064
 
@@ -483,8 +485,6 @@
             @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
-            # The gamma hook's body: _TEXT has no room (nvidia_gamma16.c).
-            @{ Name = 'nvidia_gamma16'; Path = 'src\chipsets\nvidia\nvidia_gamma16.c'; CodeSegment = 'LEAFCODE' }
             # The memory splits are in LEAFCODE since the RTX 3080's row
             # took _TEXT past its budget (leaf16.h).
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c'; CodeSegment = 'LEAFCODE' }
@@ -584,10 +584,38 @@
     Package = @{
         ModesSummary = '640x480, 800x600, 1024x768 at 8/16 bpp and 60 Hz'
         HalDescription = 'V9XHAL.DLL (vidmem + flip, engine fill and copy at 8 and 32 bpp, Direct3D at 16 bpp)'
+        # INSTALL.TXT's own paragraph for this family. The names and sizes are
+        # src\chipsets\nvidia\ga102\ga102_files.c's.
+        InstallNotes = @(
+            'GEFORCE RTX 3080 ONLY: FIRMWARE FILES FOR DIRECT3D'
+            ''
+            'The RTX 3080 draws Direct3D only with twelve firmware files signed by'
+            'NVIDIA. They are not in this package: their licence, as we read it,'
+            'does not let us pass them on for Windows 98. Without them the card does'
+            '2D and page flips, and Windows'' own software Direct3D is used. No other'
+            'card in this package needs them.'
+            ''
+            '1. On a PC with a current browser open'
+            '   https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/nvidia/ga102'
+            '   and download these files. The size in bytes is after each name:'
+            '     acr\ucode_ahesasc.bin  57088     gr\NET_img.bin       146088'
+            '     acr\ucode_asb.bin      28672     nvdec\scrubber.bin     8704'
+            '     gr\fecs_bl.bin           288     sec2\desc.bin           660'
+            '     gr\fecs_sig.bin         2248     sec2\hs_bl_sig.bin     1280'
+            '     gr\gpccs_bl.bin          288     sec2\image.bin        99584'
+            '     gr\gpccs_sig.bin        2248     sec2\sig.bin           2248'
+            '2. Make the folder C:\WINDOWS\V9XGA102 and copy all twelve into it,'
+            '   without the subfolders and with their names unchanged.'
+            '3. Restart Windows. No setting is needed.'
+            ''
+            'To check: run a Direct3D game or DxDiag''s Direct3D test, then open'
+            'C:\V9XDIAG\V9XGA3D.TXT. "Result=running" means the card draws. If the'
+            'file is not there, one of the twelve is missing or has the wrong size.'
+        )
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92). Run on one card: the GeForce RTX 3080 (GA102), DirectDraw fills and copies, flips, and Direct3D with firmware files its owner fetched, V9XD32, 3DMark 99 and FIFA 2000 (2026-12-28); the GeForce GT 630 (GF108), page flips and the CPU''s Direct3D (2026-12-28)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92). Run on one card: the GeForce RTX 3080 (GA102), DirectDraw fills and copies, flips, and Direct3D with firmware files its owner fetched, V9XD32, 3DMark 99 and FIFA 2000 (2026-12-28); the GeForce GT 630 (GF108), page flips, DirectDraw copies and the CPU''s Direct3D (2026-12-31)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'

@@ -207,7 +207,16 @@ $sources = @(
     "src\display32\engines\eng_ga102.c",
     "src\chipsets\nvidia\ga102\ga102_chan.c",
     "src\chipsets\nvidia\ga102\ga102_fb.c",
-    # Its 3D start-up at the first Direct3D use, from the owner's files:
+    # The GF108's graphics engine for 2D: its start-up, register lists and
+    # method words, with nouveau's microcode (licence in NOTICES.TXT).
+    "src\display32\engines\eng_gf108.c",
+    "src\chipsets\nvidia\gf108\gf108_chan.c",
+    "src\chipsets\nvidia\gf108\gf108_gr.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_lists.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_fw.c",
+    "src\chipsets\nvidia\gf108\gf108_2d.c",
+    "src\chipsets\nvidia\gf108\gf108_fb.c",
+    # The GA102's 3D start-up at the first Direct3D use, from the owner's files:
     # the policy is host-tested against a model of the card.
     "src\display32\engines\eng_ga102_3d.c",
     "src\chipsets\nvidia\ga102\ga102_start.c",
@@ -443,6 +452,10 @@ $sources = @(
     "src\display32\d3d\d3d_vp.c",
     # The depth cut for draws read in place; tests\host\test_d3d_cut.c.
     "src\display32\d3d\d3d_cut.c",
+    # DirectX 9's vertex shader functions; tests\host\test_d3d_vs9_funcs.c.
+    "src\display32\d3d\d3d_vs9_funcs.c",
+    # StretchRect's linear filter; tests\host\test_d3d_stretch.c.
+    "src\display32\d3d\d3d_stretch.c",
     "src\display32\d3d\d3d_ffvs.c",
     "src\display32\d3d\d3d_vs11_sm.c",
     # Resident vertex and index buffers: the pool (pure, host-tested in

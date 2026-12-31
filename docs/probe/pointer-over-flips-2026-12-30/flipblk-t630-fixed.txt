@@ -1,0 +1,11 @@
+mode hr=00000000
+mouse present 1, ShowCursor count 0, foreground is ours 1
+driver block 8ED4C000
+2 pages, pointer still             GDI's page: 0 of 119 with black round the pointer, at most 0 pixels, 0 older picture, 0 no pointer | other pages: 0 of 118, at most 0, 0 older, 0 no pointer | move 0 us, longest 0
+2 pages, moves while drawing       GDI's page: 0 of 118 with black round the pointer, at most 0 pixels, 0 older picture, 0 no pointer | other pages: 0 of 119, at most 0, 0 older, 0 no pointer | move 177 us, longest 223
+2 pages, moves after drawing       GDI's page: 0 of 118 with black round the pointer, at most 0 pixels, 0 older picture, 0 no pointer | other pages: 0 of 119, at most 0, 0 older, 0 no pointer | move 190 us, longest 3067
+3 pages, moves while drawing       GDI's page: 0 of 79 with black round the pointer, at most 0 pixels, 0 older picture, 0 no pointer | other pages: 0 of 158, at most 0, 0 older, 0 no pointer | move 178 us, longest 461
+3 pages, moves after drawing       GDI's page: 0 of 79 with black round the pointer, at most 0 pixels, 0 older picture, 0 no pointer | other pages: 0 of 158, at most 0, 0 older, 0 no pointer | move 177 us, longest 231
+2 pages, painted once, pauses      22 pages: 0 with more than one arrow (at most 0 white pixels, one is 58), 0 with none | paused on GDI's page 4 times, the pointer did not follow 0
+3 pages, painted once, pauses      31 pages: 0 with more than one arrow (at most 0 white pixels, one is 58), 0 with none | paused on GDI's page 3 times, the pointer did not follow 0
+RESULT DONE

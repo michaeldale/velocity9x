@@ -1,0 +1,24 @@
+desktop: caps hr=00000000 dwCaps2=000A1001 primary gamma 1 can calibrate 0
+== 1024x768x32 hr=00000000
+  real half grey, 606060       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 63 63 63 | card's table 128 = FCFCFC, plane 98000000, picture checksum 82788799
+  before                       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 63 63 63 | card's table 128 = FCFCFC, plane 98000000, picture checksum 76F99983
+  gamma control hr=00000000
+  GetGammaRamp hr=00000000 128=8000
+  SetGammaRamp half hr=00000000
+  while half is set            GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane D8000000, picture checksum 82788799
+  after 20 flips               GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane D8000000, picture checksum 82788799
+  SetGammaRamp calibrated hr=80004001
+  SetGammaRamp straight hr=00000000
+  straight again               GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane 98000000, picture checksum 76F99983
+== 1024x768x16 hr=00000000
+  before                       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane 94000000, picture checksum 4D08700A
+  gamma control hr=00000000
+  GetGammaRamp hr=00000000 128=8000
+  SetGammaRamp half hr=00000000
+  while half is set            GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane D4000000, picture checksum D73EDC72
+  after 20 flips               GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane D4000000, picture checksum D73EDC72
+  SetGammaRamp calibrated hr=80004001
+  SetGammaRamp straight hr=00000000
+  straight again               GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane 94000000, picture checksum 4D08700A
+  desktop after                GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 16 16 16 | card's table 128 = 404040, plane 94000000, picture checksum 125A4B8D
+RESULT DONE

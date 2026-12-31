@@ -1021,10 +1021,10 @@ static int v9x_nv50_can_blt(void)
  *
  * The extended registers are opened with CR3F = 57h and CR3F is written
  * back as it read, as the VBIOS's int 10h entry does. Low byte first, as
- * the RIVA path writes it. The retrace is the VGA status port's (3DAh
- * bit 3, 60 Hz on W9QI0DAD), which the core's default timing uses; whether
- * the emulation latches the start at the retrace, as VGA does, or applies
- * it at once is not measured, and under the second this tears.
+ * the RIVA path writes it. When the flip is over is v9x_nv50_in_vblank's
+ * to say, not the VGA status port's. The start is taken at the head's own
+ * blank, by inference: GitHub 100's strip was the old page, cleared, and
+ * not the new one.
  *
  * The GT 630 (GF100) flips here too: its VBIOS writes the same registers
  * behind the same lock (4F07h's writer at C000:637C). So
@@ -1043,6 +1043,35 @@ int v9x_nv50_scanout_active(void)
         return 0;
     }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;
+}
+
+/*
+ * Whether the scanout is between two pictures. On the Tesla cards by the
+ * head's own line counter: the VGA status port's retrace ends some 40
+ * lines before the picture does there (nv50_crtc.h). The first head whose
+ * words describe a running frame is asked; with two monitors on, that is
+ * head 0, whichever of them the port follows. No such head, or another
+ * engine: the port, as before. The GT 630 and the RTX 3080 may have the
+ * same early retrace; neither has been measured.
+ */
+int v9x_nv50_in_vblank(void)
+{
+    DWORD head;
+    v9x_u32 state;
+
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_NV50) {
+        for (head = 0ul; head < V9X_NV50_HEAD_COUNT; ++head) {
+            state = v9x_nv50_head_line_state(
+                v9x_nv50_read32(V9X_NV50_HEAD_BLANK_END(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_BLANK_START(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_TOTAL(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_LINE(head)));
+            if (state != V9X_NV50_LINE_UNKNOWN) {
+                return state == V9X_NV50_LINE_BLANK;
+            }
+        }
+    }
+    return v9x_vga_in_vblank();
 }
 
 int v9x_nv50_set_display_start(DWORD byte_offset)

@@ -48,9 +48,12 @@ would be why it chose 81. That was not checked either.
 
 With that the light was right and a second fault showed,
 [float textures locked at a wrong address](2026-12-30-float-texture-lock-address.md).
-With both fixed the menu
+With both fixed the light in the menu
 ([picture](../probe/ga102-srgb-2026-12-30/portal-boot105.png)) and a chamber
-([picture](../probe/ga102-srgb-2026-12-30/portal-chamber-boot106.png)) look
+([picture](../probe/ga102-srgb-2026-12-30/portal-chamber-boot106.png)) is
 right. The game takes its HDR path here, with half-float lightmaps.
+
+That was not the whole picture: models were missing in both, which this record
+first overlooked ([record](2026-12-30-portal-pixel-shaders-refused.md)).
 
 Half-Life 2 (build 2187) never sets the write state and looks as before.

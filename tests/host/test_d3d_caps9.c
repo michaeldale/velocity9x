@@ -62,7 +62,9 @@ static void value_tests(void)
     CHECK(tail.MaxNpatchTessellationLevel == 0.0f);
     CHECK(tail.Reserved5 == 0ul);
     CHECK(tail.DeclTypes == 0ul);
-    CHECK(tail.StretchRectFilterCaps == 0ul);
+    /* D3DPTFILTERCAPS_MINFPOINT, MINFLINEAR, MAGFPOINT and MAGFLINEAR:
+     * the runtime refuses a StretchRect by a filter not claimed. */
+    CHECK(tail.StretchRectFilterCaps == 0x03000300ul);
     for (i = offsetof(V9X_D3D_CAPS9_TAIL, VS20Caps); i < sizeof(tail);
          ++i) {
         if (bytes[i] != 0u) {

@@ -13,8 +13,9 @@
  *   T0-T3      texture coordinate sets 0 to 3
  *   T8, T9     diffuse and specular (v0, v1); T9.w the fog factor
  *   S0-S3      stage N's sampler, declared 2D, or CUBE for a cube stage,
- *              or VOLUME for a texm3x3 lookup on a stage that is not a
- *              cube (the interpreter's three-coordinate lookup)
+ *              or VOLUME for a volume stage, or for a texm3x3 lookup on a
+ *              stage that is not a cube (the interpreter's three-
+ *              coordinate lookup)
  *   C0-C17     v9x_i9xx_ps11_constants' block (below)
  *
  * Cube lookups are sampled with the direction as computed: the
@@ -47,6 +48,8 @@
 
 struct v9x_i9xx_ps11_desc {
     v9x_u32 cube;           /* bit N: stage N is a cube map           */
+    v9x_u32 volume;         /* bit N: stage N is a volume: tex reads  */
+                            /* its u, v and w                         */
     v9x_u32 projected;      /* bit N: stage N's u and v over w        */
     v9x_u32 unbound;        /* bit N: stage N has no texture: its     */
                             /* lookups read (0, 0, 0, 1), unsampled   */
@@ -63,7 +66,7 @@ void v9x_i9xx_ps11_constants(const V9X_PS11_PROGRAM *program,
 /* The program, header included, into out (capacity in dwords); *used
  * its dwords. V9X_STATUS_UNSUPPORTED for a shader the fragment program
  * cannot hold (over 64 arithmetic instructions, 4 phases, or texbem on a
- * cube stage); it is refused, not mistranslated. */
+ * cube or volume stage); it is refused, not mistranslated. */
 v9x_status v9x_i9xx_ps11_build(v9x_u32 *out, v9x_u32 capacity,
                                const V9X_PS11_PROGRAM *program,
                                const struct v9x_i9xx_ps11_desc *desc,

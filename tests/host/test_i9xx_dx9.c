@@ -677,6 +677,71 @@ static void test_volume_layout(void)
                                      &t) == V9X_FALSE);
 }
 
+/* LockBox's one slice pitch: what a program writes by it is where the
+ * sampler reads. */
+static void test_volume_locked(void)
+{
+    static v9x_u8 used[64ul * 400ul];
+    struct v9x_d3d_i9xx_voltree plain;
+    struct v9x_d3d_i9xx_voltree t;
+    v9x_u32 sampled = 0ul;
+    v9x_u32 level;
+    v9x_u32 z;
+    v9x_u32 row;
+    v9x_u32 x;
+
+    /* The sampler's own layout: level 0 is even, level 1 is not. */
+    CHECK(v9x_d3d_i9xx_layout_volume(16ul, 16ul, 8ul, 4ul, V9X_FALSE, 4ul,
+                                     &plain) != V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_volume_slice_pitch(&plain, 0ul) == 16ul * 64ul);
+    CHECK(v9x_d3d_i9xx_volume_slice_pitch(&plain, 1ul) == 0ul);
+
+    /* The locked one: every slice of every level a slice pitch on. */
+    CHECK(v9x_d3d_i9xx_layout_volume_locked(16ul, 16ul, 8ul, 4ul, V9X_FALSE,
+                                            4ul, &t, &sampled) != V9X_FALSE);
+    CHECK(sampled == 1ul && t.pitch == 64ul && t.levels == 4ul);
+    memset(used, 0, sizeof(used));
+    for (level = 0ul; level < 4ul; ++level) {
+        v9x_u32 pitch = v9x_d3d_i9xx_volume_slice_pitch(&t, level);
+        v9x_u32 first = v9x_d3d_i9xx_volume_offset(&t, level, 0ul);
+
+        CHECK(pitch >= t.pitch * (16ul >> level));
+        for (z = 0ul; z < (8ul >> level); ++z) {
+            v9x_u32 at = v9x_d3d_i9xx_volume_offset(&t, level, z);
+
+            CHECK(at == first + z * pitch);
+            if (level == 0ul) {
+                CHECK(at == v9x_d3d_i9xx_volume_offset(&plain, 0ul, z));
+            }
+            for (row = 0ul; row < (16ul >> level); ++row) {
+                for (x = 0ul; x < 4ul * (16ul >> level); ++x) {
+                    v9x_u32 byte = at + row * t.pitch + x;
+
+                    CHECK(byte < sizeof(used) && used[byte] == 0u &&
+                          byte < t.pitch * t.rows);
+                    if (byte < sizeof(used)) {
+                        used[byte] = 1u;
+                    }
+                }
+            }
+        }
+    }
+
+    /* One level needs no other layout; the 915 none for any. */
+    CHECK(v9x_d3d_i9xx_layout_volume_locked(32ul, 32ul, 8ul, 1ul, V9X_FALSE,
+                                            2ul, &t, &sampled) != V9X_FALSE);
+    CHECK(sampled == 1ul && t.rows == 256ul);
+    CHECK(v9x_d3d_i9xx_volume_slice_pitch(&t, 0ul) == 32ul * 64ul);
+    CHECK(v9x_d3d_i9xx_layout_volume_locked(4ul, 4ul, 4ul, 2ul, V9X_TRUE,
+                                            4ul, &t, &sampled) != V9X_FALSE);
+    CHECK(sampled == 2ul && t.rows == 80ul);
+    CHECK(v9x_d3d_i9xx_volume_slice_pitch(&t, 0ul) == 20ul * 16ul);
+    CHECK(v9x_d3d_i9xx_volume_slice_pitch(&t, 1ul) == 20ul * 16ul);
+    CHECK(v9x_d3d_i9xx_volume_offset(&t, 1ul, 1ul) == 24ul * 16ul);
+    CHECK(v9x_d3d_i9xx_layout_volume_locked(4ul, 6ul, 4ul, 1ul, V9X_FALSE,
+                                            4ul, &t, &sampled) == V9X_FALSE);
+}
+
 unsigned int v9x_run_i9xx_dx9_tests(void)
 {
     failures = 0u;
@@ -688,6 +753,7 @@ unsigned int v9x_run_i9xx_dx9_tests(void)
     test_map_blend();
     test_map_offset();
     test_map_sampler();
+    test_volume_locked();
     test_volume_layout();
     return failures;
 }

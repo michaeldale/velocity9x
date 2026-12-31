@@ -115,6 +115,7 @@ function Get-V9xHostSourceNames {
         'src\common\panel_profile.c',
         'src\chipsets\intel\gm45_panel.c',
         'src\chipsets\intel\hsw\hsw_panel.c',
+        'src\chipsets\intel\hsw\hsw_gamma.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.
         'src\chipsets\intel\g4_3d.c',
         'src\chipsets\intel\g4_eu.c',
@@ -212,6 +213,14 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gt218\nv50_crtc.c',
         # GF108 heap and memory size, no I/O.
         'src\chipsets\nvidia\gf108\gf108_fb.c',
+        # GF108 channel, page tables, copy engine words and microcode, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_chan.c',
+        'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
+        # GF108 graphics start-up, its lists and microcode, 2D words, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_gr.c',
+        'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
+        'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
+        'src\chipsets\nvidia\gf108\gf108_2d.c',
         # Rage 128 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rage128\r128_2d.c',
         # Rage 128 3D: CCE state and primitive packet streams, no I/O.
@@ -493,6 +502,12 @@ function Get-V9xHostSourceNames {
         'src\display32\d3d\d3d_vp.c',
         'src\display32\d3d\d3d_cut.c',
         'tests\host\test_d3d_cut.c',
+        # DirectX 9's vertex shader functions as kept for pairing.
+        'src\display32\d3d\d3d_vs9_funcs.c',
+        'tests\host\test_d3d_vs9_funcs.c',
+        # StretchRect's linear filter.
+        'src\display32\d3d\d3d_stretch.c',
+        'tests\host\test_d3d_stretch.c',
         'tests\host\test_d3d_vp.c',
         # The resident buffer pool: blocks, renames, stamps.
         'src\display32\d3d\d3d_vbpool.c',
@@ -695,6 +710,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',
+        'tests\host\test_gf108_chan.c',
+        'tests\host\test_gf108_gr.c',
         'tests\host\test_ga102_chan.c',
         'tests\host\ga102_sh_sim.c',
         'tests\host\test_ga102_shader.c',

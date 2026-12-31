@@ -61,6 +61,38 @@ OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
+NVIDIA GeForce GT 630 graphics engine microcode and registers
+-------------------------------------------------------------
+
+The two microcode images V9XHAL.DLL loads into the graphics engine of the
+GeForce GT 630 (GF108) are the nouveau project's own, from Linux
+(drivers/gpu/drm/nouveau/nvkm/engine/gr/fuc/hubgf100.fuc3.h and
+gpcgf100.fuc3.h; author Ben Skeggs), carried unchanged as data. They are
+not NVIDIA's. The registers it sets as it starts that engine, their
+values and their order are from the same project's gf100.c, gf104.c,
+gf108.c, ctxgf100.c, ctxgf104.c and ctxgf108.c beside them.
+
+Copyright 2010, 2011, 2013 Red Hat Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+
 AMD Evergreen and R6xx command processor microcode
 --------------------------------------------------
 

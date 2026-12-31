@@ -1237,6 +1237,12 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     if (!v9x_d3d_raster_target_valid(&target)) {
         return 0;
     }
+    /* The GT 630 fills and copies on the card and draws here: a clear or a
+     * texture's upload still queued would land on top of this batch, or
+     * after it was read. Costs nothing while nothing is queued. */
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_GF100) {
+        (void)v9x_render_drain(1);
+    }
 
     /*
      * The same three-part test the ViRGE engine's z_active makes, copied

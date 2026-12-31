@@ -4,7 +4,8 @@ Date: 2026-12-30. Status: open. The square (1) is fixed, measured on the HP t630
 (R7E, `1002:9874`) and an HD 5450 (`1002:68F9`); what is left of it is a pointer
 moved while the card is still painting the page. The missing pointer (2) is
 measured on the t630 and not fixed. The pointer gone for part of a refresh (3)
-was shown on M-VEYK4N and is fixed there.
+was shown on M-VEYK4N and is gone from this test
+there; its owner still sees a flicker and black squares.
 
 ## Reported
 
@@ -106,16 +107,17 @@ waits for the fill. The mouse interrupt cannot wait for the card.
 the t630 with the same verdicts before and after. `Case640Copy` HIDDEN is among
 them, which it reports and does not fail. FS98 itself has not been run on the fix.
 
-## 2. No pointer at all where flips are queued
+## 2. No pointer at all where flips are queued (fixed, see 5)
 
 `v9x_flip_body` draws the pointer only where the engine does not queue its flips,
 as a queued frame may still be drawing. The GCN cards queue
 (`v9x_eg_queues`), and in the still cases above the t630 has no pointer in any of
 237 pages. So a full-screen program that flips and relies on the Windows pointer
-has none there, but for what GDI puts in its own page. The HD 4600 queues too, by
-reading; not run.
+has none there, but for what GDI puts in its own page. The HD 4600
+queues only while no pointer is shown (`v9x_hsw_flip_queues`), so it is not one of
+them, as an earlier version of this record had it by reading.
 
-## 3. Gone for part of a refresh: shown and fixed on the Cezanne
+## 3. Gone for part of a refresh: shown on the Cezanne, gone from the test
 
 By reading, `v9x_flip_cursor_put_back` takes the pointer out of the old page at
 the Flip call, before the new page's address is written. Where the card takes the
@@ -172,12 +174,97 @@ M-VEYK4N, Cezanne `1002:1638`, the same day, `02b9fd2e5` (boot 372) and then
   before painted every frame the same colour and could not see such pixels, so
   whether this is new is not known; nor is the cause.
 - Release probes pass there but for V9XD32 `/bpp16` T26, which fails on main too.
-- The owner has not said yet how Settlers IV looks.
+- **The owner, on the fix, in Settlers IV:** "It's less flickering. But I saw it. I
+  saw also black sqares." They saw both on the screen during this test as well,
+  where the test read neither. It reads the pages in memory, so what is seen is
+  between the page and the screen, or between two reads. Not looked into.
+
+## 4. The black square still seen: the page being drawn, read and written back
+
+`flipptr.c` paints each page once, in one colour, so what it can find beside the
+pointer is an older colour. A game clears its page to black and then paints. So
+`flipblk.c` does that, keeps the card busy with more clears in between, and moves the
+pointer while the card is at it, or after it is done. Black that is not the pointer's
+own, and any older picture, within 60 pixels of it, 1.14.0's code:
+
+| | GDI's page, black | GDI's page, older picture | Other pages |
+|---|---|---|---|
+| HD 5450, 2 pages, moved while drawing | 3 of 118, up to 83 pixels | 114 of 118 | none |
+| The same, moved after the drawing | 0 | 0 | none |
+| t630, 2 pages, moved while drawing | 3 of 118, up to 65 pixels | 113 of 118 | none |
+| The same, moved after the drawing | 0 | 1 of 118 | none |
+| Both, 3 pages, moved while drawing | 1 and 4 of 79 | 74 of 79 | none |
+
+**Cause.** At each move the 16-bit side reads the pointer's block from GDI's page
+into its copy, has the DIB Engine draw there, and writes it back, whether or not that
+page is on screen. While the program draws its next picture into it, the card paints
+between the read and the write, and the write puts the old pixels back: black, if the
+page had just been cleared. A move takes 3.3 ms on both PCs, most of it slow reads of
+video memory, so the gap is wide. Then the page is shown.
+
+That this is what M-VEYK4N's owner sees fits what they describe and is not shown on
+that PC. What `flipptr.c` left there, up to 10 old pixels, is the same fault.
+
+**Way to fix it.** While a program holds the screen and shows another page than
+GDI's, the pointer in GDI's page is seen by nobody until that page is flipped to, and
+where flips are not queued the HAL draws the pointer into it then. So the 16-bit side
+can leave the page alone and keep its own copy only. Where flips are queued (the
+t630) the HAL draws none, and GDI's page is the only one with a pointer:
+left alone, it would have none either, so section 2 has to be solved with it.
+
+Not looked into: with GDI's page on screen a move takes the pointer out and draws it
+again some way into those 3.3 ms, which by reading is a blink the eye may catch.
+
+## 5. The fix for the square and the queued cards
+
+- **The pointer calls leave every page alone while a program flips**
+  (`v9x_shadow_cursor_rests`): never into a page that is not shown, and into the one
+  shown only once eight calls came without a flip. A program that has paused there
+  still has a pointer that follows the mouse.
+- **What the pointer covers in a paused page goes into the HAL's record**
+  (`v9x_shadow_keep_under`), so the HAL takes it out when that page leaves the screen,
+  and a program that does not repaint keeps no arrow.
+- **On the queued cards the pointer goes in when the page is handed to the display**
+  (`v9x_flip_cursor_before_show`, from `v9x_eg_flip_release`): the card has drawn its
+  last pixel there and the monitor has not had its first.
+
+1.14.0's code before, a build of this branch after:
+
+| `flipblk.c`, GDI's page, pointer moved while drawing | HD 5450 | t630 |
+|---|---|---|
+| Older picture round the pointer, 2 pages | 114 of 118, now 0 | 113 of 118, now 0 |
+| Black round it, 2 pages | 3, now 0 | 3, now 0 |
+| 3 pages, older picture | 74 of 79, now 0 | 74 of 79, now 0 |
+| A move takes | 3.3 ms, now 0.04 | 3.6 ms, now 0.18 |
+
+- `flipptr.c`: the t630's still cases had no pointer in any of 237 pages and have it in
+  all now; both PCs read 0 in every column that counts a fault.
+- Pages painted once, the program pausing with the mouse moving, then flipping on: one
+  arrow in each of 22 and 31 pages, none left behind, and on GDI's page the pointer
+  followed each time.
+- `V9XCURSQ` passes on both, and the release probes read as on 1.14.0.
+
+**The reporter's Cezanne, M-VEYK4N, 2026-12-31**, `6d1a3464c` before and `fcac8199a` after
+([before](../probe/pointer-over-flips-2026-12-30/flipblk-cezanne-before.txt),
+[after](../probe/pointer-over-flips-2026-12-30/flipblk-cezanne-fixed.txt)):
+
+| GDI's page, pointer moved while drawing | Before | After |
+|---|---|---|
+| 2 pages: black round it | 3 of 118, up to 146 pixels | 0 |
+| 2 pages: older picture | 114 of 118 | 0 |
+| 3 pages: older picture | 75 of 79 | 0 |
+| A move takes | 1.8 ms | 0.03 |
+
+The pointer is in every page and follows in every pause. The release probes pass but for
+V9XD32 `/bpp16`. The owner played Settlers IV on it the
+same day: "no flickering anymore. Settlers IV is completly fixed."
+
+Not run: any other game, 32 bpp in these tests, and the `nvidia` and `vbe`
+packages, which share the 16-bit half. Intel's has none of this and is worse off:
+[its own record](2026-12-30-intel-hd-pointer-over-flipped-pages.md).
 
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
 ## Next
 
-- FS98 and Settlers IV on the fixes.
-- The old pixels beside a moving pointer on the Cezanne.
-- The pointer on queued flips.
+- FS98 on the fixes.

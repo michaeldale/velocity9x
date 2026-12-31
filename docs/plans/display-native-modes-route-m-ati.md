@@ -182,6 +182,13 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
 
 ## Evergreen on a 4K monitor, from the HD 7570 (Phase 3)
 
+**M-P2BQPT cannot test this as built: its board is an NVIDIA nForce with an AMD
+processor, not an Intel one, and the plan answers `no-bridge` there** (found
+2026-12-30 from the release checks; the record below has the mistake). Next: a
+way to write the shadow on AMD processors, through the fixed-range MTRRs'
+read and write bits, which are not written for or checked yet. W9QI0DAD's
+FX-6300 with the HD 5450 is an AMD PC here that could show whether that works.
+
 Built 2026-12-30, not run on any PC. Phase 0 is done on M-P2BQPT
 ([record](../decisions/2026-12-30-route-m-hd7570-phase0.md)): the BIOS has
 1400x1050 and 1600x1200 but refuses them, because it skips every timing of
@@ -235,7 +242,8 @@ unpatched there, and that is the way back.
 Run on a PC over the HD 7570's image and the Dell's EDID, the planner changes 14
 bytes, and `vbe_rule.py` over its output gives the table above.
 
-**Checks, in order, on M-P2BQPT with the owner watching.**
+**Checks, in order, on M-P2BQPT with the owner watching, once its board can be
+written.**
 
 1. Host tests and the full gate.
 2. Ask first what the monitor's own menu says it receives today: 1280x1024 is

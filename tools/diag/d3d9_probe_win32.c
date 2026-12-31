@@ -3788,14 +3788,18 @@ typedef void (WINAPI *d9_preload_fn)(D9_OBJECT *);
 
 #define D9_FMT_L16 81ul
 
+#define D9_USAGE_DYNAMIC_VOLUME 0x00000200ul
+
 /*
- * A managed volume of side x side x side and levels levels: A8R8G8B8,
+ * A volume of side x side x side and levels levels, managed or dynamic in
+ * the default pool (which LockBox fills in place): A8R8G8B8,
  * level n's slice k red k x 40h plus green n x 40h, or L16, slice k
  * k x 4040h, which is k x 40h in eight bits exactly. 0 when it cannot be
  * made or filled.
  */
-static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
-                                    UINT levels, DWORD d3d_format)
+static D9_OBJECT *d9_volume_texture_in(D9_OBJECT *device, UINT side,
+                                       UINT levels, DWORD d3d_format,
+                                       int dynamic)
 {
     D9_OBJECT *volume = 0;
     D9_LOCKED_BOX box;
@@ -3807,9 +3811,11 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
     UINT s;
 
     hr = ((d9_create_volume_fn)device->vtbl[DEV9_CREATE_VOLUME_TEXTURE])(
-        device, side, side, side, levels, 0ul, d3d_format,
-        D9_POOL_MANAGED, &volume, 0);
-    d9_hx("Volume9CreateHr", (DWORD)hr);
+        device, side, side, side, levels,
+        dynamic ? D9_USAGE_DYNAMIC_VOLUME : 0ul, d3d_format,
+        dynamic ? 0ul /* D3DPOOL_DEFAULT */ : D9_POOL_MANAGED, &volume, 0);
+    d9_hx(dynamic ? "Volume9DynamicCreateHr" : "Volume9CreateHr",
+          (DWORD)hr);
     if (hr != 0 || volume == 0) {
         return 0;
     }
@@ -3823,6 +3829,11 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
             d9_hx("Volume9LockHr", (DWORD)hr);
             d9_release(volume);
             return 0;
+        }
+        if (dynamic) {
+            d9_hx(level == 0u ? "Volume9DynamicSlicePitch0"
+                              : "Volume9DynamicSlicePitch1",
+                  (DWORD)box.slice_pitch);
         }
         for (z = 0u; z < s; ++z) {
             for (y = 0u; y < s; ++y) {
@@ -3846,14 +3857,21 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
     return volume;
 }
 
+static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
+                                    UINT levels, DWORD d3d_format)
+{
+    return d9_volume_texture_in(device, side, levels, d3d_format, 0);
+}
+
 /* A 64 x 64 quad whose third coordinate runs from 0 at the left to 1 at
  * the right, u from 0 to 16 (a texel a pixel of a 4-wide level 0,
  * wrapped, so the LOD is 0 and a bias picks the level; with u still the
  * LOD was w's alone, -4, and a bias of 1 read level 0), v 0.5, through
- * the shader (sampler 15); the slice centres x 8, 24, 40, 56 against
- * want[]. */
-static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
-                          const char *key, const DWORD *want)
+ * the shader (sampler 15), or stage 0 with none; the slice centres x 8,
+ * 24, 40, 56 against want[], a miss reported as `miss`. */
+static int d9_volume_draw(D9_OBJECT *device, D9_OBJECT *shader,
+                          const char *key, const DWORD *want,
+                          const char *miss)
 {
     static const UINT x[4] = { 8u, 24u, 40u, 56u };
     static const UINT y[4] = { 32u, 32u, 32u, 32u };
@@ -3895,8 +3913,51 @@ static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
         d9_hx(line, argb[i]);
         pass = d9_matches(argb[i], want[i]) && pass;
     }
-    d9_line(key, pass ? "PASS" : "FAIL");
+    d9_line(key, pass ? "PASS" : miss);
     return pass;
+}
+
+static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
+                          const char *key, const DWORD *want)
+{
+    return d9_volume_draw(device, shader, key, want, "FAIL");
+}
+
+/*
+ * The same volume on fixed-function stage 0, then a dynamic one of two
+ * levels filled by LockBox. The GMA 950 drew one slice for either
+ * (2026-12-30). Other engines were never held to this, so a miss is
+ * WRONG and does not fail the run.
+ */
+static void d9_volume9_stage(D9_OBJECT *device, D9_OBJECT *volume)
+{
+    static const DWORD slices[4] = {
+        0xff000000ul, 0xff400000ul, 0xff800000ul, 0xffc00000ul
+    };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    d9_set_texture_fn bind =
+        (d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE];
+    D9_OBJECT *dynamic;
+
+    set(device, 0ul, D9_SAMP_ADDRESSU, D9_TADDRESS_WRAP);
+    set(device, 0ul, D9_SAMP_ADDRESSV, D9_TADDRESS_CLAMP);
+    set(device, 0ul, 3ul /* D3DSAMP_ADDRESSW */, D9_TADDRESS_WRAP);
+    set(device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    bind(device, 0ul, volume);
+    (void)d9_volume_draw(device, 0, "Volume9Stage", slices, "WRONG");
+    dynamic = d9_volume_texture_in(device, 4u, 2u, D9_FMT_A8R8G8B8, 1);
+    if (dynamic == 0) {
+        d9_line("Volume9Dynamic", "SKIP-NOT-CREATED");
+    } else {
+        set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+        bind(device, 0ul, dynamic);
+        (void)d9_volume_draw(device, 0, "Volume9Dynamic", slices, "WRONG");
+        set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    }
+    bind(device, 0ul, 0);
+    d9_release(dynamic);
 }
 
 /*
@@ -3969,6 +4030,7 @@ static int d9_volume9(D9_OBJECT *device)
         pass = d9_volume_case(device, shader, "Volume9L16", greys) && pass;
     }
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    d9_volume9_stage(device, volume);
     d9_release(shader);
     d9_release(volume);
     d9_release(chain);
@@ -6064,6 +6126,202 @@ static int d9_floatrt_copy(D9_OBJECT *device, D9_OBJECT *back,
     return pass;
 }
 
+/*
+ * CopyBack9: the back buffer, just cleared and not yet shown, by StretchRect
+ * into a render-target texture, then the texture sampled: a game's last pass
+ * over the whole screen (Portal, Episode Two). Into its own format and into
+ * A8R8G8B8, by each filter; the runtime itself refuses a conversion or a
+ * filter the driver does not claim, and the games do not look. Twice in one
+ * frame in different colours, so an older copy shows too. Then a quarter of
+ * it stretched over all, whose one colour no filter changes.
+ */
+static int d9_copyback_one(D9_OBJECT *device, D9_OBJECT *back,
+                           D9_OBJECT *sample, const char *name, DWORD format,
+                           DWORD filter, LONG side)
+{
+    static const DWORD colour[2] = { 0xff408020ul, 0xffc02080ul };
+    static const DWORD want[2] = { 0xff204010ul, 0xff601040ul };
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    D9_OBJECT *texture = 0;
+    D9_OBJECT *level = 0;
+    RECT from;
+    RECT all;
+    char key[48];
+    HRESULT hr;
+    DWORD n;
+    int pass = 1;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_SIDE, D9_SIDE, 1u, D9_USAGE_RENDERTARGET, format,
+        D9_POOL_DEFAULT, &texture, 0);
+    if (hr == 0 && texture != 0) {
+        hr = ((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+            texture, 0u, &level);
+    }
+    if (hr != 0 || level == 0) {
+        d9_line(name, "SKIP-NOT-CREATED");
+        d9_release(texture);
+        return 1;
+    }
+    all.left = 0;
+    all.top = 0;
+    all.right = (LONG)D9_SIDE;
+    all.bottom = (LONG)D9_SIDE;
+    from = all;
+    from.right = side;
+    from.bottom = side;
+    for (n = 0ul; n < 2ul; ++n) {
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, colour[n], 1.0f, 0ul);
+        hr = ((d9_stretch_fn)device->vtbl[DEV9_STRETCH_RECT])(
+            device, back, &from, level, &all, filter);
+        wsprintfA(key, "%s%luHr", name, n);
+        d9_hx(key, (DWORD)hr);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, sample);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, half, 1u);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        wsprintfA(key, "%s%lu", name, n);
+        pass = d9_ps_quad(device, key, want[n]) && hr == 0 && pass;
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    }
+    d9_release(level);
+    d9_release(texture);
+    return pass;
+}
+
+static int d9_copyback9(D9_OBJECT *device, D9_OBJECT *back,
+                        D9_OBJECT *sample)
+{
+    D9_SURFACE_DESC desc;
+    int pass;
+
+    d9_zero(&desc, sizeof(desc));
+    if (((d9_desc_fn)back->vtbl[SURF9_GET_DESC])(back, &desc) != 0) {
+        d9_line("CopyBack9", "NO-DESC");
+        return 0;
+    }
+    pass = d9_copyback_one(device, back, sample, "CopyBack9Same",
+                           desc.format, D9_TEXF_NONE, (LONG)D9_SIDE);
+    pass = d9_copyback_one(device, back, sample, "CopyBack9Point",
+                           desc.format, D9_TEXF_POINT, (LONG)D9_SIDE) && pass;
+    pass = d9_copyback_one(device, back, sample, "CopyBack9Linear",
+                           desc.format, D9_TEXF_LINEAR, (LONG)D9_SIDE) && pass;
+    pass = d9_copyback_one(device, back, sample, "CopyBack9Argb",
+                           D9_FMT_A8R8G8B8, D9_TEXF_NONE,
+                           (LONG)D9_SIDE) && pass;
+    pass = d9_copyback_one(device, back, sample, "CopyBack9ArgbLin",
+                           D9_FMT_A8R8G8B8, D9_TEXF_LINEAR,
+                           (LONG)D9_SIDE) && pass;
+    pass = d9_copyback_one(device, back, sample, "CopyBack9Grown",
+                           desc.format, D9_TEXF_LINEAR,
+                           (LONG)(D9_SIDE / 2u)) && pass;
+    d9_line("CopyBack9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * FlipCopy9 ("/flipcopy" alone): on a full-screen flip chain, each frame's
+ * back buffer cleared to a colour of its own, a small texture bound as the
+ * target, and only then the back buffer copied by StretchRect into a
+ * texture; that drawn back over the buffer has to be this frame's colour.
+ * A copy of the page shown last has the frame's before (docs\issues\
+ * 2026-12-30-stretchrect-filter-refused.md).
+ */
+#define D9_FLIPCOPY_FRAMES 6u
+
+static int d9_flipcopy9(D9_OBJECT *d3d, HWND window, UINT width, UINT height)
+{
+    D9_OBJECT *device = 0;
+    D9_OBJECT *texture[2] = { 0, 0 };
+    D9_OBJECT *level[2] = { 0, 0 };
+    D9_OBJECT *back = 0;
+    d9_set_target_fn target;
+    D9_PRESENT present;
+    RECT all;
+    char key[32];
+    HRESULT hr;
+    UINT n;
+    int pass = 1;
+
+    d9_line("Stage", "flipcopy9");
+    d9_zero(&present, sizeof(present));
+    present.width = width;
+    present.height = height;
+    present.format = D9_FMT_X8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_DISCARD;
+    present.window = window;
+    present.windowed = FALSE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_ONE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("FlipCopy9DeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return 0;
+    }
+    target = (d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET];
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_LIGHTING, 0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_CULLMODE, 1ul);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    for (n = 0u; pass && n < 2u; ++n) {
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, D9_SIDE, D9_SIDE, 1u, D9_USAGE_RENDERTARGET,
+            D9_FMT_X8R8G8B8, D9_POOL_DEFAULT, &texture[n], 0);
+        if (hr == 0 && texture[n] != 0) {
+            hr = ((d9_surface_level_fn)
+                      texture[n]->vtbl[TEX9_GET_SURFACE_LEVEL])(
+                texture[n], 0u, &level[n]);
+        }
+        pass = hr == 0 && level[n] != 0;
+    }
+    if (pass) {
+        hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+            device, 0u, 0u, 0ul, &back);
+        pass = hr == 0 && back != 0;
+    }
+    all.left = 0;
+    all.top = 0;
+    all.right = (LONG)D9_SIDE;
+    all.bottom = (LONG)D9_SIDE;
+    for (n = 0u; back != 0 && n < D9_FLIPCOPY_FRAMES; ++n) {
+        DWORD colour = 0xff200040ul + n * 0x00200800ul;
+
+        target(device, 0ul, back);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, colour, 1.0f,
+                                                0ul);
+        target(device, 0ul, level[1]);
+        hr = ((d9_stretch_fn)device->vtbl[DEV9_STRETCH_RECT])(
+            device, back, &all, level[0], &all, D9_TEXF_NONE);
+        target(device, 0ul, back);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                             texture[0]);
+        wsprintfA(key, "FlipCopy9%u", n);
+        pass = d9_ps_quad(device, key, colour) && hr == 0 && pass;
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, colour, 1.0f,
+                                                0ul);
+        hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
+        pass = hr == 0 && pass;
+    }
+    d9_release(back);
+    for (n = 0u; n < 2u; ++n) {
+        d9_release(level[n]);
+        d9_release(texture[n]);
+    }
+    d9_release(device);
+    d9_line("FlipCopy9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 static int d9_floatrt9(D9_OBJECT *device)
 {
     static const char *const names[6] = {
@@ -6113,6 +6371,7 @@ static int d9_floatrt9(D9_OBJECT *device)
     set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
     set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
     set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    pass = d9_copyback9(device, back, sample);
     for (i = 0ul; i < 6ul; ++i) {
         D9_OBJECT *texture = 0;
         D9_OBJECT *level = 0;
@@ -11130,6 +11389,14 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);
+            }
+            if (line[0] == '/' && line[1] == 'f' && line[2] == 'l' &&
+                line[3] == 'i' && line[4] == 'p' && line[5] == 'c') {
+                /* "/flipcopy": FlipCopy9 alone. */
+                pass = d9_flipcopy9(d3d, window, mode.width, mode.height);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
             }
             /* "/rtflip:N": RTFlip9's variant N alone. */
             if (line[0] == '/' && line[1] == 'r' && line[2] == 't' &&
