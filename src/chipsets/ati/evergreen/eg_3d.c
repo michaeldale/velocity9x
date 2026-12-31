@@ -2186,3 +2186,14 @@ void v9x_eg_3d_fence(struct v9x_eg_pm4 *stream, v9x_u32 value)
 {
     v9x_eg_pm4_set_config1(stream, V9X_EG_SCRATCH_REG0, value);
 }
+
+void v9x_eg_3d_fence_memory(struct v9x_eg_pm4 *stream, v9x_u32 gpu_high,
+                            v9x_u32 gpu_low, v9x_u32 value)
+{
+    v9x_eg_pm4_put(stream, v9x_eg_packet3(V9X_EG_P3_EVENT_WRITE_EOP, 5ul));
+    v9x_eg_pm4_put(stream, V9X_EG_EOP_CACHE_FLUSH_AND_INV_TS);
+    v9x_eg_pm4_put(stream, gpu_low & ~3ul);
+    v9x_eg_pm4_put(stream, (gpu_high & 0xfful) | V9X_EG_EOP_DATA_SEL_LOW);
+    v9x_eg_pm4_put(stream, value);
+    v9x_eg_pm4_put(stream, 0ul);
+}

@@ -33,6 +33,9 @@
 #define V9X_EG_SCRATCH_ADDR         0x8544ul
 #define V9X_EG_CP_SEM_WAIT_TIMER    0x85bcul
 #define V9X_EG_CP_SEM_INCOMPLETE    0x85c8ul
+#define V9X_EG_CP_STALLED_STAT1     0x8674ul
+#define V9X_EG_CP_STALLED_STAT2     0x8678ul
+#define V9X_EG_CP_BUSY_STAT         0x867cul
 #define V9X_EG_CP_STAT              0x8680ul
 #define V9X_EG_CP_ME_CNTL           0x86d8ul
 #define V9X_EG_CP_RB_RPTR           0x8700ul
@@ -87,6 +90,8 @@
 #define V9X_EG_WINDOW_BYTES         0x00400000ul
 #define V9X_EG_WINDOW_CP_RING       0x00100000ul
 #define V9X_EG_WINDOW_CP_WRITEBACK  0x00014000ul
+/* The drains' fence, between the read pointer's slot and SCRATCH_ADDR's. */
+#define V9X_EG_WINDOW_CP_FENCE      0x00014040ul
 #define V9X_EG_WINDOW_SHADERS       0x00015000ul
 #define V9X_EG_WINDOW_SHADER_BYTES  0x00000100ul
 #define V9X_EG_WINDOW_PROGRAMS      0x00020000ul
@@ -99,6 +104,12 @@
 #define V9X_EG_WINDOW_VERTICES      0x00200000ul
 #define V9X_EG_WINDOW_VERTEX_BYTES  0x00200000ul
 
+/* EVENT_WRITE_EOP's event dword, CACHE_FLUSH_AND_INV_EVENT_TS at index 5,
+ * and DATA_SEL 1 beside the address's high byte: the low dword written, no
+ * interrupt. */
+#define V9X_EG_EOP_CACHE_FLUSH_AND_INV_TS 0x00000514ul
+#define V9X_EG_EOP_DATA_SEL_LOW           0x20000000ul
+
 /* PM4 (evergreend.h). */
 #define V9X_EG_PACKET2              0x80000000ul
 #define V9X_EG_P3_CLEAR_STATE       0x12ul
@@ -110,6 +121,7 @@
 #define V9X_EG_P3_NUM_INSTANCES     0x2ful
 #define V9X_EG_P3_SURFACE_SYNC      0x43ul
 #define V9X_EG_P3_ME_INITIALIZE     0x44ul
+#define V9X_EG_P3_EVENT_WRITE_EOP   0x47ul
 #define V9X_EG_P3_PREAMBLE_CNTL     0x4aul
 #define V9X_EG_P3_SET_CONFIG_REG    0x68ul
 #define V9X_EG_P3_SET_LOOP_CONST    0x6cul
@@ -686,5 +698,9 @@ void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 void v9x_eg_3d_flush(struct v9x_eg_pm4 *stream);
 /* SCRATCH_REG0 written through the ring once what precedes it is done. */
 void v9x_eg_3d_fence(struct v9x_eg_pm4 *stream, v9x_u32 value);
+/* value written to memory once what precedes it has left the pipe and the
+ * colour and depth caches are flushed (evergreen_fence_ring_emit). */
+void v9x_eg_3d_fence_memory(struct v9x_eg_pm4 *stream, v9x_u32 gpu_high,
+                            v9x_u32 gpu_low, v9x_u32 value);
 
 #endif
