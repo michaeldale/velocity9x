@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-31 GitHub 102: a laptop HD 4000 (ThinkPad X230) on 1.14.0, the first laptop on PR 97's path: the DirectX 9 test cube flashes, Need for Speed Most Wanted loses textures and freezes the PC on leaving; 3DMark 2001 SE 20294 and 3DMark03 2958 complete; causes unknown, reports asked for](2026-12-31-github-102-x230-hd4000-dx9.md)
 - [2026-12-30 GitHub 96: a laptop HD 3000 (HP 8460p) runs, 3DMark 2001 SE 3535, but its 1366x768 is not offered, as its BIOS makes no mode of that size where another Sandy Bridge laptop's does; a slot for it is written into the BIOS's copy in memory at the next start; not run](2026-12-30-github-96-hd3000-laptop-panel-size.md)
 - [2026-12-30 HD 4600: V9XD9 finds a float render target's copy keeping older pixels, and table fog full at every depth with vertices on the card; older than the day's changes; not looked into](2026-12-30-hd4600-float-copy-and-fog-rows.md)
 - [2026-12-30 GMA 950, and by reading every card: a mipmapped cube map is drawn white in OpenGL, the upload taking another face for the next level; found by dispbench, not fixed](2026-12-30-gl-mipmapped-cube-maps-are-white.md)
