@@ -1,0 +1,6 @@
+mode hr=00000000
+mouse present 75, ShowCursor count 0, foreground is ours 1
+driver block 8AA4D000
+flips, 3 pages               31225 frames: 30372 right, 0 without a pointer, 0 other (still 00000000 00000000 00000000, none 00000000)
+copied from video memory     30595 frames: 29760 right, 0 without a pointer, 0 other (still 00000000 00000000 00000000, none 00000000)
+RESULT DONE

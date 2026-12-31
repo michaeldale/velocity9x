@@ -50,3 +50,14 @@ nothing: the masked sprite, and ScrollDC at 16 bpp.
    holds it. For every card with the shadow, and the largest change.
 
 Files: [`../probe/software-pointer-2026-12-31/`](../probe/software-pointer-2026-12-31/).
+
+## 2027-01-01: fixed on Radeons with DCE 4 to 11, by the second way
+
+The HP t630 and the HD 5450 now show the pointer with the display engine
+([record](../decisions/2027-01-01-dce-hardware-cursor.md)). On the t630 it is there in every sample while a
+program flips, copies or writes onto the page shown, at 8 and 16 bpp, and nothing of it is left in the
+picture by any of the 33 ways above. On the HD 5450 two photographs show it.
+
+Open: the Cezanne, whose owner reported both games. Its display engine (DCN 2.1) has other
+registers, and nothing has been tried on it. Every other card where the DIB Engine draws the pointer
+keeps both faults.

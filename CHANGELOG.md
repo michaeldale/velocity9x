@@ -24,6 +24,12 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **`ati` package, Radeon HD 5000 to HD 8000 and the HP t630: the card draws the mouse
+  pointer itself.** Programs that draw straight onto the screen no longer wipe it out or
+  leave copies of it behind. Measured on a t630 and an HD 5450; no game tried. In 256
+  colours, pointers that invert what is under them, such as the text bar, can look
+  different from before. With a second monitor on, the pointer is drawn as before
+  ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
   copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. DirectDraw programs get

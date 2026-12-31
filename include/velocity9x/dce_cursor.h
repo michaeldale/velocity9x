@@ -1,6 +1,6 @@
 /*
  * The hardware pointer of the Radeons' display engines DCE 4 to 11, first
- * controller (docs\plans\dce-hardware-cursor.md). The registers are the same
+ * controller (docs\decisions\2027-01-01-dce-hardware-cursor.md). The registers are the same
  * in all of them: evergreen_reg.h, and dce_11_0_d.h, which counts dwords.
  *
  * MEASURED on W9QI0DAD's HD 5450, on its video output (2026-12-31, HWCUR): in
