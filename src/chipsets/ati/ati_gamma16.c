@@ -51,6 +51,7 @@
 #include "velocity9x/leaf16.h"
 #include "velocity9x/avivo_lut.h"
 #include "velocity9x/dce_lut.h"
+#include "velocity9x/vbe_modes.h"
 
 /* runtime.asm: one 32-bit access through V9xEngineSel. The host test
  * (test_hw16_modes.c) builds this module flat, with recording stubs. */
@@ -235,22 +236,23 @@ static unsigned short v9x_ati_load_gamma_avivo(
     return 1u;
 }
 
+/* Whether the first controller is the one scanning. A second one's
+ * registers are another 0C00h on, and no PC has been seen to use it. */
+static unsigned short v9x_ati_dce_live(void)
+{
+    return (V9xEngineRead(V9X_DCE_CRTC_CONTROL) & V9X_DCE_ENABLED) != 0ul &&
+           (V9xEngineRead(V9X_DCE_GRPH_ENABLE) & V9X_DCE_ENABLED) != 0ul;
+}
+
 /*
- * The first controller's table on DCE 4 to 11, in dce4_crtc_load_lut's
- * order. The index steps with each write of an entry. 0 with nothing
- * written when that controller is not the one scanning: a second one's
- * table is another 0C00h on, and no PC has been seen to use it.
+ * The first controller's table on DCE 4 to 11 opened for writing from an
+ * entry on, in dce4_crtc_load_lut's order. The index steps with each write
+ * of an entry, which the caller does.
  */
-static unsigned short v9x_ati_load_gamma_dce(unsigned long register_bytes,
-                                             const unsigned char *table)
+static void v9x_ati_dce_lut_open(unsigned short start)
 {
     unsigned short index;
 
-    if (register_bytes < (unsigned long)V9X_DCE_CRTC_CONTROL + 4ul ||
-        (V9xEngineRead(V9X_DCE_CRTC_CONTROL) & V9X_DCE_ENABLED) == 0ul ||
-        (V9xEngineRead(V9X_DCE_GRPH_ENABLE) & V9X_DCE_ENABLED) == 0ul) {
-        return 0u;
-    }
     V9xEngineWrite(V9X_DCE_DC_LUT_CONTROL, 0ul);
     /* Blue, green and red, a register each. */
     for (index = 0u; index < 12u; index += 4u) {
@@ -262,7 +264,19 @@ static unsigned short v9x_ati_load_gamma_dce(unsigned long register_bytes,
     }
     V9xEngineWrite(V9X_DCE_DC_LUT_RW_MODE, 0ul);
     V9xEngineWrite(V9X_DCE_DC_LUT_WRITE_EN_MASK, V9X_DCE_LUT_WRITE_ALL);
-    V9xEngineWrite(V9X_DCE_DC_LUT_RW_INDEX, 0ul);
+    V9xEngineWrite(V9X_DCE_DC_LUT_RW_INDEX, (unsigned long)start);
+}
+
+static unsigned short v9x_ati_load_gamma_dce(unsigned long register_bytes,
+                                             const unsigned char *table)
+{
+    unsigned short index;
+
+    if (register_bytes < (unsigned long)V9X_DCE_CRTC_CONTROL + 4ul ||
+        v9x_ati_dce_live() == 0u) {
+        return 0u;
+    }
+    v9x_ati_dce_lut_open(0u);
     for (index = 0u; index < 256u; ++index) {
         V9xEngineWrite(V9X_DCE_DC_LUT_30_COLOR,
                        v9x_avivo_lut_entry(table[index],
@@ -272,10 +286,75 @@ static unsigned short v9x_ati_load_gamma_dce(unsigned long register_bytes,
     return 1u;
 }
 
+/* dce_window16.c: the DCE rows' register window behind V9xEngineSel; 0 when
+ * it is refused. */
+extern unsigned short V9X_LEAF_FAR v9x_dce_register_window(
+    const V9X_HW16_DEVICE *device);
+
+/* Whether this card's 256-colour rows are carried by 16 bpp modes. */
+static unsigned short v9x_ati_carried = 0u;
+
 /*
- * hw16.h load_palette for the AVIVO rows. 0 for any other row, or when the
- * window is refused, with nothing written: palette16.c then takes the VGA
- * ports, as it did here before.
+ * The DCE rows' half of the panel_rows hook (hw16.h; rs880_panel16.c asks
+ * here): 256-colour rows where the BIOS has none (vbe_modes.h
+ * v9x_vbe_carried_rows).
+ */
+unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
+    const V9X_HW16_DEVICE *device, V9X_HW16_MODE *table,
+    struct v9x_mode_masks *masks, unsigned char *publication,
+    unsigned short count, unsigned short capacity)
+{
+    unsigned short rows;
+
+    if (!v9x_ati_dce_row(device)) {
+        return count;
+    }
+    rows = v9x_vbe_carried_rows(table, masks, publication, count, capacity);
+    if (rows != count) {
+        v9x_ati_carried = 1u;
+    }
+    return rows;
+}
+
+/*
+ * The palette of a carried row. GDI's first one after the mode set finds the
+ * plane as the 16 bpp carrier left it, and turns it to 8 bpp indexed: the
+ * same pixels a line, half the bytes, so GRPH_PITCH, which counts pixels,
+ * stays. Measured by the t630's own picture sum, which is the same for 256
+ * squares shown so and as 32 bpp pixels (EG8BPP, docs\issues\
+ * 2026-12-31-no-256-colours-on-newer-radeons.md). The next mode set by the
+ * BIOS undoes it, and the palette after that one does it again.
+ */
+static unsigned short v9x_ati_load_palette_carried(
+    const unsigned char *table, unsigned short start, unsigned short count)
+{
+    const unsigned char *entry;
+    unsigned long plane;
+
+    if (v9x_ati_dce_live() == 0u) {
+        return 0u;
+    }
+    plane = V9xEngineRead(V9X_DCE_GRPH_CONTROL);
+    if ((plane & V9X_DCE_GRPH_DEPTH) != 0ul) {
+        V9xEngineWrite(V9X_DCE_GRPH_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
+        V9xEngineWrite(V9X_DCE_GRPH_CONTROL,
+                       plane & ~(V9X_DCE_GRPH_DEPTH | V9X_DCE_GRPH_FORMAT));
+        V9xEngineWrite(V9X_DCE_GRPH_UPDATE, 0ul);
+    }
+    v9x_ati_dce_lut_open(start);
+    entry = table + start * 4u;     /* RGBQUAD: blue, green, red, reserved */
+    while (count-- != 0u) {
+        V9xEngineWrite(V9X_DCE_DC_LUT_30_COLOR,
+                       v9x_avivo_lut_entry(entry[2], entry[1], entry[0]));
+        entry += 4;
+    }
+    return 1u;
+}
+
+/*
+ * hw16.h load_palette for the AVIVO rows and for a carried row. 0 for any
+ * other row, or when the window is refused, with nothing written:
+ * palette16.c then takes the VGA ports, as it did here before.
  */
 unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
     const unsigned char *table, unsigned short start, unsigned short count,
@@ -284,6 +363,11 @@ unsigned short V9X_LEAF_FAR v9x_ati_load_palette_leaf(
     volatile unsigned char *registers;
     const unsigned char *entry;
 
+    if (table != 0 && v9x_ati_carried != 0u) {
+        return v9x_dce_register_window(device) != 0u
+                   ? v9x_ati_load_palette_carried(table, start, count)
+                   : 0u;
+    }
     if (table == 0 || !v9x_ati_avivo_row(device)) {
         return 0u;
     }

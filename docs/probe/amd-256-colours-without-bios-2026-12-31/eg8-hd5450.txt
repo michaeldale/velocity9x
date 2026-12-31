@@ -1,0 +1,5 @@
+device 68F9 desktop 1024 x 768 x 16, stride 2048, control 00108109 pitch 1024
+squares as high colour       control 00108109 pitch 1024 sum 00000000 00000000
+squares as 256 colours       control 00108008 pitch 2048 sum 00000000 00000000
+put back: control 00108109 pitch 1024
+RESULT DONE

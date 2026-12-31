@@ -1,0 +1,44 @@
+exclusive 00000000
+== 640 x 480 x 8: SetDisplayMode 00000000
+  palette 00000000, on the primary 00000000
+  by Lock 00000000, stride 640; flip 00000000
+  by fills 00000000; flip 00000000 wrong bytes 0
+  copy 00000000 wrong bytes 0
+  palette turned round 00000000
+  and back 00000000
+  60 flips 0 ms
+== 800 x 600 x 8: SetDisplayMode 00000000
+  palette 00000000, on the primary 00000000
+  by Lock 00000000, stride 832; flip 00000000
+  by fills 00000000; flip 00000000 wrong bytes 0
+  copy 00000000 wrong bytes 0
+  palette turned round 00000000
+  and back 00000000
+  60 flips 0 ms
+== 1024 x 768 x 8: SetDisplayMode 00000000
+  palette 00000000, on the primary 00000000
+  by Lock 00000000, stride 1024; flip 00000000
+  by fills 00000000; flip 00000000 wrong bytes 0
+  copy 00000000 wrong bytes 0
+  palette turned round 00000000
+  and back 00000000
+  60 flips 0 ms
+== 640 x 400 x 8: SetDisplayMode 00000000
+  palette 00000000, on the primary 00000000
+  by Lock 00000000, stride 640; flip 00000000
+  by fills 00000000; flip 00000000 wrong bytes 0
+  copy 00000000 wrong bytes 0
+  palette turned round 00000000
+  and back 00000000
+  60 flips 0 ms
+== 320 x 200 x 8: SetDisplayMode 00000000
+  no flip chain 8876017C
+== 320 x 240 x 8: SetDisplayMode 00000000
+  palette 00000000, on the primary 00000000
+  by Lock 00000000, stride 320; flip 00000000
+  by fills 00000000; flip 00000000 wrong bytes 0
+  copy 00000000 wrong bytes 0
+  palette turned round 00000000
+  and back 00000000
+  60 flips 0 ms
+RESULT DONE

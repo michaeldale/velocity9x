@@ -20,6 +20,13 @@
 #define V9X_DCE_GRPH_ENABLE             0x6800u
 #define V9X_DCE_CRTC_CONTROL            0x6e70u
 #define V9X_DCE_ENABLED                 0x00000001ul
+/* GRPH_CONTROL's depth, 0 for 8 bpp, and format, 0 for indexed there;
+ * GRPH_UPDATE's lock holds the plane's new state until it is let go. */
+#define V9X_DCE_GRPH_CONTROL            0x6804u
+#define V9X_DCE_GRPH_DEPTH              0x00000003ul
+#define V9X_DCE_GRPH_FORMAT             0x00000700ul
+#define V9X_DCE_GRPH_UPDATE             0x6844u
+#define V9X_DCE_GRPH_UPDATE_LOCK        0x00010000ul
 
 #define V9X_DCE_DC_LUT_RW_MODE          0x69e0u
 #define V9X_DCE_DC_LUT_RW_INDEX         0x69e4u

@@ -1473,6 +1473,8 @@
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
+            # Its register window for a 256-colour row the BIOS lacks.
+            @{ Name = 'dce_window16'; Path = 'src\chipsets\ati\dce_window16.c'; CodeSegment = 'LEAFCODE' }
             # The write-combining fallback's body, PAT where the BIOS's MTRRs
             # refuse (V9X-5E7GFS): _TEXT has no room (ati_wc16.c).
             @{ Name = 'ati_wc16'; Path = 'src\chipsets\ati\ati_wc16.c'; CodeSegment = 'LEAFCODE' }
