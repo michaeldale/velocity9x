@@ -103,7 +103,7 @@ struct v9x_ga102_blt {
     v9x_u32 dest_pitch;
     v9x_u32 width;           /* pixels */
     v9x_u32 height;          /* lines */
-    v9x_u32 bytes_per_pixel; /* 1, 2 or 4 */
+    v9x_u32 bytes_per_pixel; /* 1, 2 or 4; of a copy 8 or 16 too */
     v9x_u32 colour;          /* fills only */
 };
 
@@ -127,10 +127,12 @@ v9x_status v9x_ga102_chan_build(v9x_u32 base, v9x_u32 map_start,
  * may be mapped there yet.
  */
 /* NV_MMU_PTE_KIND_GENERIC_MEMORY (NVIDIA's published tu102 dev_mmu.h):
- * tiled colour, and 32-bit float Z, uncompressed. */
+ * tiled colour, uncompressed. */
 #define V9X_GA102_KIND_GENERIC       0x06ul
 /* NV_MMU_PTE_KIND_Z16, the same header's: 16-bit Z, uncompressed. */
 #define V9X_GA102_KIND_Z16           0x01ul
+/* NV_MMU_PTE_KIND_S8Z24: 24-bit Z with stencil above it, uncompressed. */
+#define V9X_GA102_KIND_S8Z24         0x03ul
 v9x_status v9x_ga102_chan_alias(v9x_u32 *region, v9x_u32 region_words,
                                 v9x_u32 memory, v9x_u32 bytes,
                                 v9x_u32 address, v9x_u32 kind);

@@ -74,6 +74,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x1002u, 0x94C3u, v9x_ati_mach64_backend }, /* ati / rv610 */
     { 0x1002u, 0x9712u, v9x_ati_mach64_backend }, /* ati / rs880 */
     { 0x1002u, 0x9490u, v9x_ati_mach64_backend }, /* ati / rv730 */
+    { 0x1002u, 0x9553u, v9x_ati_mach64_backend }, /* ati / m92 */
     { 0x1002u, 0x5960u, v9x_ati_mach64_backend }, /* ati / rv280 */
     { 0x1002u, 0x5964u, v9x_ati_mach64_backend }, /* ati / rv280 alias */
     { 0x1002u, 0x5961u, v9x_ati_mach64_backend }, /* ati / rv280 alias */
@@ -103,8 +104,10 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x8086u, 0x0162u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb */
     { 0x8086u, 0x0166u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */
     { 0x8086u, 0x0152u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */
+    { 0x8086u, 0x0156u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */
     { 0x8086u, 0x0112u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb */
     { 0x8086u, 0x0122u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb alias */
+    { 0x8086u, 0x0126u, v9x_intel_gma_backend }, /* intel-gma / hd3000-snb alias */
     { 0x102Bu, 0x0519u, v9x_matrox_mga_backend }, /* matrox / mga2064w */
     { 0x102Bu, 0x051Bu, v9x_matrox_mga_backend }, /* matrox / mga2164w */
     { 0x102Bu, 0x051Fu, v9x_matrox_mga_backend }, /* matrox / mga2164w alias */
@@ -125,6 +128,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x10DEu, 0x0601u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0614u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0414u, v9x_nvidia_backend }, /* nvidia / g92 alias */
+    { 0x10DEu, 0x0615u, v9x_nvidia_backend }, /* nvidia / g92 alias */
     { 0x10DEu, 0x0F00u, v9x_nvidia_backend }, /* nvidia / gf108 */
     { 0x10DEu, 0x0322u, v9x_nvidia_backend }, /* nvidia / nv34 */
     { 0x10DEu, 0x2216u, v9x_nvidia_backend }, /* nvidia / ga102 */

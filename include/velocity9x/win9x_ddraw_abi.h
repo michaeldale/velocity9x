@@ -238,6 +238,10 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDBLT_KEYSRCOVERRIDE     0x00010000ul
 #define V9X_DDBLT_WAIT               0x01000000ul
 #define V9X_DDBLT_DONOTWAIT          0x08000000ul
+/* DirectX 8's ddraw.h, set by the runtime alone, from DDI 8 on: a copy that
+ * shows a frame, and the frame's last (velocity9x\blt_present.h). */
+#define V9X_DDBLT_PRESENTATION       0x10000000ul
+#define V9X_DDBLT_LAST_PRESENTATION  0x20000000ul
 #define V9X_DDROP_SRCCOPY            0x00cc0020ul
 #define V9X_DDLOCK_WAIT              0x00000001ul
 #define V9X_DDLOCK_DONOTWAIT         0x00004000ul
@@ -857,6 +861,8 @@ typedef struct v9x_ddhalinfo {
  * DDK names it.
  */
 #define V9X_DDSCAPS2_VOLUME               0x00200000ul
+/* D3DUSAGE_DYNAMIC: a video-memory texture the program may lock. */
+#define V9X_DDSCAPS2_HINTDYNAMIC          0x00000004ul
 #define V9X_DD_SURFACE_MORE_CAPS4         0x3cul
 #define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
 #define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
@@ -1374,6 +1380,7 @@ typedef char v9x_assert_d3dcaps9_size[
 /* D3DRS_COLORWRITEENABLE 168 and BLENDOP 171 (DirectX 8's numbers too),
  * BLENDFACTOR 193 (d3d9types.h). */
 #define V9X_D3DRS_COLORWRITEENABLE      168ul
+#define V9X_D3DRS_SRGBWRITEENABLE       194ul
 #define V9X_D3DRS_BLENDOP               171ul
 #define V9X_D3DRS_BLENDFACTOR           193ul
 /* D3DRS_SLOPESCALEDEPTHBIAS 175 and DEPTHBIAS 195 (d3d9types.h), floats;
@@ -2470,6 +2477,9 @@ typedef struct v9x_ddhal_destroydriverdata {
 
 /* fb.flags */
 #define V9X_DD_FB_VALID          0x00000001ul
+/* Windows runs with SSE on (V9X_MTRR_CPU_OSFXSR, mtrr.h). Which SSE the CPU
+ * has is the HAL's own CPUID. */
+#define V9X_DD_FB_OS_SSE         0x00000002ul
 
 typedef struct v9x_dd_framebuffer {
     DWORD linear_base;      /* flat address of the mapped LFB           */
@@ -5151,6 +5161,24 @@ typedef struct v9x_dd_shared {
      * within ABI 2026112001.
      */
     DWORD caps_withheld;
+    /*
+     * What the cursors the HAL drew into the page a flip shows and the page
+     * it takes off the screen cover (velocity9x\flip_cursor.h,
+     * v9x_flip_cursor_retire): put back by the HAL once the page has left
+     * the screen, or by shadow16.c before the DIB Engine moves the pointer
+     * in that page, whichever is first. Appended 2026-12-30 within ABI
+     * 2026112001.
+     */
+    struct v9x_flip_cursor_under flip_cursor_under[V9X_FLIP_CURSOR_PAGES];
+    /*
+     * Which of the two is the page shown last, and whether the HAL draws the
+     * pointer into the pages the program now flips: written by the HAL, read
+     * by shadow16.c, which then leaves them alone (velocity9x\shadow.h,
+     * v9x_shadow_cursor_rests) and keeps in the first what it draws over
+     * itself. Appended 2026-12-30 within ABI 2026112001.
+     */
+    DWORD flip_cursor_newest;
+    DWORD flip_cursor_draws;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */
@@ -5236,7 +5264,7 @@ typedef char v9x_dd_assert_opengl_getinfo[
 /* Must match V9X_DD_SHARED_BYTES in src/display16/runtime.asm, which is the
  * size the 16-bit side DPMI-allocates and the limit it sets on the selector. */
 typedef char v9x_dd_assert_shared_fits_dpmi_block[
-    sizeof(V9X_DD_SHARED) <= 20480 ? 1 : -1];
+    sizeof(V9X_DD_SHARED) <= 28672 ? 1 : -1];
 
 /*
  * How much of Gen3's second aperture the driver maps, in bytes.

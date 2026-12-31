@@ -13,9 +13,10 @@
  *
  * What the measurements fix here:
  *
- * - BAR1 is linear and the page directory is the identity over the 16 MiB
- *   that is mapped, so a surface's address is its offset. Anything past
- *   them faults in the engine instead of reaching the BIOS's data.
+ * - BAR1 is linear and the page directory is the identity over the first
+ *   16 MiB and DirectDraw's heap, so a surface's address is its offset.
+ *   Anything between them faults in the engine instead of reaching the
+ *   BIOS's data.
  * - Each operation ends by writing its number at one address, and waiting
  *   is reading that address. Operations queue; the ring's 512 entries and
  *   the 128-byte slot each has for its methods are the bound.
@@ -357,6 +358,12 @@ static int v9x_ga102_bring_up(void)
                              V9X_GA102_STRUCT_WORDS) != V9X_STATUS_OK) {
         return 0;
     }
+    for (index = V9X_GA102_HEAP_START;
+         index < V9X_GA102_HEAP_START + V9X_GA102_HEAP_BYTES;
+         index += V9X_GA102_PAGE_BYTES) {
+        v9x_ga102_page_large(index, 0ul, v9x_ga102_structs +
+                             V9X_GA102_PD0_ENTRY(index) / 4ul);
+    }
     for (index = 0ul; index < V9X_GA102_STRUCT_WORDS; ++index) {
         region[index] = v9x_ga102_structs[index];
     }
@@ -585,7 +592,7 @@ static int v9x_ga102_room(int wait)
 
 /*
  * A DirectDraw rectangle as an address and pitch. Refused unless every byte
- * of it lies in the heap, below the channel's own memory.
+ * of it lies in the memory the engine may touch (ga102_fb.h).
  */
 static int v9x_ga102_place(const V9X_DD_SURFACE_LCL *surface, DWORD offset,
                            const LONG *rect, DWORD bytes_per_pixel,
@@ -598,7 +605,7 @@ static int v9x_ga102_place(const V9X_DD_SURFACE_LCL *surface, DWORD offset,
     if (surface == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l || rect[0] < 0l || rect[1] < 0l ||
         rect[2] <= rect[0] || rect[3] <= rect[1] ||
-        offset >= V9X_GA102_REGION_START) {
+        offset >= V9X_GA102_MAP_BYTES) {
         return 0;
     }
     *pitch = (DWORD)surface->lpGbl->lPitch;
@@ -611,7 +618,7 @@ static int v9x_ga102_place(const V9X_DD_SURFACE_LCL *surface, DWORD offset,
     lines = (DWORD)(rect[3] - rect[1]);
     start = offset + (DWORD)rect[1] * *pitch +
             (DWORD)rect[0] * bytes_per_pixel;
-    if (start + (lines - 1ul) * *pitch + line > V9X_GA102_REGION_START) {
+    if (v9x_ga102_surface_fits(start, (lines - 1ul) * *pitch + line) == 0u) {
         return 0;
     }
     *address = start;
@@ -634,7 +641,7 @@ static int v9x_ga102_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     if (data->lpDDDestSurface != 0 &&
         (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         return v9x_d3d_ga102_depth_fill(data->lpDDDestSurface, data->rDest,
-                                        data->bltFX.dwFillColor);
+                                        data->bltFX.dwFillColor, 0ul);
     }
     v9x_d3d_ga102_target_written(offset);
     (void)v9x_d3d_ga102_resolve();
@@ -662,6 +669,21 @@ static int v9x_ga102_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     v9x_ga102_submit(words, count);
     v9x_present_note_submission();
     return V9X_BLT_DONE;
+}
+
+/* A D24S8 buffer's depth or stencil alone; nothing else is filled so. */
+static int v9x_ga102_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                                 DWORD mask, int wait)
+{
+    (void)offset;
+    (void)wait;
+    if (data == 0 || mask == 0ul || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul ||
+        !v9x_ga102_validate()) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_ga102_depth_fill(data->lpDDDestSurface, data->rDest,
+                                    data->bltFX.dwFillColor, mask);
 }
 
 /* One band into the scratch and out again, in one ring entry: the methods
@@ -731,7 +753,7 @@ static int v9x_ga102_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
         return V9X_BLT_DONE;
     }
 
-    /* At most 8 bands: the heap is 14 MiB and the scratch 1.9. They all
+    /* At most 25 bands: the heap is 46 MiB and the scratch 1.9. They all
      * fit the ring's margin, so a copy is never left half done. */
     for (index = 0ul;
          v9x_ga102_band(&blt, V9X_GA102_SCRATCH_BYTES, index, &band,
@@ -772,7 +794,7 @@ const V9X_ENGINE32_OPS v9x_engine32_ga102 = {
     v9x_ga102_fill,
     v9x_ga102_copy,
     0ul,                    /* surface_align */
-    0,                      /* fill_masked */
+    v9x_ga102_fill_masked,
     v9x_ga102_direct3d_used,
     v9x_ga102_caps_withheld
 };

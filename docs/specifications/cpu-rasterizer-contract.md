@@ -78,7 +78,12 @@ Where this document says "tested", the test is named. Where it says
   (`test_perspective_equal_q_is_affine`). When they differ, u * q, v * q
   and q are interpolated linearly and each textured pixel divides them
   back: perspective correction, which OpenGL 1.1 requires for texture
-  coordinates and which Direct3D's software engine does not yet claim.
+  coordinates and which Direct3D's software engine claims since 2026-12-30.
+  - The engine takes a wrapped triangle's whole repeats off first, as floats
+    (`v9x_d3d_state_repeat_base`, `test_repeat_base`), so a surface may lie
+    any distance from the texture's origin. One spanning more than 32
+    repeats is pulled back to 32
+    (`docs/issues/2026-12-30-cpu-rasterizer-32-repeats-a-triangle.md`).
   - `q` is the reciprocal of the homogeneous w as 1.16, normalised by the
     caller so the triangle's nearest vertex is `V9X_D3D_RASTER_Q_ONE` and
     no vertex is below 1 - only ratios within one triangle matter. A
@@ -103,8 +108,11 @@ Where this document says "tested", the test is named. Where it says
   after the texture stage and before the alpha test and the blend, to
   colour only (`test_fog_mixes_toward_fog_colour`,
   `test_fog_order_and_refusals`).
-- **Specular:** not carried by the rasterizer; the front end adds it into
-  the colour (Direct3D's core does; the GL front end will).
+- **Specular:** a second colour per vertex, interpolated and clamped like the
+  first. Drawn only by `v9x_d3d_raster_triangle_rows` with its `specular`
+  nonzero: added after the texture stage and before the fog, each channel
+  held to 255, the alpha untouched (`test_specular_adds_after_texture`).
+  Direct3D's software engine asks for it; OpenGL and Glide draws do not.
 
 ## Texture sampling
 
@@ -120,9 +128,12 @@ Where this document says "tested", the test is named. Where it says
   and λ = log2 ρ, its fraction from a sixteen-entry table (about a
   fiftieth of a level). The y derivatives come from the triangle's plane;
   on the affine path λ is constant along a span and chosen once, on the
-  perspective path it is formed per pixel from the derivatives of
-  (u·q)/q, never from a span's ends
-  (`test_mip_perspective_selects_per_pixel`). POINT (D3D's, GL's
+  perspective path it is formed from the derivatives of (u·q)/q, never
+  from a span's ends, at the first pixel drawn in each block of eight
+  target columns, and kept to the block's end. On a surface steep enough
+  to cross a level within a block it lags
+  (`test_mip_perspective_selects_along_span`). Both units share the
+  blocks. POINT (D3D's, GL's
   `*_MIPMAP_NEAREST`) takes level round(λ); LINEAR (`*_MIPMAP_LINEAR`)
   blends levels floor(λ) and floor(λ) + 1 by the fraction; both clamp to
   the chain, and λ ≤ 0 is level 0 alone
@@ -185,7 +196,8 @@ For each covered pixel, in this order:
 
 1. Scissor - already applied to the rows and columns.
 2. Depth test: compare only, against the bound depth buffer.
-3. Texture sample and colour combine, unit 0 then unit 1; then fog, if
+3. Texture sample and colour combine, unit 0 then unit 1; then the specular
+   colour, if the draw adds one; then fog, if
    the draw carries a colour; then the fragment alpha, resolved only when
    something consumes it: the vertex alpha, then each unit's texel alpha
    under REPLACE or MODULATE, unit 0 first.

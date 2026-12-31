@@ -15,6 +15,9 @@
  * (docs\decisions\2026-10-26-cedar-dma-write-probe.md): dword-aligned copy,
  * byte-aligned copy, an overlapping dword copy (memmove semantics), and
  * constant fill. An overlapping byte copy was not measured, so it is refused.
+ * That overlapping copy was a few dwords; a long run is copied front to back,
+ * and one that overlaps downward reads its own output (measured on the t630's
+ * SDMA, 2026-12-30), so the planner never makes one.
  */
 #ifndef VELOCITY9X_EG_DMA_H
 #define VELOCITY9X_EG_DMA_H

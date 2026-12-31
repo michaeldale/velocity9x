@@ -1,0 +1,5 @@
+desktop: caps hr=00000000 dwCaps2=00081001 primary gamma 0 can calibrate 0
+== 1024x768x32 hr=88760078
+== 1024x768x16 hr=88760078
+  desktop after                GDI reads 0: 64=EEEE 128=EEEE 255=EEEE | VGA DAC 128 = 63 63 63
+RESULT DONE

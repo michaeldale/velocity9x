@@ -412,6 +412,60 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     v9x_u8 *publication, v9x_u16 *first_published);
 
 /*
+ * A row of 8 bpp whose vbe_mode has this bit is carried: its mode number is
+ * the 16 bpp mode of the same size, set first, and the family then turns the
+ * plane to 8 bpp indexed over the same pixels. The bit is above every VBE
+ * mode number and is taken off before 4F02h. Such a row's pitch is half the
+ * carrier's.
+ */
+#define V9X_MODE_CARRIED_8BPP ((v9x_u16)0x1000u)
+
+/*
+ * With it: a carried row smaller than its carrier, which is the 640x480
+ * mode of 16 bpp and 1280 bytes a line. The family shows the row's pixels
+ * over the whole of that mode's picture by the display engine's scaler.
+ */
+#define V9X_MODE_CARRIED_SMALL ((v9x_u16)0x2000u)
+
+/*
+ * 256-colour rows for a card whose BIOS has none (the t630's and other
+ * recent Radeons', docs\issues\2026-12-31-no-256-colours-on-newer-
+ * radeons.md): for each published 16 bpp row one of 8 bpp, carried, appended.
+ * None at all when the table publishes an 8 bpp row of the BIOS's own.
+ * Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_carried_rows(V9X_HW16_MODE *table,
+                                          struct v9x_mode_masks *masks,
+                                          v9x_u8 *publication, v9x_u16 count,
+                                          v9x_u16 capacity);
+
+/*
+ * After them, 640x400, 320x240 and 320x200 at 8 bpp for a family whose
+ * scaler can enlarge them (V9X_MODE_CARRIED_SMALL), packed. Only beside a
+ * published carried 640x480 row of 640 bytes a line, and never a size the
+ * table publishes already. Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
+                                        struct v9x_mode_masks *masks,
+                                        v9x_u8 *publication, v9x_u16 count,
+                                        v9x_u16 capacity);
+
+/*
+ * The geometry of the mode the BIOS sets for a row: the row's own, or its
+ * carrier's, whose line is twice the row's in bytes, so the same in pixels,
+ * and never shorter than 640 of them.
+ */
+void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
+                                           v9x_u16 *width,
+                                           v9x_u16 *height, v9x_u16 *bpp,
+                                           v9x_u16 *pitch);
+
+/* The height of the small row being shown, 0 for any other: WIDTH, PITCH and
+ * the bytes the picture takes, as a 16-bit driver keeps them. */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_height(v9x_u16 width, v9x_u16 pitch,
+                                          v9x_u32 visible_bytes);
+
+/*
  * Rows at a built-in panel's own size, for a chip whose VBE has no mode
  * for it but which can scan a wider surface 1:1 over the timing the BIOS
  * already drives the panel with (the Mobility HD 4200: a 1366x768 panel,

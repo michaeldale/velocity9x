@@ -16,7 +16,7 @@ function Read-SoftwareBench {
             $values[$Matches[1]] = $Matches[2]
         }
     }
-    if ($values.Result -ne 'PASS' -or $values.SchemaVersion -ne '1') {
+    if ($values.Result -ne 'PASS' -or $values.SchemaVersion -notin @('1', '2')) {
         throw "Incomplete or unsupported benchmark: $Path"
     }
     return $values
@@ -35,7 +35,12 @@ function Get-BenchNumber {
 function Get-BenchMedian {
     param([hashtable]$Values, [string]$Prefix, [string]$Counter)
     $samples = foreach ($sample in 0..2) {
-        $ms = Get-BenchNumber $Values "${Prefix}_${sample}_Ms"
+        # Schema 2 times in microseconds.
+        $ms = if ($Values.SchemaVersion -eq '1') {
+            Get-BenchNumber $Values "${Prefix}_${sample}_Ms"
+        } else {
+            (Get-BenchNumber $Values "${Prefix}_${sample}_Us") / 1000.0
+        }
         $count = Get-BenchNumber $Values "${Prefix}_${sample}_$Counter"
         if ($ms -eq 0 -or $count -eq 0) { throw "Empty timing sample: $Prefix" }
         [double]$ms / [double]$count

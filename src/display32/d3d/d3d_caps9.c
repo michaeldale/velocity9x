@@ -13,6 +13,9 @@
 #define V9X_D3DPRASTERCAPS_FOGTABLE 0x00000100ul
 #define V9X_D3DPRASTERCAPS_WFOG     0x00100000ul
 
+/* D3DPTFILTERCAPS_MINFPOINT, MINFLINEAR, MAGFPOINT, MAGFLINEAR. */
+#define V9X_D3D_CAPS9_STRETCH_FILTERS 0x03000300ul
+
 void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal)
 {
     v9x_u8 *bytes = (v9x_u8 *)tail;
@@ -20,8 +23,8 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal)
 
     /* Zero first: no displacement maps or StretchRect from textures, no
      * N-patches, no declaration types beyond the ones that need no bit,
-     * no StretchRect filters, no VS 2.0, PS 2.0 or 3.0 caps and no vertex
-     * textures (spec section 3). */
+     * no VS 2.0, PS 2.0 or 3.0 caps and no vertex textures (spec section
+     * 3). */
     for (at = 0ul; at < (v9x_u32)sizeof(*tail); ++at) {
         bytes[at] = 0u;
     }
@@ -41,6 +44,13 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal)
 
     /* One render target: every engine here writes one colour buffer. */
     tail->NumSimultaneousRTs = 1ul;
+
+    /* StretchRect by either filter, which the core does (d3d_core.c,
+     * v9x_d3d_ddi9_blt). Unclaimed, the runtime refuses the call, even
+     * between rectangles of one size: Portal and Episode Two name LINEAR
+     * for the copy their last pass covers the screen with, and do not look
+     * at the answer (docs\issues\2026-12-30-stretchrect-filter-refused.md). */
+    tail->StretchRectFilterCaps = V9X_D3D_CAPS9_STRETCH_FILTERS;
 }
 
 /* ps_2_0's register and slot limits (um\d3dhal.h 2424-2494; Microsoft

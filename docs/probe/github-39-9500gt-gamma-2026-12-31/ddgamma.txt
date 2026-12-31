@@ -1,0 +1,26 @@
+desktop: caps hr=00000000 dwCaps2=000A1001 primary gamma 1 can calibrate 0
+== 1024x768x32 hr=00000000
+  real half grey, 606060       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  before                       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  gamma control hr=00000000
+  GetGammaRamp hr=00000000 128=8000
+  SetGammaRamp half hr=00000000
+  while half is set            GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  half, four seconds later     GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  after 20 flips               GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  SetGammaRamp calibrated hr=80004001
+  SetGammaRamp straight hr=00000000
+  straight again               GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+== 1024x768x16 hr=00000000
+  before                       GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  gamma control hr=00000000
+  GetGammaRamp hr=00000000 128=8000
+  SetGammaRamp half hr=00000000
+  while half is set            GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  half, four seconds later     GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  after 20 flips               GDI reads 1: 64=2000 128=4000 255=7F00 | VGA DAC 128 = 64 64 64
+  SetGammaRamp calibrated hr=80004001
+  SetGammaRamp straight hr=00000000
+  straight again               GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+  desktop after                GDI reads 1: 64=4000 128=8000 255=FF00 | VGA DAC 128 = 128 128 128
+RESULT DONE

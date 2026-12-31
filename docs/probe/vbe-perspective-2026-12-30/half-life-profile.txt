@@ -1,0 +1,33 @@
+Half-Life, mwd5 in a 400x300 window, boot 701 (perspective, before the repeat fix)
+The map is the later build's: modules and objects are right, symbols near enough.
+Samples 77574 of 77574 in [0, 2147483647) ms
+
+By module:
+  61.3%     47566  V9XHAL.DLL
+  32.8%     25441  KERNEL32.DLL
+   1.6%      1249  WINMM.DLL
+   1.2%       907  16-bit cs=17D7 base=80702000
+   1.1%       822  HL.EXE
+   0.7%       564  D3DIM.DLL
+   0.3%       228  16-bit cs=1787 base=0002AEC0
+   0.2%       145  16-bit cs=0157 base=000097A0
+
+V9XHAL.DLL by object (share of all samples):
+  55.3%     42892  d3d_raster
+   3.2%      2466  d3d_zfixed
+   1.5%      1155  d3d_core
+   0.5%       350  r3d_clip
+   0.2%       150  r3d_records
+   0.2%       148  convert16
+   0.2%       146  ddhal_overlay
+   0.2%       137  d3d_dp2
+
+V9XHAL.DLL by nearest public symbol:
+  53.1%     41228  d3d_raster!v9x_d3d_raster_alpha_valid_
+   3.2%      2466  d3d_zfixed!v9x_d3d_z_to_1_31_signed_
+   1.6%      1227  d3d_raster!v9x_d3d_raster_triangle_rows_
+   0.4%       349  d3d_core!_V9xD3dDrawOnePrimitive@4
+   0.3%       242  d3d_core!v9x_d3d_buffers_in_place_
+   0.3%       202  d3d_core!_V9xD3dDrawPrimitives2@4
+   0.2%       149  r3d_clip!v9x_r3d_triangle_on_rect_
+   0.2%       146  ddhal_overlay!v9x_overlay_flip_

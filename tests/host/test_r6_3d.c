@@ -2137,6 +2137,152 @@ static void test_draw_flush(void)
     CHECK((buffer[6] & ((1ul << 26) | (1ul << 14))) == 0ul);
 }
 
+/* The Mobility HD 4570's (M92, an RV710): rv770_gpu_init's CHIP_RV710
+ * numbers, rv710's golden lists and xf86's CHIP_FAMILY_RV710 split. It is an
+ * R7xx with no vertex cache, four contexts and one backend. */
+static const struct v9x_r6_reg_update *rv710_entry_of(v9x_u32 offset)
+{
+    const struct v9x_r6_reg_update *table;
+    v9x_u32 index;
+
+    table = v9x_r6_3d_gpu_init_table(V9X_R6_CHIP_RV710);
+    for (index = 0ul; index < V9X_R7_RV710_GPU_INIT_COUNT; ++index) {
+        if (table[index].offset == offset) {
+            return &table[index];
+        }
+    }
+    return 0;
+}
+
+static void test_rv710(void)
+{
+    struct v9x_r6_pm4 stream;
+    const struct v9x_r6_reg_update *e;
+    const struct v9x_r6_reg_update *table;
+    const struct v9x_r6_reg_update *rv730;
+    v9x_u32 reads[V9X_R6_GPU_INIT_COUNT_MAX];
+    v9x_u32 index;
+    v9x_u32 at;
+    v9x_u32 count;
+
+    /* RV630, RV610, RV730, RV710, in the order of their numbers. */
+    for (index = V9X_R6_CHIP_RV630; index <= V9X_R6_CHIP_RV710; ++index) {
+        CHECK((V9X_R6_CHIP_IS_R7XX(index) ? 1ul : 0ul) == (index >> 1));
+        CHECK((V9X_R6_CHIP_HAS_NO_VC(index) ? 1ul : 0ul) == (index & 1ul));
+    }
+
+    table = v9x_r6_3d_gpu_init_table(V9X_R6_CHIP_RV710);
+    rv730 = v9x_r6_3d_gpu_init_table(V9X_R6_CHIP_RV730);
+    CHECK(table != rv730);
+    CHECK(v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV710) ==
+          V9X_R7_RV710_GPU_INIT_COUNT);
+    /* rv770_gpu_init writes both chips the same registers in one order. */
+    CHECK(v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV710) ==
+          v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV730));
+    for (index = 0ul; index < V9X_R7_RV710_GPU_INIT_COUNT; ++index) {
+        CHECK(table[index].offset == rv730[index].offset);
+        CHECK(rv710_entry_of(table[index].offset) == &table[index]);
+    }
+    /* COLOR(128 / 4 - 1) | POSITION(16 / 4 - 1) | SMX(112 / 4 - 1) */
+    e = rv710_entry_of(0x900cul);
+    CHECK(e != 0 && e->set == (31ul | (3ul << 8) | (27ul << 16)));
+    e = rv710_entry_of(0x8bccul);
+    CHECK(e != 0 && e->set == (0x40ul | (0x30ul << 12) | (0x130ul << 20)));
+    /* CACHE_FIFO_SIZE(16 * 1) */
+    e = rv710_entry_of(V9X_R6_SQ_MS_FIFO_SIZES);
+    CHECK(e != 0 && e->set == (16ul | (1ul << 8) | (0xe0ul << 16) |
+                               (8ul << 24)));
+    /* VC_ENABLE (bit 0) neither set nor kept. */
+    e = rv710_entry_of(V9X_R6_SQ_CONFIG);
+    CHECK(e != 0 && (e->keep & 1ul) == 0ul &&
+          e->set == (2ul | 4ul | (1ul << 26) | (2ul << 28) | (3ul << 30)));
+    /* 256 * 24 / 64 = 96 PS and VS GPRs, 48 clause temporaries masked to
+     * four bits (0); 256 * 7 / 64 = 28 GS and ES. */
+    e = rv710_entry_of(V9X_R6_SQ_GPR_RESOURCE_MGMT_1);
+    CHECK(e != 0 && e->set == (96ul | (96ul << 16) | ((48ul & 0xful) << 28)));
+    e = rv710_entry_of(V9X_R6_SQ_GPR_RESOURCE_MGMT_2);
+    CHECK(e != 0 && e->set == (28ul | (28ul << 16)));
+    /* 192 threads: 96 PS, 48 VS, 24 ES; 24 is over the 16 GS allowed. */
+    e = rv710_entry_of(V9X_R6_SQ_THREAD_RESOURCE_MGMT);
+    CHECK(e != 0 && e->set == (96ul | (48ul << 8) | (16ul << 16) |
+                               (24ul << 24)));
+    e = rv710_entry_of(V9X_R6_SQ_STACK_RESOURCE_MGMT_1);
+    CHECK(e != 0 && e->set == (64ul | (64ul << 16)));
+    for (index = 0ul; index < 8ul; ++index) {
+        e = rv710_entry_of(0x8db0ul + index * 4ul);
+        CHECK(e != 0 && e->set == 0x98989898ul); /* 256 * 38 / 64 */
+    }
+    /* TC_ONLY | ES_AND_GS_AUTO; 128 + 2 * 16. */
+    e = rv710_entry_of(V9X_R6_VGT_CACHE_INVALIDATION);
+    CHECK(e != 0 && e->set == (1ul | (3ul << 6)));
+    e = rv710_entry_of(V9X_R6_VGT_GS_PER_ES);
+    CHECK(e != 0 && e->set == 160ul);
+
+    /* r7xx's two lists, rv710's two, and the two CGTS_SYS ones. */
+    table = v9x_r6_3d_golden_table(V9X_R6_CHIP_RV710, &count);
+    CHECK(table != 0 && count == V9X_R7_RV710_GOLDEN_COUNT);
+    for (index = 0ul; index < count; ++index) {
+        CHECK(table[index].offset < 0x10000ul &&
+              (table[index].offset & 3ul) == 0ul &&
+              (table[index].keep & table[index].set) == 0ul);
+        CHECK(table[index].offset != 0x7300ul &&
+              table[index].offset != 0x733cul);
+    }
+    CHECK(table[17].offset == 0x88c4ul && table[17].set == 0x82ul);
+    CHECK(table[18].offset == 0x3f90ul && table[18].keep == 0xff00fffful &&
+          table[18].set == 0x00fc0000ul);
+    CHECK(table[24].offset == 0x8bccul && table[24].set == 0x13030040ul);
+    CHECK(table[count - 3ul].offset == 0x9150ul &&
+          table[count - 3ul].set == 0x4d940000ul);
+    CHECK(table[count - 2ul].offset == 0x3f90ul &&
+          table[count - 2ul].keep == 0ul && table[count - 2ul].set == 0ul);
+    CHECK(table[count - 1ul].offset == 0x3f94ul &&
+          table[count - 1ul].keep == 0ul && table[count - 1ul].set == 0ul);
+
+    /* PIPE_TILING(1), and r6xx_remap_render_backend's 0 for two pipes on
+     * one backend. */
+    CHECK(v9x_r6_3d_tiling_config(V9X_R6_CHIP_RV710, 0ul) == 0x00000802ul);
+    CHECK(v9x_r6_3d_tiling_config(V9X_R6_CHIP_RV710,
+                                  1ul | (4ul << 3) | (1ul << 9)) ==
+          (0x00000802ul | (1ul << 4) | (1ul << 6) | (3ul << 8) |
+           (3ul << 14)));
+
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_me_initialize(&stream, V9X_R6_CHIP_RV710);
+    CHECK(stream.count == V9X_R6_ME_INITIALIZE_DWORDS &&
+          buffer[1] == 1ul && buffer[2] == 0ul && buffer[3] == 3ul);
+
+    for (index = 0ul; index < V9X_R6_GPU_INIT_COUNT_MAX; ++index) {
+        reads[index] = 0x5a5a5a5bul;
+    }
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_gpu_init(&stream, V9X_R6_CHIP_RV710, reads, 0x00000802ul);
+    CHECK(stream.overflow == 0ul && walks(buffer, stream.count));
+    CHECK(stream.count == V9X_R7_RV710_GPU_INIT_COUNT * 3ul);
+    at = find_reg(buffer, stream.count, V9X_R6_SQ_CONFIG);
+    CHECK(at < stream.count && (buffer[at] & 1ul) == 0ul);
+
+    /* The default state: the RV770 branches, with no VC_ENABLE; 192 PS, 56
+     * VS and 4 temporary GPRs; 144 PS and 48 VS threads; 128 / 128 stack. */
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_default_state(&stream, V9X_R6_CHIP_RV710, 0xfffcfc01ul,
+                            0x0f005000ul);
+    CHECK(stream.overflow == 0ul && walks(buffer, stream.count));
+    CHECK(buffer[0] == XF86_PACK3(0x28, 2));
+    CHECK(stream.sync_all_actions == V9X_R7_SYNC_FULL_CACHE);
+    at = find_reg(buffer, stream.count, V9X_R6_SQ_CONFIG);
+    CHECK(at < stream.count &&
+          buffer[at] == (4ul | 8ul | (1ul << 26) | (2ul << 28) |
+                         (3ul << 30)) &&
+          buffer[at + 1ul] == (192ul | (56ul << 16) | (4ul << 28)) &&
+          buffer[at + 2ul] == 0ul &&
+          buffer[at + 3ul] == (144ul | (48ul << 8)) &&
+          buffer[at + 4ul] == (128ul | (128ul << 16)) &&
+          buffer[at + 5ul] == 0ul);
+    at = find_reg(buffer, stream.count, V9X_R6_SQ_DYN_GPR_CNTL_PS_FLUSH);
+    CHECK(at < stream.count && buffer[at] == (1ul << 14));
+}
+
 /* The HD 4670's (RV730) own table and state, each value written out from
  * rv770.c rv770_gpu_init's CHIP_RV730 numbers and rv770d.h's field macros,
  * and xf86 r6xx_accel.c's RV770-and-later branches. */
@@ -2472,6 +2618,7 @@ unsigned int v9x_run_r6_3d_tests(void)
     test_gpu_init();
     test_rv610();
     test_rv730();
+    test_rv710();
     test_r7xx_shaders();
     test_default_state();
     test_solid();

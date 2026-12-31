@@ -88,6 +88,9 @@ $sources = @(
     # Masked 32-bit fills, depth- or stencil-only clears of a D24S8 cell:
     # pure, and host-tested in tests\host\test_blt_mask.c.
     "src\common\blt_mask.c",
+    # Which copies the Blt callback takes, a window's frames among them;
+    # pure, and host-tested in tests\host\test_blt_present.c.
+    "src\common\blt_present.c",
     # PE32 export-by-ordinal walk, as arithmetic over a bounded byte range:
     # pure, and host-tested in tests\host\test_pe_export.c. The HAL uses it
     # to reach KERNEL32's Win16-mutex ordinals, which GetProcAddress refuses.
@@ -203,7 +206,25 @@ $sources = @(
     # words from the host-tested builder.
     "src\display32\engines\eng_ga102.c",
     "src\chipsets\nvidia\ga102\ga102_chan.c",
-    # Its 3D start-up at the first Direct3D use, from the owner's files:
+    "src\chipsets\nvidia\ga102\ga102_fb.c",
+    # The GF108's graphics engine for 2D: its start-up, register lists and
+    # method words, with nouveau's microcode (licence in NOTICES.TXT).
+    "src\display32\engines\eng_gf108.c",
+    "src\chipsets\nvidia\gf108\gf108_chan.c",
+    "src\chipsets\nvidia\gf108\gf108_gr.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_lists.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_fw.c",
+    "src\chipsets\nvidia\gf108\gf108_2d.c",
+    "src\chipsets\nvidia\gf108\gf108_fb.c",
+    # Its Direct3D: the GA102's sources compiled again under GF108 names
+    # (gf108_d3d.h), with the Fermi shader encoder.
+    "src\chipsets\nvidia\gf108\gf108_shader.c",
+    "src\chipsets\nvidia\gf108\gf108_3d.c",
+    "src\chipsets\nvidia\gf108\gf108_d3d.c",
+    "src\chipsets\nvidia\gf108\gf108_ps11.c",
+    "src\display32\d3d\d3d_gf108_map.c",
+    "src\display32\d3d\d3d_gf108.c",
+    # The GA102's 3D start-up at the first Direct3D use, from the owner's files:
     # the policy is host-tested against a model of the card.
     "src\display32\engines\eng_ga102_3d.c",
     "src\chipsets\nvidia\ga102\ga102_start.c",
@@ -214,6 +235,9 @@ $sources = @(
     "src\chipsets\nvidia\ga102\ga102_shader.c",
     # Its Direct3D: state, shaders and the draw, host-tested.
     "src\chipsets\nvidia\ga102\ga102_d3d.c",
+    # DirectX 8 pixel shaders as its programs, host-tested.
+    "src\chipsets\nvidia\ga102\ga102_ps11.c",
+    "src\chipsets\nvidia\ga102\ga102_ps20.c",
     "src\display32\d3d\d3d_ga102_map.c",
     "src\display32\d3d\d3d_ga102.c",
     "src\display32\d3d\d3d_nv50_map.c",
@@ -264,6 +288,8 @@ $sources = @(
     # A DirectX 8 pixel shader as a TeraScale program, and the program two
     # texture stages run (d3d_eg.c).
     "src\chipsets\ati\terascale\ts_ps11.c",
+    # And DirectX 9's (docs\plans\ati-terascale-dx9.md).
+    "src\chipsets\ati\terascale\ts_ps20.c",
     # Trinity's Cayman tables, streams and shader relocation.
     "src\chipsets\ati\cayman\cm_3d.c",
     "src\chipsets\ati\cayman\cm_shader.c",
@@ -434,7 +460,12 @@ $sources = @(
     "src\display32\d3d\d3d_vp.c",
     # The depth cut for draws read in place; tests\host\test_d3d_cut.c.
     "src\display32\d3d\d3d_cut.c",
+    # DirectX 9's vertex shader functions; tests\host\test_d3d_vs9_funcs.c.
+    "src\display32\d3d\d3d_vs9_funcs.c",
+    # StretchRect's linear filter; tests\host\test_d3d_stretch.c.
+    "src\display32\d3d\d3d_stretch.c",
     "src\display32\d3d\d3d_ffvs.c",
+    "src\display32\d3d\d3d_vs11_sm.c",
     # Resident vertex and index buffers: the pool (pure, host-tested in
     # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.
     "src\display32\d3d\d3d_vbpool.c",
@@ -507,8 +538,15 @@ $sources = @(
     # above and before the engine that calls it.
     "src\display32\d3d\d3d_raster.c",
     "src\display32\d3d\d3d_soft.c"
+    # Some of its rows on the cores VelocityCore runs, and VelocityCore's own
+    # library, carried unchanged (src\velocitycore\README.md).
+    "src\display32\d3d\d3d_soft_rows.c"
+    "src\display32\d3d\d3d_share_heap.c"
+    "src\velocitycore\velcore.c"
     "src\display32\d3d\d3d_i9xx.c"
     "src\display32\d3d\d3d_i9xx_target.c"
+    # DirectX 9's states and volumes in Gen3's terms, likewise.
+    "src\display32\d3d\d3d_i9xx_dx9.c"
     # The Gen3 stream builders and the allowlist, shared verbatim with
     # the 16-bit driver and the host suite. One HAL binary carries every
     # engine, so these link here for the same reason the ViRGE's do -
@@ -525,6 +563,8 @@ $sources = @(
     "src\chipsets\intel\i9xx_multitex.c"
     # Vertices from a buffer: the packets, the copy and the arena. HAL only.
     "src\chipsets\intel\i9xx_vbuf.c"
+    # DirectX 9's states over a built block. HAL only, likewise.
+    "src\chipsets\intel\i9xx_dx9.c"
     "src\chipsets\intel\i9xx_arena.c"
     # Pixel shaders (docs\plans\gen3-ps11-pixel-shaders.md): the fragment
     # program encoder, the PS 1.1 translator, and the shader stream's
@@ -546,6 +586,21 @@ $sources = @(
     "src\chipsets\intel\i9xx_flip.c"
     "src\chipsets\intel\i9xx_blt.c"
 )
+$velocityCoreFlags = @("-i=$(Join-Path $repoRoot 'src\velocitycore\include')")
+# The check V9XVCP.EXE runs (tools\diag\velcore_probe_win32.c), exported in a
+# test build only.
+if ($env:V9X_VELOCITYCORE_CHECK) {
+    $sources += "src\display32\velcore_check.c"
+    Write-Output "Test build: VelocityCore check exported"
+}
+# The software renderer's batch counts, for a measurement build only
+# (docs\plans\software-d3d-batch-queue.md, step 2). Unset, none of it is in.
+if ($env:V9X_SOFT_CENSUS) {
+    $velocityCoreFlags += "-dV9X_SOFT_CENSUS_BUILD"
+    $sources += "src\common\soft_census.c"
+    $sources += "src\display32\d3d\d3d_soft_census.c"
+    Write-Output "Measurement build: software batch counts"
+}
 $dll = Join-Path $outputDir "v9xhal.dll"
 $mapFile = Join-Path $outputDir "v9xhal.map"
 $linkFile = Join-Path $outputDir "v9xhal.lnk"
@@ -588,8 +643,12 @@ foreach ($relative in $sources) {
         $name -match '^d3d_hsw(_map)?$|^hsw_(3d|pipe|vs|ps11|ps20)$|^eng_hsw$|^ddhal_core$|^d3d_(fog|place|handles|tnl|raster|select)$') {
         $optimise = @('-ox')
     }
+    # VelocityCore's own flags (its scripts\build.ps1), with which it was tested.
+    if ($name -eq 'velcore') {
+        $optimise = @('-zls', '-5s', '-oxs')
+    }
     & $compiler "-bt=nt" "-bd" "-zq" "-wx" "-we" "-zl" "-s" @optimise `
-        "-i=$includeDir" "-i=$privateIncludeDir" `
+        "-i=$includeDir" "-i=$privateIncludeDir" @velocityCoreFlags `
         "-dV9X_BUILD_ID=`"$BuildId`"" "-fo=$object" $source
     if ($LASTEXITCODE -ne 0) {
         throw "Open Watcom failed to compile $relative."
@@ -661,6 +720,9 @@ $linkLines = @(
 ) + @($objects | ForEach-Object { "file '$_'" }) + @(
     "library '$kernel32'"
 )
+if ($env:V9X_VELOCITYCORE_CHECK) {
+    $linkLines += "export V9xVelocityCoreCheck='_V9xVelocityCoreCheck@16'"
+}
 Set-Content -LiteralPath $linkFile -Encoding Ascii -Value $linkLines
 & $linker "@$linkFile"
 if ($LASTEXITCODE -ne 0) {

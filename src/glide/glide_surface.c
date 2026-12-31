@@ -118,6 +118,12 @@ static HWND v9x_glide_find_window(void *window)
     return found;
 }
 
+/*
+ * The 32-bit cell is asked for only where the describe says the engine
+ * takes one. DirectDraw's answer is not enough: it made a 32-bit surface
+ * for the CPU engine, which then refused every draw (V9XGLIDP on QEMU,
+ * 2026-12-28).
+ */
 static LPDIRECTDRAWSURFACE v9x_glide_make_depth(DWORD width, DWORD height)
 {
     static const DWORD bits[2] = {
@@ -128,7 +134,8 @@ static LPDIRECTDRAWSURFACE v9x_glide_make_depth(DWORD width, DWORD height)
     HRESULT hr = DD_OK;
     unsigned int k;
 
-    for (k = 0u; k < 2u; ++k) {
+    for (k = v9x_glide_description.depth32_bits != 0ul ? 0u : 1u; k < 2u;
+         ++k) {
         v9x_glide_zero(&desc, sizeof(desc));
         desc.dwSize = sizeof(desc);
         desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT |
@@ -299,16 +306,10 @@ int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
         v9x_glide_device_close();
         return 0;
     }
-    if (aux_buffers != 0ul) {
-        v9x_glide_depth = v9x_glide_make_depth(width, height);
-        if (v9x_glide_depth == 0) {
-            v9x_glide_device_close();
-            return 0;
-        }
-    }
 
     /* After the mode set: SetDisplayMode runs DriverInit, which starts a
-     * new generation, and the describe must be of that one. */
+     * new generation, and the describe must be of that one. Before the
+     * depth surface, whose cell it decides. */
     v9x_glide_interface = v9x_glide_hal_interface();
     if (v9x_glide_interface == 0) {
         v9x_glide_log("device: no render interface");
@@ -318,6 +319,13 @@ int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
     if (!v9x_glide_describe()) {
         v9x_glide_device_close();
         return 0;
+    }
+    if (aux_buffers != 0ul) {
+        v9x_glide_depth = v9x_glide_make_depth(width, height);
+        if (v9x_glide_depth == 0) {
+            v9x_glide_device_close();
+            return 0;
+        }
     }
     /*
      * 16 bits is 565 or, on a 5:5:5 desktop (the ViRGE's, the Rage IIC's),

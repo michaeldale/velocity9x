@@ -10,6 +10,23 @@ static unsigned long v9x_gf108_part_mib(unsigned long value)
     return value > V9X_GF108_PART_MIB_MAX ? 0ul : value;
 }
 
+unsigned long V9X_LEAF_FAR v9x_gf108_region_start(
+    unsigned long usable_bytes, unsigned long visible_bytes)
+{
+    if (usable_bytes < V9X_GF108_MAP_BYTES ||
+        visible_bytes > V9X_GF108_REGION_START) {
+        return 0ul;
+    }
+    return V9X_GF108_REGION_START;
+}
+
+unsigned short V9X_LEAF_FAR v9x_gf108_surface_fits(unsigned long offset,
+                                                   unsigned long bytes)
+{
+    return bytes != 0ul && offset < V9X_GF108_REGION_START &&
+           bytes <= V9X_GF108_REGION_START - offset;
+}
+
 unsigned long V9X_LEAF_FAR v9x_gf108_heap_bytes(
     unsigned long mapped_bytes)
 {

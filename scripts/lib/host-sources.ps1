@@ -30,6 +30,8 @@ function Get-V9xHostSourceNames {
         'src\common\vbios_panel.c',
         # The AtomBIOS VESA timing patch (route M on ATI).
         'src\common\atom_vesa.c',
+        # How a scaled mode sits in what the monitor is sent.
+        'src\common\image_fit.c',
         'src\common\mtrr.c',
         # The AtomBIOS command-table interpreter (Oland clocks).
         'src\common\atombios.c',
@@ -85,6 +87,7 @@ function Get-V9xHostSourceNames {
         # Masked 32-bit fills, the CPU path behind depth- or stencil-only
         # clears of a D24S8 cell.
         'src\common\blt_mask.c',
+        'src\common\blt_present.c',
         # Haswell config-space decode: stolen, GTT, BARs, aperture, PTE.
         'src\chipsets\intel\hsw_config.c',
         # Haswell EU instruction encoder and 3D packet/state builders.
@@ -114,6 +117,7 @@ function Get-V9xHostSourceNames {
         'src\common\panel_profile.c',
         'src\chipsets\intel\gm45_panel.c',
         'src\chipsets\intel\hsw\hsw_panel.c',
+        'src\chipsets\intel\hsw\hsw_gamma.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.
         'src\chipsets\intel\g4_3d.c',
         'src\chipsets\intel\g4_eu.c',
@@ -182,6 +186,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\ga102\ga102_shader.c',
         'src\chipsets\nvidia\ga102\ga102_3d.c',
         'src\chipsets\nvidia\ga102\ga102_d3d.c',
+        'src\chipsets\nvidia\ga102\ga102_ps11.c',
+        'src\chipsets\nvidia\ga102\ga102_ps20.c',
         'src\chipsets\nvidia\ga102\ga102_files.c',
         'src\chipsets\nvidia\ga102\ga102_gr.c',
         # GA102 3D start-up, its registers and memory given by the caller.
@@ -209,6 +215,19 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gt218\nv50_crtc.c',
         # GF108 heap and memory size, no I/O.
         'src\chipsets\nvidia\gf108\gf108_fb.c',
+        # GF108 channel, page tables, copy engine words and microcode, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_chan.c',
+        'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
+        # GF108 graphics start-up, its lists and microcode, 2D words, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_gr.c',
+        'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
+        'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
+        'src\chipsets\nvidia\gf108\gf108_2d.c',
+        # GF108 Direct3D: the GA102's builders under its names, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_shader.c',
+        'src\chipsets\nvidia\gf108\gf108_3d.c',
+        'src\chipsets\nvidia\gf108\gf108_d3d.c',
+        'src\chipsets\nvidia\gf108\gf108_ps11.c',
         # Rage 128 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rage128\r128_2d.c',
         # Rage 128 3D: CCE state and primitive packet streams, no I/O.
@@ -241,6 +260,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\soc15\gfx9_clear_state.c',
         # Cezanne DCN 2.1 flips: the address arithmetic, no I/O.
         'src\chipsets\ati\soc15\dcn21_scanout.c',
+        # Cezanne 256 colours: the palette's number formats and layout, no I/O.
+        'src\chipsets\ati\soc15\dcn21_palette.c',
+        'src\chipsets\ati\soc15\cezanne_palette16.c',
         # Cezanne DCN 2.1 overlay: where a rectangle lands, no I/O.
         'src\chipsets\ati\soc15\dcn21_overlay.c',
         # Cezanne depth buffers: GFX9's SW_4KB_Z layout, no I/O.
@@ -264,6 +286,8 @@ function Get-V9xHostSourceNames {
         # TeraScale pixel shader 1.x programs
         # (docs\plans\ati-terascale-ps11.md), no I/O.
         'src\chipsets\ati\terascale\ts_ps11.c',
+        # And 2.0 ones (docs\plans\ati-terascale-dx9.md), no I/O.
+        'src\chipsets\ati\terascale\ts_ps20.c',
         # Evergreen PM4 streams: CP bring-up, default state, a batch.
         'src\chipsets\ati\evergreen\eg_3d.c',
         # Cayman (Trinity) shader words and the bring-up shaders, no I/O.
@@ -362,6 +386,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_fog.c',
         'src\chipsets\intel\i9xx_multitex.c',
         'src\chipsets\intel\i9xx_vbuf.c',
+        'src\chipsets\intel\i9xx_dx9.c',
         'src\chipsets\intel\i9xx_arena.c',
         'src\chipsets\intel\i9xx_vertex.c',
         'src\chipsets\intel\i9xx_3d_stream.c',
@@ -372,6 +397,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_chain.c',
         # Pure rasterizer arithmetic: no DDHAL, MMIO or assembly dependencies.
         'src\display32\d3d\d3d_raster.c',
+        'src\display32\d3d\d3d_soft_queue.c',
+        # The software renderer's batch counts (measurement builds only).
+        'src\common\soft_census.c',
         # Back-face culling decision; the core applies it, no DDHAL here.
         # The neutral render core: screen-space clipping, the list builder
         # and the cull decision, shared by the D3D core and the OpenGL ICD.
@@ -416,6 +444,8 @@ function Get-V9xHostSourceNames {
         # Direct3D render state to the neutral draw: the identity, asserted.
         'src\display32\d3d\d3d_state.c',
         'tests\host\test_d3d_state.c',
+        'src\display32\d3d\d3d_share_heap.c',
+        'tests\host\test_d3d_share_heap.c',
         # Table fog as a per-vertex factor in the specular alpha.
         'src\display32\d3d\d3d_fog.c',
         'tests\host\test_d3d_fog.c',
@@ -485,6 +515,12 @@ function Get-V9xHostSourceNames {
         'src\display32\d3d\d3d_vp.c',
         'src\display32\d3d\d3d_cut.c',
         'tests\host\test_d3d_cut.c',
+        # DirectX 9's vertex shader functions as kept for pairing.
+        'src\display32\d3d\d3d_vs9_funcs.c',
+        'tests\host\test_d3d_vs9_funcs.c',
+        # StretchRect's linear filter.
+        'src\display32\d3d\d3d_stretch.c',
+        'tests\host\test_d3d_stretch.c',
         'tests\host\test_d3d_vp.c',
         # The resident buffer pool: blocks, renames, stamps.
         'src\display32\d3d\d3d_vbpool.c',
@@ -542,7 +578,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_hsw_map.c',
         'src\display32\d3d\d3d_mga_map.c',
         'tests\host\test_d3d_mga_map.c',
-        'src\display32\d3d\d3d_i9xx_target.c'
+        'src\display32\d3d\d3d_i9xx_target.c',
+        'src\display32\d3d\d3d_i9xx_dx9.c'
     ) + $backendSourceNames + @(
         'src\display16\display_component.c',
         'src\minivdd32\minivdd_component.c',
@@ -559,12 +596,15 @@ function Get-V9xHostSourceNames {
         'tests\host\test_sdma41.c',
         'tests\host\test_gfx9_cp.c',
         'tests\host\test_dcn21_scanout.c',
+        'tests\host\test_dcn21_palette.c',
+        'tests\host\test_cezanne_palette.c',
         'tests\host\test_dcn21_overlay.c',
         'tests\host\test_gfx9_zorder.c',
         'tests\host\test_gfx9_standard.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_atom_vesa.c',
+        'tests\host\test_image_fit.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
         'tests\host\test_shadow.c',
@@ -584,6 +624,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',
         'tests\host\test_d3d_raster.c',
+        'tests\host\test_d3d_soft_queue.c',
+        'tests\host\test_soft_census.c',
         'tests\host\test_r3d_clip.c',
         'tests\host\test_r3d_cull.c',
         'tests\host\test_r3d_line.c',
@@ -624,9 +666,11 @@ function Get-V9xHostSourceNames {
         'tests\host\test_surface_range.c',
         'tests\host\test_i9xx_pool.c',
         'tests\host\test_i9xx_vbuf.c',
+        'tests\host\test_i9xx_dx9.c',
         'tests\host\test_frame_grab.c',
         'tests\host\test_blt_key.c',
         'tests\host\test_blt_mask.c',
+        'tests\host\test_blt_present.c',
         'tests\host\test_i9xx_mmio.c',
         'tests\host\test_i9xx_gtt.c',
         'tests\host\test_intel_hsw.c',
@@ -682,11 +726,17 @@ function Get-V9xHostSourceNames {
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',
+        'tests\host\test_gf108_chan.c',
+        'tests\host\test_gf108_gr.c',
+        'tests\host\gf108_sh_sim.c',
+        'tests\host\test_gf108_d3d.c',
+        'tests\host\test_gf108_ps11.c',
         'tests\host\test_ga102_chan.c',
         'tests\host\ga102_sh_sim.c',
         'tests\host\test_ga102_shader.c',
         'tests\host\test_ga102_3d.c',
         'tests\host\test_ga102_d3d.c',
+        'tests\host\test_ga102_ps11.c',
         'tests\host\test_ga102_files.c',
         'tests\host\test_ga102_gr.c',
         'tests\host\test_ga102_start.c',
@@ -712,6 +762,12 @@ function Get-V9xHostSourceNames {
         'tests\host\ts_sim.c',
         'tests\host\test_ts_sim.c',
         'tests\host\test_ts_ps11.c',
+        'tests\host\test_ts_ps20.c',
+        'tests\host\test_ts_vs.c',
+        'tests\host\test_ga102_ps20.c',
+        'tests\host\test_ga102_vs.c',
+        # DirectX 8's vertex shaders as DirectX 9's, by the same test.
+        'src\display32\d3d\d3d_vs11_sm.c',
         'tests\host\test_eg_3d.c',
         # V9XEG3D /ps11's draws, run in the model before a card.
         'tests\host\test_eg_ps11_draw.c',

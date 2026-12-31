@@ -7,9 +7,100 @@
 #include "velocity9x/eg_shader.h"
 
 #define V9X_D3D_EG_ALPHA_REF_MASK 0xfful
-/* A texture side the sampler takes; its field is 14 bits, and 2048 is what
- * the caps publish. */
-#define V9X_D3D_EG_TEXTURE_SIDE_MAX 2048ul
+/*
+ * The polygon offset's units, GCN's (d3d_vi_map.c, measured there): the
+ * slope scale times 16; the constant in the format's own steps, with the
+ * depth's bits negated as a byte. Mesa scales both chips' alike.
+ */
+#define V9X_D3D_EG_POLY_SCALE    16.0f
+#define V9X_D3D_EG_Z16_STEPS     65536.0f
+#define V9X_D3D_EG_Z16_NEG_BITS  0xf0ul
+#define V9X_D3D_EG_Z24_STEPS     16777216.0f
+#define V9X_D3D_EG_Z24_NEG_BITS  0xe8ul
+/* A level's bias: the sampler's 5.8 fixed point, held to what Mesa allows. */
+#define V9X_D3D_EG_LOD_BIAS_LIMIT 16.0f
+#define V9X_D3D_EG_LOD_BIAS_ONE   256.0f
+#define V9X_D3D_EG_LOD_BIAS_MASK  0x3ffful
+/* The border colours the sampler has itself, as D3DCOLORs. */
+#define V9X_D3D_EG_BORDER_TRANS_BLACK  0x00000000ul
+#define V9X_D3D_EG_BORDER_OPAQUE_BLACK 0xff000000ul
+#define V9X_D3D_EG_BORDER_OPAQUE_WHITE 0xfffffffful
+
+static float v9x_d3d_eg_float(v9x_u32 bits)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.bits = bits;
+    return converted.value;
+}
+
+static v9x_u32 v9x_d3d_eg_bits(float value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.value = value;
+    return converted.bits;
+}
+
+/* The nearest whole number, by the FPU's own store: the HAL links with no
+ * runtime, and a cast would call Watcom's (d3d_vi_map.c's). */
+#ifdef __WATCOMC__
+static long v9x_d3d_eg_to_long(float value);
+#pragma aux v9x_d3d_eg_to_long = \
+    "sub esp,4" \
+    "fistp dword ptr [esp]" \
+    "pop eax" \
+    parm [8087] value [eax] modify exact [eax];
+#else
+static long v9x_d3d_eg_to_long(float value)
+{
+    return (long)value;
+}
+#endif
+
+/* D3DTSS_MIPMAPLODBIAS's float as the sampler's; a NaN is no bias. */
+static v9x_u32 v9x_d3d_eg_lod_bias(v9x_u32 bits)
+{
+    float bias = v9x_d3d_eg_float(bits);
+
+    if (!(bias >= -V9X_D3D_EG_LOD_BIAS_LIMIT)) {
+        bias = bias < 0.0f ? -V9X_D3D_EG_LOD_BIAS_LIMIT : 0.0f;
+    }
+    if (bias > V9X_D3D_EG_LOD_BIAS_LIMIT) {
+        bias = V9X_D3D_EG_LOD_BIAS_LIMIT;
+    }
+    return (v9x_u32)v9x_d3d_eg_to_long(bias * V9X_D3D_EG_LOD_BIAS_ONE) &
+           V9X_D3D_EG_LOD_BIAS_MASK;
+}
+
+/* A D3DCOLOR as four floats' bits, blue first, as it lies in memory. */
+static void v9x_d3d_eg_color(v9x_u32 color, v9x_u32 *out)
+{
+    v9x_u32 c;
+
+    for (c = 0ul; c < 4ul; ++c) {
+        out[c] = v9x_eg_unorm_float_bits((color >> (8ul * c)) & 0xfful,
+                                         255ul);
+    }
+}
+
+/* D3DTSS_MAXANISOTROPY's ratio as the sampler's: 0 below 2, then the
+ * largest power of two at or below it, 2x 1 to 16x 4. */
+static v9x_u32 v9x_d3d_eg_aniso(v9x_u32 ratio)
+{
+    v9x_u32 code = 0ul;
+
+    while (code < 4ul && ratio >= (2ul << code)) {
+        ++code;
+    }
+    return code;
+}
 
 /* Direct3D's compare functions, NEVER to ALWAYS, are the chip's ZFUNC and
  * ALPHA_FUNC codes plus one. */
@@ -22,15 +113,87 @@ static int v9x_d3d_eg_compare(v9x_u32 func, v9x_u32 *code)
     return 1;
 }
 
+/* D3DSTENCILOP_KEEP to _DECR as the DB's. */
+static int v9x_d3d_eg_stencil_op(v9x_u32 op, v9x_u32 *code)
+{
+    static const v9x_u32 ops[8] = {
+        V9X_EG_STENCIL_KEEP, V9X_EG_STENCIL_ZERO, V9X_EG_STENCIL_REPLACE,
+        V9X_EG_STENCIL_INCR, V9X_EG_STENCIL_DECR, V9X_EG_STENCIL_INVERT,
+        V9X_EG_STENCIL_INCR_WRAP, V9X_EG_STENCIL_DECR_WRAP
+    };
+
+    if (op < V9X_R3D_STENCILOP_KEEP || op > V9X_R3D_STENCILOP_DECR) {
+        return 0;
+    }
+    *code = ops[op - V9X_R3D_STENCILOP_KEEP];
+    return 1;
+}
+
+/* One face's test and operations as DB_DEPTH_CONTROL's bits. */
+static int v9x_d3d_eg_stencil_face(v9x_u32 back, v9x_u32 func, v9x_u32 fail,
+                                   v9x_u32 zfail, v9x_u32 pass,
+                                   v9x_u32 *control)
+{
+    if (!v9x_d3d_eg_compare(func, &func) ||
+        !v9x_d3d_eg_stencil_op(fail, &fail) ||
+        !v9x_d3d_eg_stencil_op(zfail, &zfail) ||
+        !v9x_d3d_eg_stencil_op(pass, &pass)) {
+        return 0;
+    }
+    *control |= v9x_eg_3d_stencil(back, func, fail, zfail, pass);
+    return 1;
+}
+
+/* The stencil test onto a state whose depth buffer is bound. Direct3D's
+ * front face is the clockwise one, the default state's. */
+static v9x_u32 v9x_d3d_eg_map_stencil(const V9X_R3D_DRAW *draw,
+                                      struct v9x_eg_3d_state *state)
+{
+    const V9X_R3D_STENCIL *s = &draw->stencil;
+
+    if (state->depth_32 == 0ul ||
+        !v9x_d3d_eg_stencil_face(0ul, s->func, s->fail, s->zfail, s->pass,
+                                 &state->depth_control) ||
+        (s->two_sided != 0ul &&
+         !v9x_d3d_eg_stencil_face(1ul, s->ccw_func, s->ccw_fail,
+                                  s->ccw_zfail, s->ccw_pass,
+                                  &state->depth_control))) {
+        return V9X_D3D_EG_REFUSE_STENCIL;
+    }
+    state->has_stencil = 1ul;
+    state->stencil_gpu = state->depth_gpu +
+                         V9X_D3D_EG_STENCIL_OFFSET(draw->depth.pitch,
+                                                   state->depth_height);
+    state->stencil_ref = s->ref & 0xfful;
+    state->stencil_mask = s->mask & 0xfful;
+    state->stencil_write_mask = s->write_mask & 0xfful;
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
 /*
- * Direct3D's blend factors to the CB's. Destination alpha is refused:
- * neither target holds alpha the application put there (RGB565 has none,
- * and an XRGB8888 target's top byte is whatever was last written).
- * SRCALPHASAT is a source factor only.
+ * Direct3D's blend factors to the CB's. An A8R8G8B8 target (alpha) keeps the
+ * alpha drawn into it. RGB565 has none, and an XRGB8888 target's top byte is
+ * whatever was last written, so there destination alpha is the 1 Direct3D
+ * gives such a target. SRCALPHASAT is a source factor only, and BOTH* are
+ * the caller's.
  */
-static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 *code)
+static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 alpha,
+                             v9x_u32 *code)
 {
     switch (factor) {
+    case V9X_R3D_BLEND_DESTALPHA:
+        *code = alpha != 0ul ? V9X_EG_BLEND_DST_ALPHA : V9X_EG_BLEND_ONE;
+        return 1;
+    case V9X_R3D_BLEND_INVDESTALPHA:
+        *code = alpha != 0ul ? V9X_EG_BLEND_ONE_MINUS_DST_ALPHA
+                             : V9X_EG_BLEND_ZERO;
+        return 1;
+    case V9X_R3D_BLEND_BLENDFACTOR:
+        *code = V9X_EG_BLEND_CONSTANT;
+        return 1;
+    case V9X_R3D_BLEND_INVBLENDFACTOR:
+        *code = V9X_EG_BLEND_ONE_MINUS_CONSTANT;
+        return 1;
     case V9X_R3D_BLEND_ZERO:
         *code = V9X_EG_BLEND_ZERO;
         return 1;
@@ -63,6 +226,66 @@ static int v9x_d3d_eg_factor(v9x_u32 factor, int source, v9x_u32 *code)
         return 0;
     }
     return 0;
+}
+
+/* Whether the target is an A8R8G8B8, whose alpha is the application's. */
+static v9x_u32 v9x_d3d_eg_target_alpha(const V9X_R3D_DRAW *draw)
+{
+    return draw->target_alpha != 0ul &&
+           draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 1ul : 0ul;
+}
+
+/* The draw's blending. MIN and MAX take the two colours unscaled, so their
+ * factors are ONE, as Mesa sets them; BOTHSRCALPHA and BOTHINVSRCALPHA as
+ * the source set the destination's too (d3d9types.h). */
+static int v9x_d3d_eg_map_blend(const V9X_R3D_DRAW *draw,
+                                struct v9x_eg_3d_state *state)
+{
+    v9x_u32 comb = V9X_EG_COMB_ADD;
+    v9x_u32 alpha = v9x_d3d_eg_target_alpha(draw);
+    v9x_u32 src;
+    v9x_u32 dst;
+
+    if (draw->src_blend == V9X_R3D_BLEND_BOTHSRCALPHA) {
+        src = V9X_EG_BLEND_SRC_ALPHA;
+        dst = V9X_EG_BLEND_ONE_MINUS_SRC_ALPHA;
+    } else if (draw->src_blend == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+        src = V9X_EG_BLEND_ONE_MINUS_SRC_ALPHA;
+        dst = V9X_EG_BLEND_SRC_ALPHA;
+    } else if (!v9x_d3d_eg_factor(draw->src_blend, 1, alpha, &src) ||
+               !v9x_d3d_eg_factor(draw->dst_blend, 0, alpha, &dst)) {
+        return 0;
+    }
+    switch (draw->blend_op) {
+    case 0ul:       /* not stated: every caller but Direct3D's */
+    case V9X_R3D_BLENDOP_ADD:
+        break;
+    case V9X_R3D_BLENDOP_SUBTRACT:
+        comb = V9X_EG_COMB_SRC_MINUS_DST;
+        break;
+    case V9X_R3D_BLENDOP_REVSUBTRACT:
+        comb = V9X_EG_COMB_DST_MINUS_SRC;
+        break;
+    case V9X_R3D_BLENDOP_MIN:
+    case V9X_R3D_BLENDOP_MAX:
+        comb = draw->blend_op == V9X_R3D_BLENDOP_MIN ? V9X_EG_COMB_MIN
+                                                     : V9X_EG_COMB_MAX;
+        src = V9X_EG_BLEND_ONE;
+        dst = V9X_EG_BLEND_ONE;
+        break;
+    default:
+        return 0;
+    }
+    state->blend_control = v9x_eg_3d_blend(1ul, src, dst) |
+                           v9x_eg_3d_blend_comb(comb);
+    if (src == V9X_EG_BLEND_CONSTANT ||
+        src == V9X_EG_BLEND_ONE_MINUS_CONSTANT ||
+        dst == V9X_EG_BLEND_CONSTANT ||
+        dst == V9X_EG_BLEND_ONE_MINUS_CONSTANT) {
+        state->blend_constant = 1ul;
+        v9x_d3d_eg_color(draw->blend_factor, state->blend_color);
+    }
+    return 1;
 }
 
 /*
@@ -114,6 +337,12 @@ static int v9x_d3d_eg_address(v9x_u32 address, v9x_u32 *clamp)
         return 1;
     case V9X_R3D_ADDRESS_CLAMP:
         *clamp = V9X_EG_TEX_CLAMP_LAST_TEXEL;
+        return 1;
+    case V9X_R3D_ADDRESS_BORDER:
+        *clamp = V9X_EG_TEX_CLAMP_BORDER;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRRORONCE:
+        *clamp = V9X_EG_TEX_MIRROR_ONCE;
         return 1;
     }
     return 0;
@@ -200,17 +429,33 @@ static void v9x_d3d_eg_key(v9x_u32 format, v9x_u32 key, V9X_D3D_EG_LIT *lit)
 /* A float's bits for ref / 255, the SX's alpha reference. */
 static v9x_u32 v9x_d3d_eg_alpha_ref(v9x_u32 ref)
 {
-    union {
-        float value;
-        v9x_u32 bits;
-    } converted;
+    return v9x_d3d_eg_bits(
+        (float)(long)(ref & V9X_D3D_EG_ALPHA_REF_MASK) / 255.0f);
+}
 
-    converted.value = (float)(long)(ref & V9X_D3D_EG_ALPHA_REF_MASK) / 255.0f;
-    return converted.bits;
+/* The colour past the edges, for a sampler with a border address: one of
+ * the sampler's three, or its own, red first. */
+static void v9x_d3d_eg_border(v9x_u32 color, struct v9x_eg_3d_texture *unit)
+{
+    v9x_u32 type = V9X_EG_BORDER_REGISTER;
+    v9x_u32 blue;
+
+    if (color == V9X_D3D_EG_BORDER_TRANS_BLACK) {
+        type = V9X_EG_BORDER_TRANS_BLACK;
+    } else if (color == V9X_D3D_EG_BORDER_OPAQUE_BLACK) {
+        type = V9X_EG_BORDER_OPAQUE_BLACK;
+    } else if (color == V9X_D3D_EG_BORDER_OPAQUE_WHITE) {
+        type = V9X_EG_BORDER_OPAQUE_WHITE;
+    }
+    unit->sampler_word0 |= v9x_eg_3d_sampler_border(type);
+    v9x_d3d_eg_color(color, unit->border);
+    blue = unit->border[0];
+    unit->border[0] = unit->border[2];
+    unit->border[2] = blue;
 }
 
 /* One unit's texture as the builder takes it, whatever is done with the
- * texel. A signed one or a cube is the caller's to refuse. */
+ * texel. A signed one, a cube or a volume is the caller's to refuse. */
 static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
                                    const V9X_D3D_EG_TEXTURE *texture,
                                    v9x_u32 heap_gpu,
@@ -219,7 +464,8 @@ static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
     v9x_u32 mag;
     v9x_u32 min;
     v9x_u32 mip;
-    v9x_u32 clamp;
+    v9x_u32 u;
+    v9x_u32 v;
 
     if (texture == 0 || texture->format == V9X_D3D_EG_TEXTURE_UNKNOWN) {
         return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
@@ -234,9 +480,15 @@ static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
          (V9X_D3D_EG_SURFACE_ALIGN - 1ul)) != 0ul) {
         return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
     }
-    /* The cylindrical WRAPU/WRAPV states have no sampler function. */
+    /* The cylindrical WRAPU/WRAPV states have no sampler function. An axis
+     * whose own address is stated has that in place of the shared one. */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
-        !v9x_d3d_eg_address(sampler->address, &clamp)) {
+        !v9x_d3d_eg_address(sampler->address_u != 0ul ? sampler->address_u :
+                                                        sampler->address,
+                            &u) ||
+        !v9x_d3d_eg_address(sampler->address_v != 0ul ? sampler->address_v :
+                                                        sampler->address,
+                            &v)) {
         return V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS;
     }
     if (!v9x_d3d_eg_filter(sampler->mag_filter, 1, &mag, &mip) ||
@@ -262,7 +514,24 @@ static v9x_u32 v9x_d3d_eg_map_unit(const V9X_R3D_TEXTURE *sampler,
     unit->opaque = texture->has_alpha == 0ul ? 1ul : 0ul;
     unit->snorm = texture->snorm;
     unit->cube = texture->cube;
-    unit->sampler_word0 = v9x_eg_3d_sampler(mag, min, clamp, clamp);
+    unit->depth = texture->depth;
+    /* The CUBE instruction's coordinates are a face's own: a filter at its
+     * edge takes the last texel, not the opposite edge's. */
+    if (texture->cube != 0ul) {
+        u = V9X_EG_TEX_CLAMP_LAST_TEXEL;
+        v = V9X_EG_TEX_CLAMP_LAST_TEXEL;
+    }
+    unit->sampler_word0 = v9x_eg_3d_sampler(mag, min, u, v) |
+                          v9x_eg_3d_sampler_aniso(
+                              v9x_d3d_eg_aniso(sampler->anisotropy));
+    /* Direct3D's third axis has no state of its own here: as the first. */
+    if (texture->depth != 0ul) {
+        unit->sampler_word0 = (unit->sampler_word0 & ~0x1c0ul) | (u << 6);
+    }
+    unit->lod_bias = v9x_d3d_eg_lod_bias(sampler->lod_bias);
+    if (u == V9X_EG_TEX_CLAMP_BORDER || v == V9X_EG_TEX_CLAMP_BORDER) {
+        v9x_d3d_eg_border(sampler->border, unit);
+    }
     return V9X_D3D_EG_REFUSE_NONE;
 }
 
@@ -283,7 +552,7 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     if (unit.snorm != 0ul) {
         return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
     }
-    if (unit.cube != 0ul) {
+    if (unit.cube != 0ul || unit.depth != 0ul) {
         return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
     }
     if (!v9x_d3d_eg_op(draw->texture.op, &shader_op)) {
@@ -297,6 +566,15 @@ static v9x_u32 v9x_d3d_eg_map_texture(const V9X_R3D_DRAW *draw,
     state->texture_format = unit.format;
     state->texture_opaque = unit.opaque;
     state->sampler_word0 = unit.sampler_word0;
+    state->lod_bias = unit.lod_bias;
+    if (((unit.sampler_word0 >> 20) & 3ul) == V9X_EG_BORDER_REGISTER) {
+        /* These shaders have blue in x, and the border's colour is not
+         * swizzled with the texel's. */
+        state->border[0] = unit.border[2];
+        state->border[1] = unit.border[1];
+        state->border[2] = unit.border[0];
+        state->border[3] = unit.border[3];
+    }
     state->texture_levels = unit.levels;
     state->texture_mip_gpu = unit.mip_gpu;
     state->mip_filter = unit.mip_filter;
@@ -319,8 +597,6 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
     v9x_u32 bytes_per_pixel;
     v9x_u32 index;
     v9x_u32 code;
-    v9x_u32 src;
-    v9x_u32 dst;
 
     for (index = 0ul; index < sizeof(*state); ++index) {
         bytes[index] = 0u;
@@ -377,11 +653,28 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
         }
     }
 
-    /* Depth, when enabled and bound: Z16 or Z24 as d3d_eg.c places it, rows
-     * padded to the tile. Disabled, the DB has no buffer and neither tests nor
-     * writes, which is Direct3D's ZENABLE FALSE. */
-    if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
-        draw->depth.pitch != 0ul) {
+    /* COLORWRITEENABLE's channels left alone. Alpha is written only to an
+     * A8R8G8B8 target. */
+    if (v9x_d3d_eg_target_alpha(draw) != 0ul &&
+        (draw->color_write_off & V9X_D3D_EG_WRITE_ALPHA) == 0ul) {
+        state->write_alpha = 1ul;
+    }
+    if ((draw->color_write_off & V9X_D3D_EG_WRITE_RED) != 0ul) {
+        state->masked_channels |= V9X_EG_CHANNEL_RED;
+    }
+    if ((draw->color_write_off & V9X_D3D_EG_WRITE_GREEN) != 0ul) {
+        state->masked_channels |= V9X_EG_CHANNEL_GREEN;
+    }
+    if ((draw->color_write_off & V9X_D3D_EG_WRITE_BLUE) != 0ul) {
+        state->masked_channels |= V9X_EG_CHANNEL_BLUE;
+    }
+
+    /* Depth, when it or the stencil is enabled and bound: Z16 or Z24 as
+     * d3d_eg.c places it, rows padded to the tile. With neither the DB has
+     * no buffer and neither tests nor writes; with the stencil alone the
+     * depth always passes and is not written, Direct3D's ZENABLE FALSE. */
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0 && draw->depth.pitch != 0ul) {
         if ((depth_bytes != 2ul && depth_bytes != 4ul) ||
             (draw->depth.pitch %
              (V9X_D3D_EG_DEPTH_TILE_PIXELS * depth_bytes)) != 0ul ||
@@ -401,16 +694,34 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
         state->depth_height =
             (draw->depth.height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
-        state->depth_control =
-            v9x_eg_3d_depth_control(1ul, draw->depth_write, code);
+        if (draw->depth_enable != 0ul) {
+            state->depth_control =
+                v9x_eg_3d_depth_control(1ul, draw->depth_write, code);
+        }
+        if (draw->stencil.enable != 0ul) {
+            code = v9x_d3d_eg_map_stencil(draw, state);
+            if (code != V9X_D3D_EG_REFUSE_NONE) {
+                return code;
+            }
+        }
+        if (draw->depth_bias != 0ul || draw->slope_bias != 0ul) {
+            state->poly_offset = 1ul;
+            state->poly_scale = v9x_d3d_eg_bits(
+                v9x_d3d_eg_float(draw->slope_bias) * V9X_D3D_EG_POLY_SCALE);
+            state->poly_units = v9x_d3d_eg_bits(
+                v9x_d3d_eg_float(draw->depth_bias) *
+                (depth_bytes == 4ul ? V9X_D3D_EG_Z24_STEPS
+                                    : V9X_D3D_EG_Z16_STEPS));
+            state->poly_db_bits = depth_bytes == 4ul
+                                      ? V9X_D3D_EG_Z24_NEG_BITS
+                                      : V9X_D3D_EG_Z16_NEG_BITS;
+        }
     }
 
     if (draw->blend_enable != 0ul) {
-        if (!v9x_d3d_eg_factor(draw->src_blend, 1, &src) ||
-            !v9x_d3d_eg_factor(draw->dst_blend, 0, &dst)) {
+        if (!v9x_d3d_eg_map_blend(draw, state)) {
             return V9X_D3D_EG_REFUSE_BLEND;
         }
-        state->blend_control = v9x_eg_3d_blend(1ul, src, dst);
     } else {
         state->blend_control = v9x_eg_3d_blend(0ul, 0ul, 0ul);
     }
@@ -428,6 +739,7 @@ static v9x_u32 v9x_d3d_eg_map_output(const V9X_R3D_DRAW *draw,
     /* rhw in w, perspective-correct; pixel centres at whole coordinates,
      * Direct3D's. */
     state->perspective = 1ul;
+    state->own_vertices = 0ul;
     state->pixel_centre_half = 0ul;
     return V9X_D3D_EG_REFUSE_NONE;
 }
@@ -499,15 +811,30 @@ v9x_u32 v9x_d3d_eg_map_draw(const V9X_R3D_DRAW *draw,
      * unless the core says the stage's alpha is the diffuse's; the
      * modulate slot multiplies all four, which is MODULATEALPHA (the
      * Oland's Nature leaves vanished so, docs\issues\2026-11-17-oland-
-     * nature-tree-leaves-missing-most-frames.md). Only the alpha test or
-     * a blend reads the alpha, so only those draws take the lit PS. */
+     * nature-tree-leaves-missing-most-frames.md). Only the alpha test, a
+     * blend or a target with alpha takes the alpha, so only those draws
+     * take the lit PS. */
     if (textured && draw->texture.op == V9X_R3D_TEXOP_MODULATE &&
         draw->texture.alpha_diffuse == 0ul && texture->has_alpha != 0ul &&
-        (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul)) {
+        (draw->alpha_test_enable != 0ul || draw->blend_enable != 0ul ||
+         state->write_alpha != 0ul)) {
         lit->op = V9X_EG_D3D_OP_MODULATE_RGB;
     }
+    /* A decal stage the core stated (limits->color_input): the vertex's
+     * colour, the texel's alpha alone or times the vertex's. The DX5 op
+     * beside it is the default MODULATE, so this comes after it. */
+    if (textured && draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+        if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+            lit->op = V9X_EG_D3D_OP_INPUT;
+        } else if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE) {
+            lit->op = V9X_EG_D3D_OP_INPUT_MODULATE;
+        } else {
+            return V9X_D3D_EG_REFUSE_TEXTURE_OP;
+        }
+    }
+    /* The ops past MODULATE have no slot. */
     if (lit->specular != 0ul || lit->fog != 0ul || lit->color_key != 0ul ||
-        lit->op == V9X_EG_D3D_OP_MODULATE_RGB) {
+        lit->op > V9X_EG_D3D_OP_MODULATE) {
         state->vs_gprs = 4ul;
         state->ps_gprs = V9X_EG_D3D_PS_GPRS(lit->color_key);
         state->interpolants = V9X_EG_D3D_INTERPOLANTS(textured);
@@ -569,7 +896,8 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
         if (ps11->texture[unit].snorm != 0ul) {
             return V9X_D3D_EG_REFUSE_TEXTURE_FORMAT;
         }
-        if (ps11->texture[unit].cube != 0ul) {
+        if (ps11->texture[unit].cube != 0ul ||
+            ps11->texture[unit].depth != 0ul) {
             return V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
         }
         if (!v9x_d3d_eg_combine_unit(sampler, unit, combine)) {
@@ -586,25 +914,24 @@ v9x_u32 v9x_d3d_eg_map_two(const V9X_R3D_DRAW *draw,
     return V9X_D3D_EG_REFUSE_NONE;
 }
 
-v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
-                              const V9X_R3D_TEXTURE *sampler,
-                              const V9X_D3D_EG_TEXTURE *texture,
-                              v9x_u32 bound, v9x_u32 heap_gpu,
-                              v9x_u32 depth_bytes,
-                              struct v9x_eg_3d_state *state,
-                              struct v9x_eg_3d_ps11 *ps11)
+/* The two below: stages samplers of them. The vertex shader is theirs. */
+static v9x_u32 v9x_d3d_eg_map_stages(const V9X_R3D_DRAW *draw,
+                                     const V9X_R3D_TEXTURE *sampler,
+                                     const V9X_D3D_EG_TEXTURE *texture,
+                                     v9x_u32 stages, v9x_u32 bound,
+                                     v9x_u32 heap_gpu, v9x_u32 depth_bytes,
+                                     struct v9x_eg_3d_state *state,
+                                     struct v9x_eg_3d_ps11 *ps11)
 {
     v9x_u32 reason;
     v9x_u32 stage;
-    v9x_u32 u;
-    v9x_u32 v;
 
     reason = v9x_d3d_eg_map_output(draw, heap_gpu, depth_bytes, state);
     if (reason != V9X_D3D_EG_REFUSE_NONE) {
         return reason;
     }
     ps11->textures = bound;
-    for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
+    for (stage = 0ul; stage < stages; ++stage) {
         if ((bound & (1ul << stage)) == 0ul) {
             continue;
         }
@@ -613,35 +940,50 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
         if (reason != V9X_D3D_EG_REFUSE_NONE) {
             return reason;
         }
-        /* An axis whose own address is stated has that in place of the
-         * two axes' shared one. */
-        if ((sampler[stage].address_u != 0ul &&
-             !v9x_d3d_eg_address(sampler[stage].address_u, &u)) ||
-            (sampler[stage].address_v != 0ul &&
-             !v9x_d3d_eg_address(sampler[stage].address_v, &v))) {
-            return V9X_D3D_EG_REFUSE_TEXTURE_ADDRESS;
-        }
-        if (sampler[stage].address_u != 0ul) {
-            ps11->texture[stage].sampler_word0 =
-                (ps11->texture[stage].sampler_word0 & ~0x07ul) | u;
-        }
-        if (sampler[stage].address_v != 0ul) {
-            ps11->texture[stage].sampler_word0 =
-                (ps11->texture[stage].sampler_word0 & ~0x38ul) | (v << 3);
-        }
-        /* The CUBE instruction's coordinates are a face's own: a filter at
-         * its edge takes the last texel, not the opposite edge's. */
-        if (texture[stage].cube != 0ul) {
-            ps11->texture[stage].sampler_word0 =
-                (ps11->texture[stage].sampler_word0 & ~0x3ful) |
-                V9X_EG_TEX_CLAMP_LAST_TEXEL |
-                (V9X_EG_TEX_CLAMP_LAST_TEXEL << 3);
+    }
+    state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
+    return V9X_D3D_EG_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_TEXTURE *sampler,
+                              const V9X_D3D_EG_TEXTURE *texture,
+                              v9x_u32 bound, v9x_u32 heap_gpu,
+                              v9x_u32 depth_bytes,
+                              struct v9x_eg_3d_state *state,
+                              struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason = v9x_d3d_eg_map_stages(
+        draw, sampler, texture, V9X_R3D_SHADER_STAGES, bound, heap_gpu,
+        depth_bytes, state, ps11);
+    v9x_u32 stage;
+
+    for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
+        if (reason == V9X_D3D_EG_REFUSE_NONE &&
+            (bound & (1ul << stage)) != 0ul && texture[stage].depth != 0ul) {
+            reason = V9X_D3D_EG_REFUSE_TEXTURE_SHAPE;
         }
     }
     state->vs_gprs = V9X_EG_WIDE_VS_GPRS;
     state->vertex_stride = V9X_EG_WIDE_STRIDE;
-    state->interpolants = 1ul;      /* v9x_eg_3d_build_ps11 gives the rest */
-    return V9X_D3D_EG_REFUSE_NONE;
+    return reason;
+}
+
+v9x_u32 v9x_d3d_eg_map_shader9(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_TEXTURE *sampler,
+                               const V9X_D3D_EG_TEXTURE *texture,
+                               v9x_u32 bound, v9x_u32 heap_gpu,
+                               v9x_u32 depth_bytes,
+                               struct v9x_eg_3d_state *state,
+                               struct v9x_eg_3d_ps11 *ps11)
+{
+    v9x_u32 reason = v9x_d3d_eg_map_stages(
+        draw, sampler, texture, V9X_R3D_SHADER9_SAMPLERS, bound, heap_gpu,
+        depth_bytes, state, ps11);
+
+    state->vs_gprs = V9X_EG_WIDE9_VS_GPRS;
+    state->vertex_stride = V9X_EG_WIDE9_STRIDE;
+    return reason;
 }
 
 /* Swizzles, two bits an output channel. */
@@ -809,4 +1151,23 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
     vertices[5].sx = (float)left;
     vertices[5].sy = (float)bottom;
     return 1;
+}
+
+void v9x_d3d_eg_stencil_fill(V9X_R3D_DRAW *draw, v9x_u32 value,
+                             v9x_u32 depth, v9x_u32 stencil)
+{
+    if (depth == 0ul) {
+        draw->depth_write = 0ul;
+    }
+    if (stencil == 0ul) {
+        return;
+    }
+    draw->stencil.enable = 1ul;
+    draw->stencil.func = V9X_R3D_CMP_ALWAYS;
+    draw->stencil.fail = V9X_R3D_STENCILOP_REPLACE;
+    draw->stencil.zfail = V9X_R3D_STENCILOP_REPLACE;
+    draw->stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+    draw->stencil.ref = value >> 24;
+    draw->stencil.mask = 0xfful;
+    draw->stencil.write_mask = 0xfful;
 }

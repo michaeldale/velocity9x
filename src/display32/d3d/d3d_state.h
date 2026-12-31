@@ -162,6 +162,17 @@ v9x_u32 v9x_d3d_state_stage2_fold(V9X_D3D_STATE_STAGE *stage0,
 v9x_u32 v9x_d3d_state_stage0_alpha_diffuse(const V9X_D3D_STATE_STAGE *stage0);
 
 /*
+ * 1 when stage 0 samples the texture for its colour and wants an alpha the
+ * DX5 blend that draws that colour does not give: DECAL gives the texel's;
+ * MODULATE, or MODULATE2X, the texel's, the two multiplied, or, where the
+ * draw says so (above), the vertex's; DECALALPHA the vertex's. DECAL with
+ * the vertex's alpha counts, since not every engine reads alpha_diffuse
+ * there. MODULATE with its alpha disabled is left as it is drawn. Only a
+ * draw that blends or tests its alpha is wrong for it.
+ */
+int v9x_d3d_state_stage0_alpha_lost(const V9X_D3D_STATE_STAGE *stage0);
+
+/*
  * A draw's states packed into one word for the state census (V9XTRACE
  * Census*): texture op 3:0 and textured 4 (op 0 when untextured),
  * alpha_diffuse 5, blend enable 6, source 10:7 and destination 14:11, fog
@@ -221,5 +232,54 @@ v9x_u32 v9x_d3d_state_depth_rescale(v9x_u32 value, v9x_u32 from_bits,
 
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
                                    v9x_u32 depth_pitch);
+
+/*
+ * Where a single-texture draw's alpha comes from, V9X_R3D_ABI_ALPHAOP_*, for
+ * an engine that takes colour and alpha separately (the CPU's). DECAL, COPY and
+ * MODULATE take the texel's when the texture has one; MODULATEALPHA multiplies
+ * the two; DECALALPHA spends the texel's on the colour and keeps the vertex's.
+ * alpha_diffuse is V9X_R3D_TEXTURE's: the stage selects the vertex's.
+ */
+v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
+                                  v9x_u32 has_alpha);
+
+/*
+ * A Direct3D blend pair as the two factors it means, for an engine with every
+ * factor on either side (the CPU's). BOTHSRCALPHA and BOTHINVSRCALPHA, source
+ * values that set both sides, are spelled out. 0, writing nothing, for a value
+ * Direct3D 7 does not define.
+ */
+v9x_u32 v9x_d3d_state_blend_pair(v9x_u32 src, v9x_u32 dst, v9x_u32 *src_out,
+                                 v9x_u32 *dst_out);
+
+/* Whether an alpha test changes anything: enabled, with a function Direct3D
+ * defines (1 to 8) that is not ALWAYS. */
+v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func);
+
+/*
+ * Whether RenderPrimitive mixes vertex fog into the vertex colour. Not for an
+ * engine that fogs each pixel (V9X_D3D_ENGINE_LIMITS.fog_per_pixel), which
+ * would fog it again, and not under table fog, whose factors are written into
+ * the specular alpha later (d3d_fog.h).
+ */
+v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
+                                v9x_u32 fog_per_pixel);
+
+/*
+ * The whole repeats to take from one axis of a wrapped triangle's texture
+ * coordinates so that the least of the three lands in [0, 1): its floor. The
+ * same shift for all three samples the same texels. Taken while they are
+ * floats, a surface may lie any number of repeats from the origin; Half-Life's
+ * walls do. 0 when a corner is infinite or NaN.
+ */
+float v9x_d3d_state_repeat_base(float a, float b, float c);
+
+/*
+ * How a minification filter chooses a mip level, as V9X_R3D_ABI_MIP_*: the
+ * nearest level for MIPNEAREST and MIPLINEAR, two blended for
+ * LINEARMIPNEAREST and LINEARMIPLINEAR, whose second word is the filter inside
+ * a level. NONE for the rest.
+ */
+v9x_u32 v9x_d3d_state_mip_select(v9x_u32 min_filter);
 
 #endif

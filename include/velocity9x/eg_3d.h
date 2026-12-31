@@ -33,6 +33,9 @@
 #define V9X_EG_SCRATCH_ADDR         0x8544ul
 #define V9X_EG_CP_SEM_WAIT_TIMER    0x85bcul
 #define V9X_EG_CP_SEM_INCOMPLETE    0x85c8ul
+#define V9X_EG_CP_STALLED_STAT1     0x8674ul
+#define V9X_EG_CP_STALLED_STAT2     0x8678ul
+#define V9X_EG_CP_BUSY_STAT         0x867cul
 #define V9X_EG_CP_STAT              0x8680ul
 #define V9X_EG_CP_ME_CNTL           0x86d8ul
 #define V9X_EG_CP_RB_RPTR           0x8700ul
@@ -63,10 +66,11 @@
 #define V9X_EG_CP_DEBUG_VALUE       0x18000000ul
 #define V9X_EG_RB_CNTL_LOADING      0x08000f03ul
 #define V9X_EG_GUI_ACTIVE           0x80000000ul
-/* RB_BUFSZ 11 (2^11 quadwords, 16 KiB) and RB_BLKSZ 9, the probe's. */
-#define V9X_EG_CP_RING_BYTES        0x4000ul
+/* RB_BUFSZ 15 (2^15 quadwords, 256 KiB) and RB_BLKSZ 9, the probe's. It
+ * was 16 KiB, about six DirectX 9 draws, and the CPU waited for room. */
+#define V9X_EG_CP_RING_BYTES        0x40000ul
 #define V9X_EG_CP_RING_DWORDS       (V9X_EG_CP_RING_BYTES / 4ul)
-#define V9X_EG_CP_RB_CNTL_VALUE     ((9ul << 8) | 11ul)
+#define V9X_EG_CP_RB_CNTL_VALUE     ((9ul << 8) | 15ul)
 /* The CP fetches the ring in 16-dword blocks; each submission is padded
  * to one with type-2 packets, as Linux's ring commit pads. */
 #define V9X_EG_CP_ALIGN_DWORDS      16ul
@@ -76,22 +80,35 @@
 /*
  * The driver's VRAM window at BAR0 + 240 MiB, which the mini-VDD maps
  * (V9X_EG_RING_BYTES in loader.asm): the DMA ring and its fence in the
- * first 64 KiB (eg_dma.h), then the CP's ring, its write-back slots and
- * the shaders, and the vertex arena in the top half. The probes' scratch
- * window at + 1 MiB lies between, unused here, and below it the HAL's
+ * first 64 KiB (eg_dma.h), then the CP's write-back slots and the shaders,
+ * and the vertex arena in the top half. The CP's ring is at + 1 MiB, where
+ * the probes have their scratch window, and below it are the HAL's
  * translated pixel shaders (d3d_eg.c), each in a slot of 4 KiB: the largest
- * a 1.1 program was found to need is 844 dwords.
+ * a 1.1 program was found to need is 844 dwords. The 16 KiB at 10000h, the
+ * ring's until it grew, are free.
  */
 #define V9X_EG_WINDOW_BYTES         0x00400000ul
-#define V9X_EG_WINDOW_CP_RING       0x00010000ul
+#define V9X_EG_WINDOW_CP_RING       0x00100000ul
 #define V9X_EG_WINDOW_CP_WRITEBACK  0x00014000ul
+/* The drains' fence, between the read pointer's slot and SCRATCH_ADDR's. */
+#define V9X_EG_WINDOW_CP_FENCE      0x00014040ul
 #define V9X_EG_WINDOW_SHADERS       0x00015000ul
 #define V9X_EG_WINDOW_SHADER_BYTES  0x00000100ul
 #define V9X_EG_WINDOW_PROGRAMS      0x00020000ul
 #define V9X_EG_WINDOW_PROGRAM_BYTES 0x00001000ul
 #define V9X_EG_WINDOW_PROGRAM_COUNT 128ul
+/* DirectX 9's, packed one after another: the longest 2.0 one found takes
+ * 7.2 KB. When the room is used up all of them go (d3d_eg.c). */
+#define V9X_EG_WINDOW_PROGRAMS9     0x000a0000ul
+#define V9X_EG_WINDOW_PROGRAMS9_BYTES 0x00060000ul
 #define V9X_EG_WINDOW_VERTICES      0x00200000ul
 #define V9X_EG_WINDOW_VERTEX_BYTES  0x00200000ul
+
+/* EVENT_WRITE_EOP's event dword, CACHE_FLUSH_AND_INV_EVENT_TS at index 5,
+ * and DATA_SEL 1 beside the address's high byte: the low dword written, no
+ * interrupt. */
+#define V9X_EG_EOP_CACHE_FLUSH_AND_INV_TS 0x00000514ul
+#define V9X_EG_EOP_DATA_SEL_LOW           0x20000000ul
 
 /* PM4 (evergreend.h). */
 #define V9X_EG_PACKET2              0x80000000ul
@@ -99,12 +116,15 @@
 #define V9X_EG_P3_MODE_CONTROL      0x18ul
 #define V9X_EG_P3_CONTEXT_CONTROL   0x28ul
 #define V9X_EG_P3_INDEX_TYPE        0x2aul
+#define V9X_EG_P3_DRAW_INDEX        0x2bul
 #define V9X_EG_P3_DRAW_INDEX_AUTO   0x2dul
 #define V9X_EG_P3_NUM_INSTANCES     0x2ful
 #define V9X_EG_P3_SURFACE_SYNC      0x43ul
 #define V9X_EG_P3_ME_INITIALIZE     0x44ul
+#define V9X_EG_P3_EVENT_WRITE_EOP   0x47ul
 #define V9X_EG_P3_PREAMBLE_CNTL     0x4aul
 #define V9X_EG_P3_SET_CONFIG_REG    0x68ul
+#define V9X_EG_P3_SET_LOOP_CONST    0x6cul
 #define V9X_EG_P3_SET_CONTEXT_REG   0x69ul
 #define V9X_EG_P3_SET_RESOURCE      0x6dul
 #define V9X_EG_P3_SET_SAMPLER       0x6eul
@@ -127,6 +147,7 @@
 
 /* Colour buffer and texture formats (V_028C70_COLOR_*; the texture's
  * FMT_ numbers are the same). */
+#define V9X_EG_FORMAT_16            0x05ul /* L16, sampled only */
 #define V9X_EG_COLOR_8_8            0x07ul /* sampled signed only */
 #define V9X_EG_COLOR_5_6_5          0x08ul
 #define V9X_EG_COLOR_1_5_5_5        0x0aul
@@ -164,11 +185,36 @@
 #define V9X_EG_BLEND_DST_COLOR           8ul
 #define V9X_EG_BLEND_ONE_MINUS_DST_COLOR 9ul
 #define V9X_EG_BLEND_SRC_ALPHA_SATURATE  10ul
+#define V9X_EG_BLEND_CONSTANT            13ul
+#define V9X_EG_BLEND_ONE_MINUS_CONSTANT  14ul
+/* COLOR_COMB_FCN and ALPHA_COMB_FCN: how the two products go together. */
+#define V9X_EG_COMB_ADD           0ul
+#define V9X_EG_COMB_SRC_MINUS_DST 1ul
+#define V9X_EG_COMB_MIN           2ul
+#define V9X_EG_COMB_MAX           3ul
+#define V9X_EG_COMB_DST_MINUS_SRC 4ul
+/* DB_DEPTH_CONTROL's stencil operations. */
+#define V9X_EG_STENCIL_KEEP      0ul
+#define V9X_EG_STENCIL_ZERO      1ul
+#define V9X_EG_STENCIL_REPLACE   2ul
+#define V9X_EG_STENCIL_INCR      3ul
+#define V9X_EG_STENCIL_DECR      4ul
+#define V9X_EG_STENCIL_INVERT    5ul
+#define V9X_EG_STENCIL_INCR_WRAP 6ul
+#define V9X_EG_STENCIL_DECR_WRAP 7ul
 
 /* Sampler addressing (V_03C000_SQ_TEX_*). */
 #define V9X_EG_TEX_WRAP             0ul
 #define V9X_EG_TEX_MIRROR           1ul
 #define V9X_EG_TEX_CLAMP_LAST_TEXEL 2ul
+#define V9X_EG_TEX_MIRROR_ONCE      3ul     /* then the last texel */
+#define V9X_EG_TEX_CLAMP_BORDER     6ul
+/* SQ_TEX_SAMPLER_WORD0's BORDER_COLOR_TYPE: three colours, or the
+ * sampler's own. */
+#define V9X_EG_BORDER_TRANS_BLACK  0ul
+#define V9X_EG_BORDER_OPAQUE_BLACK 1ul
+#define V9X_EG_BORDER_OPAQUE_WHITE 2ul
+#define V9X_EG_BORDER_REGISTER     3ul
 
 /* A PM4 stream being built: dwords up to capacity; past it, nothing is
  * written and overflow is set, so a caller checks once at the end. */
@@ -177,7 +223,59 @@ struct v9x_eg_pm4 {
     v9x_u32 count;
     v9x_u32 capacity;
     v9x_u32 overflow;
+    /* Null after v9x_eg_pm4_begin, and every packet is put. Not null: a
+     * draw's stream, begun by v9x_eg_3d_default_state and ended by one of
+     * the draws, states only what differs from what the card holds; it must
+     * then reach the card, or the shadow be forgotten. */
+    struct v9x_eg_pm4_shadow *shadow;
 };
+
+/*
+ * What the card's context registers, pixel shader resources and samplers
+ * hold after the streams sent so far, each known when its stamp is epoch.
+ *
+ * A draw's stream used to clear the state, send the default context, some
+ * 230 dwords, and then set its own over it. Its registers' last values are
+ * what counts, so with a shadow they are gathered in want, and the draw
+ * puts those that differ. A register the default context has and this draw
+ * does not set goes back to the default, as the clear had it. One the
+ * default context has not is left: the draws that read it set it.
+ *
+ * now and last are the registers this draw and the one before set, and
+ * differ those of now whose last value is not the card's, a bit each; dirty
+ * and before the bytes of now and last that are not zero, a bit each. So
+ * the draw looks only at differ and at what is in last and not in now. All
+ * zeros is a forgotten one.
+ */
+#define V9X_EG_SHADOW_REGS      1024ul
+#define V9X_EG_SHADOW_WORDS     4ul     /* of 32 bits, 8 registers a bit */
+#define V9X_EG_SHADOW_BLOCKS    128ul
+#define V9X_EG_SHADOW_SLOTS     16ul
+#define V9X_EG_SHADOW_RESOURCE  8ul
+#define V9X_EG_SHADOW_SAMPLER   3ul
+
+struct v9x_eg_pm4_shadow {
+    v9x_u32 known;
+    v9x_u32 epoch;
+    v9x_u32 have_stamp[V9X_EG_SHADOW_REGS];
+    v9x_u32 have[V9X_EG_SHADOW_REGS];
+    v9x_u32 want[V9X_EG_SHADOW_REGS];
+    v9x_u32 dirty[V9X_EG_SHADOW_WORDS];
+    v9x_u32 before[V9X_EG_SHADOW_WORDS];
+    v9x_u8 now[V9X_EG_SHADOW_BLOCKS];
+    v9x_u8 last[V9X_EG_SHADOW_BLOCKS];
+    v9x_u8 differ[V9X_EG_SHADOW_BLOCKS];
+    v9x_u32 defaults;                           /* the two below are made */
+    v9x_u32 has_default[V9X_EG_SHADOW_REGS];
+    v9x_u32 value[V9X_EG_SHADOW_REGS];
+    v9x_u32 resource_stamp[V9X_EG_SHADOW_SLOTS];
+    v9x_u32 resource[V9X_EG_SHADOW_SLOTS * V9X_EG_SHADOW_RESOURCE];
+    v9x_u32 sampler_stamp[V9X_EG_SHADOW_SLOTS];
+    v9x_u32 sampler[V9X_EG_SHADOW_SLOTS * V9X_EG_SHADOW_SAMPLER];
+};
+
+/* The next stream states everything again. */
+void v9x_eg_pm4_shadow_forget(struct v9x_eg_pm4_shadow *shadow);
 
 void v9x_eg_pm4_begin(struct v9x_eg_pm4 *stream, v9x_u32 *buffer,
                       v9x_u32 capacity);
@@ -317,8 +415,25 @@ struct v9x_eg_3d_state {
     v9x_u32 depth_32;
     v9x_u32 depth_pitch;         /* pixels */
     v9x_u32 depth_height;        /* a multiple of 8 */
-    v9x_u32 depth_control;       /* v9x_eg_3d_depth_control */
-    v9x_u32 blend_control;       /* v9x_eg_3d_blend */
+    v9x_u32 depth_control;       /* v9x_eg_3d_depth_control, _stencil */
+    /* Nonzero: an 8-bit stencil plane, 1D tiled and of the depth's pitch
+     * and height, at stencil_gpu; the reference and the two masks. */
+    v9x_u32 has_stencil;
+    v9x_u32 stencil_gpu;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
+    /* Nonzero: a polygon offset, front and back alike: the scale and the
+     * units as floats' bits, and the depth's bits negated, as a byte. */
+    v9x_u32 poly_offset;
+    v9x_u32 poly_scale;
+    v9x_u32 poly_units;
+    v9x_u32 poly_db_bits;
+    v9x_u32 blend_control;       /* v9x_eg_3d_blend, _comb */
+    /* Nonzero: the constant colour, floats' bits, blue first as the
+     * fixed-function shaders export. */
+    v9x_u32 blend_constant;
+    v9x_u32 blend_color[4];
     v9x_u32 alpha_test_control;  /* v9x_eg_3d_alpha_test */
     v9x_u32 alpha_ref;           /* a float's bits */
     v9x_u32 perspective;         /* nonzero: rhw in w, perspective-correct */
@@ -329,6 +444,8 @@ struct v9x_eg_3d_state {
     v9x_u32 ps_gprs;
     v9x_u32 interpolants;        /* 1 to V9X_EG_INTERPOLANTS_MAX */
     v9x_u32 kill;                /* nonzero: the PS may kill pixels */
+    v9x_u32 ps_depth;            /* nonzero: it exports the depth */
+    v9x_u32 ps_stack;            /* the entries its flow control needs */
     v9x_u32 has_texture;
     v9x_u32 texture_gpu;
     v9x_u32 texture_width;
@@ -340,7 +457,9 @@ struct v9x_eg_3d_state {
      * texture), so W reads the constant 1, as a 565 texture's always
      * does. */
     v9x_u32 texture_opaque;
-    v9x_u32 sampler_word0;       /* v9x_eg_3d_sampler */
+    v9x_u32 sampler_word0;       /* v9x_eg_3d_sampler, _aniso, _border */
+    v9x_u32 lod_bias;            /* signed 5.8 fixed point, 14 bits */
+    v9x_u32 border[4];           /* BORDER_REGISTER's, blue first */
     /* 1 for a single level (linear general, 64-byte rows); more for a
      * chain laid out by v9x_eg_3d_mip_layout, level 1 at mip_gpu, sampled
      * with mip_filter (V9X_EG_MIP_*) over LODs 0 to levels - 1. */
@@ -354,12 +473,25 @@ struct v9x_eg_3d_state {
     /* Nonzero on a part with a vertex cache (Juniper): the vertices are
      * synced through it, as Linux 3.9's set_vtx_resource does. */
     v9x_u32 vertex_cache;
+    /* Nonzero: the vertices are v9x_eg_3d_build_vertex's, and vertex_gpu,
+     * _stride and _bytes unused. */
+    v9x_u32 own_vertices;
 };
 
 /* Register words. func is V9X_EG_FUNC_*; factors V9X_EG_BLEND_*. */
 v9x_u32 v9x_eg_3d_depth_control(v9x_u32 enable, v9x_u32 write,
                                 v9x_u32 func);
 v9x_u32 v9x_eg_3d_blend(v9x_u32 enable, v9x_u32 src, v9x_u32 dst);
+/* These add bits to the words above and below: V9X_EG_COMB_* to a blend; to
+ * a depth control the stencil test (V9X_EG_FUNC_* and V9X_EG_STENCIL_*), or
+ * with back that of the back faces, when they have their own; to a sampler
+ * the anisotropic filters, ratio 1 to 4 for 2x to 16x, and its border's
+ * type. */
+v9x_u32 v9x_eg_3d_blend_comb(v9x_u32 comb);
+v9x_u32 v9x_eg_3d_stencil(v9x_u32 back, v9x_u32 func, v9x_u32 fail,
+                          v9x_u32 zfail, v9x_u32 pass);
+v9x_u32 v9x_eg_3d_sampler_aniso(v9x_u32 ratio);
+v9x_u32 v9x_eg_3d_sampler_border(v9x_u32 type);
 v9x_u32 v9x_eg_3d_alpha_test(v9x_u32 enable, v9x_u32 func);
 v9x_u32 v9x_eg_3d_sampler(v9x_u32 mag_bilinear, v9x_u32 min_bilinear,
                           v9x_u32 clamp_u, v9x_u32 clamp_v);
@@ -391,7 +523,7 @@ v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
  * tiles both ways and end to end, level 1 at MIP_ADDRESS; its sides must
  * be powers of two.
  */
-#define V9X_EG_MIP_LEVELS_MAX 12u
+#define V9X_EG_MIP_LEVELS_MAX 13u
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
                          v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes);
@@ -416,6 +548,19 @@ int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
 int v9x_eg_3d_cube_layout(v9x_u32 format, v9x_u32 side, v9x_u32 levels,
                           v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes);
+
+/*
+ * A volume, linear aligned: each level its slices one after another, of
+ * the pitch and rows v9x_eg_3d_mip_layout gives a level of that width and
+ * height, level 1 at MIP_ADDRESS (Linux evergreen_cs.c,
+ * evergreen_cs_track_validate_texture). The sides are powers of two. Fills
+ * each level's offset, a slice's bytes and its pitch in texels; 0 for DXT
+ * and for more levels than the sides allow.
+ */
+int v9x_eg_3d_volume_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
+                            v9x_u32 depth, v9x_u32 levels, v9x_u32 *offsets,
+                            v9x_u32 *slices, v9x_u32 *pitches,
+                            v9x_u32 *total_bytes);
 
 /*
  * DXT textures, 1D_TILED_THIN1 as V9XEG3D /bcmap read them on the HD 5450
@@ -452,15 +597,15 @@ v9x_status v9x_eg_3d_build_state(const struct v9x_eg_3d_state *state,
  * What a translated pixel shader (ts_ps11.h) adds to a batch, sent after
  * v9x_eg_3d_build_state, whose values for the same registers it replaces:
  * the vertex shader's exports, each pixel shader input the export the
- * program names, up to four textures, and constant buffer 0.
+ * program names, its textures, and constant buffer 0.
  *
  * Such a shader has red in x and blue in z, as Direct3D's registers do,
  * where the fixed-function ones keep memory order. So a texture's x and z
  * are exchanged as it is sampled and the target's as it is written
  * (COMP_SWAP: ALT for 8888, STD_REV for 565, r600_translate_colorswap's).
  */
-#define V9X_EG_PS11_STAGES          4ul
-#define V9X_EG_PS11_INPUTS_MAX      6ul
+#define V9X_EG_PS11_STAGES          16ul   /* DirectX 9's; 8 has 4 */
+#define V9X_EG_PS11_INPUTS_MAX      11ul
 #define V9X_EG_CONSTANTS_ALIGN      256ul
 struct v9x_eg_3d_texture {
     v9x_u32 gpu;
@@ -469,7 +614,9 @@ struct v9x_eg_3d_texture {
     v9x_u32 pitch;
     v9x_u32 format;         /* V9X_EG_COLOR_* or V9X_EG_FORMAT_BC* */
     v9x_u32 opaque;         /* nonzero: the fourth field is not alpha */
-    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler */
+    v9x_u32 sampler_word0;  /* v9x_eg_3d_sampler, _aniso, _border */
+    v9x_u32 lod_bias;       /* v9x_eg_3d_state's */
+    v9x_u32 border[4];      /* the same, but red first */
     /* As v9x_eg_3d_state's texture_levels, texture_mip_gpu and
      * mip_filter. */
     v9x_u32 levels;
@@ -480,6 +627,8 @@ struct v9x_eg_3d_texture {
     v9x_u32 snorm;
     /* A cube map laid out by v9x_eg_3d_cube_layout. */
     v9x_u32 cube;
+    /* A volume's slices, laid out by v9x_eg_3d_volume_layout; or 0. */
+    v9x_u32 depth;
 };
 struct v9x_eg_3d_ps11 {
     v9x_u32 export_count;   /* the vertex shader's, export n semantic n */
@@ -489,12 +638,59 @@ struct v9x_eg_3d_ps11 {
     struct v9x_eg_3d_texture texture[V9X_EG_PS11_STAGES];
     v9x_u32 constants_gpu;  /* 256-byte aligned */
     v9x_u32 constants_bytes;
+    /* Nonzero: the register the pixel's position, or the sign of its
+     * triangle's facing, is loaded in, plus one. */
+    v9x_u32 position;
+    v9x_u32 face;
 };
 /* state is the one v9x_eg_3d_build_state was given. INVALID_ARGUMENT, with
  * nothing written, for what the hardware cannot take. */
 v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
                                 const struct v9x_eg_3d_ps11 *ps11,
                                 struct v9x_eg_pm4 *stream);
+/*
+ * What an application's vertex shader (ts_vs.h) adds, sent last: its
+ * vertex buffers and constants, and the card's own clipping, division and
+ * viewport, which every other batch has off, its vertices being placed.
+ */
+#define V9X_EG_VERTEX_BUFFERS       17ul
+#define V9X_EG_VERTEX_STRIDE_MAX    2047ul
+#define V9X_EG_PRIM_LINE_LIST       2ul
+#define V9X_EG_PRIM_LINE_STRIP      3ul
+#define V9X_EG_PRIM_TRIANGLE_LIST   4ul
+#define V9X_EG_PRIM_TRIANGLE_FAN    5ul
+#define V9X_EG_PRIM_TRIANGLE_STRIP  6ul
+struct v9x_eg_3d_vertex {
+    v9x_u32 buffers;            /* bit n: buffer n is read */
+    struct {
+        v9x_u32 gpu;            /* dword aligned */
+        v9x_u32 stride;         /* bytes; 0 reads every vertex alike */
+        v9x_u32 bytes;
+    } buffer[V9X_EG_VERTEX_BUFFERS];
+    v9x_u32 constants_gpu;      /* 256-byte aligned */
+    v9x_u32 constants_bytes;    /* 0: it reads none */
+    /* Floats' bits: x's scale and offset, y's and z's, and z's range. */
+    v9x_u32 viewport[6];
+    v9x_u32 z_range[2];
+    v9x_u32 z_clip;             /* nonzero: cut at the near and far planes */
+    v9x_u32 cull;               /* D3DCULL: 2 clockwise, 3 the other */
+    v9x_u32 flat;               /* nonzero: exports 0 and 1 are the first
+                                 * vertex's */
+    v9x_u32 primitive;          /* V9X_EG_PRIM_* */
+    v9x_u32 count;              /* vertices, or indices */
+    v9x_u32 indexed;            /* nonzero: 16-bit ones, at index_gpu */
+    v9x_u32 index_gpu;
+};
+/* After v9x_eg_3d_build_ps11, with the same state and ps11.
+ * INVALID_ARGUMENT, with nothing written, for what the hardware cannot
+ * take. */
+v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
+                                  const struct v9x_eg_3d_ps11 *ps11,
+                                  const struct v9x_eg_3d_vertex *vertex,
+                                  struct v9x_eg_pm4 *stream);
+void v9x_eg_3d_draw_vertex(struct v9x_eg_pm4 *stream,
+                           const struct v9x_eg_3d_vertex *vertex,
+                           v9x_u32 gpu_high);
 /* A triangle list of vertex_count vertices from the bound buffer. */
 void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 /* The colour and depth caches flushed to memory, and the texture cache
@@ -502,5 +698,9 @@ void v9x_eg_3d_draw(struct v9x_eg_pm4 *stream, v9x_u32 vertex_count);
 void v9x_eg_3d_flush(struct v9x_eg_pm4 *stream);
 /* SCRATCH_REG0 written through the ring once what precedes it is done. */
 void v9x_eg_3d_fence(struct v9x_eg_pm4 *stream, v9x_u32 value);
+/* value written to memory once what precedes it has left the pipe and the
+ * colour and depth caches are flushed (evergreen_fence_ring_emit). */
+void v9x_eg_3d_fence_memory(struct v9x_eg_pm4 *stream, v9x_u32 gpu_high,
+                            v9x_u32 gpu_low, v9x_u32 value);
 
 #endif

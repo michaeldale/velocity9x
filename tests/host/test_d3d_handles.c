@@ -15,14 +15,59 @@ static unsigned int handle_failures;
 
 static V9X_D3D_HANDLES table;
 
+/*
+ * Slots past its home an entry is looked for in, over all of a program's:
+ * two local objects, each numbering its surfaces from 1, as Far Cry's do.
+ * With the handle itself for a home the second's lay behind all of the
+ * first's, some 80 slots on average there.
+ */
+static void short_probes(void)
+{
+    static int locals[2][64];
+    static int surface;
+    V9X_D3D_SURFACE_HANDLE *e;
+    unsigned long most = 0ul;
+    unsigned long total = 0ul;
+    unsigned long at;
+    v9x_u32 handle;
+    int who;
+
+    v9x_d3d_handles_init(&table);
+    for (who = 0; who < 2; ++who) {
+        for (handle = 1ul; handle <= 2500ul; ++handle) {
+            HCHECK(v9x_d3d_handles_set(&table, locals[who], handle,
+                                       &surface) != 0);
+        }
+    }
+    for (who = 0; who < 2; ++who) {
+        for (handle = 1ul; handle <= 2500ul; ++handle) {
+            e = v9x_d3d_handles_find(&table, locals[who], handle);
+            HCHECK(e != 0 && e->handle == handle &&
+                   e->local == (const void *)locals[who]);
+            if (e == 0) {
+                return;
+            }
+            at = (unsigned long)(e - table.entry) + V9X_D3D_SURFACE_HANDLES -
+                 V9X_D3D_HANDLE_HOME(locals[who], handle);
+            at %= V9X_D3D_SURFACE_HANDLES;
+            total += at;
+            most = at > most ? at : most;
+        }
+    }
+    HCHECK(total < 5000ul);
+    HCHECK(most < 32ul);
+}
+
 unsigned int v9x_run_d3d_handles_tests(void)
 {
     int local_a;
     int local_b;
     int surface[4];
     V9X_D3D_SURFACE_HANDLE *e;
+    v9x_u32 other;
 
     handle_failures = 0u;
+    short_probes();
     v9x_d3d_handles_init(&table);
 
     /* Per local object: handle 1 of A and of B are different entries. */
@@ -67,15 +112,20 @@ unsigned int v9x_run_d3d_handles_tests(void)
            0ul);
     HCHECK(v9x_d3d_handles_drop(&table, &local_a, 4ul) == 1ul);
 
-    /* 1 + 1024 lands on handle 1's slot and probes on; freeing B's handle
-     * 1 in between keeps it findable. */
-    HCHECK(v9x_d3d_handles_set(&table, &local_a,
-                               1ul + V9X_D3D_SURFACE_HANDLES,
-                               &surface[3]) != 0);
+    /* A handle at home where A's 1 is probes on; freeing what is on its way
+     * keeps it findable. */
+    for (other = 6ul; V9X_D3D_HANDLE_HOME(&local_a, other) !=
+                      V9X_D3D_HANDLE_HOME(&local_a, 1ul); ++other) {
+    }
+    HCHECK(v9x_d3d_handles_set(&table, &local_a, other, &surface[3]) != 0);
     HCHECK(v9x_d3d_handles_drop(&table, &local_b, 1ul) == 1ul);
-    e = v9x_d3d_handles_find(&table, &local_a, 1ul + V9X_D3D_SURFACE_HANDLES);
+    e = v9x_d3d_handles_find(&table, &local_a, other);
+    HCHECK(e != 0 && e->surface == &surface[3]);
+    HCHECK(v9x_d3d_handles_drop(&table, &local_a, 1ul) == 1ul);
+    e = v9x_d3d_handles_find(&table, &local_a, other);
     HCHECK(e != 0 && e->surface == &surface[3]);
     HCHECK(v9x_d3d_handles_find(&table, &local_b, 1ul) == 0);
+    HCHECK(v9x_d3d_handles_set(&table, &local_a, 1ul, &surface[2]) != 0);
 
     /* By surface, then by local object. */
     HCHECK(v9x_d3d_handles_drop_surface(&table, &surface[3]) == 1ul);

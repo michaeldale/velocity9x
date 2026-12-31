@@ -852,6 +852,7 @@ V9X_MTRR_CPU_CPUID    EQU 0001h
 V9X_MTRR_CPU_MSR      EQU 0002h
 V9X_MTRR_CPU_MTRR     EQU 0004h
 V9X_MTRR_CPU_PGE      EQU 0008h
+V9X_MTRR_CPU_OSFXSR   EQU 0010h
 
 ; Variable-range pairs read and reported. Eight is what every x86 that
 ; implements MTRRs exposes; a CPU claiming more is read only this far, and

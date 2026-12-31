@@ -1,0 +1,65 @@
+Profiles of 2026-12-30, boot 698 (V9XPROF, scripts\report-profile.ps1)
+
+== Half-Life in a window
+Samples 11257 of 11257 in [0, 2147483647) ms
+
+By module:
+  50.9%      5733  KERNEL32.DLL
+  31.1%      3497  D3DIM.DLL
+  11.0%      1233  WINMM.DLL
+   2.4%       270  16-bit cs=17D7 base=80702000
+   1.4%       158  HL.EXE
+   0.8%        95  V9XHAL.DLL
+   0.7%        78  16-bit cs=1787 base=0002AEC0
+
+V9XHAL.DLL by object (share of all samples):
+   0.8%        94  convert16
+   0.0%         1  d3d_core
+
+V9XHAL.DLL by nearest public symbol:
+   0.8%        90  convert16!v9x_convert_rect_span_
+   0.0%         3  convert16!v9x_convert_565_
+   0.0%         1  convert16!v9x_convert_copy_
+   0.0%         1  d3d_core!v9x_d3d_color_key_forget_
+
+== Half-Life full screen
+Samples 11670 of 11670 in [0, 2147483647) ms
+
+By module:
+  46.7%      5445  D3DIM.DLL
+  40.3%      4703  KERNEL32.DLL
+  10.6%      1237  WINMM.DLL
+   1.1%       129  HL.EXE
+   0.3%        36  16-bit cs=0347 base=806B9000
+   0.2%        25  16-bit cs=17D7 base=80702000
+   0.2%        19  STEAMVALIDATEUSERIDTICKETS.DLL
+
+== Ballance
+Samples 8005 of 8005 in [0, 2147483647) ms
+
+By module:
+  79.4%      6355  V9XHAL.DLL
+  15.0%      1201  KERNEL32.DLL
+   1.6%       128  VXMATH.DLL
+   0.5%        43  D3D8.DLL
+   0.4%        36  CK2_3D.DLL
+   0.4%        33  16-bit cs=042F base=806DC5C0
+   0.3%        25  CKZLIB.DLL
+
+V9XHAL.DLL by object (share of all samples):
+  74.7%      5976  d3d_raster
+   3.1%       251  d3d_zfixed
+   0.5%        39  r3d_clip
+   0.3%        28  d3d_core
+   0.2%        20  r3d_records
+   0.2%        18  blt_cpu
+   0.1%        10  convert16
+
+V9XHAL.DLL by nearest public symbol:
+  67.8%      5427  d3d_raster!v9x_d3d_raster_alpha_valid_
+   3.1%       251  d3d_zfixed!v9x_d3d_z_to_1_31_signed_
+   2.6%       211  d3d_raster!v9x_d3d_raster_rgb565_
+   2.3%       184  d3d_raster!v9x_d3d_raster_xrgb8888_
+   1.7%       136  d3d_raster!v9x_d3d_raster_triangle_rows_
+   0.2%        18  blt_cpu!v9x_cpu_fill_in_
+   0.2%        16  r3d_clip!v9x_r3d_draw_list_

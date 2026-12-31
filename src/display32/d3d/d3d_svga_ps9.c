@@ -631,6 +631,11 @@ static int v9x_sp9_prepare(V9X_SP9_GEN *gen, const V9X_SM_PROGRAM *program)
     if (gen->indexed && !v9x_sp9_prepare_index(gen, program)) {
         return 0;
     }
+    /* Marked 2.0 with r12 or higher: the host is told 2.x, which has them. */
+    if (program->major == 2ul &&
+        (gen->temps >> V9X_SP9_TEMPS_2_0) != 0ul) {
+        gen->words[0] = V9X_SPS_VERSION_2_X;
+    }
     if (desc->fog == V9X_D3D_SVGA_PS_FOG_NONE) {
         return 1;
     }

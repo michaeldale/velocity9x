@@ -30,9 +30,32 @@ static void seed(unsigned char *buffer)
     }
 }
 
-/* The engine as the write probe measured it
+/*
+ * One linear copy as the hardware does it. A short run lands as memmove
+ * would, which is all the write probes tried. A long one is read and written
+ * front to back, a stretch at a time, so a destination that lies after its
+ * source and overlaps it is read after it was written: on the t630 a
+ * full-width move down by 60 rows came out as the first 60 repeated
+ * (docs\issues\2026-12-30-radeon-full-width-copy-down-repeats.md). How
+ * long a stretch is was not measured; 1,560-byte rows are inside one.
+ */
+#define VI_COPY_STRETCH 4096ul
+
+static void linear_copy(v9x_u32 destination, v9x_u32 source, v9x_u32 bytes)
+{
+    while (bytes != 0ul) {
+        v9x_u32 count = bytes > VI_COPY_STRETCH ? VI_COPY_STRETCH : bytes;
+
+        memmove(vram + destination, vram + source, count);
+        destination += count;
+        source += count;
+        bytes -= count;
+    }
+}
+
+/* The engine as measured
  * (docs\decisions\2026-10-28-carrizo-sdma-write-probe.md): COPY_LINEAR
- * moves a byte count with memmove semantics; CONSTANT_FILL with fill size
+ * moves a byte count (linear_copy); CONSTANT_FILL with fill size
  * 2 writes the dword, 0 its low byte. Returns 0 on a packet outside the
  * heap, a high half other than the heap's, or a kind it does not know. */
 static int execute(const v9x_u32 *packet, v9x_u32 *dwords)
@@ -73,7 +96,7 @@ static int execute(const v9x_u32 *packet, v9x_u32 *dwords)
             source > VI_HEAP || bytes > VI_HEAP - source) {
             return 0;
         }
-        memmove(vram + destination, vram + source, bytes);
+        linear_copy(destination, source, bytes);
         *dwords = V9X_VI_SDMA_COPY_DWORDS;
         return 1;
     }
@@ -319,6 +342,25 @@ static void test_copy(void)
     copy.destination_left = 14ul;
     copy.destination_top = 10ul;
     CHECK(check_copy(&copy));
+    /* The whole width, down and up by 61 rows and by one: odd, since the
+     * seed is the same again two rows on. */
+    base_copy(&copy);
+    copy.source_left = 0ul;
+    copy.destination_left = 0ul;
+    copy.width = 128ul;
+    copy.height = 120ul;
+    copy.source_top = 0ul;
+    copy.destination_top = 61ul;
+    CHECK(check_copy(&copy));
+    copy.destination_top = 1ul;
+    CHECK(check_copy(&copy));
+    copy.source_top = 61ul;
+    copy.destination_top = 0ul;
+    CHECK(check_copy(&copy));
+    copy.source_top = 1ul;
+    CHECK(check_copy(&copy));
+    base_copy(&copy);
+    copy.destination_top = 10ul;
     /* The same overlap a pixel off the dword is a byte copy, which was not
      * measured overlapping: the planner refuses it. */
     copy.destination_left = 13ul;

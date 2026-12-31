@@ -1,0 +1,16 @@
+started=True after 1 input(s)
+tick=49930 flips=7 draws=539
+tick~49930 windows: *3DMark - Display Window | NETGEAR WG111v3 Smart Wizard | Program Manager
+tick=53361 flips=14 draws=1324
+tick~53361 windows: *3DMark - Display Window | 3DMark2000 Pro - Untitled | NETGEAR WG111v3 Smart Wizard | Program Manager
+tick=56543 flips=20 draws=2167
+tick=59802 flips=27 draws=2880
+tick=63487 flips=34 draws=3475
+tick=67068 flips=41 draws=4109
+tick=70568 flips=48 draws=4623
+tick~70568 windows: *3DMark - Display Window | NETGEAR WG111v3 Smart Wizard | Program Manager
+tick=73584 flips=54 draws=5229
+tick=76002 flips=118 draws=5416
+tick~76002 windows: *3DMark Information | 3DMark2000 Pro - Untitled | NETGEAR WG111v3 Smart Wizard | Program Manager
+tick=77245 flips=118 draws=5416
+tick=78487 flips=118 draws=5416

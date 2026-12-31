@@ -164,6 +164,46 @@ void v9x_shadow_cursor_rect(v9x_s16 x, v9x_s16 y,
                             struct v9x_shadow_rect *rect);
 
 /*
+ * The block the DIB Engine saves before it draws a pointer at `rect`, and
+ * writes back whole when it lifts it: 48 x 34, from 8 pixels left of the
+ * shape and 1 above, slid inside the screen (Windows 98 DIBENG.DLL,
+ * DIB_MoveCursorExt). All of it has to be read back, not the shape's part
+ * alone: a lift puts the rest over whatever was read back since. For a
+ * rectangle over several places of the pointer, the blocks of all of them.
+ * Empty when `rect` is.
+ */
+#define V9X_SHADOW_CURSOR_BLOCK_WIDTH  48
+#define V9X_SHADOW_CURSOR_BLOCK_HEIGHT 34
+#define V9X_SHADOW_CURSOR_BLOCK_LEFT   8
+#define V9X_SHADOW_CURSOR_BLOCK_TOP    1
+
+/*
+ * The lift of a pointer over a page that a program may have redrawn since
+ * the DIB Engine drew it there. The lift puts back what was under the
+ * pointer when it was drawn, 48 x 34 pixels of an older picture. So before
+ * it each row of the block in the frame buffer is compared with the shadow,
+ * which still holds what was last copied out: v9x_shadow_lift_mark sets a
+ * bit of `changed` for each pixel that differs, which the program has
+ * written since. After it v9x_shadow_lift_keep takes those from the frame
+ * buffer; the others are the DIB Engine's, right because nothing wrote them.
+ * `pixels` at most V9X_SHADOW_CURSOR_BLOCK_WIDTH, `bytes_per_pixel` 1 to 4.
+ * Both return whether any pixel is marked.
+ */
+#define V9X_SHADOW_LIFT_MARK_BYTES 6
+#define V9X_SHADOW_LIFT_ROW_BYTES  192
+
+v9x_u16 v9x_shadow_lift_mark(const v9x_u8 *page, const v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             v9x_u8 *changed);
+v9x_u16 v9x_shadow_lift_keep(const v9x_u8 *page, v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             const v9x_u8 *changed);
+
+void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
+                             v9x_u16 width, v9x_u16 height,
+                             struct v9x_shadow_rect *block);
+
+/*
  * The byte span to copy for an exclusive rectangle already clipped to the
  * screen. V9X_FALSE, and nothing to copy, when the rectangle is empty or the
  * depth is not one this family draws (8, 16, 24, 32).
@@ -295,6 +335,38 @@ void v9x_shadow_redirect_clear(struct v9x_shadow_redirect *redirect);
 v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
                                  v9x_u32 hold, v9x_u32 front,
                                  v9x_u32 serial, v9x_u32 limit);
+
+/*
+ * Whether one of GDI's pointer calls leaves every page alone. A program holds
+ * the screen and flips, and the HAL draws the pointer into each page it shows
+ * (velocity9x\flip_cursor.h). A move that all the same reads the pointer's
+ * block from GDI's page, draws and writes it back does harm: with that page
+ * hidden the card is drawing the next picture into it, and what it paints
+ * between the read and the write is lost to older pixels, black where the
+ * program had just cleared (flipblk.c, 114 of 118 frames on the HD 5450,
+ * docs\issues\2026-12-30-pointer-over-flipped-pages-square-and-missing.md).
+ * With it shown the pointer is out of the picture for part of the 3.3 ms a
+ * move takes. The next flip shows the new place anyway.
+ *
+ * So: never into a page that is not shown; and into the one shown only once
+ * V9X_SHADOW_REST_CALLS calls came without a flip, a program that has paused
+ * there, whose pointer has to go on moving.
+ *
+ * HOLD and FRONT and SERIAL as for v9x_shadow_redirect_draw; DRAWS: the HAL
+ * draws the pointer at each flip; PAGE: where the copies go, in 256-byte
+ * units.
+ */
+#define V9X_SHADOW_REST_CALLS 8u
+
+struct v9x_shadow_rest {
+    v9x_u32 serial_seen;  /* the flip serial at the last call */
+    v9x_u16 quiet_calls;  /* calls since a flip */
+};
+
+void v9x_shadow_rest_clear(struct v9x_shadow_rest *rest);
+v9x_u16 v9x_shadow_cursor_rests(struct v9x_shadow_rest *rest, v9x_u32 hold,
+                                v9x_u32 draws, v9x_u32 front, v9x_u16 page,
+                                v9x_u32 serial);
 
 /*
  * Whether an engine copy or fill must be finished before Blt returns,

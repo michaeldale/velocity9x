@@ -355,7 +355,7 @@ static void capacity_tests(void)
     v9x_u32 n;
 
     CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS, core_pool,
-                             V9X_D3D_PS9_POOL, &serial, &owner, 1000ul,
+                             V9X_D3D_PS9_POOL, &serial, &owner, 100000ul,
                              movs_tokens, movs(V9X_D3D_PS9_PROGRAM_MAX)) ==
           V9X_SM_OK);
     for (n = 1ul; n <= 63ul; ++n) {
@@ -387,6 +387,102 @@ static void capacity_tests(void)
  * anything after a reset are not.
  */
 static V9X_D3D_PS9_CACHE cache;
+
+static void far_cry_tests(void)
+{
+    static V9X_D3D_PS9_SHADER core_table[V9X_D3D_PS9_TABLE_SLOTS];
+    static V9X_SM_INST core_pool[V9X_D3D_PS9_POOL];
+    static const int owner = 5;
+    v9x_u32 serial = 0ul;
+    v9x_u32 lost = 0ul;
+    v9x_u32 n;
+
+    /* The Far Cry demo names pixel shaders up to 345 (V9XD7.LOG's dx9-lost
+     * on the HD 5450, 2026-12-30), and lost every draw under those from 265
+     * on to a table of 256. All live at once, at forty entries each. */
+    for (n = 1ul; n <= 345ul; ++n) {
+        if (v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS,
+                               core_pool, V9X_D3D_PS9_POOL, &serial, &owner,
+                               n, movs_tokens, movs(40ul)) != V9X_SM_OK) {
+            ++lost;
+        }
+    }
+    CHECK(lost == 0ul);
+}
+
+/* One level of Portal names pixel shaders past 843, 58 DWORDs on average
+ * (V9XPS.LOG on the RTX 3080, 2026-12-30), and larger games of its engine
+ * follow. 3,000 at once, each found, and none of a context that ended. */
+static void portal_tests(void)
+{
+    static V9X_D3D_PS9_SHADER core_table[V9X_D3D_PS9_TABLE_SLOTS];
+    static V9X_SM_INST core_pool[V9X_D3D_PS9_POOL];
+    static const int owner = 6;
+    static const int other = 7;
+    v9x_u32 serial = 0ul;
+    v9x_u32 lost = 0ul;
+    v9x_u32 n;
+
+    CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS, core_pool,
+                             V9X_D3D_PS9_POOL, &serial, &other, 9ul,
+                             movs_tokens, movs(20ul)) == V9X_SM_OK);
+    for (n = 1ul; n <= 3000ul; ++n) {
+        if (v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS,
+                               core_pool, V9X_D3D_PS9_POOL, &serial, &owner,
+                               n, movs_tokens, movs(20ul)) != V9X_SM_OK) {
+            ++lost;
+        }
+    }
+    CHECK(lost == 0ul);
+    for (n = 1ul; n <= 3000ul; ++n) {
+        const V9X_D3D_PS9_SHADER *found = v9x_d3d_ps9_find(
+            core_table, V9X_D3D_PS9_TABLE_SLOTS, &owner, n);
+
+        if (found == 0 || found->handle != n || found->owner != &owner) {
+            ++lost;
+        }
+    }
+    CHECK(lost == 0ul);
+    v9x_d3d_ps9_forget(core_table, V9X_D3D_PS9_TABLE_SLOTS, &owner);
+    CHECK(v9x_d3d_ps9_find(core_table, V9X_D3D_PS9_TABLE_SLOTS, &owner,
+                           9ul) == 0);
+    CHECK(v9x_d3d_ps9_find(core_table, V9X_D3D_PS9_TABLE_SLOTS, &other,
+                           9ul) != 0);
+}
+
+/* One render target is claimed, so what a shader writes to oC1-oC3 goes
+ * nowhere, and no engine is to refuse it for that: 69 of Portal's do. */
+static void outputs_tests(void)
+{
+    static V9X_D3D_PS9_SHADER one[2];
+    static V9X_SM_INST pool[2u * V9X_D3D_PS9_PROGRAM_MAX];
+    static const int owner = 8;
+    static const v9x_u32 four[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0xb00f0000ul,   /* dcl t0 */
+        0x02000001ul, 0x800f0000ul, 0xb0e40000ul,   /* mov r0, t0 */
+        0x02000001ul, 0x800f0801ul, 0x80e40000ul,   /* mov oC1, r0 */
+        0x02000001ul, 0x800f0800ul, 0x80e40000ul,   /* mov oC0, r0 */
+        0x02000001ul, 0x800f0802ul, 0x80e40000ul,
+        0x02000001ul, 0x800f0803ul, 0x80e40000ul,
+        0x0000fffful
+    };
+    const V9X_D3D_PS9_SHADER *found;
+    v9x_u32 serial = 0ul;
+
+    CHECK(v9x_d3d_ps9_create(one, 2ul, pool, 2ul * V9X_D3D_PS9_PROGRAM_MAX,
+                             &serial, &owner, 1ul, four,
+                             sizeof(four) / sizeof(four[0])) == V9X_SM_OK);
+    found = v9x_d3d_ps9_find(one, 2ul, &owner, 1ul);
+    CHECK(found != 0);
+    if (found != 0) {
+        CHECK(found->program.count == 3ul);
+        CHECK(found->program.room == 3ul);
+        CHECK(found->program.inst[1].dst.file == V9X_SM_FILE_TEMP);
+        CHECK(found->program.inst[2].dst.file == V9X_SM_FILE_COLOROUT &&
+              found->program.inst[2].dst.index == 0u);
+    }
+}
 
 static void cache_tests(void)
 {
@@ -438,5 +534,8 @@ unsigned int v9x_run_d3d_ps9_tests(void)
     table_tests();
     pool_tests();
     capacity_tests();
+    far_cry_tests();
+    portal_tests();
+    outputs_tests();
     return failures;
 }

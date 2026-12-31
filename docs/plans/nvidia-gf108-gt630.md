@@ -4,8 +4,11 @@ Date: 2026-12-27
 
 Status: **Phases 1 and 2 run. Flips are paced on the card and the CPU draws
 Direct3D ([record](../decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md));
-still owed from Phase 2: a person who sees the flipped picture.**
-Phases 3 to 6 are proposed. The generic `vbe` package is the fallback
+still owed from Phase 2: a person who sees the flipped picture.** **Phase 3
+ran 2026-12-31 from a probe, gate met
+([record](../decisions/2026-12-31-gf108-copy-engine.md)); the driver copies with
+it since the same day ([record](../decisions/2026-12-31-gf108-driver-copies.md)).** Phases 4
+and 5 ran the same day; Phase 6 is proposed. The generic `vbe` package is the fallback
 ([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
 facts below are from nouveau, Mesa or the card's own BIOS image unless
 Phase 1's record measured them.
@@ -144,10 +147,26 @@ the fault is in one of those three and not in 3D state.
 Gate: copies byte-exact at 8, 16 and 32 bpp against the CPU, overlapping
 ones included; 10,000 submissions with no timeout; clean restart.
 
+**Met 2026-12-31**
+([record](../decisions/2026-12-31-gf108-copy-engine.md)), from
+`V9XGFCH.EXE`. What it changes for the driver:
+
+- BAR1 needs no table of ours. Our own directory serves the channel alone.
+- Pages must be 4 KiB: large ones show the same memory in another order.
+- The channel and the class word both name engine 4.
+- Copies go to the engine; fills stay with the CPU, which is faster at the
+  BIOS's clocks.
+
+**Phase 3b, the driver, ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-driver-copies.md)): DirectDraw's
+copies, byte-exact at three depths, one engine start through every mode
+change of the run. Owed: a person's look, a game, a full-screen DOS box.
+
 ### Phase 4: the graphics engine and 2D
 
 - nouveau's GF108 register pack, FECS and GPCCS microcode, context image.
-- Fill, copy and colour fill through 902Dh; GDI acceleration.
+- Fill, copy and colour fill through 902Dh; GDI acceleration (measured and
+  not built, below).
 
 This is the riskiest phase: many writes in a fixed order, and a falcon
 that stops says little about why. Read the falcon's own status mailbox
@@ -155,6 +174,30 @@ from the first run.
 
 Gate: FECS reports its context size; V9XDDP completes with exact fill,
 copy and overlap pixels; the desktop runs an hour.
+
+**The engine ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-graphics-engine.md)), from
+`V9XGFCH.EXE /2d`: FECS reports 89,088 bytes, and fills and copies are
+exact, overlapping ones included. What it changes for the driver:
+
+- `000200h` bit 27 goes on with bit 12.
+- One engine for both: it is faster than the copy engine, and its fills
+  beat the CPU's, so the copy engine is no longer needed.
+- Overlapping copies need no second buffer.
+- It needs up to 1.5 MiB more video memory for its state and buffers, the
+  probe's layout, which is roomy.
+
+**Phase 4b, DirectDraw in the driver, ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-driver-2d.md)): fills and copies on
+this engine, byte-exact at three depths, V9XDDP complete. It needed no more
+memory than the copy engine had, and draws 8 and 16 bpp as 32 where it can.
+
+**GDI stays on the CPU**, measured 2026-12-31
+([record](../decisions/2026-12-31-gf108-gdi-stays-in-the-shadow.md)): it
+draws in the screen shadow, whose reads are up to 1,275 times as fast as the
+card's memory. The engine cannot draw there, and could save at most half of a
+large copy. The gate's hour of desktop ran the same day, so this phase is
+done. Owed: a person's look, a game, a full-screen DOS box.
 
 ### Phase 5: Direct3D 7, then pixel shader 1.1 and DirectX 8
 
@@ -166,9 +209,15 @@ copy and overlap pixels; the desktop runs an hour.
 Gate: V9XD32 at 16 and 32 bpp, then 3DMark 2000 and 2001 SE to a score
 with frames looked at, then a game.
 
+**Ran 2026-12-31, gate met**
+([record](../decisions/2026-12-31-gf108-direct3d.md)): the RTX 3080's
+Direct3D sources compiled a second time for this class. 3DMark 2000 3222,
+3DMark 2001 SE 2588, the Rollcage demo right. Vertices stay with the CPU.
+
 ### Phase 6: the rest
 
-OpenGL through the shared interface, Glide, bilinear and mipmap checks,
+OpenGL through the shared interface, Glide (neither is offered since
+Phase 5; both ran on the CPU's engine before), vertices on the card, bilinear and mipmap checks,
 the engine clock (nouveau has GF100 clock code; read-only first, writes
 only if Phase 1 shows a low boot clock), the display's 1440x900 by the
 native-modes plan.
@@ -179,7 +228,8 @@ native-modes plan.
   machine. Phases 3 and 4 will produce some. The owner's agreement to
   that is needed before Phase 3, not assumed from the VBE test.
 - The relay link is slow, so builds should carry several checks per boot.
-- The microcode is GF100's, run by nouveau on GF108. Not tried by us.
+- The microcode is GF100's, run by nouveau on GF108. Both kinds, the copy
+  engine's and graphics', run on this card (2026-12-31).
 - Taking over BAR3's table can blank the screen: the BIOS framebuffer is
   inside that window. Phase 3 should leave BAR3 alone and move the
   desktop to BAR1 only once BAR1 is proven.
@@ -190,7 +240,7 @@ native-modes plan.
 1. Start with this card, or wait for one on the bench? A local GF108 or
    other Fermi card would make Phases 3 to 5 much quicker to iterate.
 2. May nouveau's MIT microcode be embedded in the package, with its
-   notice? The plan depends on yes.
+   notice? The plan depends on yes. **Yes, 2026-12-31.**
 
 ## Not planned
 

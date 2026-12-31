@@ -53,8 +53,10 @@
  * 11: the shader draw - describe's shader_stages and draw_shader: stages
  *    stated as Direct3D's fixed-function ops, drawn as a pixel shader
  *    (2026-12-11, docs\decisions\2026-12-11-doom3-step2-shader-draw-
- *    design.md). */
-#define V9X_R3D_ABI_VERSION 11ul
+ *    design.md).
+ * 12: storage_alloc and storage_free (2026-12-30, docs\decisions\2026-12-30-
+ *    opengl-and-glide-on-velocitycore.md). */
+#define V9X_R3D_ABI_VERSION 12ul
 
 #if defined(__WATCOMC__) || defined(_MSC_VER)
 #define V9X_R3D_CALL __stdcall
@@ -594,6 +596,18 @@ typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DRAW_TNL_FN)(
 typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DRAW_SHADER_FN)(
     const V9X_R3D_ABI_SHADER_DRAW *draw, V9X_R3D_ABI_OUTCOME *outcome);
 
+/*
+ * ABI 12: memory for a texture's CPU levels that the CPU engine's helpers on
+ * other processors can read (V9X_R3D_ABI_LEVEL.pixels). Levels in any other
+ * memory draw the same, on one processor. Null when the engine is not the
+ * CPU's, nothing helps it or none is left: the caller's own memory then.
+ * The storage is the process's until it is freed or the process ends, whatever
+ * becomes of the caller's device. free answers 1 for what alloc gave and 0
+ * for anything else, untouched; no draw may be under way.
+ */
+typedef void *(V9X_R3D_CALL *V9X_R3D_STORAGE_ALLOC_FN)(v9x_u32 bytes);
+typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_STORAGE_FREE_FN)(void *storage);
+
 typedef struct v9x_r3d_interface {
     v9x_u32 abi_version;
     v9x_u32 struct_bytes;
@@ -604,6 +618,8 @@ typedef struct v9x_r3d_interface {
     V9X_R3D_FINISH_FN finish;
     V9X_R3D_DRAW_TNL_FN draw_tnl;
     V9X_R3D_DRAW_SHADER_FN draw_shader;
+    V9X_R3D_STORAGE_ALLOC_FN storage_alloc;
+    V9X_R3D_STORAGE_FREE_FN storage_free;
 } V9X_R3D_INTERFACE;
 
 /* The export: null unless `abi_version` and `struct_bytes` are exactly
@@ -637,7 +653,7 @@ typedef char v9x_r3d_abi_assert_stencilop[
      V9X_R3D_ABI_STENCILOP_INVERT == 6ul &&
      V9X_R3D_ABI_STENCILOP_INCR == 7ul && V9X_R3D_ABI_STENCILOP_DECR == 8ul)
         ? 1 : -1];
-typedef char v9x_r3d_abi_assert_interface[sizeof(V9X_R3D_INTERFACE) == 36 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_interface[sizeof(V9X_R3D_INTERFACE) == 44 ? 1 : -1];
 #endif
 
 #endif /* VELOCITY9X_R3D_ABI_H */

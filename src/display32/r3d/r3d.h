@@ -323,6 +323,9 @@ typedef struct v9x_r3d_texture {
     v9x_u32 address_u;
     v9x_u32 address_v;
     v9x_u32 anisotropy;
+    /* DirectX 9 only: D3DSAMP_SRGBTEXTURE, the red, green and blue read as
+     * sRGB and made linear. 0 from every other caller. */
+    v9x_u32 srgb;
 } V9X_R3D_TEXTURE;
 
 /* A colour combine past the render interface's, which only the Direct3D
@@ -442,6 +445,9 @@ typedef struct v9x_r3d_draw {
      * is written and DESTALPHA reads it. Zero - every other target and
      * every caller that clears the draw - is Direct3D's alpha of one. */
     v9x_u32 target_alpha;
+    /* DirectX 9 only: D3DRS_SRGBWRITEENABLE, what the draw writes is linear
+     * and stored as sRGB. 0 from every other caller. */
+    v9x_u32 srgb_write;
 } V9X_R3D_DRAW;
 
 /*
@@ -502,7 +508,8 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
  * nothing is left, -1 for a sz that is not finite. sz, rhw and the
  * position are linear in screen space, so the cut is where sz crosses
  * the plane along an edge; coordinates are perspective-correct there,
- * as at a screen edge (v9x_r3d_clip_triangle).
+ * as at a screen edge (v9x_r3d_clip_triangle). A corner past a plane by no
+ * more than rounding is put on it, not cut.
  */
 int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count);
 int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,

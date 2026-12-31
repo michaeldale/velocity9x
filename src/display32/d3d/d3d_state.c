@@ -91,6 +91,7 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->depth_bias = raw->depth_bias;
     draw->slope_bias = raw->slope_bias;
     draw->texture.lod_bias = raw->texture_lod_bias;
+    draw->texture.srgb = 0ul;
     draw->texture.address_u = v9x_d3d_state_axis(raw->texture_address_u);
     draw->texture.address_v = v9x_d3d_state_axis(raw->texture_address_v);
     draw->texture.anisotropy = raw->texture_anisotropy;
@@ -185,6 +186,118 @@ v9x_u32 v9x_d3d_state_depth_rescale(v9x_u32 value, v9x_u32 from_bits,
         return value >> (from_bits - to_bits);
     }
     return v9x_d3d_state_depth_widen(value, from_bits, to_bits);
+}
+
+v9x_u32 v9x_d3d_state_texel_alpha(v9x_u32 texop, v9x_u32 alpha_diffuse,
+                                  v9x_u32 has_alpha)
+{
+    if (has_alpha == 0ul || alpha_diffuse != 0ul ||
+        texop == V9X_R3D_TEXOP_DECALALPHA) {
+        return V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    }
+    return texop == V9X_R3D_TEXOP_MODULATEALPHA ? V9X_R3D_ABI_ALPHAOP_MODULATE
+                                                : V9X_R3D_ABI_ALPHAOP_REPLACE;
+}
+
+v9x_u32 v9x_d3d_state_blend_pair(v9x_u32 src, v9x_u32 dst, v9x_u32 *src_out,
+                                 v9x_u32 *dst_out)
+{
+    if (src == V9X_R3D_BLEND_BOTHSRCALPHA) {
+        src = V9X_R3D_BLEND_SRCALPHA;
+        dst = V9X_R3D_BLEND_INVSRCALPHA;
+    } else if (src == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+        src = V9X_R3D_BLEND_INVSRCALPHA;
+        dst = V9X_R3D_BLEND_SRCALPHA;
+    }
+    if (src < V9X_R3D_BLEND_ZERO || src > V9X_R3D_BLEND_SRCALPHASAT ||
+        dst < V9X_R3D_BLEND_ZERO || dst > V9X_R3D_BLEND_SRCALPHASAT) {
+        return 0ul;
+    }
+    *src_out = src;
+    *dst_out = dst;
+    return 1ul;
+}
+
+v9x_u32 v9x_d3d_state_alpha_tests(v9x_u32 enable, v9x_u32 func)
+{
+    return enable != 0ul && func >= V9X_R3D_CMP_NEVER &&
+           func < V9X_R3D_CMP_ALWAYS ? 1ul : 0ul;
+}
+
+v9x_u32 v9x_d3d_state_fog_folds(v9x_u32 fog_enable, v9x_u32 table_active,
+                                v9x_u32 fog_per_pixel)
+{
+    return fog_enable != 0ul && table_active == 0ul &&
+           fog_per_pixel == 0ul ? 1ul : 0ul;
+}
+
+v9x_u32 v9x_d3d_state_mip_select(v9x_u32 min_filter)
+{
+    if (min_filter == V9X_R3D_FILTER_MIPNEAREST ||
+        min_filter == V9X_R3D_FILTER_MIPLINEAR) {
+        return V9X_R3D_ABI_MIP_POINT;
+    }
+    if (min_filter == V9X_R3D_FILTER_LINEARMIPNEAREST ||
+        min_filter == V9X_R3D_FILTER_LINEARMIPLINEAR) {
+        return V9X_R3D_ABI_MIP_LINEAR;
+    }
+    return V9X_R3D_ABI_MIP_NONE;
+}
+
+/* An IEEE single's exponent field, and the exponents from which every value is
+ * whole (2^23) and below which none but zero is (2^0). */
+#define V9X_D3D_STATE_FLOAT_EXPONENT 0x7f800000ul
+#define V9X_D3D_STATE_FLOAT_MANTISSA 0x007ffffful
+#define V9X_D3D_STATE_FLOAT_BIAS     127ul
+#define V9X_D3D_STATE_FLOAT_WHOLE    150ul
+
+typedef union v9x_d3d_state_float {
+    float value;
+    v9x_u32 bits;
+} V9X_D3D_STATE_FLOAT;
+
+/* From the bits throughout: there is no runtime to floor with, and Open
+ * Watcom's float compares do not see a NaN. */
+float v9x_d3d_state_repeat_base(float a, float b, float c)
+{
+    V9X_D3D_STATE_FLOAT least;
+    V9X_D3D_STATE_FLOAT corner[3];
+    v9x_u32 exponent;
+    v9x_u32 fraction;
+    v9x_u32 index;
+
+    corner[0].value = a;
+    corner[1].value = b;
+    corner[2].value = c;
+    for (index = 0ul; index < 3ul; ++index) {
+        if ((corner[index].bits & V9X_D3D_STATE_FLOAT_EXPONENT) ==
+            V9X_D3D_STATE_FLOAT_EXPONENT) {
+            return 0.0f;
+        }
+    }
+    least = corner[0];
+    if (corner[1].value < least.value) {
+        least = corner[1];
+    }
+    if (corner[2].value < least.value) {
+        least = corner[2];
+    }
+
+    exponent = (least.bits & V9X_D3D_STATE_FLOAT_EXPONENT) >> 23;
+    if (exponent >= V9X_D3D_STATE_FLOAT_WHOLE) {
+        return least.value;
+    }
+    if (exponent < V9X_D3D_STATE_FLOAT_BIAS) {
+        return least.value < 0.0f ? -1.0f : 0.0f;
+    }
+    fraction = V9X_D3D_STATE_FLOAT_MANTISSA >>
+               (exponent - V9X_D3D_STATE_FLOAT_BIAS);
+    if ((least.bits & fraction) == 0ul) {
+        return least.value;
+    }
+    /* Cut toward zero, which below zero is one too high. */
+    least.bits &= ~fraction;
+    return least.value < 0.0f ? least.value - 1.0f : least.value;
 }
 
 v9x_u32 v9x_d3d_state_depth_active(v9x_u32 z_enable, v9x_u32 depth_bound,
@@ -472,6 +585,23 @@ v9x_u32 v9x_d3d_state_census_key(const V9X_R3D_DRAW *draw)
            v9x_d3d_state_field(draw->texture.mag_filter, 0x3ul, 28) |
            v9x_d3d_state_bit(draw->texture1.object != 0, 31);
     return key;
+}
+
+int v9x_d3d_state_stage0_alpha_lost(const V9X_D3D_STATE_STAGE *stage0)
+{
+    v9x_u32 alpha = v9x_d3d_state_stage_alpha(stage0, 0);
+
+    switch (v9x_d3d_state_stage_color(stage0, 0, 1)) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        return alpha != V9X_R3D_ABI_ALPHAOP_REPLACE;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+    case V9X_R3D_COLOROP_MODULATE2X:
+        return alpha == V9X_D3D_STATE_NONE;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        return alpha != V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    default:
+        return 0;
+    }
 }
 
 v9x_u32 v9x_d3d_state_stage0_alpha_diffuse(const V9X_D3D_STATE_STAGE *stage0)

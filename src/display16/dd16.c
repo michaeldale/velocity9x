@@ -22,6 +22,7 @@
 #endif
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/win9x_ddraw_abi.h"
+#include "velocity9x/mtrr.h"
 #include "velocity9x/probe_counts.h"
 #include "dd16.h"
 #include "debug16.h"
@@ -403,6 +404,8 @@ extern WORD v9x_dd_disable_count(void);
 
 /* enable16.c: VBE-reported VRAM, 0 unless the tier-0 path ran. */
 extern DWORD v9x_vbe_vram_bytes;
+/* enable16.c: the V9X_MTRR_CPU_* facts the mini-VDD read. */
+extern WORD v9x_minivdd_mtrr_flags;
 #ifdef V9X_CONVERT_16BPP
 /* ddi.c: the pitch the card scans out at. */
 extern WORD v9x_active_pitch;
@@ -607,6 +610,16 @@ static void v9x_dd_publish_engine_stamp(DWORD engine_type, DWORD engine_caps,
                               V9X_DIAG_HW_INI);
 }
 
+/* Where DirectDraw's first heap starts; fb.vram_bytes is its end. Behind the
+ * screen, unless a chip's reserve_video_memory sets it: external for that
+ * (hw16.h), and only in the family that has such a chip. */
+#ifdef V9X_CONVERT_16BPP
+DWORD v9x_dd_heap_start = 0ul;
+#define V9X_DD_HEAP_START v9x_dd_heap_start
+#else
+#define V9X_DD_HEAP_START shared->fb.visible_bytes
+#endif
+
 /*
  * The texture pool the chip's family mapped at Enable, or none: the engine
  * record's pool_offset and pool_bytes, which refresh_info publishes as
@@ -768,7 +781,10 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
      * of Mythology's pointer on M-KCC008 (that was the capture refusing
      * its 16-bit shape, flip_cursor.c); not measured on its own.
      */
-    v9x_shadow16_attach_flip_cursor(&v9x_dd_shared->flip_cursor);
+    v9x_shadow16_attach_flip_cursor(&v9x_dd_shared->flip_cursor,
+                                    v9x_dd_shared->flip_cursor_under,
+                                    &v9x_dd_shared->flip_cursor_newest,
+                                    &v9x_dd_shared->flip_cursor_draws);
 #endif
     /*
      * This side's half of the trace identity: the build and the clock. The
@@ -809,6 +825,12 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
      * engine am I publishing for", and that is a capability question.
      */
     v9x_dd_stamp_engine_caps(v9x_dd_shared);
+    /* Here for the same reason: DriverInit decides how the HAL reads video
+     * memory from it. Set in the refresh, it reached only the second
+     * DirectDraw program after a boot (measured on the t630, 2026-12-29). */
+    if ((v9x_minivdd_mtrr_flags & V9X_MTRR_CPU_OSFXSR) != 0u) {
+        v9x_dd_shared->fb.flags |= V9X_DD_FB_OS_SSE;
+    }
     v9x_dd_trace_good("shared-ready");
     return v9x_dd_shared;
 }
@@ -855,6 +877,9 @@ static void v9x_dd_refresh_framebuffer(void)
     shared->fb.height = height;
     shared->fb.bits_per_pixel = bpp;
     shared->fb.visible_bytes = (DWORD)pitch * (DWORD)height;
+#ifdef V9X_CONVERT_16BPP
+    v9x_dd_heap_start = shared->fb.visible_bytes;
+#endif
     if (v9x_hw16.reserve_video_memory != 0) {
         shared->fb.vram_bytes = v9x_hw16.reserve_video_memory(
             shared->fb.vram_bytes, shared->fb.visible_bytes);
@@ -891,6 +916,7 @@ static void v9x_dd_refresh_framebuffer(void)
         shared->fb.linear_base = v9x_shadow16_convert_linear();
         shared->fb.physical_base = 0ul;
         shared->fb.vram_bytes = v9x_shadow16_convert_bytes();
+        v9x_dd_heap_start = shared->fb.visible_bytes;
         v9x_shadow16_attach_present(&shared->present_front_offset,
                                     &shared->present_flip_serial,
                                     shared->fb.vram_bytes);
@@ -1089,8 +1115,16 @@ static void v9x_dd_refresh_info(void)
         }
     }
     shared->heaps[0].dwFlags = V9X_VIDMEM_ISLINEAR;
-    shared->heaps[0].fpStart =
-        shared->fb.linear_base + shared->fb.visible_bytes;
+    shared->heaps[0].fpStart = shared->fb.linear_base + V9X_DD_HEAP_START;
+#ifdef V9X_INTEL_GMA_FAMILY
+    /* On a 4 KiB page from Sandy Bridge to Haswell, for the first back
+     * buffer to start on one (v9x_request_back_buffer_blocks, ddhal_core.c);
+     * the total below may then name up to a page too much. */
+    if (v9x_dd_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+        shared->heaps[0].fpStart =
+            (shared->heaps[0].fpStart + 0xffful) & 0xfffff000ul;
+    }
+#endif
     shared->heaps[0].fpEnd =
         shared->fb.linear_base + shared->fb.vram_bytes - 1ul;
     shared->heaps[0].ddsCaps = 0ul;
@@ -1099,8 +1133,7 @@ static void v9x_dd_refresh_info(void)
     info->vmiData.dwNumHeaps = 1ul;
     /* DriverInit runs before the framebuffer descriptor is valid, so the
      * video-memory totals it computed were zero. The heap is known here. */
-    info->ddCaps.dwVidMemTotal =
-        shared->fb.vram_bytes - shared->fb.visible_bytes;
+    info->ddCaps.dwVidMemTotal = shared->fb.vram_bytes - V9X_DD_HEAP_START;
     /*
      * The texture pool as heap 1, textures only: every other kind of
      * surface is excluded, in both passes. The 98 SE runtime honours the
@@ -1610,8 +1643,10 @@ static int v9x_dd_opengl_advertised(void)
         return 0;
     }
     /* The RTX 3080's engine has no render interface yet, which the ICD
-     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md). */
-    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 &&
+     * draws through (Step 6 of docs\plans\nvidia-ga102-3d.md), nor the
+     * GT 630's (Phase 6 of docs\plans\nvidia-gf108-gt630.md). */
+    if ((v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GA102 ||
+         v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_GF100) &&
         (v9x_dd_shared->engine.engine_caps &
          V9X_DD_ENGINE_CAP_D3D_SOFTWARE) == 0ul) {
         return 0;

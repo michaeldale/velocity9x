@@ -1,0 +1,15 @@
+[+0:00] agent 0.20.1, boot 520, desktop True
+[+0:03] display card present: 8086:27AE, 8086:27A6
+[+0:15] staged 9 files; resetting (reset)
+[+2:10] reset: boot 520 -> 521
+[+2:12] installed: 9 of 9
+[+2:20] probes in place: sent 8 of 8
+[+2:35] V9XD32 ddi6 exit=0
+[+2:48] V9XD32 ddi5 exit=0
+[+2:53] V9XGLP.EXE exit=0
+[+2:57] V9XGLIDP.EXE exit=0
+[+2:57] V9XR3DP.EXE exit=0
+[+2:58] V9XWPRS.EXE exit=0
+[+2:59] V9XD9.EXE exit=1
+[+3:00] V9XFBCMP.EXE exit=0
+[+3:16] V9XD32 after-probes exit=1

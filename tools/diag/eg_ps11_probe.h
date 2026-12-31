@@ -565,9 +565,13 @@ static v9x_status v9x_egp_stream(v9x_u32 g, v9x_u32 bpp16,
         ps11.texture[n].mip_filter = V9X_EG_MIP_NONE;
         ps11.texture[n].snorm = 0ul;
         ps11.texture[n].cube = 0ul;
+        ps11.texture[n].depth = 0ul;
+        ps11.texture[n].lod_bias = 0ul;
     }
     ps11.constants_gpu = g + V9X_EGP_TABLE;
     ps11.constants_bytes = sizeof(v9x_egp_table);
+    ps11.position = 0ul;
+    ps11.face = 0ul;
 
     v9x_eg_3d_default_state(stream, V9X_EG_CHIP_CEDAR);
     status = v9x_eg_3d_build_state(&state, stream);

@@ -1,0 +1,20 @@
+22.8 s at 3.5 GHz, 339 frames, 67.1 ms a frame
+  vertex shader draws                    1340.9 a frame
+  puts                                   2697.5 a frame
+  ring dwords                          668495.5 a frame
+  measuring itself                        11.72 ms a frame   17.5%
+  ring room found at once                  0.25 ms a frame    0.4%
+  ring full                                 8.9 a frame
+  waited for ring room                     2.86 ms a frame    4.3%
+  arena turns                               4.1 a frame
+  waited at the arena turn                 0.27 ms a frame    0.4%
+  other drains                             21.3 a frame
+  waited in other drains                   1.46 ms a frame    2.2%
+  card idle at a put                     1103.3 a frame
+  card idle, at the most                  41.18 ms a frame   61.4%
+  arena bytes                              8784 KiB a frame
+  pixel constants                          1006 KiB a frame
+  vertex constants                         3483 KiB a frame
+  vertices                                 3493 KiB a frame
+  indices                                   357 KiB a frame
+  vertices, same place and size            2270 KiB a frame

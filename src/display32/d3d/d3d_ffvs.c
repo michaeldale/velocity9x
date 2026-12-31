@@ -3,7 +3,9 @@
  * T&L reference's equation (r3d_tnl_ref.c) in vertex shader instructions:
  *   clip      m4x4 of the position by the block's MVP rows.
  *   colours   the vertex's, or the block's default, clamped (_sat).
- *   textures  passed, or m4x4 by the set's matrix where the key says.
+ *   textures  passed, or made from the eye position, normal or reflection
+ *             (D3DTSS_TCI_*), then m4x4 by the set's matrix where the key
+ *             says.
  *   fog       over the eye position (m4x4 by the model-view rows): |z|
  *             as max(z, -z) (vs_1_1 has no |x|), or the range as
  *             1 / rsq(x . x), which is 0 for a zero vector where x times
@@ -19,12 +21,14 @@
 #define FFVS_V_TEXTURE0   4u
 #define FFVS_USAGE_POSITION 0u
 #define FFVS_USAGE_NORMAL   3u
+#define FFVS_USAGE_PSIZE    4u
 #define FFVS_USAGE_TEXCOORD 5u
 #define FFVS_USAGE_COLOR    10u
 
 /* The RASTOUT registers. */
 #define FFVS_POS 0u
 #define FFVS_FOG 1u
+#define FFVS_PTS 2u
 
 /* Temporaries: r0 the eye position, r1 fog's work. */
 #define FFVS_R_EYE 0u
@@ -215,13 +219,101 @@ static void ffvs_term(const V9X_R3D_TNL_KEY *key, v9x_u32 term,
     *index = V9X_R3D_TNL_VEC4_MATERIAL(0u) + field[term];
 }
 
+/* The eye normal into its register: the normal rows against v1, or zero. */
+static void ffvs_normal(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
+{
+    if ((key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
+        ffvs_op(g, V9X_SM_OP_M3X3, FFVS_R, FFVS_R_NORMAL, FFVS_XYZ, 0,
+                V9X_SM_FILE_INPUT, FFVS_V_NORMAL, FFVS_XYZW, 0, FFVS_C,
+                V9X_R3D_TNL_VEC4_NORMAL, FFVS_XYZW, 0, 2u);
+        if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
+            ffvs_normalize(g, FFVS_R_NORMAL, 0x1u, FFVS_XXXX);
+        }
+    } else {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_NORMAL, FFVS_XYZ, FFVS_C,
+                FFVS_C_LOG2E, FFVS_ZERO_SWZ, 0);
+    }
+}
+
+/* The view vector: toward the eye from the vertex, or the constant. */
+static void ffvs_view(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
+{
+    if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_R, FFVS_R_EYE,
+                FFVS_XYZW, 1);
+        ffvs_normalize(g, FFVS_R_VIEW, 0x1u, FFVS_XXXX);
+    } else {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_C,
+                V9X_R3D_TNL_VEC4_VIEWER, FFVS_XYZW, 0);
+    }
+}
+
+/* The units with a set: a wide key's four, whatever its count. */
+static v9x_u32 ffvs_units(const V9X_R3D_TNL_KEY *key)
+{
+    return (key->flags & V9X_R3D_TNL_WIDE) != 0ul ? V9X_D3D_FFVS_SETS_MOST
+                                                  : key->texture_count;
+}
+
+/* Nonzero when a set is generated in the given way (V9X_R3D_TNL_GEN_*). */
+static int ffvs_generates(const V9X_R3D_TNL_KEY *key, v9x_u32 way)
+{
+    v9x_u32 unit;
+
+    for (unit = 0u; unit < ffvs_units(key); ++unit) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, unit) == way) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A generated set into FFVS_R_PRODUCT, w 1. The eye position, normal and
+ * view vector are in their registers, lighting leaving them there. */
+static void ffvs_generate(FFVS_GEN *g, v9x_u32 way)
+{
+    if (way == V9X_R3D_TNL_GEN_REFLECTION) {
+        /* 2 (e . n) n - e */
+        ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_VIEW,
+                FFVS_XYZW, 0, FFVS_R, FFVS_R_NORMAL, FFVS_XYZW, 0);
+        ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_WORK,
+                FFVS_XXXX, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX, 0);
+        ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_R,
+                FFVS_R_NORMAL, FFVS_XYZW, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX,
+                0);
+        ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_R,
+                FFVS_R_PRODUCT, FFVS_XYZW, 0, FFVS_R, FFVS_R_VIEW, FFVS_XYZW,
+                1);
+    } else {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_R,
+                way == V9X_R3D_TNL_GEN_NORMAL ? FFVS_R_NORMAL : FFVS_R_EYE,
+                FFVS_XYZW, 0);
+    }
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_PRODUCT, 0x8u, FFVS_C, FFVS_C_LOG2E,
+            FFVS_ONE_SWZ, 0);
+}
+
+/* Unit's own set, of one or two components, into FFVS_R_PRODUCT with a 1
+ * after its last and zeros after that. The fetch puts the 1 in w. */
+static void ffvs_extend(FFVS_GEN *g, v9x_u32 unit, v9x_u32 floats)
+{
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_PRODUCT, (1u << floats) - 1u,
+            V9X_SM_FILE_INPUT, FFVS_V_TEXTURE0 + unit, FFVS_XYZW, 0);
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_PRODUCT, 1u << floats, FFVS_C,
+            FFVS_C_LOG2E, FFVS_ONE_SWZ, 0);
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_PRODUCT,
+            0xfu & ~((2u << floats) - 1u), FFVS_C, FFVS_C_LOG2E,
+            FFVS_ZERO_SWZ, 0);
+}
+
 /*
  * Direct3D's lighting (v9x_tnl_light_face, MODEL_D3D7), branch-free: a
  * light out of range, with a denominator at or below zero, outside its
  * cone, facing away or with N.H at or below zero contributes zero through
  * a 0/1 mask (sge, slt) or lit's zero, as the reference's continue does.
- * r0 holds the eye position. oD0 the clamped sum with the diffuse
- * source's alpha, oD1 the clamped specular with alpha 0.
+ * r0 holds the eye position, and the normal's and view vector's registers
+ * theirs. oD0 the clamped sum with the diffuse source's alpha, oD1 the
+ * clamped specular with alpha 0.
  */
 static void ffvs_light(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
 {
@@ -239,29 +331,6 @@ static void ffvs_light(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
     ffvs_term(key, V9X_R3D_TNL_TERM_SPECULAR, &sfile, &sindex);
     ffvs_term(key, V9X_R3D_TNL_TERM_AMBIENT, &afile, &aindex);
     ffvs_term(key, V9X_R3D_TNL_TERM_EMISSIVE, &efile, &eindex);
-
-    /* The eye normal: the normal rows against v1, or zero. */
-    if ((key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
-        ffvs_op(g, V9X_SM_OP_M3X3, FFVS_R, FFVS_R_NORMAL, FFVS_XYZ, 0,
-                V9X_SM_FILE_INPUT, FFVS_V_NORMAL, FFVS_XYZW, 0, FFVS_C,
-                V9X_R3D_TNL_VEC4_NORMAL, FFVS_XYZW, 0, 2u);
-        if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
-            ffvs_normalize(g, FFVS_R_NORMAL, 0x1u, FFVS_XXXX);
-        }
-    } else {
-        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_NORMAL, FFVS_XYZ, FFVS_C,
-                FFVS_C_LOG2E, FFVS_ZERO_SWZ, 0);
-    }
-
-    /* The view vector: toward the eye from the vertex, or the constant. */
-    if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
-        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_R, FFVS_R_EYE,
-                FFVS_XYZW, 1);
-        ffvs_normalize(g, FFVS_R_VIEW, 0x1u, FFVS_XXXX);
-    } else {
-        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_C,
-                V9X_R3D_TNL_VEC4_VIEWER, FFVS_XYZW, 0);
-    }
 
     /* sum = emissive + ambient x scene ambient; specular 0. */
     ffvs_mad(g, FFVS_R, FFVS_R_SUM, FFVS_XYZ, afile, aindex, FFVS_XYZW,
@@ -422,7 +491,60 @@ static void ffvs_light(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
             FFVS_R_SPEC, FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
 }
 
+/*
+ * oPts: the vertex's size or the state's, under POINT_SCALE times the
+ * viewport's height and 1 / sqrt(A + B d + C d d), d the eye position's
+ * length, which is 1 / rsq as fog's is.
+ */
+static void ffvs_point(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
+{
+    int own = (key->inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul;
+    v9x_u32 file = own ? V9X_SM_FILE_INPUT : V9X_SM_FILE_CONST;
+    v9x_u32 index = own ? V9X_D3D_FFVS_V_PSIZE : V9X_R3D_TNL_VEC4_POINT;
+
+    if ((key->flags & V9X_R3D_TNL_POINT_SCALE) == 0ul) {
+        ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_RASTOUT, FFVS_PTS, 0x1u, 0,
+                file, index, FFVS_XXXX, 0, 0u, 0u, 0u, 0, 1u);
+        return;
+    }
+    ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_EYE,
+            FFVS_XYZW, 0, FFVS_R, FFVS_R_EYE, FFVS_XYZW, 0);
+    ffvs_r1(g, V9X_SM_OP_RSQ, FFVS_R_WORK, 0x2u, FFVS_R, FFVS_R_WORK,
+            FFVS_XXXX, 0);
+    ffvs_r1(g, V9X_SM_OP_RCP, FFVS_R_WORK, 0x2u, FFVS_R, FFVS_R_WORK,
+            FFVS_YYYY, 0);
+    ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_WORK, 0x4u, FFVS_R, FFVS_R_WORK,
+            FFVS_YYYY, 0, FFVS_C, V9X_R3D_TNL_VEC4_POINT_SCALE, FFVS_YYYY,
+            0);
+    ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_WORK, 0x4u, FFVS_R, FFVS_R_WORK,
+            FFVS_ZZZZ, 0, FFVS_C, V9X_R3D_TNL_VEC4_POINT_SCALE, FFVS_XXXX,
+            0);
+    ffvs_mad(g, FFVS_R, FFVS_R_WORK, 0x4u, FFVS_R, FFVS_R_WORK, FFVS_XXXX,
+             FFVS_C, V9X_R3D_TNL_VEC4_POINT_SCALE, FFVS_ZZZZ, FFVS_R,
+             FFVS_R_WORK, FFVS_ZZZZ);
+    ffvs_r1(g, V9X_SM_OP_RSQ, FFVS_R_WORK, 0x4u, FFVS_R, FFVS_R_WORK,
+            FFVS_ZZZZ, 0);
+    ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_WORK, 0x4u, FFVS_R, FFVS_R_WORK,
+            FFVS_ZZZZ, 0, file, index, FFVS_XXXX, 0);
+    ffvs_op(g, V9X_SM_OP_MUL, V9X_SM_FILE_RASTOUT, FFVS_PTS, 0x1u, 0,
+            FFVS_R, FFVS_R_WORK, FFVS_ZZZZ, 0, FFVS_C,
+            V9X_R3D_TNL_VEC4_POINT, FFVS_WWWW, 0, 2u);
+}
+
+/* The set in FFVS_R_L over its component by, and out. Lighting is done with
+ * both registers. */
+static void ffvs_divide(FFVS_GEN *g, v9x_u32 unit, v9x_u32 by)
+{
+    ffvs_r1(g, V9X_SM_OP_RCP, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_L,
+            by * 0x55u, 0);
+    ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_L, (1u << by) - 1u, FFVS_R, FFVS_R_L,
+            FFVS_XYZW, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX, 0);
+    ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_OUTPUT, unit, 0xfu, 0, FFVS_R,
+            FFVS_R_L, FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+}
+
 v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
+                              const V9X_D3D_FFVS_SETS *sets,
                               V9X_SM_PROGRAM *program)
 {
     FFVS_GEN gen;
@@ -430,6 +552,10 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
     V9X_SM_INST *def;
     v9x_u32 unit;
     v9x_u32 c;
+    v9x_u32 way;
+    int lit;
+    int normal;
+    int view;
 
     if (key == 0 || program == 0 || program->inst == 0 ||
         v9x_r3d_tnl_key_check(key) != V9X_STATUS_OK ||
@@ -446,10 +572,14 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
     program->minor = 1u;
     program->count = 0u;
 
+    /* What lighting and generated sets need made. */
+    lit = (key->flags & V9X_R3D_TNL_LIGHTING) != 0ul;
+    view = lit || ffvs_generates(key, V9X_R3D_TNL_GEN_REFLECTION);
+    normal = view || ffvs_generates(key, V9X_R3D_TNL_GEN_NORMAL);
+
     /* The inputs the key reads. */
     ffvs_dcl(g, FFVS_V_POSITION, FFVS_USAGE_POSITION, 0u);
-    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul &&
-        (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
+    if (normal && (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
         ffvs_dcl(g, FFVS_V_NORMAL, FFVS_USAGE_NORMAL, 0u);
     }
     for (c = 0u; c < 2u; ++c) {
@@ -457,8 +587,15 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
             ffvs_dcl(g, FFVS_V_COLOR0 + c, FFVS_USAGE_COLOR, c);
         }
     }
-    for (unit = 0u; unit < key->texture_count; ++unit) {
-        ffvs_dcl(g, FFVS_V_TEXTURE0 + unit, FFVS_USAGE_TEXCOORD, unit);
+    for (unit = 0u; unit < ffvs_units(key); ++unit) {
+        if (V9X_R3D_TNL_GEN(key->texture_gen, unit) ==
+            V9X_R3D_TNL_GEN_NONE) {
+            ffvs_dcl(g, FFVS_V_TEXTURE0 + unit, FFVS_USAGE_TEXCOORD,
+                     sets != 0 ? sets->set[unit] : unit);
+        }
+    }
+    if ((key->inputs & V9X_R3D_TNL_IN_PSIZE) != 0ul) {
+        ffvs_dcl(g, V9X_D3D_FFVS_V_PSIZE, FFVS_USAGE_PSIZE, 0u);
     }
     /* def c90, log2 e, FLT_MAX, 0, 1; def c91, 1e-20, 0, 0, 0 */
     def = ffvs_inst(g, V9X_SM_OP_DEF, 0u);
@@ -478,16 +615,24 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
     ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_RASTOUT, FFVS_POS, 0xfu, 0,
             V9X_SM_FILE_INPUT, FFVS_V_POSITION, FFVS_XYZW, 0,
             V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_MVP, FFVS_XYZW, 0, 2u);
-    /* The eye position, for lighting and fog. */
-    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul ||
-        key->fog_mode != V9X_R3D_TNL_FOG_NONE) {
+    /* The eye position, for lighting, fog, generated sets and points that
+     * shrink with distance. */
+    if (view || key->fog_mode != V9X_R3D_TNL_FOG_NONE ||
+        (key->flags & V9X_R3D_TNL_POINT_SCALE) != 0ul ||
+        ffvs_generates(key, V9X_R3D_TNL_GEN_POSITION)) {
         ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_TEMP, FFVS_R_EYE, 0xfu, 0,
                 V9X_SM_FILE_INPUT, FFVS_V_POSITION, FFVS_XYZW, 0,
                 V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_MODEL_VIEW, FFVS_XYZW,
                 0, 2u);
     }
 
-    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul) {
+    if (normal) {
+        ffvs_normal(g, key);
+    }
+    if (view) {
+        ffvs_view(g, key);
+    }
+    if (lit) {
         ffvs_light(g, key);
     } else {
         /* mov_sat oD_c, v_c or the default. */
@@ -503,18 +648,44 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
         }
     }
 
-    /* The texture sets: passed, or through their matrix. */
-    for (unit = 0u; unit < key->texture_count; ++unit) {
+    /* The texture sets: the vertex's or generated, passed or through their
+     * matrix. */
+    for (unit = 0u; unit < ffvs_units(key); ++unit) {
+        v9x_u32 file = V9X_SM_FILE_INPUT;
+        v9x_u32 index = FFVS_V_TEXTURE0 + unit;
+        v9x_u32 by = sets != 0 && sets->divide != 0u
+                         ? V9X_R3D_TNL_DIVIDE(key->texture_divide, unit)
+                         : 0u;
+        v9x_u32 to_file = by != 0u ? FFVS_R : V9X_SM_FILE_OUTPUT;
+        v9x_u32 to = by != 0u ? FFVS_R_L : unit;
+
+        way = V9X_R3D_TNL_GEN(key->texture_gen, unit);
+        if (way != V9X_R3D_TNL_GEN_NONE) {
+            ffvs_generate(g, way);
+            file = FFVS_R;
+            index = FFVS_R_PRODUCT;
+        } else if (sets != 0 && sets->floats[unit] != 0u &&
+                   sets->floats[unit] < 3u &&
+                   (key->texture_matrix & (1ul << unit)) != 0ul) {
+            ffvs_extend(g, unit, sets->floats[unit]);
+            file = FFVS_R;
+            index = FFVS_R_PRODUCT;
+        }
         if ((key->texture_matrix & (1ul << unit)) != 0ul) {
-            ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_OUTPUT, unit, 0xfu, 0,
-                    V9X_SM_FILE_INPUT, FFVS_V_TEXTURE0 + unit, FFVS_XYZW, 0,
+            ffvs_op(g, V9X_SM_OP_M4X4, to_file, to, 0xfu, 0,
+                    file, index, FFVS_XYZW, 0,
                     V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_TEXTURE(unit),
                     FFVS_XYZW, 0, 2u);
         } else {
-            ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_OUTPUT, unit, 0xfu, 0,
-                    V9X_SM_FILE_INPUT, FFVS_V_TEXTURE0 + unit, FFVS_XYZW, 0,
-                    0u, 0u, 0u, 0, 1u);
+            ffvs_op(g, V9X_SM_OP_MOV, to_file, to, 0xfu, 0,
+                    file, index, FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
         }
+        if (by != 0u) {
+            ffvs_divide(g, unit, by);
+        }
+    }
+    if ((key->flags & V9X_R3D_TNL_POINT_SIZE) != 0ul) {
+        ffvs_point(g, key);
     }
 
     /* Fog over the eye position: r1.x the distance, then the factor. */

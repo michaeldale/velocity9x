@@ -111,6 +111,15 @@
  * thread limits, from one DOS survey (GitHub issue 29,
  * docs\decisions\2026-11-20-ivybridge-gt1-hd2500.md). */
 #define V9X_PCI_DEVICE_HD2500_IVB        ((v9x_u16)0x0152u)
+/* The same GT1 in laptops, sold as plain "HD Graphics" (Pentium 2020M):
+ * claimed from one DOS survey, not run
+ * (docs\decisions\2026-12-31-ivybridge-gt1-mobile-0156.md). */
+#define V9X_PCI_DEVICE_HD_IVB_GT1M       ((v9x_u16)0x0156u)
+/* Ivy Bridge's GT1 parts: every place that caps threads or picks GT1's
+ * workarounds asks this, so no id gets one without the other. */
+#define V9X_INTEL_IS_IVB_GT1(device) \
+    ((device) == V9X_PCI_DEVICE_HD2500_IVB || \
+     (device) == V9X_PCI_DEVICE_HD_IVB_GT1M)
 /*
  * Sandy Bridge GT2 desktop, HD Graphics 3000: Gen6, on the Haswell path for
  * 2D with Gen6's forcewake, no Direct3D (docs\plans\intel-sandybridge-gen6.md).
@@ -120,6 +129,9 @@
  * INTEL_SNB_D_GT2_IDS), claimed without a survey:
  * docs\decisions\2026-11-20-bus-siblings-claimed-unrun.md. */
 #define V9X_PCI_DEVICE_HD3000_SNB_0122   ((v9x_u16)0x0122u)
+/* Its mobile alias, claimed from GitHub issue 96 and not run:
+ * docs\decisions\2026-12-29-hd3000-mobile-0126-claimed-unrun.md. */
+#define V9X_PCI_DEVICE_HD3000_SNB_0126   ((v9x_u16)0x0126u)
 
 #define V9X_I9XX_MMIO_BYTES              ((v9x_u32)0x00080000ul)
 #define V9X_I9XX_GTT_BYTES               ((v9x_u32)0x00040000ul)

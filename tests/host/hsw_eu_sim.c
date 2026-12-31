@@ -139,6 +139,18 @@ static v9x_u32 v9x_hsw_sim_source(struct v9x_hsw_sim *sim,
         }
         return *v9x_hsw_sim_element(sim, 0u, (v9x_u32)address / 4u);
     }
+    /* A flag register as a scalar word (Ivy Bridge's texkill header: f0.0
+     * ANDed into g1.14's pixel mask), f0.0 at subnr 0, f0.1 at 2. */
+    if (op->file == V9X_HSW_EU_FILE_ARF && (op->nr & 0xf0u) == 0x30u) {
+        v9x_u32 which = ((v9x_u32)op->nr & 1u) * 2u + op->subnr / 2u;
+
+        if (size != 2u || op->width != V9X_HSW_EU_WIDTH_1 ||
+            op->hstride != V9X_HSW_EU_HSTRIDE_0 || which > 3u) {
+            sim->error = 1;
+            return 0u;
+        }
+        return sim->flag[which] & 0xfffful;
+    }
     if (op->file != V9X_HSW_EU_FILE_GRF) {
         return 0u;  /* null */
     }
@@ -390,6 +402,24 @@ static void v9x_hsw_sim_send(struct v9x_hsw_sim *sim,
             }
         }
         sim->rt_mask &= sim->mask;
+        /* A header (g0, g1 copies, Ivy Bridge's texkill write): the
+         * pixels its g1.14 mask keeps; the payload after it is the same
+         * as a write without one. */
+        if (((inst->desc >> 19) & 1u) != 0u) {
+            if (mlen < 3u || inst->src0.nr + 2u > V9X_HSW_SIM_GRFS) {
+                sim->error = 1;
+                return;
+            }
+            sim->rt_mask &= sim->grf[inst->src0.nr + 1u][7] & 0xffu;
+            for (index = 2u; index < mlen; ++index) {
+                memcpy(sim->message[index - 2u],
+                       sim->grf[inst->src0.nr + index],
+                       sizeof(sim->message[0]));
+            }
+            sim->message_length = mlen - 2u;
+            sim->ended = inst->eot != 0u;
+            return;
+        }
     } else if (inst->sfid != V9X_HSW_SFID_URB) {
         sim->error = 1;
         return;

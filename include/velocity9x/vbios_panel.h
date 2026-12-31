@@ -67,7 +67,8 @@
 #define V9X_VBIOS_PAM_LOW_RW ((v9x_u8)0x03u)
 #define V9X_VBIOS_PAM_HIGH_RW ((v9x_u8)0x30u)
 #define V9X_VBIOS_PAM_HALF_BYTES ((v9x_u16)0x4000u)
-/* The same registers with the same bits, moved, on Ivy Bridge and Haswell
+/* The same registers with the same bits, moved, on Sandy Bridge (coreboot,
+ * northbridge\intel\sandybridge\registers), Ivy Bridge and Haswell
  * (3rd generation Core datasheet vol 2 2.5.22; 4th generation Core datasheet
  * vol 2, 328898, 3.1.22: PAM1 at 81h). */
 #define V9X_VBIOS_PAM1_GEN7 ((v9x_u8)0x81u)
@@ -88,6 +89,7 @@
 #define V9X_VBIOS_PANEL_NO_OTHER ((v9x_u16)13u) /* no usable timing declared */
 #define V9X_VBIOS_PANEL_NO_COPY  ((v9x_u16)14u) /* the BIOS holds no copy */
 #define V9X_VBIOS_PANEL_COPIES   ((v9x_u16)15u) /* more than one copy */
+#define V9X_VBIOS_PANEL_RECHECK  ((v9x_u16)16u) /* look again unpatched */
 
 /*
  * The panel's timing where there is no EDID: the BIOS's own tables, as
@@ -159,9 +161,22 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
  * ext is the first extension block, or null. The record is the one below;
  * width and height are the replacement's.
  *
- * listed says the BIOS already offers the monitor's own size, which HDMI and
- * DisplayPort allow past 165 MHz: then nothing is planned.
+ * listed is what this start's mode list says, as the flags below. NATIVE: the
+ * BIOS offers the monitor's own size, which HDMI and DisplayPort allow past
+ * 165 MHz, so nothing is planned. LARGER: it offers some size past 1024x768,
+ * so it found a timing to work from, and nothing is planned either: on a 4K
+ * monitor the replacement took 1600x1200 away and stretched 4:3 sizes
+ * (docs\decisions\2026-12-29-hd4000-sizes-over-165-mhz.md).
+ *
+ * Once the replacement is in, the list is the replacement's own and LARGER
+ * says nothing about the BIOS. RULED says the record was planned under this
+ * rule, and it stays (ALREADY). A record without it is from a driver that did
+ * not look: RECHECK, the caller takes it away, and the next start shows what
+ * the BIOS offers by itself.
  */
+#define V9X_VBIOS_LISTED_NATIVE ((v9x_u16)1u)
+#define V9X_VBIOS_LISTED_LARGER ((v9x_u16)2u)
+#define V9X_VBIOS_LISTED_RULED  ((v9x_u16)4u)
 #define V9X_VBIOS_CLOCK_LIMIT ((v9x_u16)16500u)   /* 10 kHz units */
 
 v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
@@ -185,6 +200,30 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
                                           struct v9x_vbios_patch *patch);
 
 /*
+ * Sandy Bridge: a slot for the screen's own size where the BIOS offers none.
+ *
+ * Its BIOS makes modes 17Dh-17Fh from the screen's timing at POST, as Ivy
+ * Bridge's and Haswell's do: an Acer laptop's lists 1366x768 there (GitHub
+ * issue 13). An HP EliteBook 8460p's lists 27 mode numbers it does not
+ * describe and nothing past 1024x768, with an EDID that prefers 1366x768
+ * (issue 96); why is not known, its BIOS has not been read. The slots are
+ * the way round it measured on Haswell, for the size above: one takes the
+ * EDID's own timing, by v9x_vbios_panel_plan's rules and through the PAM
+ * registers at 81h, where coreboot's Sandy Bridge code has them.
+ *
+ * listed is V9X_VBIOS_LISTED_NATIVE when the BIOS offers the size already:
+ * nothing is planned then (IN_LIMIT), but for a slot that holds it, which is
+ * what offers it (ALREADY). A timing past V9X_VBIOS_CLOCK_LIMIT is not
+ * planned either (NO_OTHER): this is for a laptop's own panel, and a desktop
+ * chip's output may not carry a larger monitor's.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbios_native_plan(const v9x_u8 *rom,
+                                           v9x_u16 rom_bytes,
+                                           const v9x_u8 *edid,
+                                           v9x_u16 listed,
+                                           struct v9x_vbios_patch *patch);
+
+/*
  * The SYSTEM.INI record the mini-VDD parses, fixed width so the assembly
  * reads it by position: "OOOO PP MM " then the old and the new descriptor as
  * 36 hex digits each, separated by a space. Upper-case hex.
@@ -193,6 +232,9 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
 #define V9X_VBIOS_PATCH_SECTION "Velocity9x"
 #define V9X_VBIOS_PATCH_KEY "VbiosPanelPatch"
 #define V9X_VBIOS_EDID_KEY "VbiosEdidPatch"
+/* "1" beside a V9X_VBIOS_EDID_KEY planned with V9X_VBIOS_LISTED_LARGER
+ * looked at. The mini-VDD does not read it. */
+#define V9X_VBIOS_EDID_RULE_KEY "VbiosEdidRule"
 /* The filled slot's first VBE mode number, in hex: three modes from it. */
 #define V9X_VBIOS_MODES_KEY "VbiosPanelModes"
 

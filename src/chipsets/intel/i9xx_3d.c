@@ -354,6 +354,12 @@ v9x_u16 v9x_i9xx_blend_factor_known(v9x_u32 factor)
         factor == V9X_I9XX_BLENDFACT_INV_DST_ALPHA) {
         return V9X_TRUE;
     }
+    /* Direct3D 9's SRCALPHASAT and BLENDFACTOR, likewise. */
+    if (factor == V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT ||
+        factor == V9X_I9XX_BLENDFACT_CONST_COLR ||
+        factor == V9X_I9XX_BLENDFACT_INV_CONST_COLR) {
+        return V9X_TRUE;
+    }
 #endif
     return V9X_FALSE;
 }
@@ -368,7 +374,8 @@ v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
     if (factor == V9X_I9XX_BLENDFACT_DST_ALPHA) {
         return V9X_I9XX_BLENDFACT_ONE;
     }
-    if (factor == V9X_I9XX_BLENDFACT_INV_DST_ALPHA) {
+    if (factor == V9X_I9XX_BLENDFACT_INV_DST_ALPHA ||
+        factor == V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT) {
         return V9X_I9XX_BLENDFACT_ZERO;
     }
     return factor;

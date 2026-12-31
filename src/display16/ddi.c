@@ -929,6 +929,11 @@ static void v9x_apply_mode(const V9X_HW16_MODE *mode)
 
     v9x_selected_mode = mode;
     v9x_active_vbe_mode = mode->vbe_mode;
+#ifdef V9X_HW16_PANEL_ROWS
+    /* A carried 256-colour row (vbe_modes.h): the carrier's own number. */
+    v9x_active_vbe_mode &=
+        (WORD)~(V9X_MODE_CARRIED_8BPP | V9X_MODE_CARRIED_SMALL);
+#endif
     /*
      * A 5:5:5 desktop is the same row programmed through its 15 bpp
      * sibling. The row keeps saying 16 bits, because that is what Windows
@@ -1046,10 +1051,17 @@ WORD v9x_selected_mode_geometry(WORD FAR *width, WORD FAR *height,
         mode = v9x_modes16_screen_row(mode);
     }
 #endif
+#ifdef V9X_HW16_PANEL_ROWS
+    /* The hardware sequence sets and checks the 16 bpp mode that carries a
+     * 256-colour row; the plane turns to 8 bpp, and to the row's size, with
+     * the first palette (hw16.h load_palette). */
+    v9x_vbe_carrier_geometry(mode, width, height, bpp, pitch);
+#else
     *width = mode->width;
     *height = mode->height;
     *bpp = mode->bits_per_pixel;
     *pitch = mode->pitch;
+#endif
     return 1u;
 }
 
@@ -1342,6 +1354,12 @@ static void v9x_gamma_after_palette(void)
  */
 static WORD v9x_program_gamma(void)
 {
+#ifdef V9X_GAMMA_OWN_WINDOW
+    /* The engine hook is not asked for the window here: on Haswell it opens
+     * the engine again, and a game calls this in the middle of its drawing.
+     * The family's hook has a window of its own, bound at Enable. */
+    return v9x_hw16.load_gamma(0, 0ul, &v9x_gamma_table[0][0]);
+#else
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
     DWORD control_base = 0ul;
     DWORD aperture_bytes = 0ul;
@@ -1374,6 +1392,7 @@ static WORD v9x_program_gamma(void)
         (volatile unsigned char FAR *)((DWORD)selector << 16),
         aperture_bytes > 0x10000ul ? 0x10000ul : aperture_bytes,
         &v9x_gamma_table[0][0]);
+#endif
 }
 
 /*
@@ -1645,7 +1664,7 @@ static WORD v9x_fill_gdi_info(V9X_GDI_INFO FAR *info,
  */
 static void v9x_release_hardware(void)
 {
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
     if (v9x_hw16.leave_mode != 0) {
         v9x_hw16.leave_mode();
     }
@@ -2394,11 +2413,13 @@ static WORD v9x_shadow_bits_selector(void)
         return v9x_screen_selector;
     }
 #ifdef V9X_CONVERT_16BPP
-    if (device->screen_shadow == V9X_HW16_SCREEN_SHADOW_COPY) {
+    if (device->screen_shadow == V9X_HW16_SCREEN_SHADOW_COPY ||
+        device->screen_shadow == V9X_HW16_SCREEN_SHADOW_COPY_FIRST) {
         selector = v9x_shadow16_enable_copy(
             v9x_selected_mode->width, v9x_selected_mode->height,
             v9x_selected_mode->bits_per_pixel,
-            (DWORD)v9x_selected_mode->pitch);
+            (DWORD)v9x_selected_mode->pitch,
+            device->screen_shadow == V9X_HW16_SCREEN_SHADOW_COPY_FIRST);
         if (selector != 0u) {
             v9x_shadow_state = "copy";
             return selector;

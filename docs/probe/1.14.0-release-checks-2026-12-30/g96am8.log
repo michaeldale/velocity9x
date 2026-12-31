@@ -1,0 +1,17 @@
+[+0:05] agent 0.20.1, boot 12, desktop True
+[+0:05] updating agent 0.20.1 -> 0.21.0
+[+2:14] agent now 0.21.0
+[+2:52] display card present: 10DE:0640
+[+6:21] staged 9 files; resetting (reset)
+[+7:28] reset: boot 13 -> 14
+[+8:39] installed: 9 of 9
+[+11:25] probes in place: sent 8 of 8
+[+12:39] V9XD32 default exit=1
+[+13:18] V9XD32 bpp16 exit=1
+[+13:34] V9XGLP.EXE exit=0
+[+13:53] V9XGLIDP.EXE exit=0
+[+14:07] V9XR3DP.EXE exit=0
+[+14:22] V9XWPRS.EXE exit=0
+[+14:36] V9XD9.EXE exit=2
+[+14:55] V9XFBCMP.EXE exit=0
+[+15:32] V9XD32 after-probes exit=1

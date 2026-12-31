@@ -40,6 +40,20 @@ static void post_state(struct v9x_nv50_clk_input *input)
     input->gpio_0_7 = 0x74244440ul;
     input->level3_core_khz = 550000ul;
     input->level3_shader_khz = 1400000ul;
+    input->level3_uv = 1000000ul;
+    input->now_uv = 1000000ul;
+    input->volt_fixed = 0ul;
+}
+
+/* GitHub 39's 9500 GT as its V9XN5CLK.INI has it (M-AM8SGR, 2026-12-30):
+ * the same PLL words, another level 3 and another E104h. The voltage here
+ * is left unread; the board's own case, a fixed one, is its test's. */
+static void other_board_state(struct v9x_nv50_clk_input *input)
+{
+    post_state(input);
+    input->gpio_0_7 = 0x44474400ul;
+    input->level3_shader_khz = 1375000ul;
+    input->now_uv = 0ul;
 }
 
 static void test_measured_script(void)
@@ -85,6 +99,8 @@ static void test_other_states_untouched(void)
 
     post_state(&input);
     input.gpio_0_7 = 0x74644440ul;      /* VID 1: 0.95 V */
+    input.now_uv = 950000ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_LOW);
     count = 99ul;
     CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
     CHECK(count == 0ul);
@@ -101,11 +117,23 @@ static void test_other_states_untouched(void)
     CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
     CHECK(count == 0ul);
 
-    /* A VBIOS whose level 3 is not the measured one: GitHub 39's 9500 GT
-     * runs its shader at 1375 under NVIDIA's driver. */
+    /* VID 1 with the voltage not read: the measured board's own line. */
     post_state(&input);
-    input.level3_shader_khz = 1375000ul;
+    input.gpio_0_7 = 0x74644440ul;
+    input.now_uv = 0ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
     count = 99ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == 0ul);
+
+    /* Clocks the shader or the core cannot be given by these PLLs, and a
+     * level below POST's. */
+    post_state(&input);
+    input.level3_shader_khz = 2100000ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == 0ul);
+    post_state(&input);
+    input.level3_core_khz = 300000ul;
     CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
     CHECK(count == 0ul);
 
@@ -131,6 +159,82 @@ static void test_other_states_untouched(void)
                                  0x00000e01ul) != 0ul);
     CHECK(v9x_nv50_clk_at_level3(0xa0010000ul, 0x00001002ul, 0x80010000ul,
                                  0x00001001ul) == 0ul);
+}
+
+/* The PLL words the list ends on, from the two coefficient writes in the
+ * script: each is E2h 42h's low half, so the shader's is found by value. */
+static int script_has(v9x_u32 half, v9x_u32 count)
+{
+    v9x_u32 at;
+    v9x_u32 low;
+    v9x_u32 high;
+    v9x_u32 next;
+
+    for (at = 3ul; at + 3ul < count; ++at) {
+        low = ops[at].value;
+        next = ops[at + 1ul].value;
+        high = (low >> 16) | (next << 16);
+        if ((low & 0xfffful) == half || ((low >> 8) & 0xfffful) == half ||
+            ((low >> 16) & 0xfffful) == half ||
+            ((high >> 8) & 0xfffful) == half) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * A board with its own level 3. 1375 MHz is not a multiple either input
+ * clock gives (100 x 13.75, 50 x 27.5), so the shader gets 50 x 27 = 1350,
+ * never more than the VBIOS asks for.
+ */
+static void test_another_boards_level3(void)
+{
+    struct v9x_nv50_clk_input input;
+    v9x_u32 count;
+
+    other_board_state(&input);
+    input.now_uv = 1000000ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_OK);
+    count = 0ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_NV50_CLK_LIST_OPS);
+    if (count == V9X_NV50_CLK_LIST_OPS) {
+        CHECK(script_has(0x0b02ul, count));     /* core 550 */
+        CHECK(script_has(0x1b02ul, count));     /* shader 1350 */
+        CHECK(!script_has(0x0e01ul, count));    /* not the other's 1400 */
+    }
+    CHECK(v9x_nv50_clk_pll_khz(0x80000000ul, 0x00001b02ul) == 1350000ul);
+
+    /* As that board is: its level names no voltage and its VBIOS no VID
+     * line. The same with a voltage named is not a fixed one's case. */
+    other_board_state(&input);
+    input.level3_uv = 0ul;
+    input.volt_fixed = 1ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_OK);
+    count = 0ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_NV50_CLK_LIST_OPS);
+    input.level3_uv = 1000000ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
+
+    /* Its voltage not known, or too low. */
+    other_board_state(&input);
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
+    count = 99ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == 0ul);
+    input.now_uv = 950000ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_LOW);
+    count = 99ul;
+    CHECK(v9x_nv50_clk_build(&input, ops, 64ul, &count) == V9X_STATUS_OK);
+    CHECK(count == 0ul);
+
+    /* Not known, with the measured board's line low: its level 3 is still
+     * not this one's. */
+    other_board_state(&input);
+    input.gpio_0_7 = 0x74244440ul;
+    CHECK(v9x_nv50_clk_voltage(&input) == V9X_NV50_CLK_VOLT_UNKNOWN);
 }
 
 /* The words boot 18 and boot 20 read, decoded as nouveau's read_pll does on
@@ -251,6 +355,24 @@ static void test_clk_read(void)
 #define ROM_PERF_PTR  0x02e6ul
 #define ROM_PERF      0xcdd2ul
 #define ROM_STRIDE    (29ul + 8ul * 11ul)
+/*
+ * The voltage table where that image has it, version 20h: 0.95 V at VID 1
+ * and 1.00 V at VID 0. Its header's length and the DCB's place are this
+ * test's, not the image's; the GPIO entry is, 200004E5h, function 04h on
+ * line 5, after one for another function.
+ */
+#define ROM_VOLT      0xd0a6ul
+#define ROM_DCB       0x9000ul
+#define ROM_GPIO      0x9100ul
+#define ROM_VOLT_1V   (ROM_VOLT + 8ul)
+#define ROM_VID0      (ROM_GPIO + 8ul)
+
+static const v9x_u8 volt_table[10] = {
+    0x20, 0x06, 0x02, 0x02, 0x00, 0x01, 0x5f, 0x01, 0x64, 0x00
+};
+static const v9x_u8 gpio_table[12] = {
+    0x40, 0x04, 0x02, 0x04, 0xe1, 0x07, 0x00, 0x20, 0xe5, 0x04, 0x00, 0x20
+};
 
 static v9x_u8 rom[ROM_BYTES];
 
@@ -292,6 +414,14 @@ static void rom_build(void)
         0x50, 0x01, 0x19, 0x00, 0xe6, 0x02
     };
     static const v9x_u8 perf_ptr[4] = { 0xd2, 0xcd, 0x00, 0x00 };
+    static const v9x_u8 volt_ptr[4] = { 0xa6, 0xd0, 0x00, 0x00 };
+    static const v9x_u8 dcb_ptr[2] = { 0x00, 0x90 };
+    /* Version 40h, header 12, its signature at +6, the GPIO table's
+     * offset at +0Ah. */
+    static const v9x_u8 dcb_header[12] = {
+        0x40, 0x0c, 0x00, 0x08, 0x00, 0x00, 0xcb, 0xbd, 0xdc, 0x4e, 0x00,
+        0x91
+    };
     static const v9x_u8 perf_header[6] = { 0x35, 0x12, 0x04, 0x1d, 0x08, 0x0b };
     v9x_u32 index;
 
@@ -304,6 +434,11 @@ static void rom_build(void)
     rom_put(ROM_BIT + 12ul, bit_entries, 18ul);
     rom_put(ROM_PERF_PTR, perf_ptr, 4ul);
     rom_put(ROM_PERF, perf_header, 6ul);
+    rom_put(ROM_PERF_PTR + 0x10ul, volt_ptr, 4ul);
+    rom_put(ROM_VOLT, volt_table, 10ul);
+    rom_put(0x36ul, dcb_ptr, 2ul);
+    rom_put(ROM_DCB, dcb_header, 12ul);
+    rom_put(ROM_GPIO, gpio_table, 12ul);
     for (index = 0ul; index < 4ul; ++index) {
         rom_put(ROM_PERF + 0x12ul + index * ROM_STRIDE, rom_levels[index],
                 29ul);
@@ -329,6 +464,7 @@ static void test_perf_level3(void)
     CHECK(level.core_khz == 550000ul);
     CHECK(level.shader_khz == 1400000ul);
     CHECK(level.memory_khz == 500000ul);
+    CHECK(level.microvolts == 1000000ul);
 
     /* A board whose level 3 asks for a 1375 MHz shader (55Fh). */
     rom[level3 + 0x0aul] = 0x5fu;
@@ -388,6 +524,93 @@ static void test_perf_level3(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+static v9x_u32 volt_now(v9x_u32 gpio_0_7, v9x_u32 gpio_8_15)
+{
+    struct v9x_nv50_volt volt;
+    v9x_u32 gpio[V9X_NV50_GPIO_REGS];
+
+    gpio[0] = gpio_0_7;
+    gpio[1] = gpio_8_15;
+    gpio[2] = 0ul;
+    gpio[3] = 0ul;
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    return volt.found != 0ul ? volt.microvolts : 0ul;
+}
+
+static void test_volt_read(void)
+{
+    struct v9x_nv50_volt volt;
+    v9x_u32 gpio[V9X_NV50_GPIO_REGS] = { 0x74244440ul, 0ul, 0ul, 0ul };
+
+    /* The measured board: line 5's nibble 2, sense clear, 1.00 V. */
+    rom_build();
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.found == 1ul && volt.version == 0x20ul);
+    CHECK(volt.gpio_version == 0x40ul && volt.vid_mask == 1ul);
+    CHECK(volt.vid0_entry == 0x200004e5ul && volt.vid == 0ul);
+    CHECK(volt.microvolts == 1000000ul);
+    CHECK(volt_now(0x74644440ul, 0ul) == 950000ul);
+
+    /* VID 0 on line 9 instead: that line is read, not line 5. */
+    rom[ROM_VID0] = 0xe9u;
+    CHECK(volt_now(0x74244440ul, 0x00000040ul) == 950000ul);
+    CHECK(volt_now(0x74644440ul, 0x00000020ul) == 1000000ul);
+    /* The last line there is, 31, in the last register: low here. */
+    rom[ROM_VID0] = 0xffu;
+    CHECK(volt_now(0x74244440ul, 0ul) == 1000000ul);
+
+    /* The other polarity: log[1] 0. */
+    rom_build();
+    rom[ROM_VID0 + 3ul] = 0x08u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 950000ul);
+
+    /* No entry for the VID; no GPIO for it; no VID bits at all. */
+    rom_build();
+    rom[ROM_VOLT_1V + 1ul] = 3u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    rom_build();
+    rom[ROM_VID0 + 1ul] = 0x07u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 1ul && volt.vid_wanted == 1ul && volt.found == 0ul);
+    rom_build();
+    rom[ROM_VOLT + 5ul] = 0u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 1ul && volt.vid_wanted == 0ul);
+
+    /* Tables of another version, and a DCB without its signature. */
+    rom_build();
+    rom[ROM_VOLT] = 0x30u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    rom_build();
+    rom[ROM_GPIO] = 0x41u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_OK);
+    CHECK(volt.fixed == 0ul);
+    rom_build();
+    rom[ROM_DCB + 6ul] = 0u;
+    CHECK(volt_now(0x74244440ul, 0ul) == 0ul);
+
+    /* An image cut short inside the voltage table. */
+    rom_build();
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_VOLT_1V + 1ul, gpio,
+                             &volt) == V9X_STATUS_OK);
+    CHECK(volt.found == 0ul && volt.microvolts == 0ul);
+
+    CHECK(v9x_nv50_volt_read(0, 0, ROM_BYTES, gpio, &volt) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, 0, &volt) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_nv50_volt_read(rom_read8, 0, ROM_BYTES, gpio, 0) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 unsigned int v9x_run_nv50_clk_tests(void)
 {
     failures = 0u;
@@ -397,5 +620,7 @@ unsigned int v9x_run_nv50_clk_tests(void)
     test_arguments();
     test_clk_read();
     test_perf_level3();
+    test_another_boards_level3();
+    test_volt_read();
     return failures;
 }

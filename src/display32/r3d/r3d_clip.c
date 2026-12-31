@@ -58,15 +58,48 @@ static v9x_u32 v9x_r3d_lerp_color(v9x_u32 first, v9x_u32 second, float amount)
            (v9x_u32)v9x_r3d_lerp_byte((v9x_u8)first, (v9x_u8)second, amount);
 }
 
+/*
+ * Where an edge is cut, and its corner's sx sy sz rhw: one arithmetic for a
+ * plain vertex and a wide one, since a surface's two passes may come as one
+ * of each and have to meet in the depth buffer. The steps are volatile so
+ * that each is rounded to a float: x87 code keeps more bits of whichever the
+ * compiler leaves in a register, which differed between the two clippers
+ * (docs\issues\2026-12-29-two-passes-cut-apart.md).
+ */
+static float v9x_r3d_cut_amount(float first, float second, float boundary)
+{
+    volatile float reach = boundary - first;
+    volatile float length = second - first;
+    volatile float amount = reach / length;
+
+    return amount;
+}
+
+#define V9X_R3D_POSITION_FLOATS 4u
+
+static void v9x_r3d_cut_position(float *result, const float *first,
+                                 const float *second, float amount)
+{
+    volatile float step;
+    v9x_u32 k;
+
+    for (k = 0ul; k < V9X_R3D_POSITION_FLOATS; ++k) {
+        step = second[k] - first[k];
+        step = step * amount;
+        result[k] = first[k] + step;
+    }
+}
+
+/* The position is the vertex's first four floats. */
+typedef char v9x_r3d_assert_position[
+    sizeof(V9X_R3D_VERTEX) == 32 && V9X_R3D_POSITION_FLOATS == 4u ? 1 : -1];
+
 static void v9x_r3d_lerp_vertex(V9X_R3D_VERTEX *result,
                                 const V9X_R3D_VERTEX *first,
                                 const V9X_R3D_VERTEX *second,
                                 float amount)
 {
-    result->sx = first->sx + (second->sx - first->sx) * amount;
-    result->sy = first->sy + (second->sy - first->sy) * amount;
-    result->sz = first->sz + (second->sz - first->sz) * amount;
-    result->rhw = first->rhw + (second->rhw - first->rhw) * amount;
+    v9x_r3d_cut_position(&result->sx, &first->sx, &second->sx, amount);
     result->color = v9x_r3d_lerp_color(first->color, second->color, amount);
     result->specular = v9x_r3d_lerp_color(first->specular,
                                           second->specular, amount);
@@ -226,15 +259,14 @@ int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
                                              : current.sy <= boundary;
             }
             if (current_inside != previous_inside) {
-                float denominator = edge < 2ul
-                    ? current.sx - previous.sx : current.sy - previous.sy;
-                float numerator = edge < 2ul
-                    ? boundary - previous.sx : boundary - previous.sy;
+                float from = edge < 2ul ? previous.sx : previous.sy;
+                float to = edge < 2ul ? current.sx : current.sy;
 
-                if (denominator != 0.0f &&
-                    output_count < V9X_R3D_CLIP_MAX_VERTICES) {
+                if (to != from && output_count < V9X_R3D_CLIP_MAX_VERTICES) {
                     v9x_r3d_lerp_vertex(&output[output_count], &previous,
-                                        &current, numerator / denominator);
+                                        &current,
+                                        v9x_r3d_cut_amount(from, to,
+                                                           boundary));
                     if (edge < 2ul) {
                         output[output_count].sx = boundary;
                     } else {
@@ -284,9 +316,7 @@ static void v9x_r3d_lerp_wide(float *result, const float *first,
     float inverse;
     v9x_u32 k;
 
-    for (k = 0ul; k < V9X_R3D_WIDE_ATTRIBUTES; ++k) {
-        result[k] = first[k] + (second[k] - first[k]) * amount;
-    }
+    v9x_r3d_cut_position(result, first, second, amount);
     rhw = result[V9X_R3D_WIDE_RHW];
     if (first[V9X_R3D_WIDE_RHW] != second[V9X_R3D_WIDE_RHW] &&
         first[V9X_R3D_WIDE_RHW] > 0.0f && second[V9X_R3D_WIDE_RHW] > 0.0f &&
@@ -407,16 +437,15 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
             int current_inside = v9x_r3d_wide_inside(current, edge, boundary);
 
             if (current_inside != previous_inside) {
-                float denominator = current[axis] - previous[axis];
-
-                if (denominator != 0.0f &&
+                if (current[axis] != previous[axis] &&
                     output_count < V9X_R3D_CLIP_MAX_VERTICES) {
                     float *made = output +
                                   output_count * floats;
 
                     v9x_r3d_lerp_wide(made, previous, current,
-                                      (boundary - previous[axis]) /
-                                          denominator, floats);
+                                      v9x_r3d_cut_amount(previous[axis],
+                                                         current[axis],
+                                                         boundary), floats);
                     made[axis] = boundary;
                     ++output_count;
                 }
@@ -482,6 +511,27 @@ static int v9x_r3d_behind_eye(float rhw)
            (stored.bits & ~V9X_R3D_FLOAT_SIGN) != 0ul;
 }
 
+/*
+ * How far past the near or far plane a corner still counts as on it: eight
+ * float steps above 1. A corner meant for the plane comes out of the divide
+ * by w a step or so off (3DMark03's fill-rate tests: one, docs\issues\
+ * 2026-12-30-rtx3080-3dmark03-fill-rate-glitches.md), and cutting there takes
+ * visible slivers off a surface that lies in the plane.
+ */
+#define V9X_R3D_DEPTH_ROUNDING (1.0f / 1048576.0f)
+
+/* sz, or the plane it is past by no more than rounding; sz finite. */
+static float v9x_r3d_depth_rounded(float sz)
+{
+    if (sz > 1.0f && sz <= 1.0f + V9X_R3D_DEPTH_ROUNDING) {
+        return 1.0f;
+    }
+    if (sz < 0.0f && sz >= -V9X_R3D_DEPTH_ROUNDING) {
+        return 0.0f;
+    }
+    return sz;
+}
+
 /* Inside plane 0 (sz >= 0) or plane 1 (sz <= 1); sz finite. */
 static int v9x_r3d_depth_side(float sz, v9x_u32 plane)
 {
@@ -517,6 +567,7 @@ int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
             return -1;
         }
         input[index] = triangle[index];
+        input[index].sz = v9x_r3d_depth_rounded(triangle[index].sz);
     }
     for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
         float boundary = plane == 0ul ? 0.0f : 1.0f;
@@ -533,8 +584,9 @@ int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
                 output_count < V9X_R3D_CLIP_MAX_VERTICES) {
                 v9x_r3d_lerp_vertex(&output[output_count], &previous,
                                     &current,
-                                    (boundary - previous.sz) /
-                                        (current.sz - previous.sz));
+                                    v9x_r3d_cut_amount(previous.sz,
+                                                       current.sz,
+                                                       boundary));
                 output[output_count].sz = boundary;
                 ++output_count;
             }
@@ -592,6 +644,8 @@ int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
         }
         v9x_r3d_copy_wide(input + index * floats, triangle + index * floats,
                           floats);
+        input[index * floats + 2ul] =
+            v9x_r3d_depth_rounded(triangle[index * floats + 2ul]);
     }
     for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
         float boundary = plane == 0ul ? 0.0f : 1.0f;
@@ -609,9 +663,8 @@ int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
                 float *made = output + output_count * floats;
 
                 v9x_r3d_lerp_wide(made, previous, current,
-                                  (boundary - previous[2]) /
-                                      (current[2] - previous[2]),
-                                  floats);
+                                  v9x_r3d_cut_amount(previous[2], current[2],
+                                                     boundary), floats);
                 made[2] = boundary;
                 ++output_count;
             }

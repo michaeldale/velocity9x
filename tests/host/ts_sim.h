@@ -25,6 +25,7 @@
 #define V9X_TS_SIM_GPRS      128ul
 #define V9X_TS_SIM_PARAMS    32ul
 #define V9X_TS_SIM_BUFFERS   16ul
+#define V9X_TS_SIM_STREAMS   17ul
 
 #define V9X_TS_SIM_VERTEX    0ul
 #define V9X_TS_SIM_PIXEL     1ul
@@ -49,15 +50,33 @@ struct v9x_ts_sim {
     /* A vertex's: the bytes of vertex buffer 0's one record. */
     const v9x_u8 *vertex;
     v9x_u32 vertex_bytes;
+    /* Or, where vertex is null, vertex buffers of records stride apart. One
+     * that forgives gives zeros past its end, as the hardware does; past
+     * another's the model stops. */
+    struct {
+        const v9x_u8 *data;
+        v9x_u32 bytes;
+        v9x_u32 stride;
+        v9x_u32 forgives;
+    } stream[V9X_TS_SIM_STREAMS];
     /* Constant buffers, in four-float constants. */
     const float *constants[V9X_TS_SIM_BUFFERS];
     v9x_u32 constant_count[V9X_TS_SIM_BUFFERS];
     v9x_ts_sim_sample_fn sample;
+    v9x_u32 biased;         /* while sample runs: w is a level, or a  */
+                            /* level's bias                           */
+    v9x_u32 graded;         /* and gradients are the lookup's own      */
+    float gradients[2][4];  /* the last SET_GRADIENTS_H and _V         */
+    v9x_u32 gradients_set;
+    v9x_u32 predicated;     /* this clause: 1 the predicate held, 2 not */
+    v9x_u32 stack_entries;  /* the stack the draw allocates            */
     void *user;
 
     /* Results. */
     float colour[4];
     v9x_u32 colour_exported;
+    float depth;
+    v9x_u32 depth_exported;
     float pos[4];
     v9x_u32 pos_exported;
     float param[V9X_TS_SIM_PARAMS][4];
@@ -76,5 +95,9 @@ void v9x_ts_sim_reset(struct v9x_ts_sim *sim, v9x_u32 stage, v9x_u32 gprs);
  * complete, else 0 with error and error_at set. */
 int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
                    v9x_u32 count);
+/* The same for a quad's four pixels together, (0, 0) (1, 0) (0, 1) (1, 1),
+ * which branches may part and gradients need. An error is in lane[0]. */
+int v9x_ts_sim_run_quad(struct v9x_ts_sim lane[4], const v9x_u32 *code,
+                        v9x_u32 count);
 
 #endif

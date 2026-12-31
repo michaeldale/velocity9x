@@ -331,6 +331,15 @@
  */
 #define V9X_I9XX_BLENDFACT_DST_ALPHA     ((v9x_u32)7ul)
 #define V9X_I9XX_BLENDFACT_INV_DST_ALPHA ((v9x_u32)8ul)
+/*
+ * Direct3D's SRCALPHASAT and BLENDFACTOR (the same header:
+ * BLENDFACT_SRC_ALPHA_SATURATE 0Bh, CONST_COLOR 0Ch, INV_CONST_COLOR 0Dh),
+ * the 32-bit side's. The constant is i9xx_dx9.h's packet. SRCALPHASAT is
+ * min(As, 1 - Ad), so zero where the target has no alpha.
+ */
+#define V9X_I9XX_BLENDFACT_SRC_ALPHA_SAT ((v9x_u32)11ul)
+#define V9X_I9XX_BLENDFACT_CONST_COLR    ((v9x_u32)12ul)
+#define V9X_I9XX_BLENDFACT_INV_CONST_COLR ((v9x_u32)13ul)
 /* A factor as drawn into a target with (V9X_TRUE) or without alpha. */
 v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
                                          v9x_u16 target_alpha);
@@ -647,6 +656,8 @@ v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
  * that sets what it means gets the scene default for the rest. The 16-bit
  * scene callers left the appended fields unset before this existed. */
 struct v9x_i9xx_decode_limits;
+struct v9x_i9xx_dx9_state;
+struct v9x_i9xx_dx9_sampler;
 void v9x_i9xx_decode_limits_clear(
     struct v9x_i9xx_decode_limits *limits);
 
@@ -845,6 +856,9 @@ v9x_status v9x_i9xx_build_vertex_run(
 #define V9X_I9XX_MAPSURF_32BIT_XRGB8888  ((v9x_u32)0x00000190ul)
 #define V9X_I9XX_MAPSURF_32BIT_QWVU8888  ((v9x_u32)0x000001a0ul)
 #define V9X_I9XX_MAPSURF_16BIT_88DVDU    ((v9x_u32)0x00000128ul)
+/* MT_16BIT_L16 (8 << 3, i915_reg.h): one 16-bit luminance read into red,
+ * green and blue, alpha one. 3DMark03's volumes. */
+#define V9X_I9XX_MAPSURF_16BIT_L16       ((v9x_u32)0x00000140ul)
 /*
  * The two bump formats with a luminance, for BUMPENVMAPLUMINANCE:
  * MAPSURF_16BIT with MT_16BIT_BUMP_655LDVDU (6) and MAPSURF_32BIT with
@@ -2297,6 +2311,18 @@ struct v9x_i9xx_decode_limits {
     v9x_u32 vertex_bytes;
     v9x_u32 vertex_count;
     v9x_u32 cull;
+    /*
+     * DirectX 9's states (i9xx_dx9.h), a runtime stream's alone. dx9: the
+     * blend function, constant colour, write disables and depth offset S5,
+     * S6 and the packets before them must carry. dx9_samplers: eight, unit
+     * N's at N, each `set` one the form its SS2, SS3, SS4 and MS4 depth
+     * must have. Null, every other caller, forbids the packets and holds
+     * S5, S6 and the samplers to the plain forms. Pointers, because the
+     * HAL keeps these limits on its callers' small stacks. Append-only, as
+     * above.
+     */
+    const struct v9x_i9xx_dx9_state *dx9;
+    const struct v9x_i9xx_dx9_sampler *dx9_samplers;
 #endif
 };
 /* The largest guard_band the decoder accepts: the engine's coordinate
@@ -2360,7 +2386,7 @@ v9x_u16 v9x_i9xx_decode_two_unit_stream(
  * packet loads C0 to `constants` - 1 before the program, values free. The
  * program is read for what names memory or state: declarations only of
  * T0 to sets - 1, T8, T9 and the sampled stages' samplers (CUBE for a
- * cube, 2D otherwise); texture instructions only through declared
+ * cube, VOLUME for a stage in `volumes`, 2D otherwise); texture instructions only through declared
  * samplers; every source a temporary, a declared T or a loaded constant;
  * destinations temporaries or oC, which something must write; the
  * fragment program's instruction limits. Every vertex coordinate finite.
@@ -2371,6 +2397,8 @@ struct v9x_i9xx_decode_shader {
     v9x_u32 sets;
     v9x_u32 constants;
     struct v9x_i9xx_decode_unit1 maps[V9X_I9XX_SHADER_STAGES];
+    /* Stages whose map is a volume; its depth is limits' dx9_samplers'. */
+    v9x_u32 volumes;
 };
 
 v9x_u16 v9x_i9xx_decode_shader_stream(

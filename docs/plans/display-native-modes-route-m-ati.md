@@ -180,6 +180,95 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
 4. Then the 16-colour repair, `Display=` and the first-logon switch apply
    as they do for any listed size.
 
+## Evergreen on a 4K monitor, from the HD 7570 (Phase 3)
+
+**M-P2BQPT cannot test this as built: its board is an NVIDIA nForce with an AMD
+processor, not an Intel one, and the plan answers `no-bridge` there** (found
+2026-12-30 from the release checks; the record below has the mistake).
+
+**Since 2026-12-31 the shadow is written on AMD processors too**, families 0Fh to
+16h, through the fixed-range MTRRs. Measured on W9QI0DAD's FX-6300 with the
+HD 5450, whose BIOS took both writes and set 1920x1080
+([record](../decisions/2026-12-31-amd-shadow-write.md)).
+
+**M-P2BQPT ran it the same day**: 1600x1200 is right on its 4K monitor, 1920x1080
+has the BIOS's border, and smaller 4:3 sizes, sent as 1920x1080 now, are stretched
+inside it ([record](../decisions/2026-12-31-route-m-hd7570-4k-run.md)). The border was
+read and is set by the driver since the same day (`dce_fit16.c`), and its owner finds
+all three sizes right. Owed: a full-screen DOS box, a game, and the start-up screens.
+
+Built 2026-12-30, not run on any PC. Phase 0 is done on M-P2BQPT
+([record](../decisions/2026-12-30-route-m-hd7570-phase0.md)): the BIOS has
+1400x1050 and 1600x1200 but refuses them, because it skips every timing of
+1600 or wider that the monitor declares, and it has no 1920x1080.
+
+**Two writes into shadow RAM**, both through `V9xMini_Vbios_Apply` with its
+old-bytes check, read-back and PAM restore:
+
+| | Where, in this image | From | To | Gives |
+|---|---|---|---|---|
+| 1. The limit | `22C4`, 2 bytes, PAM1 low half | `40 06` (1600) | `81 07` (1921) | 1400x1050, 1600x1200 |
+| 2. The timing | `AA2E`, 26 bytes, PAM2 low half | 1920x1440, 234 MHz | 1920x1080, 148.5 MHz | 1920x1080 |
+
+Write 2 does nothing without write 1. By `vbe_rule.py`, with both the PC gets
+1920x1080, 1600x1200 and 1400x1050 at 8, 16 and 32 bpp, and 1920x1440 goes,
+which this monitor could not be sent.
+
+**Every other size changes too.** All sizes are sent as 1280x1024 now; after
+the writes they are sent as 1920x1080 (1600x1200 with write 1 alone). That is
+better on this monitor, but it also applies to the desktop at the first start
+with the records, so the "never at boot first" rule under Safety cannot be kept
+by leaving the new size unset. The planner must therefore use only timings that
+the monitor's EDID declares. Safe Mode does not load the mini-VDD, so the BIOS is
+unpatched there, and that is the way back.
+
+**As built.**
+
+1. `atom_vesa.c`, `v9x_atom_vesa_plan_wide`. It plans only when the monitor's
+   preferred timing is past 165 MHz and an unpatched BIOS offers nothing 1600 or
+   wider, so other monitors, and a dual link, keep what they have.
+2. The limit becomes one more than the widest standard timing that the monitor
+   declares, that table 3 has, and that is within 165 MHz. The rule at `0EDA`
+   never checks the clock, so the limit stops before the first declared size
+   that is past it. The rule must be in the image exactly once, by nine bytes.
+3. 1920x1080 at 60 Hz goes in only if the monitor declares it as a standard
+   timing, which is also what the BIOS looks for. It takes the largest entry
+   that is past 165 MHz and not declared, so no size that could be shown is lost.
+4. PAM1 by host bridge: 81h on Ivy Bridge and Haswell, 91h on the GM965 and the
+   G33 family. Any other board is `no-bridge` and gets no record.
+5. Two records, `VbiosTimingDtd` (26 bytes) and `VbiosTimingLimit` (2 bytes),
+   applied by the mini-VDD with the old-bytes check, read-back and PAM restore
+   the others have. Either alone does no harm. `V9XHW.INI` reports both, as
+   `VbiosTiming=` and `VbiosTimingLimit=`.
+6. The plan is remade at every start, so another monitor takes the records away.
+   A limit that no longer fits the monitor is `stale` and goes too.
+7. It runs on the Evergreen and Northern Islands cards and the GCN 1 rows (the
+   FirePro W4100 among them). Only the HD 7570's BIOS has been read; one without
+   these bytes is refused. Refused too, by test over their images: the X1300,
+   HD 2600 XT and RS880.
+
+Run on a PC over the HD 7570's image and the Dell's EDID, the planner changes 14
+bytes, and `vbe_rule.py` over its output gives the table above.
+
+**Checks, in order, on M-P2BQPT with the owner watching, once its board can be
+written.**
+
+1. Host tests and the full gate.
+2. Ask first what the monitor's own menu says it receives today: 1280x1024 is
+   expected.
+3. Install. The first start plans, the second applies. `V9XHW.INI` should say
+   `already` twice and `V9XBOOT.INI` list 1920x1080 and 1600x1200 as allowed.
+   The desktop comes back in the size it had, sent as 1920x1080.
+4. 1600x1200 and then 1920x1080 set live, reverting after 15 seconds unless
+   confirmed.
+5. The four Radeon scaling choices (GitHub 82), whose borders were measured with
+   other timings.
+
+**Limits.** Intel host bridges only: on an AMD board, such as W9QI0DAD with the
+HD 5450, the mini-VDD has no way to write the shadow. 1920x1200, which the owner has on
+Windows XP, also fits (154 MHz with reduced blanking, and the monitor declares
+it) and could take the 1856x1392 entry; it is left until 1920x1080 works.
+
 ## Decisions owed
 
 1. ~~Route A or B, after Phase 0.~~ Route A, 2026-12-10.
@@ -187,3 +276,5 @@ The whole 20 bytes in one PAM half, as the Intel planner requires.
    3840x2160): offer the largest EDID timing the VBE's clock limit allows
    (1920x1080 from the CEA block), or nothing. Needs the CEA extension
    parsed, which `edid.c` does not do (`ext=1` is counted, never read).
+   Proposed 2026-12-30: the largest *standard* timing within 165 MHz, which
+   needs no extension: this monitor declares 1920x1080 in its base block.

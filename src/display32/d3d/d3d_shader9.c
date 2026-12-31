@@ -220,7 +220,10 @@ static int v9x_sm_shape(const V9X_SM_CURSOR *c, v9x_u32 op, v9x_u32 *dst,
  * integer and boolean constants recalled (the header lists them from 2.1).
  * Vertex shader constants are taken to 8192 at every version: 96 is 1.1's
  * minimum, not its maximum, and how many a device has is D3DCAPS9's
- * MaxVertexShaderConst, checked by the validator, not here.
+ * MaxVertexShaderConst, checked by the validator, not here. A 2.0 pixel
+ * shader's temporaries are taken to 32 likewise: 12 is what every card has,
+ * PS20Caps.NumTemps what this one offers, and the runtime passes on a shader
+ * marked 2.0 that uses those (Portal's name r15).
  */
 static v9x_u32 v9x_sm_limit(const V9X_SM_CURSOR *c, v9x_u32 file)
 {
@@ -230,7 +233,7 @@ static v9x_u32 v9x_sm_limit(const V9X_SM_CURSOR *c, v9x_u32 file)
         switch (file) {
         case V9X_SM_FILE_TEMP:
             return v < V9X_SM_V(1, 4) ? 2ul : v == V9X_SM_V(1, 4) ? 6ul :
-                   v == V9X_SM_V(2, 0) ? 12ul : 32ul;
+                   32ul;
         case V9X_SM_FILE_INPUT:
             return v < V9X_SM_V(3, 0) ? 2ul : 10ul;
         case V9X_SM_FILE_CONST:

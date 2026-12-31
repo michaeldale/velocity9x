@@ -290,6 +290,100 @@ void v9x_shadow_cursor_rect(v9x_s16 x, v9x_s16 y,
     rect->bottom = (v9x_s16)bottom;
 }
 
+/* One axis of v9x_shadow_cursor_block: `before` pixels ahead of `first`,
+ * `size` long at least, slid inside 0 to `limit`. */
+static void v9x_shadow_cursor_block_axis(v9x_s16 first, v9x_s16 last,
+                                         v9x_s16 before, v9x_s16 size,
+                                         v9x_u16 limit, v9x_s16 *start,
+                                         v9x_s16 *end)
+{
+    v9x_s32 from = (v9x_s32)first - (v9x_s32)before;
+    v9x_s32 to = (v9x_s32)last + (v9x_s32)before;
+
+    if (from > (v9x_s32)limit - (v9x_s32)size) {
+        from = (v9x_s32)limit - (v9x_s32)size;
+    }
+    if (from < 0l) {
+        from = 0l;
+    }
+    if (to < from + (v9x_s32)size) {
+        to = from + (v9x_s32)size;
+    }
+    if (to > (v9x_s32)limit) {
+        to = (v9x_s32)limit;
+    }
+    *start = (v9x_s16)from;
+    *end = (v9x_s16)to;
+}
+
+void v9x_shadow_cursor_block(const struct v9x_shadow_rect *rect,
+                             v9x_u16 width, v9x_u16 height,
+                             struct v9x_shadow_rect *block)
+{
+    if (rect->right <= rect->left || rect->bottom <= rect->top) {
+        block->left = 0;
+        block->top = 0;
+        block->right = 0;
+        block->bottom = 0;
+        return;
+    }
+    v9x_shadow_cursor_block_axis(rect->left, rect->right,
+                                 V9X_SHADOW_CURSOR_BLOCK_LEFT,
+                                 V9X_SHADOW_CURSOR_BLOCK_WIDTH, width,
+                                 &block->left, &block->right);
+    v9x_shadow_cursor_block_axis(rect->top, rect->bottom,
+                                 V9X_SHADOW_CURSOR_BLOCK_TOP,
+                                 V9X_SHADOW_CURSOR_BLOCK_HEIGHT, height,
+                                 &block->top, &block->bottom);
+}
+
+v9x_u16 v9x_shadow_lift_mark(const v9x_u8 *page, const v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             v9x_u8 *changed)
+{
+    v9x_u16 index;
+    v9x_u16 pixel;
+    v9x_u16 at = 0u;
+    v9x_u16 any = V9X_FALSE;
+
+    for (index = 0u; index < V9X_SHADOW_LIFT_MARK_BYTES; ++index) {
+        changed[index] = 0u;
+    }
+    for (pixel = 0u; pixel < pixels; ++pixel) {
+        for (index = 0u; index < bytes_per_pixel; ++index) {
+            if (page[at + index] != shadow[at + index]) {
+                changed[pixel >> 3] = (v9x_u8)(changed[pixel >> 3] |
+                                               (1u << (pixel & 7u)));
+                any = V9X_TRUE;
+                break;
+            }
+        }
+        at = (v9x_u16)(at + bytes_per_pixel);
+    }
+    return any;
+}
+
+v9x_u16 v9x_shadow_lift_keep(const v9x_u8 *page, v9x_u8 *shadow,
+                             v9x_u16 pixels, v9x_u16 bytes_per_pixel,
+                             const v9x_u8 *changed)
+{
+    v9x_u16 index;
+    v9x_u16 pixel;
+    v9x_u16 at = 0u;
+    v9x_u16 any = V9X_FALSE;
+
+    for (pixel = 0u; pixel < pixels; ++pixel) {
+        if ((changed[pixel >> 3] & (1u << (pixel & 7u))) != 0u) {
+            for (index = 0u; index < bytes_per_pixel; ++index) {
+                shadow[at + index] = page[at + index];
+            }
+            any = V9X_TRUE;
+        }
+        at = (v9x_u16)(at + bytes_per_pixel);
+    }
+    return any;
+}
+
 v9x_u16 v9x_shadow_span(const struct v9x_shadow_rect *rect,
                         v9x_u16 bits_per_pixel, v9x_u32 pitch,
                         struct v9x_shadow_span *span)
@@ -478,6 +572,33 @@ v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
         redirect->page = (v9x_u16)(front >> V9X_SHADOW_REDIRECT_PAGE_SHIFT);
     }
     return redirect->page;
+}
+
+void v9x_shadow_rest_clear(struct v9x_shadow_rest *rest)
+{
+    rest->serial_seen = 0ul;
+    rest->quiet_calls = 0u;
+}
+
+v9x_u16 v9x_shadow_cursor_rests(struct v9x_shadow_rest *rest, v9x_u32 hold,
+                                v9x_u32 draws, v9x_u32 front, v9x_u16 page,
+                                v9x_u32 serial)
+{
+    if (serial != rest->serial_seen || hold == 0ul || draws == 0ul) {
+        rest->serial_seen = serial;
+        rest->quiet_calls = 0u;
+    }
+    if (hold == 0ul || draws == 0ul) {
+        return V9X_FALSE;
+    }
+    if (((v9x_u32)page << V9X_SHADOW_REDIRECT_PAGE_SHIFT) != front) {
+        return V9X_TRUE;
+    }
+    if (rest->quiet_calls >= V9X_SHADOW_REST_CALLS) {
+        return V9X_FALSE;
+    }
+    ++rest->quiet_calls;
+    return V9X_TRUE;
 }
 
 v9x_u16 v9x_shadow_blit_settles(v9x_u32 hold, v9x_u32 front,

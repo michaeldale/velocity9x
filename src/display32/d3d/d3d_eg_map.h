@@ -29,6 +29,9 @@
 #define V9X_D3D_EG_WRITE_RED   1ul
 #define V9X_D3D_EG_WRITE_GREEN 2ul
 #define V9X_D3D_EG_WRITE_BLUE  4ul
+#define V9X_D3D_EG_WRITE_ALPHA 8ul  /* color_write_off's alone */
+/* The largest texture side drawn; the sampler's field is 14 bits. */
+#define V9X_D3D_EG_TEXTURE_SIDE_MAX 4096ul
 
 /* A texture format no Evergreen path here samples. */
 #define V9X_D3D_EG_TEXTURE_UNKNOWN 0xfffffffful
@@ -57,6 +60,9 @@ typedef struct v9x_d3d_eg_texture {
     /* A cube map d3d_eg.c placed by v9x_eg_3d_cube_layout, +X's top at
      * offset; only a pixel shader samples it. */
     v9x_u32 cube;
+    /* The slices of a volume placed by v9x_eg_3d_volume_layout, else 0;
+     * only a DirectX 9 pixel shader samples it. */
+    v9x_u32 depth;
 } V9X_D3D_EG_TEXTURE;
 
 #define V9X_D3D_EG_REFUSE_NONE            0ul
@@ -76,6 +82,7 @@ typedef struct v9x_d3d_eg_texture {
 #define V9X_D3D_EG_REFUSE_ADDRESS         16ul /* the heap not located */
 #define V9X_D3D_EG_REFUSE_OVERFLOW        17ul /* the stream outgrew its buffer */
 #define V9X_D3D_EG_REFUSE_PROGRAM         18ul /* no translation of the shader */
+#define V9X_D3D_EG_REFUSE_STENCIL         19ul /* a test the DB does not do */
 
 /* A draw with specular, fog or a colour key takes the lit shaders
  * (eg_shader.h, v9x_eg_shader_d3d_ps_built): ps_slot is then
@@ -133,6 +140,14 @@ v9x_u32 v9x_d3d_eg_map_shader(const V9X_R3D_DRAW *draw,
                               v9x_u32 depth_bytes,
                               struct v9x_eg_3d_state *state,
                               struct v9x_eg_3d_ps11 *ps11);
+/* The same for a DirectX 9 pixel shader: sixteen samplers and its vertex. */
+v9x_u32 v9x_d3d_eg_map_shader9(const V9X_R3D_DRAW *draw,
+                               const V9X_R3D_TEXTURE *sampler,
+                               const V9X_D3D_EG_TEXTURE *texture,
+                               v9x_u32 bound, v9x_u32 heap_gpu,
+                               v9x_u32 depth_bytes,
+                               struct v9x_eg_3d_state *state,
+                               struct v9x_eg_3d_ps11 *ps11);
 
 /*
  * combine: four bits each of unit 0's colour and alpha op and unit 1's,
@@ -185,5 +200,23 @@ int v9x_d3d_eg_depth_fill_draw(v9x_u32 offset, v9x_u32 pitch,
 #define V9X_D3D_EG_DEPTH_ROW_ALIGN  32ul
 /* Every surface the engine binds starts on 256 bytes. */
 #define V9X_D3D_EG_SURFACE_ALIGN    256ul
+/*
+ * A D24S8. The DB keeps the stencil in a plane of its own, a byte a pixel,
+ * 1D tiled with the depth's pitch and rows, which d3d_eg.c places in the
+ * same block after the depth, on 256 bytes. The pitch is whole 32 pixels,
+ * what a 1D-tiled surface of one byte a pixel takes (Linux evergreen_cs.c,
+ * evergreen_surface_check_1d: the group's 256 bytes over 8 rows).
+ */
+#define V9X_D3D_EG_STENCIL_ROW_ALIGN 128ul
+#define V9X_D3D_EG_STENCIL_OFFSET(pitch_bytes, rows) \
+    (((pitch_bytes) * (rows) + V9X_D3D_EG_SURFACE_ALIGN - 1ul) & \
+     ~(V9X_D3D_EG_SURFACE_ALIGN - 1ul))
+
+/*
+ * The fill above on a D24S8: of its depth and stencil, value's low 24 bits
+ * and its top byte, or with depth or stencil zero of the other alone.
+ */
+void v9x_d3d_eg_stencil_fill(V9X_R3D_DRAW *draw, v9x_u32 value,
+                             v9x_u32 depth, v9x_u32 stencil);
 
 #endif

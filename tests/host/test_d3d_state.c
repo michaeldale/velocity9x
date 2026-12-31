@@ -656,6 +656,153 @@ static void test_stage0_alpha_diffuse(void)
     SCHECK(v9x_d3d_state_stage0_alpha_diffuse(&stage0) == 0ul);
 }
 
+/* Trees and cockpit panels of 3DMark 2000 were solid black on the CPU
+ * renderer, which never took a texel's alpha (2026-12-29). */
+static void test_texel_alpha(void)
+{
+    static const v9x_u32 replaces[] = {
+        V9X_R3D_TEXOP_DECAL, V9X_R3D_TEXOP_COPY, V9X_R3D_TEXOP_MODULATE
+    };
+    unsigned int index;
+
+    for (index = 0u; index < sizeof(replaces) / sizeof(replaces[0]); ++index) {
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 0ul, 1ul) ==
+               V9X_R3D_ABI_ALPHAOP_REPLACE);
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 0ul, 0ul) ==
+               V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+        /* The stage selects the vertex's. */
+        SCHECK(v9x_d3d_state_texel_alpha(replaces[index], 1ul, 1ul) ==
+               V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    }
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_MODULATEALPHA, 0ul, 1ul) ==
+           V9X_R3D_ABI_ALPHAOP_MODULATE);
+    /* A texture without alpha is opaque: the product is the vertex's. */
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_MODULATEALPHA, 0ul, 0ul) ==
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    SCHECK(v9x_d3d_state_texel_alpha(V9X_R3D_TEXOP_DECALALPHA, 0ul, 1ul) ==
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+}
+
+static void test_blend_pair(void)
+{
+    v9x_u32 src;
+    v9x_u32 dst;
+    v9x_u32 a;
+    v9x_u32 b;
+
+    /* All eleven on either side, as they are: glows are ONE with ONE and
+     * SRCALPHA with ONE. */
+    for (a = V9X_R3D_BLEND_ZERO; a <= V9X_R3D_BLEND_SRCALPHASAT; ++a) {
+        for (b = V9X_R3D_BLEND_ZERO; b <= V9X_R3D_BLEND_SRCALPHASAT; ++b) {
+            src = 77ul;
+            dst = 77ul;
+            SCHECK(v9x_d3d_state_blend_pair(a, b, &src, &dst) == 1ul);
+            SCHECK(src == a && dst == b);
+        }
+    }
+    /* The shorthands, whatever the destination says. */
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHSRCALPHA,
+                                    V9X_R3D_BLEND_ZERO, &src, &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_SRCALPHA && dst == V9X_R3D_BLEND_INVSRCALPHA);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_BOTHINVSRCALPHA, 0ul, &src,
+                                    &dst) == 1ul);
+    SCHECK(src == V9X_R3D_BLEND_INVSRCALPHA && dst == V9X_R3D_BLEND_SRCALPHA);
+
+    src = 77ul;
+    dst = 77ul;
+    SCHECK(v9x_d3d_state_blend_pair(0ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE, 0ul, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(V9X_R3D_BLEND_ONE,
+                                    V9X_R3D_BLEND_BOTHSRCALPHA, &src, &dst) ==
+           0ul);
+    SCHECK(v9x_d3d_state_blend_pair(14ul, V9X_R3D_BLEND_ONE, &src, &dst) ==
+           0ul);
+    SCHECK(src == 77ul && dst == 77ul);
+}
+
+static void test_alpha_tests(void)
+{
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_GREATER) == 1ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_NEVER) == 1ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, V9X_R3D_CMP_ALWAYS) == 0ul);
+    SCHECK(v9x_d3d_state_alpha_tests(0ul, V9X_R3D_CMP_GREATER) == 0ul);
+    /* A context's function is 0 until the application sets one. */
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_alpha_tests(1ul, 9ul) == 0ul);
+}
+
+static void test_fog_folds(void)
+{
+    /* An engine without fog has it in the vertex colour, or nowhere. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 0ul) == 1ul);
+    /* One that fogs each pixel would fog it a second time. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 0ul, 1ul) == 0ul);
+    /* Table fog: the specular alpha is no factor yet. */
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(1ul, 1ul, 1ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 0ul) == 0ul);
+    SCHECK(v9x_d3d_state_fog_folds(0ul, 0ul, 1ul) == 0ul);
+}
+
+static float state_float(v9x_u32 bits)
+{
+    union {
+        v9x_u32 bits;
+        float value;
+    } stored;
+
+    stored.bits = bits;
+    return stored.value;
+}
+
+static void test_repeat_base(void)
+{
+    /* The least corner's floor, whichever corner it is. */
+    SCHECK(v9x_d3d_state_repeat_base(40.25f, 41.0f, 47.5f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(47.5f, 40.25f, 41.0f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(41.0f, 47.5f, 40.25f) == 40.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-300.5f, -299.0f, 2.0f) == -301.0f);
+    /* Whole numbers are their own floor. */
+    SCHECK(v9x_d3d_state_repeat_base(-64.0f, -63.5f, -60.0f) == -64.0f);
+    SCHECK(v9x_d3d_state_repeat_base(1.0f, 1.5f, 2.0f) == 1.0f);
+    /* Inside the first repeat nothing moves; just below zero, one does. */
+    SCHECK(v9x_d3d_state_repeat_base(0.0f, 0.5f, 1.0f) == 0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(0.999f, 0.5f, 3.0f) == 0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-0.001f, 0.5f, 1.0f) == -1.0f);
+    SCHECK(v9x_d3d_state_repeat_base(-0.0f, 0.5f, 1.0f) == 0.0f);
+    /* Past 2^23 every float is whole. */
+    SCHECK(v9x_d3d_state_repeat_base(1.0e9f, 1.0e9f, 1.0e9f) == 1.0e9f);
+    SCHECK(v9x_d3d_state_repeat_base(-1.0e9f, 0.0f, 0.0f) == -1.0e9f);
+    /* Infinity and NaN of either sign, in any corner. */
+    SCHECK(v9x_d3d_state_repeat_base(state_float(0x7f800000ul), 5.5f, 6.0f) ==
+           0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(5.5f, state_float(0xffc00000ul), 6.0f) ==
+           0.0f);
+    SCHECK(v9x_d3d_state_repeat_base(5.5f, 6.0f, state_float(0x7fc00000ul)) ==
+           0.0f);
+}
+
+static void test_mip_select(void)
+{
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_NEAREST) ==
+           V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEAR) ==
+           V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_MIPNEAREST) ==
+           V9X_R3D_ABI_MIP_POINT);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_MIPLINEAR) ==
+           V9X_R3D_ABI_MIP_POINT);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEARMIPNEAREST) ==
+           V9X_R3D_ABI_MIP_LINEAR);
+    SCHECK(v9x_d3d_state_mip_select(V9X_R3D_FILTER_LINEARMIPLINEAR) ==
+           V9X_R3D_ABI_MIP_LINEAR);
+    /* Never set, and past the last. */
+    SCHECK(v9x_d3d_state_mip_select(0ul) == V9X_R3D_ABI_MIP_NONE);
+    SCHECK(v9x_d3d_state_mip_select(7ul) == V9X_R3D_ABI_MIP_NONE);
+}
+
 /*
  * The census key: each state in its own bits, so two draws share a key
  * only when they share every state packed. 3DMark 2000's salmon terrain on
@@ -756,15 +903,85 @@ static void test_stage0_color_input(void)
     SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
 }
 
+/*
+ * Stage 0's alpha where the DX5 blend takes another (Max Payne on the RTX
+ * 3080, 2026-12-29): its health figure is SELECTARG of the texture with the
+ * two alphas multiplied and a vertex alpha of 0, and stayed on screen; the
+ * shade over its comic strips has the vertex's alpha alone, and hid them.
+ */
+static void test_stage0_alpha_lost(void)
+{
+    V9X_D3D_STATE_STAGE stage0;
+
+    /* A decal keeps the texel's alpha and nothing else. */
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT2, A_DIFFUSE, A_TEXTURE,
+              T_DISABLE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_SELECT1, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE | A_COMPLEMENT, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* MODULATE says the texel's, both multiplied, and, beside the blend,
+     * the vertex's (alpha_diffuse); no other. */
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_DIFFUSE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+    stage_set(&stage0, T_MODULATE2X, A_TEXTURE, A_DIFFUSE,
+              T_ADD, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* BLENDTEXTUREALPHA keeps the vertex's. */
+    stage_set(&stage0, T_BLENDTEX, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_BLENDTEX, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 1);
+
+    /* No texture in the colour, or no stage: not this rule's
+     * (v9x_d3d_state_stage0_color_input has the decal's cut-out). */
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+    stage_set(&stage0, T_DISABLE, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_alpha_lost(&stage0) == 0);
+}
+
 unsigned int v9x_run_d3d_state_tests(void)
 {
     state_failures = 0u;
+    test_stage0_alpha_lost();
     test_stage0_color_input();
     test_census_key();
     test_two_stages();
     test_modulate2x();
     test_stage2_fold();
     test_stage0_alpha_diffuse();
+    test_texel_alpha();
+    test_blend_pair();
+    test_alpha_tests();
+    test_fog_folds();
+    test_repeat_base();
+    test_mip_select();
     test_values_match_d3dtypes();
     test_every_field_routes();
     test_stencil_needs_a_buffer();

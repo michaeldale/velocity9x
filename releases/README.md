@@ -3,6 +3,9 @@
 Built packages, one folder per version. The newest is at the top.
 Open a version's `README.md` to see which zip matches which card.
 
+- [1.14.0](1.14.0/README.md) - 10 downloads
+- [1.13.1](1.13.1/README.md) - 10 downloads
+- [1.13.0](1.13.0/README.md) - 10 downloads
 - [1.12.0](1.12.0/README.md) - 10 downloads
 - [1.11.0](1.11.0/README.md) - 10 downloads
 - [1.10.0](1.10.0/README.md) - 10 downloads
@@ -28,7 +31,7 @@ Open a version's `README.md` to see which zip matches which card.
 - [0.54.0](0.54.0/README.md) - 9 downloads
 - [0.53.1](0.53.1/README.md) - 9 downloads
 - [0.53.0](0.53.0/README.md) - 9 downloads
-- [0.52.0](0.52.0/README.md) - 9 downloads
+- [0.52.0](0.52.0/README.md) - 8 downloads
 - [0.51.0](0.51.0/README.md) - 9 downloads
 - [0.50.0](0.50.0/README.md) - 9 downloads
 - [0.49.0](0.49.0/README.md) - 9 downloads

@@ -13,12 +13,15 @@
  * shared block are valid in every process.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/surface_range.h"
 #include "d3d/d3d_dp2_ring.h"
+#include "d3d/d3d_soft_rows.h"
 #include "velocity9x/drawnote.h"
 #include "velocity9x/trace_fold.h"
 #include "velocity9x/vsync.h"
 #include "velocity9x/texfmt.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/blt_present.h"
 #include "velocity9x/convert16.h"
 
 #ifndef V9X_BUILD_ID
@@ -134,6 +137,7 @@ void v9x_trace_exit(WORD id, DWORD result)
 }
 
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/stream_read.h"
 
 #define V9X_TRACE_PATH V9X_DIAG_TRACE_INI
 
@@ -709,6 +713,8 @@ static DWORD v9x_present_offset = 0ul;
  * read that might already report the pending address. */
 static DWORD v9x_present_retiring = 0xfffffffful;
 
+static void v9x_flip_cursor_settled(void);
+
 /*
  * Set when a flip is accepted, cleared by the first draw recorded after it.
  * The ring is short and a frame is hundreds of batches, so recording every
@@ -1262,6 +1268,7 @@ static void v9x_flip_note_done(void)
         ++v9x_hal->d3d_diagnostics.flip_done_first_poll;
     }
     v9x_flip_state = V9X_FLIP_IDLE;
+    v9x_flip_cursor_settled();
     v9x_scanout_note_flip_done();
     v9x_present_trace(V9X_PRESENT_TRACE_FLIP_DONE, 0xfffffffful,
                       v9x_present_offset);
@@ -1270,6 +1277,7 @@ static void v9x_flip_note_done(void)
 static void v9x_flip_abandon(void)
 {
     v9x_flip_state = V9X_FLIP_IDLE;
+    v9x_flip_cursor_settled();
     v9x_flip_untracked = 1ul;
     if (v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.flip_forced_idle;
@@ -1283,6 +1291,7 @@ static void v9x_flip_arm(int nothing_pending)
     v9x_flip_pending_polls = 0ul;
     if (nothing_pending) {
         v9x_flip_state = V9X_FLIP_IDLE;
+        v9x_flip_cursor_settled();
         return;
     }
     /* No retrace to wait for. The base was written, so this frame is
@@ -1406,6 +1415,10 @@ int v9x_flip_wait_done(void)
             break;
         }
     }
+    /* The caller goes ahead and draws all the same. */
+    if (result == V9X_FLIP_WAIT_TIMEOUT) {
+        v9x_flip_cursor_settled();
+    }
     if (V9X_TIME_ENABLED()) {
         v9x_time_add(v9x_hal->d3d_diagnostics.flip_wait_cycles,
                      v9x_rdtsc_low() - started);
@@ -1497,16 +1510,16 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * flipped back to GDI's surface, and only once the page is drawn: the
  * caller has drained the engine.
  *
- * The pixels under it are kept (v9x_flip_cursor_kept) and put back when the
- * page leaves the screen: at the next flip, before the next page is drawn
- * into, and at FlipToGDISurface. Until 2026-12-09 nothing was put back, on
+ * The pixels under it are kept (flip_cursor_under) and put back when the
+ * page has left the screen: once the next flip is done, before the page is
+ * drawn into, and at FlipToGDISurface. Until 2026-12-09 nothing was put back, on
  * the reasoning that a program that flips redraws its whole page. FS98
  * does not redraw its cockpit under the pointer, and on M-P2BQPT's HD 7570
  * every arrow drawn into it stayed, a trail wherever the pointer went
  * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). The restore is a CPU
- * write into the page going off screen, before Flip returns, so it lands
- * before any draw the program makes into that page afterwards; engines
- * that queue their flips draw no cursor and keep nothing.
+ * write into the page that has left the screen, made where the flip is found
+ * done, which every draw into that page waits for; engines
+ * that queue theirs get it later (v9x_flip_cursor_before_show).
  *
  * Drawn from the shared block itself, not a copy: the structure is 4,372
  * bytes, over this DLL's stack-frame limit, and a static copy would be as
@@ -1514,42 +1527,100 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * serial). A mouse move that lands during the draw can leave this one
  * frame's cursor part at the old position; the next flip draws it whole.
  */
-/* What the cursor last drawn into a flipped page covered; held while that
- * page is on screen. Shared by every process, as all HAL statics are; only
- * the process holding exclusive mode flips. */
-static struct v9x_flip_cursor_under v9x_flip_cursor_kept;
+/*
+ * What the cursors drawn into flipped pages cover is held while those pages
+ * are on screen, in the shared block (V9X_DD_SHARED.flip_cursor_under): the
+ * 16-bit side puts it back first when GDI's pointer moves in such a page
+ * meanwhile. Two pages, as the monitor is sent the page before until a flip
+ * is done; flip_cursor_newest is the one last drawn. Only the process
+ * holding exclusive mode flips.
+ */
 
-/* Put back what the last drawn cursor covered. A mode change since leaves
- * the geometry different, and nothing is written. */
-static void v9x_flip_cursor_put_back(void)
+/* A queued flip's page has its cursor owed until the card has drawn it
+ * (v9x_flip_cursor_before_show). */
+static int v9x_flip_cursor_owed = 0;
+static DWORD v9x_flip_cursor_owed_offset = 0ul;
+
+static int v9x_flip_cursor_is_kept(void)
 {
-    if (v9x_flip_cursor_kept.saved == 0ul) {
-        return;
+    const volatile struct v9x_flip_cursor_under *kept;
+
+    if (v9x_hal == 0) {
+        return 0;
     }
-    if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul) {
-        v9x_flip_cursor_kept.saved = 0ul;
-        return;
-    }
-    (void)v9x_flip_cursor_restore(
-        &v9x_flip_cursor_kept,
-        (v9x_u8 *)(v9x_hal->fb.linear_base + v9x_flip_cursor_kept.offset),
-        v9x_hal->fb.pitch, v9x_hal->fb.bits_per_pixel / 8ul,
-        v9x_hal->fb.width, v9x_hal->fb.height);
+    kept = v9x_hal->flip_cursor_under;
+    return kept[0].saved != 0ul || kept[1].saved != 0ul;
 }
 
-/* Forget it without writing: the page is gone or no longer the program's. */
+/* Forget them without writing: the pages are gone or no longer the
+ * program's. */
 static void v9x_flip_cursor_drop(void)
 {
-    v9x_flip_cursor_kept.saved = 0ul;
+    v9x_flip_cursor_owed = 0;
+    if (v9x_hal != 0) {
+        v9x_hal->flip_cursor_draws = 0ul;
+        v9x_hal->flip_cursor_under[0].saved = 0ul;
+        v9x_hal->flip_cursor_under[1].saved = 0ul;
+    }
+}
+
+/*
+ * The page the last flip took off the screen has left it, or is about to be
+ * read or written regardless: take its cursor out. Everything that draws
+ * into that page waits for the flip first (v9x_blt_flip_guard,
+ * v9x_lock_flip_guard, v9x_d3d_flip_guard and the engines that wait for
+ * themselves), and the wait ends in here, so this write always comes before
+ * the program's. A mode change since leaves the geometry different, and
+ * nothing is written.
+ */
+static void v9x_flip_cursor_settled(void)
+{
+    if (!v9x_flip_cursor_is_kept()) {
+        return;
+    }
+    if (v9x_hal->fb.linear_base == 0ul) {
+        v9x_flip_cursor_drop();
+        return;
+    }
+    if (v9x_flip_cursor_settle(
+            v9x_hal->flip_cursor_under, v9x_hal->flip_cursor_newest,
+            (v9x_u8 *)v9x_hal->fb.linear_base, v9x_hal->fb.pitch,
+            v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
+            v9x_hal->fb.height) != 0ul) {
+        /* In memory before an engine is told to draw over it. */
+        v9x_wc_drain();
+    }
+}
+
+/* Both pages' cursors out: no page of the program's stays on screen. */
+static void v9x_flip_cursor_put_back(void)
+{
+    v9x_flip_cursor_owed = 0;
+    if (v9x_hal == 0) {
+        return;
+    }
+    v9x_hal->flip_cursor_draws = 0ul;
+    v9x_flip_cursor_settled();
+    v9x_hal->flip_cursor_newest ^= 1ul;
+    v9x_flip_cursor_settled();
 }
 
 static void v9x_flip_cursor_into(DWORD offset)
 {
     const struct v9x_flip_cursor *cursor;
 
-    /* The page going off screen first, whether or not this one gets a
-     * cursor. */
-    v9x_flip_cursor_put_back();
+    /* The page going off screen keeps its cursor until the flip is done,
+     * whether or not this one gets one: where the scanout takes the address
+     * at the next blank, the monitor is sent that page until then. Put back
+     * here, as it was, Settlers IV's pointer was gone for the rest of every
+     * such refresh (M-VEYK4N, 2026-12-30). */
+    if (v9x_hal != 0 && v9x_hal->fb.linear_base != 0ul) {
+        v9x_flip_cursor_retire(
+            v9x_hal->flip_cursor_under, &v9x_hal->flip_cursor_newest,
+            (v9x_u8 *)v9x_hal->fb.linear_base, offset, v9x_hal->fb.pitch,
+            v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
+            v9x_hal->fb.height);
+    }
     if (v9x_hal == 0 || !v9x_present_exclusive || v9x_present_gdi_flipped ||
         v9x_hal->fb.linear_base == 0ul) {
         return;
@@ -1560,16 +1631,17 @@ static void v9x_flip_cursor_into(DWORD offset)
         return;
     }
     /*
-     * GDI's page, at offset 0, is drawn without keeping anything: the DIB
-     * Engine saves and puts back the cursor's rectangle there itself,
-     * through the screen shadow, on every mouse move, and while a process
-     * holds exclusive mode it reads that rectangle back from the frame
-     * buffer first (shadow16.c). A restore of ours there put back pixels
-     * from under the DIB Engine's own save: V9XCURSQ's still flip case
-     * found three arrows in that page with it and none without
-     * (M-P2BQPT, 2026-12-09).
+     * GDI's page, at offset 0, has the DIB Engine's own cursor too, which it
+     * puts back on every move. Behind the screen shadow the 16-bit side
+     * takes this one out first (v9x_shadow_lift_hal, shadow16.c), or it
+     * would take it for the program's picture. Without a shadow the DIB
+     * Engine works in the page itself and knows nothing of this one, so
+     * there nothing is kept: a restore of ours put back pixels from under
+     * its save, and V9XCURSQ's still flip case found three arrows in that
+     * page (M-P2BQPT, 2026-12-09).
      */
-    if (offset == 0ul) {
+    if (offset == 0ul &&
+        (v9x_hal->shadow_linear == 0ul || v9x_convert_active())) {
         (void)v9x_flip_cursor_draw(cursor,
                                    (v9x_u8 *)v9x_hal->fb.linear_base,
                                    v9x_hal->fb.pitch,
@@ -1577,12 +1649,31 @@ static void v9x_flip_cursor_into(DWORD offset)
                                    v9x_hal->fb.width, v9x_hal->fb.height);
         return;
     }
-    v9x_flip_cursor_kept.offset = offset;
+    v9x_hal->flip_cursor_under[v9x_hal->flip_cursor_newest].offset = offset;
     (void)v9x_flip_cursor_draw_saving(
-        cursor, &v9x_flip_cursor_kept,
+        cursor, &v9x_hal->flip_cursor_under[v9x_hal->flip_cursor_newest],
         (v9x_u8 *)(v9x_hal->fb.linear_base + offset), v9x_hal->fb.pitch,
         v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
         v9x_hal->fb.height);
+}
+
+/*
+ * A queued flip's page is drawn, and its address is about to be given to the
+ * display (eg_scanout.c): the one moment its cursor can go in, after the
+ * card's last pixel and before the monitor's first. At the Flip call itself
+ * the card may still be drawing, which is why the queued cards had no pointer
+ * there at all (docs\issues\2026-12-30-pointer-over-flipped-pages-square-and-
+ * missing.md). The pixels under it are read from the page, so the caller has
+ * made the card's writes visible to the CPU.
+ */
+void v9x_flip_cursor_before_show(void)
+{
+    if (!v9x_flip_cursor_owed) {
+        return;
+    }
+    v9x_flip_cursor_owed = 0;
+    v9x_flip_cursor_into(v9x_flip_cursor_owed_offset);
+    v9x_wc_drain();
 }
 
 /*
@@ -1777,7 +1868,7 @@ static int v9x_engine_shows(DWORD offset)
 {
     return v9x_convert_active() && !v9x_can_set_display_start() &&
            v9x_present_exclusive && !v9x_present_gdi_flipped &&
-           v9x_flip_cursor_kept.saved == 0ul &&
+           !v9x_flip_cursor_is_kept() &&
            v9x_hal->flip_cursor.shown == 0u &&
            v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul &&
            v9x_d3d_ga102_can_show(offset);
@@ -1860,6 +1951,7 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
              * and unsynchronised: nothing is pending afterwards. */
             if (v9x_convert_active()) {
                 v9x_flip_cursor_into(offset);
+                v9x_flip_cursor_settled();
                 ++v9x_present_seq;
                 v9x_flip_note_interval();
                 v9x_frame_grab_flip(offset);
@@ -1938,7 +2030,13 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
             v9x_flip_cursor_put_back();
         } else if (!queued) {
             v9x_flip_cursor_into(offset);
+        } else if (v9x_eg_flip_queues()) {
+            /* These hand the page over themselves, once it is drawn. */
+            v9x_flip_cursor_owed_offset = offset;
+            v9x_flip_cursor_owed = 1;
         }
+        v9x_hal->flip_cursor_draws =
+            !logo && (!queued || v9x_eg_flip_queues()) ? 1ul : 0ul;
         v9x_wc_drain();
         /* The DirectDraw object a scanout may take a block from for an
          * unsynced flip (Haswell's copy target, hsw_scanout.c). */
@@ -1953,6 +2051,9 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
         }
         if (!logo && !(novsync != V9X_FALSE ? v9x_set_display_start_now(offset)
                                             : v9x_set_display_start(offset))) {
+            v9x_flip_cursor_owed = 0;
+            v9x_hal->flip_cursor_draws = 0ul;
+            v9x_flip_cursor_settled();
             data->ddRVal = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.flip_declined;
             return V9X_DDHAL_DRIVER_NOTHANDLED;
@@ -2113,6 +2214,15 @@ DWORD __stdcall V9xHalCanCreateSurface(
  * the same, for a back buffer only, and only when the pitches differ, so a
  * packed-pitch mode allocates exactly as before. DirectDraw still owns and
  * frees the block.
+ *
+ * On Sandy Bridge to Haswell the block is also whole 4 KiB pages, and the
+ * heap starts on one (dd16.c), so that every buffer of a chain does. At
+ * 800x600x16 the second one started 600h into a page: Ivy Bridge then shows
+ * it through PRI_LINOFF, changed at each flip, and the render engine draws
+ * it in its own rows while the first is drawn in a tiled copy
+ * (v9x_d3d_hsw_shadow_target). Two HD 4000s strobe there with vsync on, and
+ * not at 640x480, whose buffers are whole pages; which of the two does it
+ * is not known (docs\issues\2026-12-31-github-102-x230-hd4000-dx9.md).
  */
 static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
 {
@@ -2142,6 +2252,7 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
     for (index = 0ul; index < data->dwSCnt; ++index) {
         V9X_DD_SURFACE_LCL *surface = list[index];
         DWORD packed;
+        DWORD rows;
 
         /*
          * Every buffer of the chain but the primary, not only the one marked
@@ -2165,13 +2276,17 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
         packed = ((DWORD)surface->lpGbl->wWidth *
                   (v9x_hal->fb.bits_per_pixel / 8ul) + align - 1ul) &
                  ~(align - 1ul);
-        if (packed == pitch) {
+        rows = (DWORD)surface->lpGbl->wHeight;
+        if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
+            rows = v9x_surface_page_rows(pitch, rows);
+        }
+        if (packed == pitch && rows == (DWORD)surface->lpGbl->wHeight) {
             continue;
         }
         surface->lpGbl->lPitch = (LONG)pitch;
         surface->lpGbl->fpVidMem = V9X_DDHAL_PLEASEALLOC_BLOCKSIZE;
         surface->lpGbl->dwBlockSizeX = pitch;
-        surface->lpGbl->dwBlockSizeY = (DWORD)surface->lpGbl->wHeight;
+        surface->lpGbl->dwBlockSizeY = rows;
         if (desc != 0) {
             desc->lPitch = (LONG)pitch;
             desc->dwFlags |= V9X_DDSD_PITCH;
@@ -2225,11 +2340,16 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     if (data != 0) {
         /* The page holding the cursor goes: a later surface there is not
          * the one whose pixels are kept. */
-        if (v9x_flip_cursor_kept.saved != 0ul &&
-            v9x_surface_offset((const V9X_DD_SURFACE_LCL *)
-                                   data->lpDDSurface) ==
-                v9x_flip_cursor_kept.offset) {
-            v9x_flip_cursor_drop();
+        if (v9x_flip_cursor_is_kept()) {
+            DWORD gone = v9x_surface_offset(
+                (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+            DWORD page;
+
+            for (page = 0ul; page < V9X_FLIP_CURSOR_PAGES; ++page) {
+                if (v9x_hal->flip_cursor_under[page].offset == gone) {
+                    v9x_hal->flip_cursor_under[page].saved = 0ul;
+                }
+            }
         }
         v9x_d3d_color_key_forget(
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
@@ -2501,6 +2621,8 @@ static DWORD v9x_lock_kind(const V9X_DD_SURFACE_LCL *surface)
 
 static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
 {
+    DWORD address;
+
     v9x_trace_enter(V9X_TRACE_LOCK, data->dwFlags);
     if (v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.lock_kind[
@@ -2539,6 +2661,16 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
     v9x_shadow_note_lock(data);
     data->ddRVal = V9X_DD_OK;
     v9x_trace_exit(V9X_TRACE_LOCK, data->ddRVal);
+    /* A format DirectDraw cannot place a rectangle in: it handed out an
+     * address outside the surface, and Portal's lightmaps were written there
+     * (docs\issues\2026-12-30-float-texture-lock-address.md). */
+    address = v9x_d3d_lock_address(
+        (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
+        data->bHasRect != 0ul ? data->rArea : 0);
+    if (address != 0ul) {
+        data->lpSurfData = address;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
@@ -3011,6 +3143,7 @@ static int v9x_note_engine_blt_flip_pending(V9X_D3D_BLT_FLIP_RECORD *record,
  * OBS capture showed half-built frames. So it waits for the flip, as a
  * Direct3D draw does (v9x_flip_wait_done), when the caller lets it wait;
  * otherwise it answers still drawing, which DDBLT_WAIT callers never see.
+ * The CPU's own copy and fill ask it as well (2026-12-29).
  * A wait that runs out goes ahead, as the draw rule does. 1 to go ahead,
  * 0 for DDERR_WASSTILLDRAWING. Every other destination is untouched.
  */
@@ -3219,6 +3352,8 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
         return &v9x_engine32_nv50;
     case V9X_DD_ENGINE_TYPE_GA102:
         return &v9x_engine32_ga102;
+    case V9X_DD_ENGINE_TYPE_GF100:
+        return v9x_gf108_offered() ? &v9x_engine32_gf108 : 0;
     case V9X_DD_ENGINE_TYPE_ATI_RV280:
         return &v9x_engine32_rv280;
     case V9X_DD_ENGINE_TYPE_NV34:
@@ -3253,11 +3388,15 @@ static int v9x_blt_engine_shows(const V9X_DDHAL_BLTDATA *data,
            v9x_d3d_ga102_show(source_offset, destination_offset);
 }
 
+/* blt_present.h's flags are the DirectDraw ones. */
+typedef char v9x_blt_assert_copy_flags[
+    V9X_BLT_COPY_FLAGS ==
+    (V9X_DDBLT_ASYNC | V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE |
+     V9X_DDBLT_ROP | V9X_DDBLT_WAIT | V9X_DDBLT_DONOTWAIT |
+     V9X_DDBLT_PRESENTATION | V9X_DDBLT_LAST_PRESENTATION) ? 1 : -1];
+
 static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
 {
-    const DWORD allowed = V9X_DDBLT_ROP | V9X_DDBLT_WAIT |
-                          V9X_DDBLT_DONOTWAIT | V9X_DDBLT_ASYNC |
-                          V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE;
     DWORD bytes_per_pixel;
     DWORD source_offset;
     DWORD destination_offset;
@@ -3269,7 +3408,8 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     const BYTE *source_base;
 
     data->ddRVal = V9X_DD_OK;
-    if ((data->dwFlags & ~allowed) != 0ul ||
+    if (!v9x_blt_copy_accepted(data->dwFlags, data->IsClipped,
+                               data->dwRectCnt) ||
         ((data->dwFlags & V9X_DDBLT_ROP) != 0ul &&
          data->bltFX.dwROP != V9X_DDROP_SRCCOPY) ||
         v9x_hal == 0 || (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
@@ -3306,6 +3446,12 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     }
     wait = (data->dwFlags &
             (V9X_DDBLT_ASYNC | V9X_DDBLT_DONOTWAIT)) == 0ul;
+    /* Read from the page leaving the screen, whose cursor is not part of
+     * the program's picture. Not waited for: a copy that only reads it never
+     * was, so the pointer is gone early here, not copied. */
+    if (source_offset == v9x_present_retiring) {
+        v9x_flip_cursor_settled();
+    }
     if (!keyed &&
         v9x_blt_engine_shows(data, source_offset, destination_offset)) {
         *engine_used = V9X_BLT_ENGINE_SHOWN;
@@ -3319,6 +3465,11 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         int sampled;
         V9X_D3D_BLT_FLIP_RECORD record;
 
+        /* No frame waits behind another in the card (blt_present.h). */
+        if (v9x_blt_copy_ends_frame(data->dwFlags) && !v9x_blt_drain(wait)) {
+            data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
         sampled = v9x_note_engine_blt_flip_pending(&record, V9X_D3D_BLT_COPY,
                                                    destination_offset,
                                                    source_offset);
@@ -3342,7 +3493,16 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         }
     }
 
-    if (!v9x_blt_drain(wait)) {
+    /*
+     * The guard the engine's copy has, for the same reason: this copy writes
+     * the released buffer too, and it is on screen until the flip is done.
+     * A keyed blit always comes this way. Slow reads hid it - 4% of
+     * Moorfrosch's blits met a pending flip, and 27% once they were fast,
+     * when its trucks began to flicker
+     * (docs\issues\2026-12-29-keyed-blits-read-video-memory-by-the-byte.md).
+     */
+    if (!v9x_blt_flip_guard(destination_offset, wait) ||
+        !v9x_blt_drain(wait)) {
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
@@ -3444,7 +3604,8 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
                                  bytes_per_pixel);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
-    if (!v9x_blt_drain(wait)) {
+    /* As the engine's fill: not into the buffer still on screen. */
+    if (!v9x_blt_flip_guard(offset, wait) || !v9x_blt_drain(wait)) {
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
@@ -3907,7 +4068,7 @@ int v9x_hal_tsc = 0;
 #define V9X_EFLAGS_ID   0x00200000ul
 #define V9X_CPUID1_TSC  0x00000010ul
 
-static int v9x_detect_tsc(void)
+static int v9x_detect_cpuid1(void)
 {
     DWORD original = v9x_read_eflags();
     DWORD toggled;
@@ -3918,10 +4079,24 @@ static int v9x_detect_tsc(void)
     if (((toggled ^ original) & V9X_EFLAGS_ID) == 0ul) {
         return 0;
     }
-    if (v9x_cpuid0_eax() < 1ul) {
-        return 0;
-    }
-    return (v9x_cpuid1_edx() & V9X_CPUID1_TSC) != 0ul;
+    return v9x_cpuid0_eax() >= 1ul;
+}
+
+static int v9x_detect_tsc(void)
+{
+    return v9x_detect_cpuid1() &&
+           (v9x_cpuid1_edx() & V9X_CPUID1_TSC) != 0ul;
+}
+
+int v9x_hal_stream_read = 0;
+
+/* The CPU has the instruction and Windows has SSE on. An older mini-VDD or
+ * 16-bit driver never sets the flag, and the DWORD reads stay. */
+static int v9x_detect_stream_read(void)
+{
+    return v9x_hal != 0 && (v9x_hal->fb.flags & V9X_DD_FB_OS_SSE) != 0ul &&
+           v9x_detect_cpuid1() &&
+           (v9x_cpuid1_ecx() & V9X_CPUID1_ECX_SSE41) != 0ul;
 }
 
 /*
@@ -3938,6 +4113,11 @@ static void v9x_withhold_caps(V9X_DD_SHARED *shared)
     DWORD withheld = ops != 0 && ops->caps_withheld != 0 ?
                      ops->caps_withheld() : 0ul;
 
+    /* The GT 630's engine, given up, leaves no table to ask. Nor is there
+     * one before the 16-bit side has mapped it, which takes nothing away. */
+    if (ops == 0 && v9x_gf108_failed()) {
+        withheld = V9X_DD_ENGINE_CAP_D3D;
+    }
     if ((shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D_SOFTWARE) !=
         0ul) {
         shared->caps_withheld = 0ul;
@@ -3984,6 +4164,7 @@ DWORD __stdcall DriverInit(DWORD context)
      * block the 16-bit side has just filled: the hold goes into it too. */
     v9x_present_publish_hold();
     v9x_hal_tsc = v9x_detect_tsc();
+    v9x_hal_stream_read = v9x_detect_stream_read();
     /* The fault filter, kept beneath the program's own (ddhal_watch.c), and
      * this process's watch record if it attached before any v9x_hal. */
     v9x_watch_install_filter();
@@ -4283,8 +4464,10 @@ BOOL __stdcall V9xHalEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
      * reserved at detach means the process is exiting, not FreeLibrary. */
     if (reason == DLL_PROCESS_ATTACH) {
         v9x_watch_attach(instance);
+        v9x_soft_rows_loading();
     } else if (reason == DLL_PROCESS_DETACH) {
         v9x_watch_detach(reserved != 0);
+        v9x_soft_rows_unloading(reserved != 0);
     }
     /* Keep the linker-visible reference to the build marker. */
     return v9x_hal_build_id[0] != '\0';

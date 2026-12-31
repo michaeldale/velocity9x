@@ -676,6 +676,18 @@ int v9x_vi_frame_done(DWORD cp_fence, DWORD dma_sequence)
     return v9x_vi_cp_fence_passed(cp_fence);
 }
 
+/* As v9x_vi_dma_idle does when the engine has gone idle: HDP's writes out,
+ * and its read cache dropped. For the page of a finished frame, while later
+ * work runs on. */
+void v9x_vi_frame_visible(void)
+{
+    if (!v9x_vi_validated()) {
+        return;
+    }
+    v9x_vi_hdp_flush();
+    v9x_vi_write32(V9X_VI_HDP_DEBUG0, 1ul);
+}
+
 /* The heap's GPU address, once the engine is validated, for the scanout
  * controller (eg_scanout.c): the carve-out's high half and the heap's low
  * half. */

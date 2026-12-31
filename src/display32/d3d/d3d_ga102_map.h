@@ -21,7 +21,7 @@
  * what the 2D class needs of the source of a copy. */
 #define V9X_D3D_GA102_PITCH_ALIGN    128ul
 #define V9X_D3D_GA102_SURFACE_ALIGN  256ul
-#define V9X_D3D_GA102_TEXTURE_SIDE_MAX 2048ul
+#define V9X_D3D_GA102_TEXTURE_SIDE_MAX 4096ul
 
 /* The bound texture as d3d_ga102.c resolved it: format V9X_GA102_D3D_TEX_*,
  * level 0's size, its row pitch in bytes and its address as the channel
@@ -39,6 +39,10 @@ typedef struct v9x_d3d_ga102_texture {
     v9x_u32 tiled_address;
     v9x_u32 tiled_levels;
     v9x_u32 tiled_block;
+    /* A cube map, its tiled copy all six faces'. */
+    v9x_u32 cube;
+    /* A volume's slices, its tiled copy v9x_ga102_d3d_volume's; else 0. */
+    v9x_u32 depth;
 } V9X_D3D_GA102_TEXTURE;
 
 /* Where the draw goes: the tiled copy of its target, and the tiled Z when
@@ -46,7 +50,7 @@ typedef struct v9x_d3d_ga102_texture {
 typedef struct v9x_d3d_ga102_view {
     struct v9x_ga102_d3d_surface colour;
     struct v9x_ga102_d3d_surface zeta;
-    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for ZF32 */
+    v9x_u32 zeta_bytes;      /* 2 for Z16, 4 for S8Z24 */
     v9x_u32 with_zeta;
 } V9X_D3D_GA102_VIEW;
 
@@ -58,7 +62,8 @@ typedef struct v9x_d3d_ga102_view {
 #define V9X_D3D_GA102_REFUSE_BLEND           4ul
 #define V9X_D3D_GA102_REFUSE_ALPHA_FUNC      5ul
 #define V9X_D3D_GA102_REFUSE_DEPTH_SURFACE   6ul
-#define V9X_D3D_GA102_REFUSE_STENCIL         7ul  /* the Z buffer has none */
+/* The Z buffer has no stencil, or a state is not one of Direct3D's. */
+#define V9X_D3D_GA102_REFUSE_STENCIL         7ul
 #define V9X_D3D_GA102_REFUSE_COLOR_KEY       8ul
 #define V9X_D3D_GA102_REFUSE_TEXTURE_FORMAT  9ul
 #define V9X_D3D_GA102_REFUSE_TEXTURE_SHAPE   10ul
@@ -84,6 +89,15 @@ v9x_u32 v9x_d3d_ga102_map_draw(const V9X_R3D_DRAW *draw,
                                v9x_u32 *headers, v9x_u32 *samplers);
 
 /*
+ * One texture alone, a pixel shader's stage: sampler's state and the
+ * surface resolved as texture, into their two table entries. The signed
+ * formats are taken here only. A V9X_D3D_GA102_REFUSE_* reason.
+ */
+v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
+                                  const V9X_D3D_GA102_TEXTURE *texture,
+                                  v9x_u32 *header, v9x_u32 *words);
+
+/*
  * One triangle as the engine should get it. width and height are unit 0's
  * texture when it is point-sampled, else 0. Only a triangle whose corners
  * share one 1/w is changed: 1/w becomes 1, and a coordinate that starts and
@@ -96,5 +110,18 @@ void v9x_d3d_ga102_screen_triangle(V9X_R3D_VERTEX *out,
 /* A Z buffer's cell as the HAL composes it, of 2 bytes or 4 (the low 24
  * bits), as the bits of the float the tiled Z holds. */
 v9x_u32 v9x_d3d_ga102_depth_bits(v9x_u32 value, v9x_u32 cell_bytes);
+
+/* A V9X_R3D_FORMAT_* target as the engine draws it, a state's
+ * target_format; V9X_GA102_D3D_TEX_NONE for one it does not. */
+v9x_u32 v9x_d3d_ga102_target_format(v9x_u32 format);
+
+/* A pixel as the HAL packs a clear's, R5G6B5 of 2 bytes or A8R8G8B8 of 4,
+ * as red, green, blue and alpha, floats' bits. */
+void v9x_d3d_ga102_clear_colour(v9x_u32 pixel, v9x_u32 bytes, v9x_u32 *rgba);
+
+/* The V9X_GA102_D3D_CLEAR_* parts of a cell that mask's bits are, 0 for all
+ * of it: a 32-bit cell's depth is its low 24 bits, its stencil the top
+ * byte. 0 for a mask that is part of either. */
+v9x_u32 v9x_d3d_ga102_fill_parts(v9x_u32 mask, v9x_u32 cell_bytes);
 
 #endif

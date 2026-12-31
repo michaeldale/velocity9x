@@ -51,11 +51,24 @@
  * when the pointer was missing from more than one frame in ten, STALE when
  * an earlier frame's colour was left around it as often, CURSOR otherwise.
  *
+ * Case640Moves is FS98 with its menu open on the same card (2026-12-29): the
+ * program holds the screen, its picture is in the frame buffer only, and
+ * nothing draws while the pointer goes a few pixels at a time. The DIB
+ * Engine saves and puts back a block wider than the pointer, and what the
+ * driver had not read back of it came onto the screen. The primary is filled
+ * once the window's repaint is over, so the shadow still holds the window;
+ * the pointer crosses a field in rows and leaves it, and every pixel of the
+ * field has to be the fill again. Verdict PATCHES when one is not, CLEAN
+ * otherwise, and NOT-TESTED when the shadow held the fill already, or there
+ * is no shadow: then nothing old could have come out. It runs before every
+ * other case: on an HP t630 GDI had the screen again (ShadowHold 0) from the
+ * second case on, and the shadow is then kept in step (2026-12-29).
+ *
  * Writes C:\V9XDIAG\V9XCURSQ.INI (one section a case, the shadow's event
  * log before and after) and, for each case with differing pixels, the box
  * eight times enlarged as C:\V9XDIAG\V9XCSQ<n>.PPM. 16 bpp only. Result is
- * PASS when no case reads SQUARE, TRAIL, HIDDEN or STALE (Case640Copy
- * aside), FAIL when one does.
+ * PASS when no case reads SQUARE, TRAIL, HIDDEN, STALE or PATCHES
+ * (Case640Copy aside), FAIL when one does.
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -99,6 +112,17 @@
  * when Blt returns, as behind a 3D frame. One fill was too quick: the
  * pointer stayed in 120 of 120 frames (HD 7570, 2026-12-28). */
 #define V9X_CSQ_COPY_FILLS 48ul
+/* Case640Moves: the field the pointer crosses, its rows and its steps. Far
+ * from where the pointer waits, V9X_CSQ_MOVES_PARK_*: the first lift puts
+ * back what lay under it before the fill. */
+#define V9X_CSQ_MOVES_LEFT 40l
+#define V9X_CSQ_MOVES_TOP 40l
+#define V9X_CSQ_MOVES_ROWS 4l
+#define V9X_CSQ_MOVES_ROW_HEIGHT 40l
+#define V9X_CSQ_MOVES_STEPS 50l
+#define V9X_CSQ_MOVES_STEP 5l
+#define V9X_CSQ_MOVES_PARK_X 520l
+#define V9X_CSQ_MOVES_PARK_Y 400l
 
 typedef HRESULT (WINAPI *V9X_CSQ_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
@@ -1657,6 +1681,129 @@ static void v9x_csq_copy_case(LPDIRECTDRAW dd, const char *section,
     IDirectDrawSurface_Release(primary);
 }
 
+/* Pixels of the field Case640Moves crosses that are not `fill`, in the
+ * frame buffer or the shadow at `base`. The field takes in the DIB Engine's
+ * block round every place of the pointer. */
+static DWORD v9x_csq_moves_other(const V9X_DD_SHARED *shared, DWORD base,
+                                 DWORD fill)
+{
+    LONG right = V9X_CSQ_MOVES_LEFT +
+                 V9X_CSQ_MOVES_STEPS * V9X_CSQ_MOVES_STEP +
+                 V9X_CSQ_CURSOR_CELL + 16l;
+    LONG bottom = V9X_CSQ_MOVES_TOP +
+                  V9X_CSQ_MOVES_ROWS * V9X_CSQ_MOVES_ROW_HEIGHT +
+                  V9X_CSQ_CURSOR_CELL;
+    DWORD other = 0ul;
+    LONG row;
+    LONG column;
+
+    for (row = V9X_CSQ_MOVES_TOP - 16l; row < bottom; ++row) {
+        const WORD *from =
+            (const WORD *)(base + (DWORD)row * shared->fb.pitch);
+
+        for (column = V9X_CSQ_MOVES_LEFT - 16l; column < right; ++column) {
+            if (from[column] != (WORD)fill) {
+                ++other;
+            }
+        }
+    }
+    return other;
+}
+
+/* Small moves over a picture the shadow has not got; see the head of this
+ * file. */
+static void v9x_csq_moves_case(LPDIRECTDRAW dd, const char *section)
+{
+    const V9X_DD_SHARED *shared;
+    LPDIRECTDRAWSURFACE primary = 0;
+    DDSURFACEDESC desc;
+    DDPIXELFORMAT format;
+    HRESULT hr;
+    DWORD fill;
+    DWORD frame;
+    DWORD old;
+    DWORD before;
+    DWORD after;
+    LONG row;
+    LONG step;
+
+    WritePrivateProfileStringA(section, 0, 0, V9X_CSQ_PATH);
+    hr = IDirectDraw_SetDisplayMode(dd, 640ul, 480ul, 16ul);
+    v9x_csq_hr(section, "SetModeHr", hr);
+    if (hr != DD_OK) {
+        v9x_csq_text(section, "Verdict", "NO-MODE");
+        return;
+    }
+    v9x_csq_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS;
+    desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    hr = IDirectDraw_CreateSurface(dd, &desc, &primary, 0);
+    v9x_csq_hr(section, "CreateHr", hr);
+    if (hr != DD_OK) {
+        v9x_csq_text(section, "Verdict", "NO-SURFACE");
+        return;
+    }
+    v9x_csq_zero(&format, sizeof(format));
+    format.dwSize = sizeof(format);
+    IDirectDrawSurface_GetPixelFormat(primary, &format);
+    fill = format.dwGBitMask == 0x03e0ul ? V9X_CSQ_FILL_555
+                                         : V9X_CSQ_FILL_565;
+    shared = v9x_csq_shared();
+    if (shared == 0 || shared->fb.linear_base == 0ul ||
+        shared->fb.bits_per_pixel != 16ul) {
+        IDirectDrawSurface_Release(primary);
+        v9x_csq_text(section, "Verdict", "NO-SHARED");
+        return;
+    }
+
+    SetCursorPos((int)V9X_CSQ_MOVES_PARK_X, (int)V9X_CSQ_MOVES_PARK_Y);
+    for (frame = 0ul; frame < V9X_CSQ_STILL_SETTLE; ++frame) {
+        v9x_csq_pump();
+        v9x_csq_fill(primary, fill);
+        Sleep(16ul);
+    }
+    /* A fill may still be queued: the case reads through the flat address. */
+    Sleep(250ul);
+    before = v9x_csq_moves_other(shared, shared->fb.linear_base, fill);
+    old = shared->shadow_linear != 0ul ?
+              v9x_csq_moves_other(shared, shared->shadow_linear, fill) : 0ul;
+
+    for (row = 0l; row < V9X_CSQ_MOVES_ROWS; ++row) {
+        for (step = 0l; step < V9X_CSQ_MOVES_STEPS; ++step) {
+            LONG along = (row & 1l) != 0l ? V9X_CSQ_MOVES_STEPS - step : step;
+
+            SetCursorPos((int)(V9X_CSQ_MOVES_LEFT +
+                               along * V9X_CSQ_MOVES_STEP),
+                         (int)(V9X_CSQ_MOVES_TOP +
+                               row * V9X_CSQ_MOVES_ROW_HEIGHT + step / 3l));
+            v9x_csq_pump();
+            Sleep(8ul);
+        }
+    }
+    SetCursorPos((int)V9X_CSQ_MOVES_PARK_X, (int)V9X_CSQ_MOVES_PARK_Y);
+    v9x_csq_pump();
+    Sleep(250ul);
+    after = v9x_csq_moves_other(shared, shared->fb.linear_base, fill);
+
+    v9x_csq_uint(section, "ShadowHold", shared->shadow_hold);
+    v9x_csq_uint(section, "CursorShown", shared->flip_cursor.shown);
+    v9x_csq_uint(section, "Moves",
+                 (DWORD)(V9X_CSQ_MOVES_ROWS * V9X_CSQ_MOVES_STEPS));
+    v9x_csq_uint(section, "OldInShadow", old);
+    v9x_csq_uint(section, "OtherBefore", before);
+    v9x_csq_uint(section, "OtherAfter", after);
+    if (before != 0ul || old == 0ul) {
+        v9x_csq_text(section, "Verdict", "NOT-TESTED");
+    } else if (after != 0ul) {
+        v9x_csq_text(section, "Verdict", "PATCHES");
+        v9x_csq_copy_bad = 1;
+    } else {
+        v9x_csq_text(section, "Verdict", "CLEAN");
+    }
+    IDirectDrawSurface_Release(primary);
+}
+
 void __stdcall V9xCursorSquareProbeEntry(void)
 {
     V9X_CSQ_CREATE create;
@@ -1731,6 +1878,7 @@ void __stdcall V9xCursorSquareProbeEntry(void)
         ExitProcess(1u);
     }
 
+    v9x_csq_moves_case(dd, "Case640Moves");
     v9x_csq_copy_case(dd, "Case640CopyClipOne", "Case640CopyClipOneLog", 1,
                       1ul);
     v9x_csq_copy_case(dd, "Case640CopyClip", "Case640CopyClipLog", 1,

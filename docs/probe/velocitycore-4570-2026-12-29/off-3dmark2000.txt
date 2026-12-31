@@ -1,0 +1,22 @@
+started=True after 2 input(s)
+tick=184682 flips=7 draws=558
+tick=189888 flips=11 draws=1034
+tick=194739 flips=13 draws=1263
+tick=200265 flips=17 draws=1543
+tick=205403 flips=19 draws=1783
+tick=210114 flips=22 draws=2105
+tick=215468 flips=27 draws=2295
+tick=220365 flips=29 draws=2635
+tick=224905 flips=31 draws=3079
+tick=230304 flips=34 draws=3379
+tick=235153 flips=36 draws=3646
+tick=239916 flips=39 draws=3865
+tick=244568 flips=41 draws=4193
+tick=249254 flips=43 draws=4484
+tick=253806 flips=47 draws=4685
+tick=259151 flips=48 draws=4861
+tick=263625 flips=50 draws=5204
+tick=268026 flips=51 draws=5489
+tick=272832 flips=52 draws=5650
+tick=277502 flips=54 draws=5839
+tick=282021 flips=55 draws=5998

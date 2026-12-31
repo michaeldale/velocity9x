@@ -29,6 +29,8 @@
 #include "velocity9x/vi_shader.h"
 #include "../../src/display32/d3d/d3d_ps.h"
 #include "svga_ps_check.h"
+#include "ga102_ps20_check.h"
+#include "ts_ps20_check.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
  * effects.ps1), so the host runs the tokens the card row draws. */
@@ -661,11 +663,14 @@ static void check_rewrites(const char *name, v9x_u32 words, int *bad)
  * a quad at a time, in the model. tol bounds oC0; expect_killed_some asks
  * that the inputs kill some pixels and not all.
  */
+static const v9x_u32 ps_temps_past_12[];
+
 static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                   float tol, v9x_u32 expect_killed_some)
 {
     struct v9x_vi_ps20_desc desc;
     struct v9x_vi_ps20_info info;
+    struct v9x_ts_ps20_case with;
     v9x_status status;
     v9x_u32 q;
     v9x_u32 lane;
@@ -725,11 +730,12 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         return;
     }
     last_info = info;
-    /* At least the fixed VGPRs; more only for 3.0's r12 up, as far as
+    /* At least the fixed VGPRs; more only for r12 up, as far as
      * the highest. The table is the base one unless c32 up is read. */
     CHECK(info.vgprs >= V9X_VI_PS20_VGPRS &&
           info.vgprs <= V9X_VI_PS20_VGPRS30 &&
-          (program.major == 3ul || info.vgprs == V9X_VI_PS20_VGPRS));
+          (program.major == 3ul || tokens == ps_temps_past_12 ||
+           info.vgprs == V9X_VI_PS20_VGPRS));
     CHECK(info.table_dwords == V9X_VI_PS20_TABLE_DWORDS ||
           (program.major == 3ul &&
            info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS));
@@ -823,6 +829,22 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             ++failures;
             return;
         }
+        /* And as TeraScale's words (ts_ps20_check.h). */
+        with.unbound = unbound_on;
+        with.fog = fog_on;
+        with.texel = texel;
+        with.tolerance = tol;
+        for (c = 0ul; c < 3ul; ++c) {
+            with.fog_rgb[c] = fog_rgb[c];
+        }
+        for (lane = 0ul; lane < LANES; ++lane) {
+            with.fog_factor[lane] = attribute(q * LANES + lane,
+                                              ATTRIBUTES - 1ul, 0ul);
+        }
+        failures += v9x_ts_check_ps20(name, &program, &constants, &quad,
+                                      &result, &with);
+        failures += v9x_ga102_check_ps20(name, &program, &constants, &quad,
+                                         &result, &with);
 
         /* The model runs the quad at once. In the second quad lane 3 is
          * a helper: not a pixel, so never exported, but run in
@@ -1046,6 +1068,23 @@ static const v9x_u32 ps_arithmetic[] = {
     OP(MAD, 4), DST(R, 7, 0xf), SRC(R, 6, XYZW), SRC(C, 1, XYZW), SRC(R, 7, XYZW),
     OP(SUB, 3), DST(R, 7, 0x3) | SAT, SRC(R, 7, XYZW), SRC(T, 0, WWWW),
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 7, XYZW),
+    END
+};
+
+/* A shader marked 2.0 with more than r0-r11, as Portal's are where the caps
+ * offer 32 (docs\issues\2026-12-30-portal-pixel-shaders-refused.md). */
+static const v9x_u32 ps_temps_past_12[] = {
+    PS(2, 0),
+    DEF(0, F1, F2, F3, F4),
+    DEF(1, FHALF, FMQ, F3Q, FM2),
+    DCL(T, 0), DCL(T, 1),
+    OP(ADD, 3), DST(R, 12, 0xf), SRC(T, 0, XYZW), SRC(C, 0, XYZW),
+    OP(MUL, 3), DST(R, 15, 0xf), SRC(T, 1, XYZW), SRC(C, 1, WZYX),
+    OP(DP3, 3), DST(R, 13, 0x8), SRC(R, 12, XYZW), SRC(R, 15, XYZW),
+    OP(MOV, 2), DST(R, 13, 0x7), SRC(R, 12, YZWX),
+    OP(MAD, 4), DST(R, 31, 0xf), SRC(R, 13, XYZW), SRC(C, 1, XYZW), SRC(R, 15, XYZW),
+    OP(SUB, 3), DST(R, 3, 0xf), SRC(R, 31, XYZW), SRC(R, 12, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 3, XYZW),
     END
 };
 
@@ -2312,6 +2351,7 @@ unsigned int v9x_run_vi_ps20_tests(void)
 
     CHECK_PS("arithmetic", ps_arithmetic, TOLERANCE, 0ul);
     CHECK_PS("dots", ps_dots, TOLERANCE, 0ul);
+    CHECK_PS("2.0 with r12 to r31", ps_temps_past_12, TOLERANCE, 0ul);
     CHECK_PS("aliasing", ps_aliasing, TOLERANCE, 0ul);
     CHECK_PS("matrices", ps_matrices, TOLERANCE, 0ul);
     CHECK_PS("transcendental", ps_transcendental, LOOSE, 0ul);

@@ -274,12 +274,19 @@ $glideLines += @(
     'GMA 950. It is not supported on the Intel HD Graphics 4600: draws with a'
     'depth buffer are refused there.'
 )
+# What only one family's owners must do, such as files they fetch themselves
+# (Package.InstallNotes, optional). Nothing, not an empty line, without it.
+$familyNoteLines = @()
+if ($familyManifest.Package.ContainsKey('InstallNotes')) {
+    $familyNoteLines = @('') + @($familyManifest.Package.InstallNotes)
+}
 $installLines = Get-Content -LiteralPath $installSource | ForEach-Object {
     switch ($_) {
         '@FAMILY_SUMMARY@' { $familySummaryLines }
         '@MODEL_SELECTION@' { $modelLines }
         '@MODES_AFTER_FIRST_BOOT@' { $modesLines }
         '@GLIDE@' { $glideLines }
+        '@FAMILY_NOTES@' { $familyNoteLines }
         default { $_ -replace '@DEFAULT_MODE@', $defaultModeText }
     }
 }

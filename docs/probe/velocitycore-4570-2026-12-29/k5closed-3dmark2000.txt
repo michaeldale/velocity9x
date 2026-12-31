@@ -1,0 +1,18 @@
+started=True after 1 input(s)
+tick=51335 flips=6 draws=365
+tick~51335 windows: *3DMark - Display Window | Program Manager
+tick=54530 flips=12 draws=1064
+tick~54530 windows: *3DMark - Display Window | 3DMark2000 Pro - Untitled | Program Manager
+tick=58000 flips=19 draws=1958
+tick=61522 flips=26 draws=2817
+tick=64540 flips=32 draws=3307
+tick~64540 windows: *3DMark - Display Window | Program Manager
+tick=67639 flips=38 draws=3876
+tick~67639 windows: *3DMark - Display Window | 3DMark2000 Pro - Untitled | Program Manager
+tick=71270 flips=45 draws=4483
+tick=74817 flips=51 draws=5027
+tick~74817 windows: 3DMark2000 Pro - Untitled | Program Manager
+tick=77440 flips=115 draws=5146
+tick~77440 windows: *3DMark Information | 3DMark2000 Pro - Untitled | Program Manager
+tick=78665 flips=115 draws=5146
+tick=79893 flips=115 draws=5146

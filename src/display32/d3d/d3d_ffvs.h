@@ -10,8 +10,13 @@
  * c90 (V9X_D3D_FFVS_DEF_FIRST). Its inputs are declared by usage, so a
  * declaration maps them (v9x_vp_vs_inputs): v0 POSITION, v1 NORMAL, v2
  * COLOR0, v3 COLOR1, v4 TEXCOORD0, v5 TEXCOORD1, each only when the key
- * reads it. Its outputs are oPos, oD0, oD1 (each colour clamped to 0..1),
- * oT0-oT1 and oFog (1 when the key has no fog).
+ * reads it; a wide key (V9X_R3D_TNL_WIDE) has v6 and v7 for sets 2 and 3
+ * too, and one with sized points v8 PSIZE. Its outputs are oPos, oD0, oD1
+ * (each colour clamped to 0..1), oT0-oT1 or oT0-oT3, a set passed or
+ * generated from the eye position, normal or reflection, oFog (1 when the
+ * key has no fog) and oPts, not held to its bounds, which the engine does.
+ * The key's texture_divide is applied only where sets asks: elsewhere the
+ * pixel shader divides.
  *
  * Lighting is Direct3D's (MODEL_D3D7): point, spot and directional lights,
  * material sources, specular, a local or infinite viewer, normalisation.
@@ -31,11 +36,30 @@
 /* Instructions the longest key takes, with room. */
 #define V9X_D3D_FFVS_INSTS     384u
 
-/* key into program (its inst pointing at room for V9X_D3D_FFVS_INSTS).
+/* Where each unit's set comes from when it is not generated: the TEXCOORD
+ * usage index, and the components it has, 1 to 4. Short of four it goes
+ * through a matrix with a 1 after the last and zeros after that, as
+ * Direct3D extends it (d3d_tnl_cpu.c's rule): two components take their
+ * offset from the matrix's third row. */
+#define V9X_D3D_FFVS_SETS_MOST 4u
+
+typedef struct v9x_d3d_ffvs_sets {
+    v9x_u32 set[V9X_D3D_FFVS_SETS_MOST];
+    v9x_u32 floats[V9X_D3D_FFVS_SETS_MOST];
+    v9x_u32 divide;         /* 1: by the key's texture_divide, a vertex */
+} V9X_D3D_FFVS_SETS;
+
+/* The input a unit's set is in, and the point size. */
+#define V9X_D3D_FFVS_V_TEXTURE(unit) (4u + (unit))
+#define V9X_D3D_FFVS_V_PSIZE         8u
+
+/* key into program (its inst pointing at room for V9X_D3D_FFVS_INSTS), its
+ * coordinates from sets; null is unit n from set n, four components.
  * V9X_STATUS_OK, or V9X_STATUS_UNSUPPORTED for a key this does not build
  * (OpenGL's model or two-sided lighting, or one that fails
  * v9x_r3d_tnl_key_check). */
 v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
+                              const V9X_D3D_FFVS_SETS *sets,
                               V9X_SM_PROGRAM *program);
 
 #endif

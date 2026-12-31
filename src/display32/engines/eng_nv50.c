@@ -261,15 +261,16 @@ static int v9x_nv50_replay(const struct v9x_nv50_init_list *list)
 
 /*
  * The G96's core and shader clocks from POST's 400/800 MHz to the VBIOS's
- * level 3, 550/1400 (nv50_clk.h, docs\decisions\
+ * level 3 (nv50_clk.h, docs\decisions\
  * 2026-11-28-g96-clocks-measured.md). Run before the channel exists, so
  * nothing is on PFIFO while the script blocks it. Any other chip or clock
- * state, or a VBIOS whose level 3 is not 550/1400, gets an empty list.
+ * state, or a voltage below that level's, gets an empty list.
  * Returns 0 only when the sequencer never finished, which gives the
  * bring-up up.
  */
 static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
                                  const struct v9x_nv50_perf_level *level,
+                                 const struct v9x_nv50_volt *volt,
                                  DWORD rom_access, const char *result);
 
 /* The G96's chipset, the one the clock record is written for. */
@@ -314,8 +315,10 @@ static int v9x_nv50_reclock(DWORD chipset)
 {
     struct v9x_nv50_clk_input input;
     struct v9x_nv50_perf_level level;
+    struct v9x_nv50_volt volt;
     struct v9x_nv50_prom_cursor cursor;
     struct v9x_nv50_init_list list;
+    v9x_u32 gpio[V9X_NV50_GPIO_REGS];
     v9x_u32 count = 0ul;
     DWORD rom_access;
     int ran;
@@ -331,6 +334,9 @@ static int v9x_nv50_reclock(DWORD chipset)
     input.gpio_0_7 = v9x_nv50_read32(V9X_NV50_CLK_GPIO_0_7);
     input.level3_core_khz = 0ul;
     input.level3_shader_khz = 0ul;
+    input.level3_uv = 0ul;
+    input.now_uv = 0ul;
+    input.volt_fixed = 0ul;
     if (chipset != V9X_NV50_CHIPSET_G96) {
         return 1;
     }
@@ -340,6 +346,16 @@ static int v9x_nv50_reclock(DWORD chipset)
     level.core_khz = 0ul;
     level.shader_khz = 0ul;
     level.memory_khz = 0ul;
+    level.microvolts = 0ul;
+    volt.found = 0ul;
+    volt.version = 0ul;
+    volt.gpio_version = 0ul;
+    volt.fixed = 0ul;
+    volt.vid_wanted = 0ul;
+    volt.vid_mask = 0ul;
+    volt.vid0_entry = 0ul;
+    volt.vid = 0ul;
+    volt.microvolts = 0ul;
     rom_access = v9x_nv50_read32(V9X_NV50_PBUS_ROM);
     if ((rom_access & V9X_NV50_PBUS_ROM_SHADOW) == 0ul) {
         cursor.at = 0ul;
@@ -347,22 +363,33 @@ static int v9x_nv50_reclock(DWORD chipset)
         cursor.valid = 0ul;
         (void)v9x_nv50_perf_level3(v9x_nv50_prom_read8, &cursor,
                                    V9X_NV50_PROM_BYTES, &level);
+        gpio[0] = input.gpio_0_7;
+        gpio[1] = v9x_nv50_read32(V9X_NV50_GPIO_REG_8_15);
+        gpio[2] = v9x_nv50_read32(V9X_NV50_GPIO_REG_16_23);
+        gpio[3] = v9x_nv50_read32(V9X_NV50_GPIO_REG_24_31);
+        (void)v9x_nv50_volt_read(v9x_nv50_prom_read8, &cursor,
+                                 V9X_NV50_PROM_BYTES, gpio, &volt);
     }
     if (level.found != 0ul) {
         input.level3_core_khz = level.core_khz;
         input.level3_shader_khz = level.shader_khz;
+        input.level3_uv = level.microvolts;
     }
+    if (volt.found != 0ul) {
+        input.now_uv = volt.microvolts;
+    }
+    input.volt_fixed = volt.fixed;
 
     if (v9x_nv50_clk_build(&input, v9x_nv50_ops, V9X_NV50_INIT_OPS_MAX,
                            &count) != V9X_STATUS_OK || count == 0ul) {
-        v9x_nv50_write_clock(&input, &level, rom_access, "kept");
+        v9x_nv50_write_clock(&input, &level, &volt, rom_access, "kept");
         return 1;
     }
     list.count = count;
     list.fifo_end = count;
     list.gr_end = count;
     ran = v9x_nv50_replay(&list);
-    v9x_nv50_write_clock(&input, &level, rom_access,
+    v9x_nv50_write_clock(&input, &level, &volt, rom_access,
                          ran ? "raised" : "sequencer-timeout");
     return ran;
 }
@@ -514,9 +541,11 @@ static void v9x_nv50_clock_khz(HANDLE file, const char *key, DWORD value)
 
 static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
                                  const struct v9x_nv50_perf_level *level,
+                                 const struct v9x_nv50_volt *volt,
                                  DWORD rom_access, const char *result)
 {
     HANDLE file;
+    v9x_u32 allows = v9x_nv50_clk_voltage(before);
     struct v9x_nv50_clk_regs regs;
     struct v9x_nv50_clk_khz was;
     struct v9x_nv50_clk_khz now;
@@ -575,6 +604,21 @@ static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
     v9x_nv50_clock_khz(file, "PerfCoreKHz=", level->core_khz);
     v9x_nv50_clock_khz(file, "PerfShaderKHz=", level->shader_khz);
     v9x_nv50_clock_khz(file, "PerfMemoryKHz=", level->memory_khz);
+    /* Why a card kept its clocks: the voltage, and what it was read from. */
+    v9x_nv50_fault_text(file, "Voltage=");
+    v9x_nv50_fault_text(file,
+                        allows == V9X_NV50_CLK_VOLT_OK ? "ok" :
+                        allows == V9X_NV50_CLK_VOLT_LOW ? "low" : "unknown");
+    v9x_nv50_fault_text(file, "\r\n");
+    v9x_nv50_clock_khz(file, "PerfMicrovolts=", level->microvolts);
+    v9x_nv50_clock_khz(file, "Microvolts=", volt->microvolts);
+    v9x_nv50_fault_hex(file, "VoltVersion=", volt->version);
+    v9x_nv50_fault_hex(file, "GpioVersion=", volt->gpio_version);
+    v9x_nv50_fault_hex(file, "VoltFixed=", volt->fixed);
+    v9x_nv50_fault_hex(file, "VidWanted=", volt->vid_wanted);
+    v9x_nv50_fault_hex(file, "VidMask=", volt->vid_mask);
+    v9x_nv50_fault_hex(file, "Vid=", volt->vid);
+    v9x_nv50_fault_hex(file, "Vid0Entry=", volt->vid0_entry);
     v9x_nv50_fault_hex(file, "RomAccess=", rom_access);
     v9x_nv50_fault_hex(file, "Straps=", regs.straps);
     v9x_nv50_fault_hex(file, "MpllCtrl=", regs.mpll_ctrl);
@@ -977,10 +1021,10 @@ static int v9x_nv50_can_blt(void)
  *
  * The extended registers are opened with CR3F = 57h and CR3F is written
  * back as it read, as the VBIOS's int 10h entry does. Low byte first, as
- * the RIVA path writes it. The retrace is the VGA status port's (3DAh
- * bit 3, 60 Hz on W9QI0DAD), which the core's default timing uses; whether
- * the emulation latches the start at the retrace, as VGA does, or applies
- * it at once is not measured, and under the second this tears.
+ * the RIVA path writes it. When the flip is over is v9x_nv50_in_vblank's
+ * to say, not the VGA status port's. The start is taken at the head's own
+ * blank, by inference: GitHub 100's strip was the old page, cleared, and
+ * not the new one.
  *
  * The GT 630 (GF100) flips here too: its VBIOS writes the same registers
  * behind the same lock (4F07h's writer at C000:637C). So
@@ -999,6 +1043,35 @@ int v9x_nv50_scanout_active(void)
         return 0;
     }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;
+}
+
+/*
+ * Whether the scanout is between two pictures. On the Tesla cards by the
+ * head's own line counter: the VGA status port's retrace ends some 40
+ * lines before the picture does there (nv50_crtc.h). The first head whose
+ * words describe a running frame is asked; with two monitors on, that is
+ * head 0, whichever of them the port follows. No such head, or another
+ * engine: the port, as before. The GT 630 and the RTX 3080 may have the
+ * same early retrace; neither has been measured.
+ */
+int v9x_nv50_in_vblank(void)
+{
+    DWORD head;
+    v9x_u32 state;
+
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_NV50) {
+        for (head = 0ul; head < V9X_NV50_HEAD_COUNT; ++head) {
+            state = v9x_nv50_head_line_state(
+                v9x_nv50_read32(V9X_NV50_HEAD_BLANK_END(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_BLANK_START(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_TOTAL(head)),
+                v9x_nv50_read32(V9X_NV50_HEAD_LINE(head)));
+            if (state != V9X_NV50_LINE_UNKNOWN) {
+                return state == V9X_NV50_LINE_BLANK;
+            }
+        }
+    }
+    return v9x_vga_in_vblank();
 }
 
 int v9x_nv50_set_display_start(DWORD byte_offset)

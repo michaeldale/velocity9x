@@ -1,0 +1,150 @@
+Target=640x480x16 dx9 hal
+Cases=BEAC4D82 count=749 model=1
+broken=126
+correct=350
+hangs=10
+not-applicable=261
+state-leak=2
+broken: unexplained (48)
+  F9-HQTN8314  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP
+  F9-PAJ0Q70N  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-X
+  F9-WN4SQRKN  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y
+  F9-T5YVB8WB  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y
+  F9-P46M8F5A  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z
+  F9-WZTX3GR0  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z
+  F9-GMXR61PG  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-4X095QQM  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-8XK1ZQVV  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-TJDQ7WN9  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-YYYBZSVA  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-FZ6YWSYJ  cube: kind=CUBE fmt=DXT1 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-2H4SP577  cube: kind=CUBE fmt=DXT1 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68
+  F9-38YMF4V4  cube: kind=CUBE fmt=DXT1 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=-Y
+  F9-Z2QGH4FP  cube: kind=CUBE fmt=DXT1 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=+Z
+  F9-R878978V  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP
+  F9-WCZ986X4  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-X
+  F9-WZAGMVK6  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y
+  F9-NAP50SR0  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y
+  F9-0R56D7NJ  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z
+  F9-J5WVV6DF  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z
+  F9-C6DRKW7T  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-C671DMN2  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-KNJMED44  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-H65D6CEV  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-6YQXBCRF  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-24J4B53Z  cube: kind=CUBE fmt=DXT3 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-0BT2EPQ9  cube: kind=CUBE fmt=DXT3 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68
+  F9-SG8CBTYH  cube: kind=CUBE fmt=DXT3 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=-Y
+  F9-YXZ31Y9Q  cube: kind=CUBE fmt=DXT3 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=+Z
+  F9-ZW8S6B4Q  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP
+  F9-R27QCBM1  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-X
+  F9-B8ZAAMDR  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y
+  F9-F27528GF  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y
+  F9-WQ9ZET0B  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z
+  F9-125Y9WKQ  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z
+  F9-X23WPVY7  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-EQG1F3ZP  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-EWFXJCMD  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-TZP9T9S2  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-ZWFMDN2Q  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-X8N7FP2G  cube: kind=CUBE fmt=DXT5 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-461AHC1P  cube: kind=CUBE fmt=DXT5 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68
+  F9-W0QBCRH7  cube: kind=CUBE fmt=DXT5 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=-Y
+  F9-5H7G15VY  cube: kind=CUBE fmt=DXT5 size=256x256 levels=9 mip=POINT address=CLAMP,CLAMP u=32,68 v=32,68 face=+Z
+  F9-1GFA8AP6  cube: kind=CUBE fmt=DXT1 address=CLAMP,CLAMP face=-Y
+  F9-RNC1F4KH  cube: kind=CUBE fmt=DXT3 address=CLAMP,CLAMP face=-Y
+  F9-4YDFQM4E  cube: kind=CUBE fmt=DXT5 address=CLAMP,CLAMP face=-Y
+broken: mip=off (45)
+  F9-63PDTJ1Q  format: fmt=DXT1 levels=7 mip=POINT u=16,34 v=16,34
+  F9-CH1BGVFW  format: fmt=DXT1 levels=7 mip=POINT u=32,68 v=32,68
+  F9-KXTQA1EY  format: fmt=DXT1 levels=7 mip=POINT u=64,136 v=64,136
+  F9-1YDNHPVQ  format: fmt=DXT1 levels=7 mip=POINT u=128,272 v=128,272
+  F9-AV528Q4W  format: fmt=DXT1 levels=7 mip=POINT u=256,544 v=256,544
+  F9-7MF1V9C4  format: fmt=DXT1 levels=7 mip=POINT u=512,1088 v=512,1088
+  F9-HRDQ2FK0  format: fmt=DXT3 levels=7 mip=POINT u=16,34 v=16,34
+  F9-YRX8YVVD  format: fmt=DXT3 levels=7 mip=POINT u=32,68 v=32,68
+  F9-WBRK4F46  format: fmt=DXT3 levels=7 mip=POINT u=64,136 v=64,136
+  F9-ZF2AMNKV  format: fmt=DXT3 levels=7 mip=POINT u=128,272 v=128,272
+  F9-PRCJCHHS  format: fmt=DXT3 levels=7 mip=POINT u=256,544 v=256,544
+  F9-4RHEQCNC  format: fmt=DXT3 levels=7 mip=POINT u=512,1088 v=512,1088
+  F9-HSP9BJPW  format: fmt=DXT5 levels=7 mip=POINT u=16,34 v=16,34
+  F9-N8K808NX  format: fmt=DXT5 levels=7 mip=POINT u=32,68 v=32,68
+  F9-QQMR66CK  format: fmt=DXT5 levels=7 mip=POINT u=64,136 v=64,136
+  F9-T05ZXR3Z  format: fmt=DXT5 levels=7 mip=POINT u=128,272 v=128,272
+  F9-9H2CSEX1  format: fmt=DXT5 levels=7 mip=POINT u=256,544 v=256,544
+  F9-702CCHRX  format: fmt=DXT5 levels=7 mip=POINT u=512,1088 v=512,1088
+  F9-YT6SFMRQ  alpha: fmt=DXT3 levels=7 mip=POINT u=32,68 v=32,68 blend=1
+  F9-TNRWF83H  alpha: fmt=DXT5 levels=7 mip=POINT u=32,68 v=32,68 blend=1
+  F9-CHVR6FRW  alpha: fmt=DXT1 levels=7 mip=POINT u=16,34 v=16,34 blend=1 cutout=1
+  F9-0F0SXZ0G  alpha: fmt=DXT1 levels=7 mip=POINT u=64,136 v=64,136 blend=1 cutout=1
+  F9-RXA0MR53  format: fmt=DXT1 size=256x256 levels=9 mip=POINT u=64,136 v=64,136
+  F9-P0E9EGRJ  format: fmt=DXT1 size=256x256 levels=9 mip=POINT u=256,544 v=256,544
+  F9-173RJNMK  format: fmt=DXT1 size=256x256 levels=9 mip=POINT u=512,1088 v=512,1088
+  F9-WVAXJH3A  format: fmt=DXT1 size=256x256 levels=9 mip=POINT u=1024,2176 v=1024,2176
+  F9-PBHY7APN  format: fmt=DXT1 size=256x256 levels=9 mip=POINT u=2048,4352 v=2048,4352
+  F9-PE3CTNS7  format: fmt=DXT5 size=256x256 levels=9 mip=POINT u=64,136 v=64,136
+  F9-QGWEDTSP  format: fmt=DXT5 size=256x256 levels=9 mip=POINT u=256,544 v=256,544
+  F9-G8C35RRR  format: fmt=DXT5 size=256x256 levels=9 mip=POINT u=512,1088 v=512,1088
+  F9-R135R2AE  format: fmt=DXT5 size=256x256 levels=9 mip=POINT u=1024,2176 v=1024,2176
+  F9-YM4F510Q  format: fmt=DXT5 size=256x256 levels=9 mip=POINT u=2048,4352 v=2048,4352
+  F9-A808YMA9  shape: fmt=DXT1 size=64x16 levels=7 mip=POINT u=32,68 v=32,68
+  F9-BVP42Q1G  shape: fmt=DXT1 size=64x16 levels=7 mip=POINT u=128,272 v=128,272
+  F9-Q61ABDF8  shape: fmt=DXT1 size=16x64 levels=7 mip=POINT u=32,68 v=32,68
+  F9-NRQ1Z5H7  shape: fmt=DXT1 size=16x64 levels=7 mip=POINT u=128,272 v=128,272
+  F9-JBZFKJR4  shape: fmt=DXT1 size=256x32 levels=9 mip=POINT u=32,68 v=32,68
+  F9-VKKXDC9F  shape: fmt=DXT1 size=256x32 levels=9 mip=POINT u=128,272 v=128,272
+  F9-XPGACM5K  filter: fmt=DXT1 levels=7 min=LINEAR mag=LINEAR mip=LINEAR u=8,21 v=8,21
+  F9-GN3VSMDY  filter: fmt=DXT5 levels=7 min=LINEAR mag=LINEAR mip=LINEAR u=8,21 v=8,21
+  F9-TJFN9R4N  volume: kind=VOLUME size=32x32x8 levels=6 mip=POINT u=32,68 v=32,68 w=104
+  F9-MVCYF3Y1  volume: kind=VOLUME size=32x32x8 levels=6 mip=POINT u=64,136 v=64,136 w=104
+  F9-K33G28T4  volume: kind=VOLUME fmt=R5G6B5 size=32x32x8 levels=6 mip=POINT u=32,68 v=32,68 w=104
+  F9-AHE40AXH  volume: kind=VOLUME fmt=R5G6B5 size=32x32x8 levels=6 mip=POINT u=64,136 v=64,136 w=104
+  F9-CXHVC52Q  upload: fmt=DXT1 levels=7 mip=POINT u=32,68 v=32,68 upload=COPY
+broken: maxlevel=ignored (33)
+  F9-S0HKQAYG  maxlevel: levels=7 mip=POINT maxlevel=1
+  F9-7APA4Z2M  maxlevel: levels=7 mip=POINT maxlevel=2
+  F9-9E491YK4  maxlevel: levels=7 mip=POINT maxlevel=4
+  F9-CXJ8JF2A  maxlevel: levels=7 mip=POINT maxlevel=6
+  F9-HR9WKWT1  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-VRA4T6WD  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-M7Z3BVZD  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-APHPMDND  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-N0YC42CS  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-MMYKQGC4  cube: kind=CUBE levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-MKAP4P3A  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-T6EMGNZV  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-Q9JTD6AF  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-HSP4GPC0  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-QCS306HM  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-S5C70KV8  cube: kind=CUBE fmt=X8R8G8B8 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-AKWSVA02  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-0QMHYY9C  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-ZC1K6C2H  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-NPTQVWMV  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-QKS0WMK8  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-68VN0HFE  cube: kind=CUBE fmt=R5G6B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-TQWNTKJM  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-D7WEZTKD  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-25D0Y9MK  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-4NJD40XX  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-98EB8YSH  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+  F9-3VYNZ3FR  cube: kind=CUBE fmt=A1R5G5B5 levels=7 mip=POINT address=CLAMP,CLAMP face=-X maxlevel=6
+  F9-0K668AY0  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=+Y maxlevel=1
+  F9-X5Y4CF1Y  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=-Y maxlevel=2
+  F9-4YF4VYV8  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z maxlevel=3
+  F9-V3H05JNW  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z maxlevel=4
+  F9-75YJYJTM  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP maxlevel=5
+hangs: unexplained (10)
+  F9-WAVX7RYP  upload: upload=COPY-RECT
+  F9-ZQ0QVQG6  upload: levels=7 mip=POINT upload=COPY-RECT
+  F9-C2YZC6B1  upload: fmt=R5G6B5 upload=COPY-RECT
+  F9-W23TBZDA  upload: fmt=R5G6B5 levels=7 mip=POINT upload=COPY-RECT
+  F9-Z9JQ32G3  upload: fmt=A4R4G4B4 upload=COPY-RECT
+  F9-WQ9B0HTY  upload: fmt=DXT1 upload=COPY-RECT
+  F9-G5V7VNA1  upload: fmt=DXT1 levels=7 mip=POINT upload=COPY-RECT
+  F9-90SBTCNS  upload: fmt=DXT5 upload=COPY-RECT
+  F9-KQ2YE9C6  upload: size=256x64 u=512,37 v=128,9 upload=COPY-RECT
+  F9-ZV5SXDQW  upload: size=512x512 u=1024,73 v=1024,73 upload=COPY-RECT
+state-leak: unexplained (2)
+  F9-0FDRY7WP  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=+Z
+  F9-VE8PHFAT  cube: kind=CUBE fmt=A4R4G4B4 levels=7 mip=POINT address=CLAMP,CLAMP face=-Z

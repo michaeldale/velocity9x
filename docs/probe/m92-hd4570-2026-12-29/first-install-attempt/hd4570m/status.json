@@ -1,0 +1,19 @@
+{
+    "Name":  "hd4570m",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  "Could not push C:\\Users\\michael\\AppData\\Local\\Temp\\v9xrc-hd4570m-4d4b6b0c\\stage to C:\\V9XSTAGE.",
+    "Offline":  false,
+    "Agent":  "0.21.0",
+    "Boot":  18,
+    "Desktop":  true,
+    "AnswerSeconds":  5,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:9553",
+    "AdapterMismatch":  false
+}

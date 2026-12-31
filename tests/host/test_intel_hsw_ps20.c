@@ -460,6 +460,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     sim.grf[1][2] = quad_x[0] | (quad_y[0] << 16);
     sim.grf[1][3] = quad_x[1] | (quad_y[1] << 16);
     sim.grf[0][0] = back_face ? 0x00008000ul : 0ul;
+    sim.grf[1][7] = 0x000000fful;   /* the dispatch's pixel mask, all eight */
     sim.sample = model_sample;
     sim.sample_user = &sim;
     bad_send = 0;
@@ -1273,6 +1274,20 @@ static const v9x_u32 ps30_r12[] = {
     DCL_IN(U_COLOR, 0, 0),
     INS(1, 2), DST(R, 12, 15, 0), SRC(V, 0, XYZW, 0),
     INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 12, XYZW, 0),
+    END
+};
+/* A shader marked 2.0 with more than r0-r11 (docs\issues\2026-12-30-portal-
+ * pixel-shaders-refused.md); a channel read unwritten, r14.w, is 0. */
+static const v9x_u32 ps20_r12[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    DEF(0, F0_5, F2, FM1, F0_25),
+    INS(2, 3), DST(R, 12, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 0, XYZW, 0),
+    INS(5, 3), DST(R, 31, 15, 0), SRC(R, 12, YXWZ, 0), SRC(T, 1, XYZW, 0),
+    INS(1, 2), DST(R, 14, 7, 0), SRC(R, 31, ZWXY, 0),
+    INS(4, 4), DST(R, 2, 15, 0), SRC(R, 14, XYZW, 0), SRC(C, 0, XYZW, 0),
+        SRC(R, 12, XYZW, NEG),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 2, XYZW, 0),
     END
 };
 static const v9x_u32 ps30_c32[] = {
@@ -2135,6 +2150,19 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_2_0 m4x4, m4x3, m3x4, m3x3, m3x2", ps_matrix);
     CHECK_PS("hsw ps_2_0 oDepth after a texkill", ps_depth);
 
+    /* Ivy Bridge: a texkill through the write's header (hsw_ps20.c's
+     * v9x_hsw_ps20_kill_header), the kept pixels from its g1.14 mask. */
+    v9x_intel_hsw_ps20_set_ivb(1);
+    CHECK_PS("ivb ps_2_0 texkill", ps_texkill);
+    CHECK_PS("ivb ps_2_0 texkill does not test w", ps_texkill_w);
+    fog_on = 1;
+    CHECK_PS("ivb ps_2_0 fog after a texkill", ps_texkill);
+    fog_on = 0;
+    CHECK_PS("ivb ps_2_0 oDepth after a texkill", ps_depth);
+    CHECK_PS("ivb ps_2_0 arithmetic, no texkill", ps_arith);
+    v9x_intel_hsw_ps20_set_ivb(0);
+
+    CHECK_PS("hsw ps_2_0 with r12 to r31", ps20_r12);
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_0 (hsw_ps11.c's)", ps10_mov);
 

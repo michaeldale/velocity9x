@@ -124,7 +124,8 @@ static v9x_u32 v9x_nv3_method(v9x_u32 subchannel, v9x_u32 method)
     return V9X_NV3_USER + subchannel * V9X_NV3_SUBCHANNEL_STEP + method;
 }
 
-v9x_u32 v9x_nv3_pfb_config(v9x_u32 bytes_per_pixel, v9x_u32 width)
+v9x_u32 V9X_LEAF_FAR v9x_nv3_pfb_config(v9x_u32 bytes_per_pixel,
+                                        v9x_u32 width)
 {
     v9x_u32 depth;
 
@@ -141,7 +142,7 @@ v9x_u32 v9x_nv3_pfb_config(v9x_u32 bytes_per_pixel, v9x_u32 width)
  * that bit is red's top bit, so 16 bpp stays on the CPU until the desktop
  * runs 5:5:5 (decision 1 of docs\plans\nvidia-riva128.md).
  */
-v9x_u16 v9x_nv3_depth_drawn(v9x_u32 bytes_per_pixel)
+v9x_u16 V9X_LEAF_FAR v9x_nv3_depth_drawn(v9x_u32 bytes_per_pixel)
 {
     return bytes_per_pixel == 1ul || bytes_per_pixel == 4ul ?
            V9X_TRUE : V9X_FALSE;
@@ -158,7 +159,8 @@ v9x_u16 v9x_nv3_depth_drawn(v9x_u32 bytes_per_pixel)
  * pan register, which rivafb writes and this does not, and rounding shifts
  * every pixel of the frame.
  */
-v9x_status v9x_nv3_build_crtc_start(v9x_u32 byte_offset, v9x_u32 vram_bytes,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_crtc_start(v9x_u32 byte_offset,
+                                    v9x_u32 vram_bytes,
                                     v9x_u8 cr19,
                                     struct v9x_nv3_crtc_start *start)
 {
@@ -176,14 +178,16 @@ v9x_status v9x_nv3_build_crtc_start(v9x_u32 byte_offset, v9x_u32 vram_bytes,
     return V9X_STATUS_OK;
 }
 
-v9x_u32 v9x_nv3_ramin_vram_offset(v9x_u32 vram_top, v9x_u32 ramin_offset)
+v9x_u32 V9X_LEAF_FAR v9x_nv3_ramin_vram_offset(v9x_u32 vram_top,
+                                              v9x_u32 ramin_offset)
 {
     return vram_top - V9X_NV3_RAMIN_UNIT -
            (ramin_offset & ~(V9X_NV3_RAMIN_UNIT - 1ul)) +
            (ramin_offset & (V9X_NV3_RAMIN_UNIT - 1ul));
 }
 
-v9x_status v9x_nv3_build_setup(v9x_u32 bytes_per_pixel, v9x_u32 width,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_setup(v9x_u32 bytes_per_pixel,
+                               v9x_u32 width,
                                v9x_u32 height, v9x_u32 pitch_bytes,
                                struct v9x_nv3_setup *setup)
 {
@@ -216,7 +220,7 @@ v9x_status v9x_nv3_build_setup(v9x_u32 bytes_per_pixel, v9x_u32 width,
         width > V9X_NV3_EXTENT_MAX || height > V9X_NV3_EXTENT_MAX ||
         pitch_bytes == 0ul || pitch_bytes > V9X_NV3_PITCH_MAX ||
         (pitch_bytes & (V9X_NV3_SURFACE_ALIGN - 1ul)) != 0ul ||
-        pitch_bytes / bytes_per_pixel < width) {
+        V9X_LEAF_DIV32BY16(pitch_bytes, bytes_per_pixel) < width) {
         return V9X_STATUS_UNSUPPORTED;
     }
 
@@ -314,6 +318,8 @@ static v9x_status v9x_nv3_place(v9x_u32 vram_bytes, v9x_u32 offset,
 {
     v9x_u32 base;
     v9x_u32 shift;
+    v9x_u32 row_pixels;
+    v9x_u32 shift_pixels;
     v9x_u32 row_bytes;
     v9x_u32 end;
 
@@ -325,34 +331,40 @@ static v9x_status v9x_nv3_place(v9x_u32 vram_bytes, v9x_u32 offset,
         (pitch_bytes & (V9X_NV3_SURFACE_ALIGN - 1ul)) != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
-    if (left > pitch_bytes / bytes_per_pixel ||
-        width > pitch_bytes / bytes_per_pixel - left ||
+    /* leaf16.h's multiply and divide, for LEAFCODE. The divide's quotient
+     * fits: the pitch is below 8 KiB and the depth is not 0. */
+    row_pixels = V9X_LEAF_DIV32BY16(pitch_bytes, bytes_per_pixel);
+    if (left > row_pixels || width > row_pixels - left ||
         top > V9X_NV3_EXTENT_MAX || height > V9X_NV3_EXTENT_MAX) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
     base = offset & ~(V9X_NV3_SURFACE_ALIGN - 1ul);
     shift = offset - base;
-    if (shift % bytes_per_pixel != 0ul) {
+    /* A remainder: both builders admit only 1, 2 and 4 bytes per pixel. */
+    if ((shift & (bytes_per_pixel - 1ul)) != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    shift_pixels = V9X_LEAF_DIV32BY16(shift, bytes_per_pixel);
 
     /* The last byte touched; top and height are 16-bit and pitch below
-     * 8 KiB, so nothing here overflows. */
-    row_bytes = width * bytes_per_pixel;
-    end = (top + height - 1ul) * pitch_bytes + left * bytes_per_pixel +
-          row_bytes;
+     * 8 KiB, so nothing here overflows. The last row, top + height - 1, can
+     * need 17 bits, so its two parts are multiplied apart. */
+    row_bytes = V9X_LEAF_MUL16(width, bytes_per_pixel);
+    end = V9X_LEAF_MUL16(top, pitch_bytes) +
+          V9X_LEAF_MUL16(height - 1ul, pitch_bytes) +
+          V9X_LEAF_MUL16(left, bytes_per_pixel) + row_bytes;
     if (offset >= vram_bytes || end > vram_bytes - offset) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     if (offset + end > V9X_NV3_SURFACE_LIMIT) {
         return V9X_STATUS_UNSUPPORTED;
     }
-    if (left + shift / bytes_per_pixel + width > V9X_NV3_EXTENT_MAX) {
+    if (left + shift_pixels + width > V9X_NV3_EXTENT_MAX) {
         return V9X_STATUS_UNSUPPORTED;
     }
     *engine_offset = base;
-    *engine_left = left + shift / bytes_per_pixel;
+    *engine_left = left + shift_pixels;
     return V9X_STATUS_OK;
 }
 
@@ -368,7 +380,7 @@ static void v9x_nv3_clip(struct v9x_nv3_op *op, v9x_u32 right,
                 right | (bottom << 16));
 }
 
-v9x_status v9x_nv3_build_fill(const struct v9x_nv3_fill *fill,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_fill(const struct v9x_nv3_fill *fill,
                               struct v9x_nv3_op *op)
 {
     v9x_u32 offset;
@@ -421,7 +433,7 @@ v9x_status v9x_nv3_build_fill(const struct v9x_nv3_fill *fill,
     return V9X_STATUS_OK;
 }
 
-v9x_status v9x_nv3_build_copy(const struct v9x_nv3_copy *copy,
+v9x_status V9X_LEAF_FAR v9x_nv3_build_copy(const struct v9x_nv3_copy *copy,
                               struct v9x_nv3_op *op)
 {
     v9x_u32 source_offset;

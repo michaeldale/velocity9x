@@ -283,6 +283,29 @@ int v9x_ga102_3d_possible(void)
 #define V9X_GA102_3D_CODE        0x00d00000ul
 #define V9X_GA102_3D_TABLES      0x00d80000ul
 #define V9X_GA102_3D_LARGE       0x00200000ul
+/* Nothing over anything else, all in the one directory of 512 MiB
+ * (ga102_chan.h), and nothing at address 0. */
+typedef char v9x_ga102_3d_assert_map[
+    (V9X_GA102_VM_WINDOW != 0ul &&
+     V9X_GA102_MAP_BYTES <= V9X_GA102_VM_WINDOW_BYTES &&
+     V9X_GA102_VM_WINDOW + V9X_GA102_VM_BLOCK_BYTES <=
+         V9X_GA102_VM_SCREEN &&
+     V9X_GA102_VM_SCREEN + V9X_GA102_VM_SCREEN_BYTES ==
+         V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES &&
+     V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES <=
+         V9X_GA102_3D_MEMORY &&
+     V9X_GA102_3D_MEMORY + V9X_GA102_3D_MEMORY_BYTES <= V9X_GA102_VM_POOL &&
+     V9X_GA102_VM_POOL + V9X_GA102_VM_POOL_BYTES <= V9X_GA102_VM_ZETA16 &&
+     V9X_GA102_VM_ZETA16 + V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES <=
+         V9X_GA102_VM_COLOUR &&
+     V9X_GA102_VM_COLOUR + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
+         V9X_GA102_VM_ZETA &&
+     V9X_GA102_VM_ZETA + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
+         0x20000000ul) ? 1 : -1];
+/* The mini-VDD's page list has room for a whole block. */
+typedef char v9x_ga102_3d_assert_pages[
+    V9X_GA102_PAGES + V9X_GA102_VM_BLOCK_BYTES / V9X_GA102_SMALL_PAGE * 4ul <=
+    V9X_GA102_BUFFER_BYTES ? 1 : -1];
 /* Past any number an earlier load of this DLL can still have in flight. */
 #define V9X_GA102_3D_NUMBER_STEP 0x00010000ul
 
@@ -307,6 +330,54 @@ static volatile DWORD *v9x_ga102_3d_work(DWORD offset)
                               offset);
 }
 
+/*
+ * What the engine was given and did not finish, for tools on another machine:
+ * its GPFIFO places, then the entry it stands at and the one before, the
+ * segment of the stream that entry's words are in, whole, and the shader
+ * programs. The words name each address they use.
+ */
+#define V9X_GA102_3D_STUCK_WORDS 8ul
+
+static void v9x_ga102_3d_dump(void)
+{
+    static DWORD header[V9X_GA102_3D_STUCK_WORDS];
+    DWORD get = *v9x_ga102_3d_work(V9X_GA102_USERD + V9X_GA102_USERD_GP_GET) %
+                V9X_GA102_GPFIFO_ENTRIES;
+    DWORD before = (get + V9X_GA102_GPFIFO_ENTRIES - 1ul) %
+                   V9X_GA102_GPFIFO_ENTRIES;
+    DWORD first = V9X_GA102_3D_WORK + V9X_GA102_3D_FIRST;
+    DWORD segment;
+    DWORD written;
+    HANDLE file;
+
+    header[0] = 0x4b545347ul;           /* "GSTK" */
+    header[1] = get;
+    header[2] = v9x_ga102_3d_put;
+    header[3] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + get * 8ul);
+    header[4] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + get * 8ul + 4ul);
+    header[5] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + before * 8ul);
+    header[6] = *v9x_ga102_3d_work(V9X_GA102_GPFIFO + before * 8ul + 4ul);
+    segment = (header[3] & ~3ul) >= first ?
+              ((header[3] & ~3ul) - first) / V9X_GA102_STREAM_SEGMENT : 0ul;
+    header[7] = first + segment * V9X_GA102_STREAM_SEGMENT;
+    if (segment >= V9X_GA102_STREAM_SEGMENTS) {
+        return;
+    }
+    file = v9x_debug_file("C:\\V9XDIAG\\V9XGASTK.BIN", 0ul, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, (const void *)v9x_ga102_3d_work(
+                              V9X_GA102_3D_FIRST +
+                              segment * V9X_GA102_STREAM_SEGMENT),
+                    V9X_GA102_STREAM_SEGMENT, &written, 0);
+    (void)WriteFile(file, (const void *)v9x_ga102_3d_work(V9X_GA102_3D_CODE),
+                    V9X_GA102_3D_CODE_BYTES, &written, 0);
+    CloseHandle(file);
+}
+
 /* The engine is not used again until Windows restarts, by any program. */
 static void v9x_ga102_3d_fail(const char *reason)
 {
@@ -323,6 +394,27 @@ static void v9x_ga102_3d_fail(const char *reason)
         { "GraphicsMethod", 0x400704ul },
         { "GraphicsData", 0x400708ul },
         { "GraphicsDataHigh", 0x40070cul },
+        /* What of it is busy, and where the two units that read the channel
+         * stand (dev_pbdma.h: entries, words, the method at hand). */
+        { "GraphicsStatus", 0x400700ul },
+        { "GraphicsActive0", 0x400380ul },
+        { "GraphicsActive1", 0x400384ul },
+        { "GraphicsActive2", 0x400388ul },
+        { "GraphicsActive4", 0x400390ul },
+        { "HostAGpPut", 0x040000ul },
+        { "HostAGpGet", 0x040014ul },
+        { "HostAGet", 0x040018ul },
+        { "HostAPut", 0x04005cul },
+        { "HostAHeader", 0x040084ul },
+        { "HostAMethod", 0x0400c0ul },
+        { "HostAData", 0x0400c4ul },
+        { "HostAStatus", 0x040100ul },
+        { "HostAChannel", 0x040120ul },
+        { "HostBGpPut", 0x040800ul },
+        { "HostBGpGet", 0x040814ul },
+        { "HostBGet", 0x040818ul },
+        { "HostBMethod", 0x0408c0ul },
+        { "HostBStatus", 0x040900ul },
         { "HostAIntr0", 0x040108ul },
         { "HostAIntr1", 0x040148ul },
         { "HostBIntr0", 0x040908ul },
@@ -354,6 +446,7 @@ static void v9x_ga102_3d_fail(const char *reason)
                           v9x_ga102_3d_read(regs[index].reg));
     }
     v9x_ga102_3d_log_close();
+    v9x_ga102_3d_dump();
 }
 
 static int v9x_ga102_3d_clear(DWORD offset, DWORD mask)
@@ -423,10 +516,10 @@ static void v9x_ga102_3d_tiled(DWORD address, DWORD bytes, DWORD kind)
 
 /*
  * DirectDraw's surfaces in the window: the BIOS's 16 MiB of video memory and
- * the second heap (ga102_fb.h), each at its own offset, or the block a
+ * the second heap (ga102_fb.h), each at its own offset; or the block a
  * copied or converted mode keeps them in, page by page as the mini-VDD
- * listed it. What is past either is not mapped. The channel is
- * idle.
+ * listed it, and the screen such a mode shows. What is past either is not
+ * mapped. The channel is idle.
  */
 static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
 {
@@ -437,7 +530,7 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
     DWORD index;
 
     if (window != V9X_GA102_3D_WINDOW_VIDEO) {
-        for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
+        for (index = 0ul; index < V9X_GA102_VM_BLOCK_BYTES /
                                   V9X_GA102_SMALL_PAGE; ++index) {
             words[0] = 0ul;
             words[1] = 0ul;
@@ -454,22 +547,24 @@ static int v9x_ga102_3d_show(DWORD window, DWORD serial, DWORD pages)
     }
     for (index = 0ul; index < V9X_GA102_VM_WINDOW_BYTES /
                               V9X_GA102_3D_LARGE; ++index) {
-        if (window == V9X_GA102_3D_WINDOW_VIDEO) {
-            DWORD at = index * V9X_GA102_3D_LARGE;
+        DWORD at = index * V9X_GA102_3D_LARGE;
 
+        words[0] = 0ul;
+        words[1] = 0ul;
+        words[2] = 0ul;
+        words[3] = 0ul;
+        if (window == V9X_GA102_3D_WINDOW_VIDEO) {
             if (at < V9X_GA102_FB_BYTES ||
-                (at >= V9X_GA102_POOL_START &&
-                 at - V9X_GA102_POOL_START < V9X_GA102_POOL_BYTES)) {
+                (at >= V9X_GA102_HEAP_START &&
+                 at - V9X_GA102_HEAP_START < V9X_GA102_HEAP_BYTES)) {
                 v9x_ga102_page_large(at, 0ul, words);
-            } else {
-                words[0] = 0ul;
-                words[1] = 0ul;
-                words[2] = 0ul;
-                words[3] = 0ul;
             }
-        } else {
+        } else if (at < V9X_GA102_VM_BLOCK_BYTES) {
             v9x_ga102_page_table(V9X_GA102_3D_WORK + V9X_GA102_3D_TABLES +
                                  index * V9X_GA102_SMALL_TABLE_BYTES, words);
+        } else if (at >= V9X_GA102_VM_SCREEN - V9X_GA102_VM_WINDOW) {
+            v9x_ga102_page_large(at - (V9X_GA102_VM_SCREEN -
+                                       V9X_GA102_VM_WINDOW), 0ul, words);
         }
         v9x_ga102_3d_page(V9X_GA102_VM_WINDOW + index * V9X_GA102_3D_LARGE,
                           words);
@@ -536,15 +631,10 @@ static int v9x_ga102_3d_attach(void)
                        V9X_GA102_KIND_GENERIC);
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES,
-                       V9X_GA102_KIND_GENERIC);
+                       V9X_GA102_KIND_S8Z24);
     v9x_ga102_3d_tiled(V9X_GA102_VM_ZETA16,
                        V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES,
                        V9X_GA102_KIND_Z16);
-    for (index = 0ul; index < V9X_GA102_VM_SCREEN_BYTES;
-         index += V9X_GA102_3D_LARGE) {
-        v9x_ga102_page_large(index, 0ul, words);
-        v9x_ga102_3d_page(V9X_GA102_VM_SCREEN + index, words);
-    }
     v9x_ga102_3d_shown = number;
     v9x_ga102_3d_window = 0ul;
     v9x_ga102_3d_attached = 1ul;

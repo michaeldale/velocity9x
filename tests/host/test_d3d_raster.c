@@ -2840,13 +2840,35 @@ static v9x_u32 raster_corpus_random(v9x_u32 *state)
  * 256 independently cleared triangles, including subpixel middle crossings,
  * flat edges, clipping, descending attributes and wide wrapped coordinates.
  * Hash all colour/depth cells, including row padding and outer guards. */
-static void test_edge_stepping_corpus(void)
+static void raster_check_rows_kept(unsigned int stride, unsigned int phase)
+{
+    unsigned int row;
+    unsigned int x;
+
+    for (row = 0u; row < RASTER_HEIGHT; ++row) {
+        if (row % stride <= phase) {
+            continue;
+        }
+        for (x = 0u; x < RASTER_WIDTH; ++x) {
+            if (raster_pixel(x, row) != RASTER_BACKGROUND ||
+                raster_depth_at(x, row) != 32768u) {
+                RCHECK(!"a row of a later phase was written");
+                return;
+            }
+        }
+    }
+}
+
+/* Every stride draws the corpus in its phases, one after the other, and
+ * must leave the same bytes as the whole triangle drawn once. */
+static void raster_corpus_at_stride(unsigned int stride)
 {
     static const v9x_u32 expected[8] = {
         198227654ul, 707242822ul, 2141481193ul, 3499734057ul,
         398047134ul, 1277391294ul, 306584495ul, 1414672431ul
     };
     unsigned int group;
+    unsigned int phase;
     for (group = 0u; group < 8u; ++group) {
         v9x_u32 seed = 0x12345678ul;
         v9x_u32 hash = 2166136261ul;
@@ -2891,8 +2913,13 @@ static void test_edge_stepping_corpus(void)
             if (draw % 4u == 1u) {
                 triangle[2].y = triangle[1].y;
             }
-            RCHECK(v9x_d3d_raster_triangle(&target, (group & 4u) ? &depth : 0,
-                group >= 2u ? &texture : 0, group >= 6u ? &alpha : 0, 0, 0, triangle) != 0);
+            for (phase = 0u; phase < stride; ++phase) {
+                RCHECK(v9x_d3d_raster_triangle_rows(&target,
+                    (group & 4u) ? &depth : 0, group >= 2u ? &texture : 0, 0,
+                    group >= 6u ? &alpha : 0, 0, 0, 0ul, triangle, stride,
+                    phase) != 0);
+                raster_check_rows_kept(stride, phase);
+            }
             for (i = 0u; i < RASTER_CELLS; ++i) {
                 hash = (hash ^ (v9x_u32)raster_cells[i]) * 16777619ul;
                 hash = (hash ^ (v9x_u32)raster_depth_cells[i]) * 16777619ul;
@@ -2902,6 +2929,14 @@ static void test_edge_stepping_corpus(void)
         }
         RCHECK(hash == expected[group]);
     }
+}
+
+static void test_edge_stepping_corpus(void)
+{
+    raster_corpus_at_stride(1u);
+    raster_corpus_at_stride(2u);
+    raster_corpus_at_stride(3u);
+    raster_corpus_at_stride(4u);
 }
 
 /*
@@ -3730,18 +3765,20 @@ static void test_mip_chain_refusals_and_tails(void)
 }
 
 /*
- * On the perspective path the level follows the derivatives at each pixel,
- * not a span's ends.
+ * On the perspective path the level follows the derivatives along the span,
+ * not a span's ends, taken at the first pixel drawn in each eight columns.
  *
  * A 64x4 chain under the perspective quad (q from 1 to 1/4 across the
  * target): the texels per pixel are 64 * (1/32) * 4 / (4 - 3t)^2, which is
  * 0.5 at the left edge, 1.3 at column 16, 2.8 at column 24 and 6.2 at
  * column 30 - levels 0, 0, 1 and 3 under POINT. A level chosen once per
  * span from its ends and interpolated linearly would put column 24, which
- * sits mid-span in the lower-right triangle, on level 2; per-pixel
- * derivatives put it on level 1, and that is what this checks.
+ * sits mid-span in the lower-right triangle, on level 2; its own derivatives
+ * put it on level 1, and that is what this checks. Column 30 keeps column 24's
+ * level, two short of its own: the block's price on a surface this steep.
+ * Until 2026-12-30 it was taken at every pixel.
  */
-static void test_mip_perspective_selects_per_pixel(void)
+static void test_mip_perspective_selects_along_span(void)
 {
     V9X_D3D_RASTER_TARGET target;
     V9X_D3D_RASTER_TEXTURE texture;
@@ -3754,7 +3791,7 @@ static void test_mip_perspective_selects_per_pixel(void)
     RCHECK(raster_pixel(1u, 10u) == 0xf800u);
     RCHECK(raster_pixel(16u, 10u) == 0xf800u);
     RCHECK(raster_pixel(24u, 10u) == 0x07e0u);
-    RCHECK(raster_pixel(30u, 10u) == 0xffffu);
+    RCHECK(raster_pixel(30u, 10u) == 0x07e0u);
     RCHECK(raster_pixel(24u, 2u) == raster_pixel(24u, 21u));
 }
 
@@ -3902,6 +3939,111 @@ static void test_fog_order_and_refusals(void)
     fog.green = 0l;
     RCHECK(v9x_d3d_raster_fog_valid(&fog) != 0);
     RCHECK(raster_pixel(12u, 10u) == RASTER_BACKGROUND);
+}
+
+/* One grey-lit triangle over most of the target, its specular red left at
+ * x = 0 and right at x = 32, its green 0 and blue 10, every row by phases. */
+static int raster_lit_triangle(const V9X_D3D_RASTER_TARGET *target,
+                               const V9X_D3D_RASTER_TEXTURE *texture,
+                               const V9X_D3D_RASTER_ALPHA *alpha,
+                               const V9X_D3D_RASTER_ALPHA_TEST *test,
+                               const V9X_D3D_RASTER_FOG *fog,
+                               v9x_u32 specular, v9x_s32 grey,
+                               v9x_s32 left, v9x_s32 right, v9x_u32 stride)
+{
+    V9X_D3D_RASTER_VERTEX triangle[3];
+    v9x_u32 phase;
+    unsigned int corner;
+    int ok = 1;
+
+    raster_vertex(&triangle[0], PX(0), PX(0), grey, grey, grey);
+    raster_vertex(&triangle[1], PX(32), PX(0), grey, grey, grey);
+    raster_vertex(&triangle[2], PX(0), PX(24), grey, grey, grey);
+    for (corner = 0u; corner < 3u; ++corner) {
+        triangle[corner].alpha = 100l;
+        triangle[corner].fog = 0l;
+        triangle[corner].specular_red = left;
+        triangle[corner].specular_green = 0l;
+        triangle[corner].specular_blue = 10l;
+    }
+    triangle[1].specular_red = right;
+    for (phase = 0ul; phase < stride; ++phase) {
+        ok = v9x_d3d_raster_triangle_rows(target, 0, texture, 0, alpha, test,
+                                          fog, specular, triangle, stride,
+                                          phase) != 0 && ok;
+    }
+    return ok;
+}
+
+/*
+ * The specular colour is added after the texture, so a highlight shows on a
+ * dark texel, and before the fog, so full fog hides it. It is interpolated,
+ * held to 255, and changes no alpha.
+ */
+static void test_specular_adds_after_texture(void)
+{
+    V9X_D3D_RASTER_TARGET target;
+    V9X_D3D_RASTER_TEXTURE texture;
+    V9X_D3D_RASTER_ALPHA_TEST test;
+    V9X_D3D_RASTER_FOG fog;
+
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, 0, 1ul, 100l, 80l, 80l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == v9x_d3d_raster_rgb565(180l, 100l, 110l));
+    raster_check_untouched_margins();
+
+    /* Held to 255, and vertex values outside 0..255 with it. */
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, 0, 1ul, 200l, 200l, 200l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == v9x_d3d_raster_rgb565(255l, 200l, 210l));
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, 0, 1ul, 100l, -40l, -40l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == v9x_d3d_raster_rgb565(100l, 100l, 110l));
+
+    /* Interpolated, and the same drawn in three phases. */
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, 0, 1ul, 0l, 0l, 255l,
+                               3ul) != 0);
+    RCHECK((raster_pixel(1u, 1u) >> 11) <= 2u);
+    RCHECK((raster_pixel(16u, 1u) >> 11) >= 15u &&
+           (raster_pixel(16u, 1u) >> 11) <= 17u);
+    RCHECK((raster_pixel(28u, 1u) >> 11) >= 27u);
+
+    /* A black texel under MODULATE keeps the highlight. */
+    raster_reset(&target);
+    raster_texture_reset(&texture, V9X_D3D_RASTER_TEXFMT_RGB565,
+                         V9X_D3D_RASTER_FILTER_POINT,
+                         V9X_D3D_RASTER_BLEND_MODULATE);
+    raster_texel_set(0u, 0u, 0x0000u);
+    RCHECK(raster_lit_triangle(&target, &texture, 0, 0, 0, 1ul, 255l, 80l,
+                               80l, 1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == v9x_d3d_raster_rgb565(80l, 0l, 10l));
+
+    /* Full fog hides it. */
+    fog.red = 0l;
+    fog.green = 255l;
+    fog.blue = 0l;
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, &fog, 1ul, 100l, 80l, 80l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == 0x07e0u);
+
+    /* The alpha test sees the vertex's 100 still. */
+    test.compare = V9X_D3D_RASTER_CMP_GREATER;
+    test.reference = 100l;
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, &test, 0, 1ul, 100l, 200l, 200l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == RASTER_BACKGROUND);
+
+    /* Without the flag the vertices' values are not read. */
+    raster_reset(&target);
+    RCHECK(raster_lit_triangle(&target, 0, 0, 0, 0, 0ul, 100l, 80l, 80l,
+                               1ul) != 0);
+    RCHECK(raster_pixel(4u, 4u) == v9x_d3d_raster_rgb565(100l, 100l, 100l));
 }
 
 /*
@@ -4061,9 +4203,10 @@ unsigned int v9x_run_d3d_raster_tests(void)
     test_mip_point_selects_by_scale();
     test_mip_linear_blends_levels();
     test_mip_chain_refusals_and_tails();
-    test_mip_perspective_selects_per_pixel();
+    test_mip_perspective_selects_along_span();
     test_fog_mixes_toward_fog_colour();
     test_fog_order_and_refusals();
+    test_specular_adds_after_texture();
     test_texture_wrap_tiles();
     test_texture_wrap_extreme_coordinate();
     test_texture_address_refusals();

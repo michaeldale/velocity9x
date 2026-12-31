@@ -1067,6 +1067,50 @@
             MapSymbols = @('v9x_r700_rv730_device')
         }
         @{
+            Id = 'm92'
+            Name = 'ATI Mobility Radeon HD 4570 (M92)'
+            VendorId = '1002'
+            DeviceId = '9553'
+            # No SubsystemId: M-ZED3TD's HP laptop reads 3628:103C.
+            DeviceDesc = 'Velocity9x ATI Mobility Radeon HD 4570 (M92)'
+            Adapter = 'ATI Mobility Radeon HD 4570 (M92)'
+            ClockDetector = 'ati-r600-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # An RV710 (Linux drm_pciids.h), so R7xx as the RV730's row
+            # above; the survey found BAR2 the register window and
+            # 512 MiB at GPU 0
+            # (docs\decisions\2026-12-29-m92-mobility-hd4570.md).
+            Acceleration = 'directdraw-fill-copy'
+            # The RV730's path, with the RV710's ME and rv770_gpu_init's
+            # CHIP_RV710 values.
+            Direct3D = 'hardware-r600-cp'
+            EngineType = 'ATI_R600'
+            # FLIP: D1GRPH, which the survey found carrying the VBE mode.
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
+            # What this board's VBE 4F00h reports; CONFIG_MEMSIZE says
+            # 512 MiB.
+            VideoMemoryBytes = 16777216
+
+            # The family's baseline table; this BIOS lists all seven
+            # (V9XBOOT.INI, 2026-12-29).
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('cedar_hw16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_r700_m92_device')
+        }
+        @{
             Id = 'rv280'
             Name = 'ATI Radeon 9250 (RV280)'
             VendorId = '1002'
@@ -1402,6 +1446,10 @@
             # also dispatches the family's after_mode_set.
             @{ Name = 'dcn21_audio'; Path = 'src\chipsets\ati\soc15\dcn21_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_audio16'; Path = 'src\chipsets\ati\soc15\cezanne_audio16.c'; CodeSegment = 'LEAFCODE' }
+            # The Cezanne's 256 colours: the table's layout (pure) and the
+            # registers.
+            @{ Name = 'dcn21_palette'; Path = 'src\chipsets\ati\soc15\dcn21_palette.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'cezanne_palette16'; Path = 'src\chipsets\ati\soc15\cezanne_palette16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'carrizo_hw16'; Path = 'src\chipsets\ati\vi\carrizo_hw16.c' }
             @{ Name = 'mullins_hw16'; Path = 'src\chipsets\ati\cik\mullins_hw16.c' }
             @{ Name = 'oland_hw16'; Path = 'src\chipsets\ati\si\oland_hw16.c' }
@@ -1422,6 +1470,10 @@
             # in LEAFCODE with edid.c, which the planner calls near.
             @{ Name = 'atom_vesa'; Path = 'src\common\atom_vesa.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'ati_timing16'; Path = 'src\display16\ati_timing16.c'; CodeSegment = 'LEAFCODE' }
+            # The border of a mode the patched BIOS scales: the arithmetic
+            # (pure) and the register part.
+            @{ Name = 'image_fit'; Path = 'src\common\image_fit.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'dce_fit16'; Path = 'src\chipsets\ati\dce_fit16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
             # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
             @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }
@@ -1429,6 +1481,8 @@
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
+            # Its register window for a 256-colour row the BIOS lacks.
+            @{ Name = 'dce_window16'; Path = 'src\chipsets\ati\dce_window16.c'; CodeSegment = 'LEAFCODE' }
             # The write-combining fallback's body, PAT where the BIOS's MTRRs
             # refuse (V9X-5E7GFS): _TEXT has no room (ati_wc16.c).
             @{ Name = 'ati_wc16'; Path = 'src\chipsets\ati\ati_wc16.c'; CodeSegment = 'LEAFCODE' }
@@ -1465,11 +1519,14 @@
         # Mobility HD 4200's 1366x768 panel (rs880_panel16.c).
         # V9X_HW16_LOAD_PALETTE: the load_palette hook (hw16.h), for the
         # X1200's and X1300's own colour table (ati_gamma16.c).
+        # V9X_HW16_LEAVE_MODE: the leave_mode hook (hw16.h), for the
+        # Cezanne's way out of 256 colours (cezanne_palette16.c).
         # V9X_ATI_FAMILY: dd16.c's overlay caps for the Cezanne, compiled
         # here alone (the other families' _TEXT has no room for them).
         Defines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
                     'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF',
-                    'V9X_HW16_PANEL_ROWS', 'V9X_HW16_LOAD_PALETTE')
+                    'V9X_HW16_PANEL_ROWS', 'V9X_HW16_LOAD_PALETTE',
+                    'V9X_HW16_LEAVE_MODE')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;
         # V9X_PAT_ROUTE_LEAF, its PAT verbs in LEAFCODE, for ati_wc16.c.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',
@@ -1638,6 +1695,10 @@
             }
             @{
                 ChipId = 'rv730'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'm92'
                 Emulator = 'none'
             }
             @{

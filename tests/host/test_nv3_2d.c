@@ -216,6 +216,17 @@ static void test_fill_placement(void)
     base_fill(&fill);
     fill.width = 0ul;
     CHECK(v9x_nv3_build_fill(&fill, &op) == V9X_STATUS_INVALID_ARGUMENT);
+    /* A last row past 65,535: it ends at 1FFFE0h, outside this heap, where
+     * a row number cut to 16 bits would end at FFFE0h, inside it. */
+    base_fill(&fill);
+    fill.vram_bytes = 0x180000ul;
+    fill.pitch_bytes = 16ul;
+    fill.bytes_per_pixel = 1ul;
+    fill.left = 0ul;
+    fill.top = 0xfffful;
+    fill.width = 16ul;
+    fill.height = 0xfffful;
+    CHECK(v9x_nv3_build_fill(&fill, &op) == V9X_STATUS_INVALID_ARGUMENT);
     base_fill(&fill);
     fill.bytes_per_pixel = 3ul;
     CHECK(v9x_nv3_build_fill(&fill, &op) == V9X_STATUS_UNSUPPORTED);

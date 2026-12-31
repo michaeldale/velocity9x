@@ -288,6 +288,11 @@ typedef struct v9x_hw16_device {
  * too and each flip is copied to the screen (a copied mode,
  * velocity9x\convert16.h). In a family built with V9X_CONVERT_16BPP. */
 #define V9X_HW16_SCREEN_SHADOW_COPY 3u
+/* The same, and in the mode Windows started in too on a machine with the RAM
+ * for it (v9x_convert_in_first_mode): for a chip with no engine at all here,
+ * whose 3D the CPU draws. Not the RTX 3080, whose engines and flips serve
+ * that mode. */
+#define V9X_HW16_SCREEN_SHADOW_COPY_FIRST 4u
 
 /* VBE 4F02h mode-set flags. The S3 BIOS wants the S3/VBE no-clear bit; the
  * generic linear-framebuffer bit is what a tier-0 card needs. */
@@ -483,6 +488,10 @@ typedef struct v9x_hw16_ops {
      * to diagnostics and the VDD; this affects only surface allocation and
      * address containment in the shared DirectDraw block.  NULL publishes the
      * complete usable range, as every pre-Intel family does.
+     *
+     * Under V9X_CONVERT_16BPP a chip whose surfaces do not follow the screen
+     * also sets v9x_dd_heap_start (dd16.c), where they start; what it
+     * returns is their end (velocity9x\ga102_fb.h).
      */
     unsigned long (*reserve_video_memory)(unsigned long usable_bytes,
                                            unsigned long visible_bytes);
@@ -688,7 +697,7 @@ typedef struct v9x_hw16_ops {
         unsigned short count);
 #endif
 
-#ifdef V9X_HW16_SET_MODE
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
 
     /*
      * A full-screen DOS box is taking the display (INT 2Fh AX=4001h,
@@ -702,7 +711,9 @@ typedef struct v9x_hw16_ops {
      * done from the driver, which knows the registers. Also called when
      * the driver stops driving the display (ddi.c v9x_release_hardware):
      * Restart in MS-DOS mode, shutdown, a failed Enable. Present under the
-     * same define.
+     * same define, or V9X_HW16_LEAVE_MODE alone: the Cezanne's BIOS sets
+     * its modes, but leaves the colour path of a 256-colour one as it is
+     * (cezanne_palette16.c).
      */
     void (V9X_LEAF_FAR *leave_mode)(void);
 #endif

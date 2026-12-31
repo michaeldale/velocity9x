@@ -50,11 +50,43 @@
 #define TS_SETGE            0x0aul
 #define TS_FRACT            0x10ul
 #define TS_MOV              0x19ul
+#define TS_SETE             0x08ul
+#define TS_SETNE            0x0bul
+#define TS_FLOOR            0x14ul
+#define TS_PRED_SETE        0x20ul
+#define TS_PRED_SETGT       0x21ul
+#define TS_PRED_SETGE       0x22ul
+#define TS_PRED_SETNE       0x23ul
+#define TS_CF_LOOP_END      0x05ul
+#define TS_CF_LOOP_START_DX10 0x06ul
+#define TS_CF_LOOP_BREAK    0x09ul
+#define TS_CF_JUMP          0x0aul
+#define TS_CF_PUSH          0x0bul
+#define TS_CF_ELSE          0x0dul
+#define TS_CF_POP           0x0eul
+#define TS_TEX_GET_H        0x07ul
+#define TS_TEX_GET_V        0x08ul
+#define TS_TEX_SET_H        0x0bul
+#define TS_TEX_SET_V        0x0cul
+#define TS_TEX_SAMPLE       0x10ul
+#define TS_TEX_SAMPLE_L     0x11ul
+#define TS_TEX_SAMPLE_LB    0x12ul
+#define TS_TEX_SAMPLE_G     0x14ul
 #define TS_KILLE            0x2cul
 #define TS_KILLGT           0x2dul
 #define TS_KILLGE           0x2eul
 #define TS_KILLNE           0x2ful
+#define TS_EXP_IEEE         0x81ul
+#define TS_LOG_CLAMPED      0x82ul
 #define TS_RECIP_IEEE       0x86ul
+#define TS_RSQ_CLAMPED      0x87ul
+#define TS_RSQ_IEEE         0x89ul
+#define TS_LSHR_INT         0x16ul
+#define TS_AND_INT          0x30ul
+#define TS_FLT_TO_INT       0x50ul
+#define TS_INT_TO_FLT       0x9bul
+#define TS_SIN              0x8dul
+#define TS_COS              0x8eul
 #define TS_DOT4             0xbeul
 #define TS_CUBE             0xc0ul
 #define TS_INTERP_XY        0xd6ul
@@ -63,6 +95,9 @@
 #define TS_CNDE             (TS_OP3 | 0x19ul)
 #define TS_CNDGT            (TS_OP3 | 0x1aul)
 #define TS_CNDGE            (TS_OP3 | 0x1bul)
+
+/* FLT_MAX's bits. */
+#define TS_LARGEST          0x7f7ffffful
 
 /* Where an instruction may run (r600_isa.c's Evergreen column). */
 #define TS_SLOT_ANY         1u
@@ -189,16 +224,33 @@ static v9x_u32 ts_op_slots(v9x_u32 op, v9x_u32 *sources)
     case TS_MIN:
     case TS_SETGT:
     case TS_SETGE:
+    case TS_SETE:
+    case TS_SETNE:
+    case TS_PRED_SETE:
+    case TS_PRED_SETGT:
+    case TS_PRED_SETGE:
+    case TS_PRED_SETNE:
     case TS_KILLE:
     case TS_KILLGT:
     case TS_KILLGE:
     case TS_KILLNE:
+    case TS_LSHR_INT:
+    case TS_AND_INT:
         return TS_SLOT_ANY;
+    case TS_FLT_TO_INT:
     case TS_FRACT:
+    case TS_FLOOR:
     case TS_MOV:
         *sources = 1ul;
         return TS_SLOT_ANY;
+    case TS_EXP_IEEE:
+    case TS_LOG_CLAMPED:
     case TS_RECIP_IEEE:
+    case TS_RSQ_CLAMPED:
+    case TS_RSQ_IEEE:
+    case TS_SIN:
+    case TS_COS:
+    case TS_INT_TO_FLT:
         *sources = 1ul;
         return TS_SLOT_SCALAR;
     case TS_DOT4:
@@ -255,7 +307,9 @@ static int ts_decode_slot(struct v9x_ts_sim *sim, v9x_u32 w0, v9x_u32 w1,
         slot->abs[1] = FIELD(w1, 1, 1);
         slot->write = FIELD(w1, 4, 1);
         slot->omod = FIELD(w1, 5, 2);
-        if (FIELD(w1, 2, 2) != 0ul) {
+        /* UPDATE_EXECUTE_MASK and UPDATE_PRED go with a PRED_SET. */
+        if (FIELD(w1, 2, 2) != (slot->op >= TS_PRED_SETE &&
+                                slot->op <= TS_PRED_SETNE ? 3ul : 0ul)) {
             return ts_fail(sim, at, "predication not modelled");
         }
     }
@@ -613,6 +667,30 @@ static int ts_interp(struct v9x_ts_sim *sim, struct ts_slot *const unit[5],
     return 1;
 }
 
+/* The instructions on whole numbers, a register's bits. */
+static float ts_whole(const struct ts_slot *slot)
+{
+    v9x_u32 a;
+    v9x_u32 b;
+
+    memcpy(&a, &slot->value[0], sizeof(a));
+    memcpy(&b, &slot->value[1], sizeof(b));
+    switch (slot->op) {
+    case TS_LSHR_INT:   return ts_float(a >> (b & 31ul));
+    case TS_AND_INT:    return ts_float(a & b);
+    case TS_INT_TO_FLT: return (float)(long)a;
+    default:            break;
+    }
+    /* FLT_TO_INT truncates, and holds what does not fit to the ends. */
+    if (slot->value[0] >= 2147483648.0f) {
+        return ts_float(0x7ffffffful);
+    }
+    if (slot->value[0] <= -2147483648.0f) {
+        return ts_float(0x80000000ul);
+    }
+    return ts_float((v9x_u32)(long)slot->value[0]);
+}
+
 static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
 {
     float a = slot->value[0];
@@ -628,8 +706,24 @@ static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
     case TS_MIN:        return a < b ? a : b;
     case TS_SETGT:      return a > b ? 1.0f : 0.0f;
     case TS_SETGE:      return a >= b ? 1.0f : 0.0f;
+    case TS_SETE:       return a == b ? 1.0f : 0.0f;
+    case TS_SETNE:      return a != b ? 1.0f : 0.0f;
+    case TS_FLOOR:      return (float)floor(a);
+    case TS_PRED_SETE:
+    case TS_PRED_SETGT:
+    case TS_PRED_SETGE:
+    case TS_PRED_SETNE:
+        kill = slot->op == TS_PRED_SETE ? a == b :
+               slot->op == TS_PRED_SETGT ? a > b :
+               slot->op == TS_PRED_SETGE ? a >= b : a != b;
+        sim->predicated = kill ? 1ul : 2ul;
+        return kill ? 1.0f : 0.0f;
     case TS_FRACT:      return a - (float)floor(a);
     case TS_MOV:        return a;
+    case TS_LSHR_INT:
+    case TS_AND_INT:
+    case TS_INT_TO_FLT:
+    case TS_FLT_TO_INT: return ts_whole(slot);
     case TS_MULADD:     return ts_mul(a, b) + c;
     case TS_CNDE:       return a == 0.0f ? b : c;
     case TS_CNDGT:      return a > 0.0f ? b : c;
@@ -645,6 +739,55 @@ static float ts_execute(struct v9x_ts_sim *sim, const struct ts_slot *slot)
     return kill ? 1.0f : 0.0f;
 }
 
+/*
+ * What only the scalar slot runs. 0 where the model does not know: a root
+ * or logarithm of a negative, or a sine or cosine of more than one turn,
+ * which LLVM 17 (R600ISelLowering.cpp, LowerTrig) keeps from the hardware.
+ * The clamped forms give the largest finite number for an infinity.
+ */
+static int ts_scalar(struct v9x_ts_sim *sim, const struct ts_slot *slot,
+                     float *out)
+{
+    double x = (double)slot->value[0];
+    const double turn = 6.283185307179586;
+
+    switch (slot->op) {
+    case TS_RECIP_IEEE:
+        *out = x == 0.0 ? (float)HUGE_VAL : 1.0f / slot->value[0];
+        return 1;
+    case TS_EXP_IEEE:
+        *out = x >= 128.0 ? (float)HUGE_VAL :
+               x < -149.0 ? 0.0f : (float)pow(2.0, x);
+        return 1;
+    case TS_LOG_CLAMPED:
+        if (x < 0.0) {
+            return ts_fail(sim, slot->at, "logarithm of a negative");
+        }
+        *out = x == 0.0 ? -ts_float(TS_LARGEST) :
+                          (float)(log(x) / log(2.0));
+        return 1;
+    case TS_RSQ_IEEE:
+    case TS_RSQ_CLAMPED:
+        if (x < 0.0) {
+            return ts_fail(sim, slot->at, "root of a negative");
+        }
+        *out = x != 0.0 ? (float)(1.0 / sqrt(x)) :
+               slot->op == TS_RSQ_CLAMPED ? ts_float(TS_LARGEST) :
+                                            (float)HUGE_VAL;
+        return 1;
+    case TS_SIN:
+    case TS_COS:
+        if (!(x >= -1.0 && x <= 1.0)) {
+            return ts_fail(sim, slot->at, "sine of more than a turn");
+        }
+        *out = (float)(slot->op == TS_SIN ? sin(x * turn) : cos(x * turn));
+        return 1;
+    default:
+        *out = ts_execute(sim, slot);
+        return 1;
+    }
+}
+
 /* One group: every source is read before any result is written. */
 static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
                         v9x_u32 count, const struct ts_kcache *kcache,
@@ -657,6 +800,9 @@ static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
     v9x_u32 s;
     int interp;
 
+    if (sim->predicated != 0ul) {
+        return ts_fail(sim, slots[0].at, "group after a predicate");
+    }
     if (!ts_assign_units(sim, slots, count, unit) ||
         !ts_check_ports(sim, unit)) {
         return 0;
@@ -696,11 +842,8 @@ static int ts_run_group(struct v9x_ts_sim *sim, struct ts_slot *slots,
             }
         }
     }
-    if (unit[4] != NULL) {
-        result[4] = unit[4]->op == TS_RECIP_IEEE ?
-                    (unit[4]->value[0] == 0.0f ? (float)HUGE_VAL :
-                     1.0f / unit[4]->value[0]) :
-                    ts_execute(sim, unit[4]);
+    if (unit[4] != NULL && !ts_scalar(sim, unit[4], &result[4])) {
+        return 0;
     }
     for (n = 0ul; n < 5ul; ++n) {
         if (unit[n] != NULL && unit[n]->write != 0ul &&
@@ -793,12 +936,19 @@ static int ts_put(struct v9x_ts_sim *sim, v9x_u32 gpr, v9x_u32 w1, v9x_u32 at,
 static int ts_run_sample(struct v9x_ts_sim *sim, const v9x_u32 *word,
                          v9x_u32 at)
 {
+    v9x_u32 op = FIELD(word[0], 0, 5);
     float coords[4];
     float rgba[4];
     v9x_u32 chan;
 
-    if (FIELD(word[0], 0, 5) != 0x10ul) {
+    if (op != TS_TEX_SAMPLE && op != TS_TEX_SAMPLE_L &&
+        op != TS_TEX_SAMPLE_LB && op != TS_TEX_SAMPLE_G) {
         return ts_fail(sim, at, "texture instruction not modelled");
+    }
+    sim->biased = op == TS_TEX_SAMPLE_LB || op == TS_TEX_SAMPLE_L;
+    sim->graded = op == TS_TEX_SAMPLE_G;
+    if (sim->graded != 0ul && sim->gradients_set != 3ul) {
+        return ts_fail(sim, at, "gradients not set");
     }
     if (FIELD(word[0], 5, 3) != 0ul || FIELD(word[0], 23, 9) != 0ul ||
         FIELD(word[1], 21, 7) != 0ul || FIELD(word[2], 0, 15) != 0ul ||
@@ -823,53 +973,209 @@ static int ts_run_sample(struct v9x_ts_sim *sim, const v9x_u32 *word,
     return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, rgba);
 }
 
+/* A format's channel: its first bit and its bits (evergreend.h's FMT_*, the
+ * first named in the lowest bits). */
+struct ts_vertex_format {
+    v9x_u32 format;
+    v9x_u32 bytes;
+    v9x_u32 bits[4];
+    v9x_u32 floats;
+};
+
+static const struct ts_vertex_format ts_vertex_formats[] = {
+    { 0x0eul,  4ul, { 32ul,  0ul,  0ul,  0ul }, 1ul },  /* 32_FLOAT */
+    { 0x1eul,  8ul, { 32ul, 32ul,  0ul,  0ul }, 1ul },
+    { 0x30ul, 12ul, { 32ul, 32ul, 32ul,  0ul }, 1ul },
+    { 0x23ul, 16ul, { 32ul, 32ul, 32ul, 32ul }, 1ul },
+    { 0x10ul,  4ul, { 16ul, 16ul,  0ul,  0ul }, 1ul },
+    { 0x20ul,  8ul, { 16ul, 16ul, 16ul, 16ul }, 1ul },
+    { 0x0ful,  4ul, { 16ul, 16ul,  0ul,  0ul }, 0ul },
+    { 0x1ful,  8ul, { 16ul, 16ul, 16ul, 16ul }, 0ul },
+    { 0x1aul,  4ul, {  8ul,  8ul,  8ul,  8ul }, 0ul },
+    { 0x19ul,  4ul, { 10ul, 10ul, 10ul,  2ul }, 0ul }
+};
+
+/* A half: no infinity or NaN asked of it. */
+static float ts_half(v9x_u32 bits)
+{
+    double value = (double)(long)(bits & 0x3fful);
+    long exponent = (long)((bits >> 10) & 31ul);
+
+    value = exponent == 0L ? value * pow(2.0, -24.0)
+                           : (value + 1024.0) *
+                                 pow(2.0, (double)(exponent - 25L));
+    return (float)((bits & 0x8000ul) != 0ul ? -value : value);
+}
+
 static int ts_run_vertex(struct v9x_ts_sim *sim, const v9x_u32 *word,
                          v9x_u32 at)
 {
-    float data[4];
+    const struct ts_vertex_format *format = NULL;
+    const v9x_u8 *data;
+    float value[4];
     float index;
+    double most;
+    v9x_u32 record;
+    v9x_u32 buffer = FIELD(word[0], 8, 8);
     v9x_u32 offset = FIELD(word[2], 0, 16);
-    v9x_u32 format = FIELD(word[1], 22, 6);
     v9x_u32 numeric = FIELD(word[1], 28, 2);
-    v9x_u32 floats = 0ul;
-    v9x_u32 bytes;
+    v9x_u32 is_signed = FIELD(word[1], 30, 1);
+    v9x_u32 size;
+    v9x_u32 stride = 0ul;
+    v9x_u32 raw;
+    v9x_u32 bit = 0ul;
     v9x_u32 n;
+    long whole;
 
-    if (FIELD(word[0], 0, 7) != 0ul || FIELD(word[0], 8, 8) != 0ul ||
-        FIELD(word[1], 21, 1) != 0ul) {
+    /* FETCH_TYPE 0, a vertex, or 2, no index offset. */
+    if (FIELD(word[0], 0, 5) != 0ul || FIELD(word[0], 7, 1) != 0ul ||
+        (FIELD(word[0], 5, 2) & 1ul) != 0ul || buffer >= V9X_TS_SIM_STREAMS ||
+        FIELD(word[1], 21, 1) != 0ul || numeric == 3ul || word[3] != 0ul) {
         return ts_fail(sim, at, "vertex fetch not modelled");
     }
     if (!ts_read(sim, FIELD(word[0], 16, 7), FIELD(word[0], 24, 2), at,
                  &index)) {
         return 0;
     }
-    if (format == 0x1eul) {
-        floats = 2ul;
-    } else if (format == 0x23ul) {
-        floats = 4ul;
-    } else if (format != 0x1aul || numeric != 0ul ||
-               FIELD(word[1], 30, 1) != 0ul) {
-        return ts_fail(sim, at, "vertex format not modelled");
-    }
-    bytes = floats != 0ul ? floats * 4ul : 4ul;
-    if (FIELD(word[0], 26, 6) + 1ul < bytes ||
-        offset + bytes > sim->vertex_bytes) {
-        return ts_fail(sim, at, "vertex fetch past its bytes");
-    }
-    for (n = 0ul; n < 4ul; ++n) {
-        data[n] = 0.0f;
-        if (n < floats) {
-            memcpy(&data[n], sim->vertex + offset + n * 4ul, sizeof(float));
-        } else if (floats == 0ul) {
-            data[n] = (float)sim->vertex[offset + n] / 255.0f;
+    memcpy(&record, &index, sizeof(record));
+    for (n = 0ul; n < sizeof(ts_vertex_formats) /
+                          sizeof(ts_vertex_formats[0]); ++n) {
+        if (ts_vertex_formats[n].format == FIELD(word[1], 22, 6)) {
+            format = &ts_vertex_formats[n];
         }
     }
-    return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, data);
+    /* NUM_FORMAT says nothing of a float: Linux's blit has it 2. */
+    if (format == NULL) {
+        return ts_fail(sim, at, "vertex format not modelled");
+    }
+    if (sim->vertex != NULL) {
+        if (buffer != 0ul) {
+            return ts_fail(sim, at, "no such vertex buffer");
+        }
+        data = sim->vertex;
+        size = sim->vertex_bytes;
+        record = 0ul;
+    } else {
+        data = sim->stream[buffer].data;
+        size = sim->stream[buffer].bytes;
+        stride = sim->stream[buffer].stride;
+    }
+    if (data == NULL) {
+        return ts_fail(sim, at, "no such vertex buffer");
+    }
+    if (FIELD(word[0], 26, 6) + 1ul < format->bytes ||
+        (offset & 3ul) != 0ul) {
+        return ts_fail(sim, at, "vertex fetch past its bytes");
+    }
+    if (record > 0xfffful ||
+        record * stride + offset + format->bytes > size) {
+        if (sim->stream[buffer].forgives == 0ul) {
+            return ts_fail(sim, at, "vertex fetch past its bytes");
+        }
+        memset(value, 0, sizeof(value));
+        return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, value);
+    }
+    data += record * stride + offset;
+    for (n = 0ul; n < 4ul; ++n) {
+        value[n] = 0.0f;
+        if (format->bits[n] == 0ul) {
+            continue;
+        }
+        memcpy(&raw, data + (bit >> 5) * 4ul, sizeof(raw));
+        raw >>= bit & 31ul;
+        if (format->bits[n] < 32ul) {
+            raw &= (1ul << format->bits[n]) - 1ul;
+        }
+        bit += format->bits[n];
+        if (format->bits[n] == 32ul) {
+            value[n] = ts_float(raw);
+            continue;
+        }
+        if (format->floats != 0ul) {
+            value[n] = ts_half(raw);
+            continue;
+        }
+        whole = (long)raw;
+        most = (double)(long)((1ul << format->bits[n]) - 1ul);
+        if (is_signed != 0ul) {
+            most = (double)(long)((1ul << (format->bits[n] - 1ul)) - 1ul);
+            if ((raw >> (format->bits[n] - 1ul)) != 0ul) {
+                whole -= (long)(1ul << format->bits[n]);
+            }
+        }
+        if (numeric == 1ul) {
+            return ts_fail(sim, at, "vertex format not modelled");
+        }
+        value[n] = numeric == 2ul ? (float)whole
+                                  : (float)((double)whole / most);
+        if (numeric == 0ul && value[n] < -1.0f) {
+            value[n] = -1.0f;
+        }
+    }
+    return ts_put(sim, FIELD(word[1], 0, 7), word[1], at, value);
 }
 
-static int ts_run_fetches(struct v9x_ts_sim *sim, const v9x_u32 *code,
+/* GET_GRADIENTS and SET_GRADIENTS. The first reads all four lanes, those a
+ * branch holds back too: they are the pixel's neighbours all the same. */
+static int ts_run_gradients(struct v9x_ts_sim *lane, v9x_u32 lanes,
+                            v9x_u32 active, const v9x_u32 *word,
+                            v9x_u32 at)
+{
+    float value[4][4];
+    float step[4];
+    v9x_u32 op = FIELD(word[0], 0, 5);
+    v9x_u32 n;
+    v9x_u32 c;
+    v9x_u32 from;
+    v9x_u32 to;
+    int set = op == TS_TEX_SET_H || op == TS_TEX_SET_V;
+
+    if (lanes != 4ul || FIELD(word[1], 28, 4) != 0xful ||
+        FIELD(word[0], 5, 3) != 0ul || FIELD(word[0], 23, 9) != 0ul ||
+        FIELD(word[1], 21, 7) != 0ul || FIELD(word[2], 0, 15) != 0ul ||
+        word[3] != 0ul ||
+        (set && FIELD(word[1], 9, 12) != 0xffful)) {
+        return ts_fail(&lane[0], at, "gradient instruction not modelled");
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        for (c = 0ul; c < 4ul; ++c) {
+            if ((!set || (active & (1ul << n)) != 0ul) &&
+                !ts_select(&lane[n], FIELD(word[0], 16, 7),
+                           FIELD(word[2], 20ul + c * 3ul, 3), at,
+                           &value[n][c])) {
+                return ts_fail(&lane[0], at, lane[n].error);
+            }
+        }
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        if ((active & (1ul << n)) == 0ul) {
+            continue;
+        }
+        if (set) {
+            memcpy(lane[n].gradients[op == TS_TEX_SET_V], value[n],
+                   sizeof(value[n]));
+            lane[n].gradients_set |= op == TS_TEX_SET_V ? 2ul : 1ul;
+            continue;
+        }
+        from = op == TS_TEX_GET_H ? n & 2ul : n & 1ul;
+        to = from + (op == TS_TEX_GET_H ? 1ul : 2ul);
+        for (c = 0ul; c < 4ul; ++c) {
+            step[c] = value[to][c] - value[from][c];
+        }
+        if (!ts_put(&lane[n], FIELD(word[1], 0, 7), word[1], at, step)) {
+            return ts_fail(&lane[0], at, lane[n].error);
+        }
+    }
+    return 1;
+}
+
+static int ts_run_fetches(struct v9x_ts_sim *lane, v9x_u32 lanes,
+                          v9x_u32 active, const v9x_u32 *code,
                           v9x_u32 at, v9x_u32 count, int vertex)
 {
+    struct v9x_ts_sim *sim = &lane[0];
+    v9x_u32 op;
+    v9x_u32 i;
     v9x_u8 written[V9X_TS_SIM_GPRS];
     v9x_u32 mega_from = 0ul;
     v9x_u32 mega_to = 0ul;
@@ -883,11 +1189,15 @@ static int ts_run_fetches(struct v9x_ts_sim *sim, const v9x_u32 *code,
         return ts_fail(sim, at, "fetch clause too long");
     }
     memset(written, 0, sizeof(written));
+    for (i = 0ul; i < lanes; ++i) {
+        lane[i].gradients_set = 0ul;
+    }
     for (n = 0ul; n < count; ++n, at += 4ul) {
         /* A fetch does not see what another in its clause returns. The
          * shipped vertex shaders overwrite R0, the index, in the middle
          * of theirs and draw correctly, so that is held to samples. */
-        if (!vertex && written[FIELD(code[at], 16, 7)] != 0u) {
+        if ((!vertex || sim->vertex == NULL) &&
+            written[FIELD(code[at], 16, 7)] != 0u) {
             return ts_fail(sim, at, "fetch depends on its own clause");
         }
         /* A mega-fetch brings up to 64 bytes; a mini-fetch after it reads
@@ -902,9 +1212,22 @@ static int ts_run_fetches(struct v9x_ts_sim *sim, const v9x_u32 *code,
                 return ts_fail(sim, at, "mini-fetch past its mega-fetch");
             }
         }
-        if (!(vertex ? ts_run_vertex(sim, code + at, at)
-                     : ts_run_sample(sim, code + at, at))) {
-            return 0;
+        op = FIELD(code[at], 0, 5);
+        if (!vertex && (op == TS_TEX_GET_H || op == TS_TEX_GET_V ||
+                        op == TS_TEX_SET_H || op == TS_TEX_SET_V)) {
+            if (!ts_run_gradients(lane, lanes, active, code + at, at)) {
+                return 0;
+            }
+            if (op == TS_TEX_SET_H || op == TS_TEX_SET_V) {
+                continue;
+            }
+        }
+        for (i = 0ul; i < lanes && (vertex || op >= TS_TEX_SAMPLE); ++i) {
+            if ((active & (1ul << i)) != 0ul &&
+                !(vertex ? ts_run_vertex(&lane[i], code + at, at)
+                         : ts_run_sample(&lane[i], code + at, at))) {
+                return ts_fail(sim, at, lane[i].error);
+            }
         }
         written[FIELD(code[at + 1ul], 0, 7)] = 1u;
     }
@@ -929,6 +1252,16 @@ static int ts_run_export(struct v9x_ts_sim *sim, v9x_u32 w0, v9x_u32 w1,
     }
     if (done[type] != 0ul) {
         return ts_fail(sim, at, "export after its type's last");
+    }
+    /* The computed depth: x, and nothing in the stencil and mask places. */
+    if (type == 0ul && base == 61ul) {
+        if (FIELD(w1, 3, 9) != 0x1fful || FIELD(w1, 22, 8) != TS_CF_EXPORT ||
+            sim->depth_exported != 0ul) {
+            return ts_fail(sim, at, "depth export not modelled");
+        }
+        sim->depth_exported = 1ul;
+        return ts_select(sim, FIELD(w0, 15, 7), FIELD(w1, 0, 3), at,
+                         &sim->depth);
     }
     for (chan = 0ul; chan < 4ul; ++chan) {
         if (!ts_select(sim, FIELD(w0, 15, 7), FIELD(w1, chan * 3ul, 3), at,
@@ -985,25 +1318,193 @@ static v9x_u32 ts_cf_end(const v9x_u32 *code, v9x_u32 count)
     return 0ul;
 }
 
-int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
-                   v9x_u32 count)
+/*
+ * The lanes' branch state: which run, the masks PUSH saved, and the loops.
+ * A loop holds the lanes that came in and those that have broken out, which
+ * no POP or ELSE brings back (AMD's manual, 3.6.4 and table 3.7).
+ */
+#define TS_STACK_MAX  64u
+#define TS_LOOPS_MAX  8u
+#define TS_CF_BUDGET  8000000ul     /* control flow instructions */
+
+struct ts_loop {
+    v9x_u32 entered;
+    v9x_u32 broken;
+    v9x_u32 depth;          /* the stack when it was entered */
+    v9x_u32 start;
+};
+
+struct ts_flow {
+    v9x_u32 active;
+    v9x_u32 stack[TS_STACK_MAX];
+    v9x_u32 depth;
+    v9x_u32 pushes;         /* of the stack's, all but loops' */
+    struct ts_loop loop[TS_LOOPS_MAX];
+    v9x_u32 loops;
+};
+
+static v9x_u32 ts_broken(const struct ts_flow *flow)
 {
+    v9x_u32 broken = 0ul;
+    v9x_u32 n;
+
+    for (n = 0ul; n < flow->loops; ++n) {
+        broken |= flow->loop[n].broken;
+    }
+    return broken;
+}
+
+/* One branch or loop instruction at at. *next is where to go on from. */
+static int ts_run_flow(struct v9x_ts_sim *sim, struct ts_flow *flow,
+                       v9x_u32 inst, v9x_u32 w0, v9x_u32 w1, v9x_u32 at,
+                       v9x_u32 cf_end, v9x_u32 *next)
+{
+    struct ts_loop *loop = flow->loops != 0ul
+                               ? &flow->loop[flow->loops - 1ul] : NULL;
+    v9x_u32 target = FIELD(w0, 0, 24) * 2ul;
+    v9x_u32 pops = FIELD(w1, 0, 3);
+
+    if (FIELD(w0, 24, 8) != 0ul || FIELD(w1, 3, 18) != 0ul ||
+        FIELD(w1, 30, 1) != 0ul) {
+        return ts_fail(sim, at, "flow control field not modelled");
+    }
+    if (target >= cf_end) {
+        return ts_fail(sim, at, "jump outside the control flow");
+    }
+    if (inst != TS_CF_POP && pops != 0ul) {
+        return ts_fail(sim, at, "manual and Mesa disagree on this pop");
+    }
+    switch (inst) {
+    case TS_CF_PUSH:
+        if (flow->depth == TS_STACK_MAX || target != at + 2ul) {
+            return ts_fail(sim, at, "PUSH");
+        }
+        flow->stack[flow->depth++] = flow->active;
+        ++flow->pushes;
+        break;
+    case TS_CF_JUMP:
+        if (flow->active == 0ul) {
+            *next = target;
+        }
+        break;
+    case TS_CF_ELSE:
+        if (flow->depth == 0ul) {
+            return ts_fail(sim, at, "ELSE with nothing pushed");
+        }
+        flow->active = flow->stack[flow->depth - 1ul] & ~flow->active &
+                       ~ts_broken(flow);
+        if (flow->active == 0ul) {
+            *next = target;
+        }
+        break;
+    case TS_CF_POP:
+        if (pops != 1ul || flow->depth == 0ul ||
+            (loop != NULL && flow->depth == loop->depth)) {
+            return ts_fail(sim, at, "POP of what was not pushed");
+        }
+        flow->active = flow->stack[--flow->depth] & ~ts_broken(flow);
+        --flow->pushes;
+        break;
+    case TS_CF_LOOP_START_DX10:
+        if (flow->loops == TS_LOOPS_MAX) {
+            return ts_fail(sim, at, "loops too deep");
+        }
+        loop = &flow->loop[flow->loops++];
+        loop->entered = flow->active;
+        loop->broken = 0ul;
+        loop->depth = flow->depth;
+        loop->start = at;
+        break;
+    case TS_CF_LOOP_BREAK:
+        if (loop == NULL) {
+            return ts_fail(sim, at, "break outside a loop");
+        }
+        loop->broken |= flow->active;
+        flow->active = 0ul;
+        if ((loop->entered & ~loop->broken) == 0ul) {
+            flow->pushes -= flow->depth - loop->depth;
+            flow->depth = loop->depth;
+            *next = target;
+        }
+        break;
+    default:
+        if (loop == NULL || target != loop->start + 2ul ||
+            flow->depth != loop->depth) {
+            return ts_fail(sim, at, "LOOP_END does not match its start");
+        }
+        flow->active = loop->entered & ~loop->broken;
+        if (flow->active != 0ul) {
+            *next = target;
+        } else {
+            flow->active = loop->entered;
+            --flow->loops;
+        }
+        break;
+    }
+    /* Mesa's callstack_update_max_depth, a loop a whole row of eight. */
+    if ((flow->loops * 8ul + flow->pushes + 1ul + 3ul) / 4ul >
+            sim->stack_entries && (flow->loops | flow->pushes) != 0ul) {
+        return ts_fail(sim, at, "stack past the allocation");
+    }
+    return 1;
+}
+
+/* An ALU clause for each lane that runs. One whose last group was a predicate
+ * leaves the lanes it did not hold for. */
+static int ts_run_clause(struct v9x_ts_sim *lane, v9x_u32 lanes,
+                         struct ts_flow *flow, const v9x_u32 *code,
+                         v9x_u32 addr, v9x_u32 length,
+                         const struct ts_kcache *kcache)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < lanes; ++n) {
+        if ((flow->active & (1ul << n)) == 0ul) {
+            continue;
+        }
+        lane[n].predicated = 0ul;
+        if (!ts_run_alu(&lane[n], code, addr, addr + length * 2ul, kcache)) {
+            lane[0].error = lane[n].error;
+            lane[0].error_at = lane[n].error_at;
+            return 0;
+        }
+        if (lane[n].predicated == 2ul) {
+            flow->active &= ~(1ul << n);
+        }
+    }
+    return 1;
+}
+
+static int ts_run_lanes(struct v9x_ts_sim *lane, v9x_u32 lanes,
+                        const v9x_u32 *code, v9x_u32 count)
+{
+    struct v9x_ts_sim *sim = &lane[0];
+    struct ts_flow flow;
     struct ts_kcache kcache[2];
-    v9x_u32 done[3];
+    v9x_u32 done[4][3];
     v9x_u32 cf_end = ts_cf_end(code, count);
     v9x_u32 pending = 0ul;
+    v9x_u32 budget = 0ul;
     v9x_u32 w0;
     v9x_u32 w1;
     v9x_u32 at;
+    v9x_u32 next;
     v9x_u32 addr;
     v9x_u32 length;
     v9x_u32 inst;
+    v9x_u32 n;
 
     memset(done, 0, sizeof(done));
+    memset(&flow, 0, sizeof(flow));
+    flow.active = (1ul << lanes) - 1ul;
     if (cf_end == 0ul) {
         return ts_fail(sim, 0ul, "no end of program");
     }
-    for (at = 0ul; at < cf_end; at += 2ul) {
+    for (at = 0ul; at < cf_end; at = next) {
+        next = at + 2ul;
+        if (++budget > TS_CF_BUDGET) {
+            return ts_fail(sim, at, "runs too long");
+        }
         w0 = code[at];
         w1 = code[at + 1ul];
         /* Without BARRIER an instruction may start before the clause
@@ -1031,7 +1532,8 @@ int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
             if (addr < cf_end || addr + length * 2ul > count) {
                 return ts_fail(sim, at, "clause outside the program");
             }
-            if (!ts_run_alu(sim, code, addr, addr + length * 2ul, kcache)) {
+            if (!ts_run_clause(lane, lanes, &flow, code, addr, length,
+                               kcache)) {
                 return 0;
             }
             pending = 1ul;
@@ -1044,23 +1546,53 @@ int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
             if (addr < cf_end || addr + length * 4ul > count) {
                 return ts_fail(sim, at, "clause outside the program");
             }
-            if (!ts_run_fetches(sim, code, addr, length, inst == TS_CF_VC)) {
+            if (!ts_run_fetches(lane, lanes, flow.active, code, addr, length,
+                                inst == TS_CF_VC)) {
                 return 0;
             }
             pending = 1ul;
         } else if (inst == TS_CF_EXPORT || inst == TS_CF_EXPORT_DONE) {
-            if (!ts_run_export(sim, w0, w1, at, done)) {
+            if (flow.active != (1ul << lanes) - 1ul) {
+                return ts_fail(sim, at, "export under a branch");
+            }
+            for (n = 0ul; n < lanes; ++n) {
+                if (!ts_run_export(&lane[n], w0, w1, at, done[n])) {
+                    sim->error = lane[n].error;
+                    sim->error_at = lane[n].error_at;
+                    return 0;
+                }
+            }
+        } else if ((inst >= TS_CF_LOOP_END && inst <= TS_CF_LOOP_START_DX10) ||
+                   (inst >= TS_CF_LOOP_BREAK && inst <= TS_CF_PUSH) ||
+                   inst == TS_CF_ELSE || inst == TS_CF_POP) {
+            if (!ts_run_flow(sim, &flow, inst, w0, w1, at, cf_end, &next)) {
                 return 0;
             }
         } else {
             return ts_fail(sim, at, "control flow not modelled");
         }
     }
+    if (flow.depth != 0ul || flow.loops != 0ul) {
+        return ts_fail(sim, cf_end - 2ul, "ends inside a branch or loop");
+    }
     /* A shader cut short before its export never finished on Trinity
      * (docs\decisions\2026-11-03-trinity-hal-direct3d-hang.md). */
-    if (sim->stage == V9X_TS_SIM_PIXEL ? done[0] == 0ul
-                                       : done[1] == 0ul || done[2] == 0ul) {
+    if (sim->stage == V9X_TS_SIM_PIXEL ? done[0][0] == 0ul
+                                       : done[0][1] == 0ul ||
+                                             done[0][2] == 0ul) {
         return ts_fail(sim, cf_end - 2ul, "no last export");
     }
     return 1;
+}
+
+int v9x_ts_sim_run(struct v9x_ts_sim *sim, const v9x_u32 *code,
+                   v9x_u32 count)
+{
+    return ts_run_lanes(sim, 1ul, code, count);
+}
+
+int v9x_ts_sim_run_quad(struct v9x_ts_sim lane[4], const v9x_u32 *code,
+                        v9x_u32 count)
+{
+    return ts_run_lanes(lane, 4ul, code, count);
 }

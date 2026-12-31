@@ -72,9 +72,10 @@ v9x_status v9x_nvidia_probe(
      * not checked: the original RIVA 128 (revision below 20h) and the 128ZX
      * share this id (Linux riva_hw.c, nv3GetConfig), though only revision
      * 22 has run. The GeForce 210 (the GT218, under nine desktop ids), the
-     * GeForce 9500 GT (G96), the GeForce 9800 GT (G92, four ids, not run),
+     * GeForce 9500 GT (G96), the GeForce 9800 GT and GTS 250 (G92, five ids,
+     * not run),
      * the GeForce FX 5200 (NV34), the GeForce GT 630 (GF108, flips
-     * only) and the GeForce RTX 3080 (GA102, fills and copies) are the
+     * and copies) and the GeForce RTX 3080 (GA102, fills and copies) are the
      * 10DE parts claimed.
      */
     if (!((pci->vendor_id == V9X_PCI_VENDOR_NVIDIA_SGS &&

@@ -268,6 +268,8 @@ typedef struct v9x_d3d_context {
     DWORD blend_op;
     DWORD blend_factor;
     DWORD color_write;
+    /* D3DRS_SRGBWRITEENABLE, 0 or 1; default 0. */
+    DWORD srgb_write;
     /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, and stages 0
      * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
     DWORD depth_bias;
@@ -400,6 +402,10 @@ typedef struct v9x_d3d_context {
      * Kept beside the software path's own state, which it does not
      * replace; nothing draws from it yet. */
     void *vp;
+    /* The process had loaded the Direct3D 8 or 9 runtime when it made the
+     * context, at whatever DDI. That runtime owns ZENABLE and ZWRITEENABLE
+     * across a target switch (v9x_d3d_ddi7_set_target). */
+    DWORD runtime8;
     /* DDI 8 (docs\plans\haswell-ddi8-pixel-shaders.md): set, beside ddi7,
      * when the context was made for a DDI 8 driver object. Then the
      * vertex format is SETVERTEXSHADER's FVF code (0 before one), stream
@@ -863,6 +869,37 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD float_targets;
     /*
+     * Nonzero when float_textures and float_targets cover only the
+     * four-channel formats, A16B16G16R16F and A32B32G32R32F: an engine
+     * with no channel selects (Ivy Bridge) reads a missing channel as 0
+     * where Direct3D 9 has 1. Appended 2026-12-28.
+     */
+    DWORD float_four_channel;
+    /*
+     * The most anisotropy the sampler has, for MaxAnisotropy, where
+     * dx9_features has SAMPLER: Gen3's stops at 4. Zero is Direct3D's
+     * usual 16 (V9X_D3D_CAPS9_MAX_ANISOTROPY). Appended 2026-12-29.
+     */
+    DWORD max_anisotropy;
+    /*
+     * Nonzero when the engine adds the specular and fogs each pixel from the
+     * specular alpha, and RenderPrimitive must leave both to it
+     * (v9x_d3d_state_fog_folds): the CPU's. The hardware engines that fog leave it zero, unmeasured on
+     * that path (docs\issues\2026-12-29-execute-buffers-fold-fog-an-engine-
+     * draws-again.md). Appended 2026-12-29; an initialiser that stops short
+     * leaves it zero.
+     */
+    DWORD fog_per_pixel;
+    /*
+     * Nonzero when the engine reads 8-bit textures as sRGB and writes such
+     * targets so (V9X_R3D_TEXTURE.srgb, V9X_R3D_DRAW.srgb_write): claims
+     * D3DFORMAT_OP_SRGBREAD and SRGBWRITE. Told no, a program may still light
+     * in linear space and come out far too bright: Portal at DirectX level 90
+     * (docs\issues\2026-12-30-rtx3080-portal-directx-9-far-too-bright.md).
+     * Appended 2026-12-30.
+     */
+    DWORD srgb;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns
@@ -918,6 +955,10 @@ typedef struct v9x_d3d_engine_limits {
  * temporaries, 512 slots). PixelShaderVersion 3.0 is claimed only with
  * every bit of V9X_D3D_DX9_PS30_LIST, the PS 3.0 list drawn. */
 #define V9X_D3D_DX9_PS30    0x00000080ul
+/* VOLUME_STAGES: draw_shader samples a volume too, so a fixed-function
+ * stage on one is drawn by the stages' own program, as one on a cube is.
+ * Set where the fixed-function draw reads a volume as a flat map. */
+#define V9X_D3D_DX9_VOLUME_STAGES 0x00000100ul
 #define V9X_D3D_DX9_PS30_LIST \
     (V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER | \
      V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME | \
@@ -1556,6 +1597,8 @@ typedef struct v9x_d3d_fetch9 {
     DWORD records;
     DWORD index_offset;
     DWORD index_32;
+    /* APPENDED 2026-12-29: V9X_R3D_CULL_*, the engine's to apply. */
+    DWORD cull;
 } V9X_D3D_FETCH9;
 /* Set by draw_vs11 and draw_vs11_shader9 as they decline (-1) or fail
  * (0), for V9XPS.LOG's vs-why (2026-12-22): draw_vs11_shader9's 1 the
@@ -1630,6 +1673,10 @@ DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
 DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
                                DWORD align, DWORD pitch, DWORD rows,
                                const v9x_u32 *offsets, DWORD *base_out);
+/* Whether stolen memory (DirectDraw's heap 0) has room for a block, and the
+ * largest one heap 0 or 1 (the pool) can still give, in bytes. */
+int v9x_d3d_place_room(DWORD lpDD, DWORD row_bytes, DWORD rows);
+DWORD v9x_d3d_place_largest(DWORD lpDD, int heap);
 /* As v9x_d3d_place_block, for surfaces of different pitches in one block of
  * `bytes`: surface n at offsets[n] with pitch pitches[n]. */
 DWORD v9x_d3d_place_chain(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
@@ -1723,6 +1770,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_r6;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv50;
 /* d3d/d3d_ga102.c: the RTX 3080's Ampere 3D class on its own channel. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102;
+/* d3d/d3d_gf108.c: the same source for the GT 630's Fermi class. */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_gf108;
 /* d3d/d3d_rv280.c: the Radeon 9250's R200 3D engine, by register writes. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rv280;
 /* d3d/d3d_nv34.c: the FX 5200's Rankine 3D engine on its 2D channel. */

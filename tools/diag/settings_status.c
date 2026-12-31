@@ -843,6 +843,7 @@ void v9x_settings_collect(V9X_SETTINGS_STATUS *status,
         status->hardware_acceleration =
             lstrcmpiA(acceleration, "directdraw-fill-blt") == 0 ||
             lstrcmpiA(acceleration, "directdraw-fill-copy") == 0 ||
+            lstrcmpiA(acceleration, "directdraw-copy") == 0 ||
             lstrcmpiA(acceleration, "directdraw-fill") == 0 ||
             lstrcmpiA(acceleration, "directdraw-solid-fill") == 0;
 

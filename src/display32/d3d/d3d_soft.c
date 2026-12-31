@@ -27,6 +27,8 @@
 #include "d3d_internal.h"
 #include "d3d_state.h"
 #include "d3d_raster.h"
+#include "d3d_soft_rows.h"
+#include "d3d_soft_census.h"
 #include "velocity9x/r3d_abi.h"
 
 /*
@@ -70,17 +72,17 @@ typedef char v9x_assert_soft_subpixel[
 #define V9X_D3D_SOFT_TEXCOORD_SCALE 65536.0f
 
 /*
- * How far outside the first repeat a coordinate is allowed to reach, in
- * repeats, before the conversion clamps it.
+ * How far a wrapped triangle's coordinates may reach, in repeats, once its
+ * least corner has been moved into the first (v9x_d3d_state_repeat_base).
  *
- * Sixteen either way, so a triangle can span thirty-two repeats, and after
- * normalisation its largest corner sits just short of the thirty-third - which
- * is V9X_D3D_RASTER_TEXCOORD_REPEATS and the assertion below holds the two
+ * Thirty-two, so the largest coordinate is inside the thirty-third repeat -
+ * V9X_D3D_RASTER_TEXCOORD_REPEATS, and the assertion below holds the two
  * numbers together. A limit is needed at all because tu is a float from an
  * application and may be anything; without one the scaled value would overflow
- * before the rasterizer ever saw it.
+ * before the rasterizer ever saw it. Until 2026-12-30 it was sixteen either
+ * way of the origin, before the move, and a wall further out was smeared.
  */
-#define V9X_D3D_SOFT_TEXCOORD_LIMIT 16.0f
+#define V9X_D3D_SOFT_TEXCOORD_LIMIT 32.0f
 
 typedef char v9x_assert_soft_texcoord_limit[
     (V9X_D3D_RASTER_TEXCOORD_REPEATS == 33l) ? 1 : -1];
@@ -190,7 +192,32 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_soft_limits = {
     0ul,                        /* depth_tiled            */
     /* XRGB8888 on a 32 bpp desktop, at the same widest row in pixels as
      * the 16 bpp pitch limit above allows. */
-    0x00001ff0ul                /* target_pitch_max_xrgb8888 */
+    0x00001ff0ul,               /* target_pitch_max_xrgb8888 */
+    0ul,                        /* depth32_bits           */
+    0ul,                        /* centre_in_engine       */
+    0ul,                        /* texture_stages         */
+    0ul,                        /* guard_band_ddi6        */
+    0ul,                        /* dxt_textures           */
+    0ul,                        /* modulate2x             */
+    0ul,                        /* bump_luminance         */
+    0ul,                        /* batch_triangles        */
+    0ul,                        /* indexed_pool_vertices  */
+    0ul,                        /* indexed_two_units      */
+    0ul,                        /* stencil_bits           */
+    0ul,                        /* dx9_features           */
+    0ul,                        /* alpha_targets          */
+    0ul,                        /* luminance16            */
+    0ul,                        /* depth32_shift          */
+    0ul,                        /* color_input            */
+    0ul,                        /* specular_fog_program   */
+    0ul,                        /* cube_textures_off      */
+    0ul,                        /* pool_targets           */
+    0ul,                        /* flip_waits_itself      */
+    0ul,                        /* float_textures         */
+    0ul,                        /* float_targets          */
+    0ul,                        /* float_four_channel     */
+    0ul,                        /* max_anisotropy         */
+    1ul                         /* fog_per_pixel          */
 };
 
 /*
@@ -364,8 +391,72 @@ static int v9x_d3d_soft_sysmem_allowed(void)
             V9X_DD_ENGINE_CAP_D3D_SOFT_SYSMEM) != 0ul;
 }
 
+/*
+ * The levels below a texture's top, `size` texels a side and `bytes` a texel,
+ * from the surfaces attached under it. Returns how many were found: the first
+ * that is missing, is not half the one above, or lies where the CPU may not
+ * read it ends the chain, and the levels before it are used.
+ */
+static DWORD v9x_d3d_soft_mip_chain(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD size, DWORD bytes,
+                                    V9X_D3D_RASTER_LEVEL *mips)
+{
+    const V9X_DD_SURFACE_LCL *level = surface;
+    DWORD count = 0ul;
+
+    while (count < V9X_D3D_RASTER_MIPS_MAX && size > 1ul) {
+        const V9X_DD_ATTACH_NODE *node =
+            (const V9X_DD_ATTACH_NODE *)level->lpAttachList;
+        const V9X_DD_SURFACE_LCL *next = 0;
+        DWORD pitch;
+        DWORD offset;
+
+        while (node != 0) {
+            if (node->object != 0 && node->object != level &&
+                (node->object->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+                next = node->object;
+                break;
+            }
+            node = node->next;
+        }
+        if (next == 0 || next->lpGbl == 0 || next->lpGbl->lPitch <= 0l) {
+            break;
+        }
+        size >>= 1;
+        pitch = (DWORD)next->lpGbl->lPitch;
+        if ((DWORD)next->lpGbl->wWidth != size ||
+            (DWORD)next->lpGbl->wHeight != size || pitch < size * bytes) {
+            break;
+        }
+        if ((next->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            if (!v9x_d3d_soft_sysmem_allowed() ||
+                next->lpGbl->fpVidMem == 0ul) {
+                break;
+            }
+            mips[count].pixels = (void *)next->lpGbl->fpVidMem;
+        } else {
+            offset = v9x_surface_offset(next);
+            if (offset == 0xfffffffful || v9x_hal == 0 ||
+                pitch * size > v9x_hal->fb.vram_bytes ||
+                offset > v9x_hal->fb.vram_bytes - pitch * size) {
+                break;
+            }
+            mips[count].pixels = (void *)(v9x_hal->fb.linear_base + offset);
+        }
+        mips[count].pitch = pitch;
+        mips[count].width = size;
+        mips[count].height = size;
+        ++count;
+        level = next;
+    }
+    return count;
+}
+
+/* `mips` is the caller's, V9X_D3D_RASTER_MIPS_MAX of them, and has to outlive
+ * the texture. */
 static int v9x_d3d_soft_texture_setup(const V9X_R3D_DRAW *draw,
-                                      V9X_D3D_RASTER_TEXTURE *texture)
+                                      V9X_D3D_RASTER_TEXTURE *texture,
+                                      V9X_D3D_RASTER_LEVEL *mips)
 {
     V9X_DD_SURFACE_LCL *surface = (V9X_DD_SURFACE_LCL *)draw->texture.object;
     DWORD format;
@@ -459,31 +550,34 @@ static int v9x_d3d_soft_texture_setup(const V9X_R3D_DRAW *draw,
     }
     texture->pitch = (DWORD)surface->lpGbl->lPitch;
     texture->width = size;
-    /* Legacy MODULATE leaves vertex alpha alone. MODULATEALPHA is the same
-     * RGB product and multiplies the texel and vertex alpha as Direct3D
-     * specifies; RGB565 decodes as opaque, so that case is the identity. */
-    texture->alpha = draw->texture.op == V9X_R3D_TEXOP_MODULATEALPHA
-        ? V9X_D3D_RASTER_TEXALPHA_MODULATE
-        : V9X_D3D_RASTER_TEXALPHA_IGNORE;
-    /* Level 0 only, as this engine has always sampled: the mip filters it
-     * maps to point and linear stay that way until a gate says otherwise. */
-    texture->mip = V9X_D3D_RASTER_MIP_NONE;
+    /* The texel's alpha where Direct3D takes it; the numbers are the
+     * rasterizer's (v9x_assert_soft_explicit_numbers). Until 2026-12-29 only
+     * MODULATEALPHA did, and what a texture cuts out was drawn solid. */
+    texture->alpha = v9x_d3d_state_texel_alpha(
+        draw->texture.op, draw->texture.alpha_diffuse,
+        format == V9X_D3D_RASTER_TEXFMT_ARGB1555 ||
+        format == V9X_D3D_RASTER_TEXFMT_ARGB4444 ||
+        format == V9X_D3D_RASTER_TEXFMT_ARGB8888 ? 1ul : 0ul);
+    /* The smaller levels when the filter asks for them, since 2026-12-30;
+     * only the top was read before. The numbers are the rasterizer's
+     * (v9x_assert_soft_explicit_numbers). */
+    texture->mip = v9x_d3d_state_mip_select(draw->texture.min_filter);
     texture->mip_count = 0ul;
-    texture->mips = 0;
+    if (texture->mip != V9X_D3D_RASTER_MIP_NONE &&
+        (surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+        texture->mip_count = v9x_d3d_soft_mip_chain(
+            surface, size,
+            format == V9X_D3D_RASTER_TEXFMT_ARGB8888 ||
+            format == V9X_D3D_RASTER_TEXFMT_XRGB8888 ? 4ul : 2ul, mips);
+    }
+    if (texture->mip_count == 0ul) {
+        texture->mip = V9X_D3D_RASTER_MIP_NONE;
+    }
+    texture->mips = texture->mip_count != 0ul ? mips : 0;
     texture->height = size;
     texture->format = format;
-    /*
-     * One filter for both minification and magnification, taken from the
-     * magnification state.
-     *
-     * Not a shortcut: choosing per pixel needs a texel-density derivative this
-     * rasterizer does not compute, and the minification states an application
-     * sets are mostly the MIP variants, which mean nothing without mip
-     * selection. Mapping those to point would make a LINEARMIPLINEAR request
-     * come out sharper than a LINEAR one, which is backwards. So the
-     * magnification state decides, and the caps publish NEAREST and LINEAR
-     * only.
-     */
+    /* One filter inside a level for minification and magnification, taken from
+     * the magnification state: the rasterizer has one. */
     texture->filter = draw->texture.mag_filter == V9X_R3D_FILTER_LINEAR
         ? V9X_D3D_RASTER_FILTER_LINEAR : V9X_D3D_RASTER_FILTER_POINT;
     /*
@@ -547,16 +641,7 @@ static int v9x_d3d_soft_ready(void)
  *     holds exactly one repeat, which is an overflow bound in the edge
  *     interpolator rather than a choice - see V9X_D3D_RASTER_TEXCOORD_MAX.
  *     CLAMP is published because clamping is what it actually does.
- *   - The four mip filter caps. Nothing selects a mip level; a mipmapped
- *     surface is accepted and its top level sampled.
- *   - D3DPTEXTURECAPS_ALPHA, and every alpha blend cap. Both texture formats
- *     carry alpha and the sampler decodes neither.
- *   - D3DPTEXTURECAPS_PERSPECTIVE. Interpolation is linear in screen space.
  *   - D3DPTBLENDCAPS_COPY. Distinguished from DECAL only by alpha.
- *   - The fog caps. The core folds fog into the vertex colour before the
- *     engine sees it, so a flat-shaded fogged triangle already comes out
- *     right - but the probe's fog rung is the only evidence for that, and it
- *     is one rung. It goes in when there is a ladder behind it.
  *
  * Published and each held to a measured pixel: RGB colour model, float TL
  * vertices, execute buffers from system memory, texturing from device memory,
@@ -613,47 +698,47 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_global.hwCaps.dpcTriCaps.dwSize = sizeof(V9X_D3DPRIMCAPS);
     shared->d3d_global.hwCaps.dpcTriCaps.dwMiscCaps =
         V9X_D3DPMISCCAPS_CULLNONE;
+    /* Vertex fog, each pixel mixed after its texture by the interpolated
+     * specular alpha, and table fog as a factor the core writes there for
+     * each vertex (d3d_fog.h). */
     shared->d3d_global.hwCaps.dpcTriCaps.dwRasterCaps =
-        V9X_D3DPRASTERCAPS_ZTEST | V9X_D3DPRASTERCAPS_SUBPIXEL;
+        V9X_D3DPRASTERCAPS_ZTEST | V9X_D3DPRASTERCAPS_SUBPIXEL |
+        V9X_D3DPRASTERCAPS_FOGVERTEX | V9X_D3DPRASTERCAPS_FOGTABLE;
     shared->d3d_global.hwCaps.dpcTriCaps.dwZCmpCaps =
         V9X_D3DPCMPCAPS_NEVER | V9X_D3DPCMPCAPS_LESS |
         V9X_D3DPCMPCAPS_EQUAL | V9X_D3DPCMPCAPS_LESSEQUAL |
         V9X_D3DPCMPCAPS_GREATER | V9X_D3DPCMPCAPS_NOTEQUAL |
         V9X_D3DPCMPCAPS_GREATEREQUAL | V9X_D3DPCMPCAPS_ALWAYS;
+    /* The alpha test has the same eight. */
+    shared->d3d_global.hwCaps.dpcTriCaps.dwAlphaCmpCaps =
+        shared->d3d_global.hwCaps.dpcTriCaps.dwZCmpCaps;
     /*
-     * Source and destination blend. Four of these are what S3's own ViRGE
-     * driver publishes (98DDK D3DDRV.C:239-242) - ONE with ZERO is opaque
-     * and SRCALPHA with INVSRCALPHA is ordinary transparency - and DESTCOLOR
-     * is the one this engine has that the silicon does not.
-     *
-     * It is advertised rather than merely tolerated because an application
-     * reads these caps to decide whether to attempt a multiplicative
-     * lightmap pass at all. Leaving it out and accepting it anyway would
-     * mean the pass never gets asked for; leaving it out and refusing it
-     * meant a lightmapped scene simply lost its lighting. The rasterizer
-     * refuses any pair outside these rather than substituting one, so what
-     * is published is exactly what it will do.
-     *
-     * The alpha comes from the vertex colour's top byte only. There is still
-     * no D3DPTEXTURECAPS_ALPHA below, because the sampler still discards a
-     * texel's alpha - a texture-alpha blend is a separate change with its own
-     * pixel test.
+     * Source and destination blend: all the rasterizer has, on either side,
+     * and Direct3D's two shorthands on the source's
+     * (v9x_d3d_state_blend_pair). Five were claimed until 2026-12-29, and
+     * 3DMark 2000 then drew its landscape without the light pass. The alpha is the vertex colour's top byte, the texel's or
+     * their product (v9x_d3d_state_texel_alpha); a target's own reads as 1.
      */
-    shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
-        V9X_D3DPBLENDCAPS_ONE | V9X_D3DPBLENDCAPS_SRCALPHA |
-        V9X_D3DPBLENDCAPS_DESTCOLOR;
     shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps =
-        V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_INVSRCALPHA;
+        V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
+        V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
+        V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA |
+        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR |
+        V9X_D3DPBLENDCAPS_SRCALPHASAT;
+    shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
+        shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps |
+        V9X_D3DPBLENDCAPS_BOTHSRCALPHA | V9X_D3DPBLENDCAPS_BOTHINVSRCALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwShadeCaps =
         V9X_D3DPSHADECAPS_COLORFLATRGB |
         V9X_D3DPSHADECAPS_COLORGOURAUDRGB |
         /*
-         * Specular. The core folds the specular contribution into the vertex
-         * colour before draw_triangles sees it, so this engine got it without
-         * a line being written for it - and unlike the fog caps below, it has
-         * a measured pixel: D3DSpecularGouraudOk on the Trio64, 2026-09-01.
+         * Specular, each pixel's added after its texture and before the fog.
+         * Flat shading reaches the engine as three equal vertices.
          */
+        V9X_D3DPSHADECAPS_SPECULARFLATRGB |
         V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
+        V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD |
         /*
          * Alpha flat and Gouraud. The alpha channel is interpolated across the
          * triangle by the same lerp the colour channels use, so a triangle
@@ -664,10 +749,17 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
          */
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
+    /* Perspective whatever TEXTUREPERSPECTIVE says, as on every engine: the
+     * core does not carry that state. */
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureCaps =
-        V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY;
+        V9X_D3DPTEXTURECAPS_PERSPECTIVE |
+        V9X_D3DPTEXTURECAPS_POW2 | V9X_D3DPTEXTURECAPS_SQUAREONLY |
+        V9X_D3DPTEXTURECAPS_ALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureFilterCaps =
-        V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR;
+        V9X_D3DPTFILTERCAPS_NEAREST | V9X_D3DPTFILTERCAPS_LINEAR |
+        V9X_D3DPTFILTERCAPS_MIPNEAREST | V9X_D3DPTFILTERCAPS_MIPLINEAR |
+        V9X_D3DPTFILTERCAPS_LINEARMIPNEAREST |
+        V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR;
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureBlendCaps =
         V9X_D3DPTBLENDCAPS_DECAL | V9X_D3DPTBLENDCAPS_MODULATE |
         V9X_D3DPTBLENDCAPS_MODULATEALPHA;
@@ -717,11 +809,8 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     shared->texture_formats[0].ddpfPixelFormat.dwSize =
         sizeof(V9X_DDPIXELFORMAT);
     /*
-     * DDPF_ALPHAPIXELS is set although the sampler ignores alpha, and that is
-     * not the advertise-then-ignore pattern: it describes the surface layout
-     * an application must create, not a capability the engine offers. Omitting
-     * it would describe a format with a spare bit and no way to say which.
-     * What is not claimed is D3DPTEXTURECAPS_ALPHA, which is the capability.
+     * DDPF_ALPHAPIXELS describes the surface an application must create; that
+     * the sampler reads the alpha is D3DPTEXTURECAPS_ALPHA above.
      */
     shared->texture_formats[0].ddpfPixelFormat.dwFlags =
         V9X_DDPF_RGB | V9X_DDPF_ALPHAPIXELS;
@@ -751,9 +840,7 @@ static void v9x_d3d_soft_describe_caps(V9X_DD_SHARED *shared)
     /*
      * RGB565, third and last, and the one entry the ViRGE's list does not
      * carry. No DDPF_ALPHAPIXELS and no alpha mask: the format has no alpha
-     * bit to describe, which is a statement about the layout rather than about
-     * this engine's alpha support - that is still absent from
-     * D3DPTEXTURECAPS_ALPHA above.
+     * bit to describe.
      *
      * It is published because it is the display's own format, so it is what an
      * application converting a bitmap for a 16-bit screen will produce, and
@@ -903,14 +990,10 @@ static v9x_s32 v9x_d3d_soft_depth(float value)
 }
 
 /*
- * A texture coordinate, scaled into the sampler's 0..65535 range.
- *
- * Clamped to one repeat rather than wrapped, because the range holds exactly
- * one - see V9X_D3D_RASTER_TEXCOORD_MAX for the arithmetic, and note that
- * describe_caps therefore publishes CLAMP and not WRAP. An application that
- * asks for tiling gets the edge texel stretched instead, which is wrong but
- * visibly wrong, where wrapping a coordinate the interpolator cannot carry
- * would put a seam in the middle of every triangle.
+ * A texture coordinate as the sampler's 16.16: one repeat under CLAMP, up to
+ * V9X_D3D_SOFT_TEXCOORD_LIMIT under WRAP, where `value` has had its triangle's
+ * whole repeats taken off, so that nothing here is below zero but a corner
+ * beside a NaN. The rasterizer refuses a negative coordinate.
  *
  * NaN resolves to zero in both modes, found from its bits as the depth
  * conversion above finds it. Left to the comparisons, a negative NaN reached
@@ -921,127 +1004,39 @@ static v9x_s32 v9x_d3d_soft_texcoord(float value, int wrapping)
     if (v9x_d3d_soft_is_nan(value)) {
         return 0l;
     }
+    if (!(value > 0.0f)) {
+        return 0l;
+    }
     if (!wrapping) {
         if (value >= 1.0f) {
             return V9X_D3D_RASTER_TEXCOORD_ONE - 1l;
         }
-        if (!(value > 0.0f)) {
-            return 0l;
-        }
-        return (v9x_s32)v9x_float_to_long(value *
-                                          V9X_D3D_SOFT_TEXCOORD_SCALE);
-    }
-
-    /* Wrapping: negative is meaningful and the caller shifts the triangle
-     * into range afterwards, so only the magnitude is bounded here. */
-    if (value > V9X_D3D_SOFT_TEXCOORD_LIMIT) {
+    } else if (value > V9X_D3D_SOFT_TEXCOORD_LIMIT) {
         value = V9X_D3D_SOFT_TEXCOORD_LIMIT;
-    }
-    if (value < -V9X_D3D_SOFT_TEXCOORD_LIMIT) {
-        value = -V9X_D3D_SOFT_TEXCOORD_LIMIT;
     }
     return (v9x_s32)v9x_float_to_long(value * V9X_D3D_SOFT_TEXCOORD_SCALE);
 }
 
 /*
- * The whole number of repeats at or below a coordinate, as a coordinate.
- *
- * Written as a division and a correction rather than as a mask, although the
- * repeat is a power of two: masking a negative value assumes two's complement
- * and C89 does not promise it, and this is exactly the kind of assumption that
- * holds on every compiler anyone tries until it does not.
- */
-static v9x_s32 v9x_d3d_soft_repeat_base(v9x_s32 value)
-{
-    v9x_s32 whole = value / V9X_D3D_RASTER_TEXCOORD_ONE;
-
-    if (value < 0l && (value % V9X_D3D_RASTER_TEXCOORD_ONE) != 0l) {
-        whole -= 1l;
-    }
-    return whole * V9X_D3D_RASTER_TEXCOORD_ONE;
-}
-
-/*
- * Shift a triangle's texture coordinates into the rasterizer's range without
- * changing which texels it samples.
- *
- * Under WRAP the sampled texel depends only on the coordinate modulo one
- * repeat, so subtracting a whole number of repeats from all three vertices at
- * once leaves the picture identical and moves the triangle to where the
- * rasterizer will accept it - which it must, because the rasterizer refuses a
- * negative coordinate outright rather than wrapping it, and a shift that was
- * not the same for all three would shear the texture across the triangle.
- *
- * The smallest corner lands in the first repeat, so the largest lands below
- * V9X_D3D_SOFT_TEXCOORD_LIMIT * 2 + 1 repeats. That is the number
- * V9X_D3D_RASTER_TEXCOORD_REPEATS is set to.
- */
-/* The same shift for one axis of three corners: unit 1's coordinates,
- * which wrap or clamp by unit 1's own address mode. */
-static void v9x_d3d_soft_normalise_axis(v9x_s32 *a, v9x_s32 *b, v9x_s32 *c)
-{
-    v9x_s32 base = *a;
-
-    if (*b < base) {
-        base = *b;
-    }
-    if (*c < base) {
-        base = *c;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    *a -= base;
-    *b -= base;
-    *c -= base;
-}
-
-static void v9x_d3d_soft_normalise(V9X_D3D_RASTER_VERTEX *triangle)
-{
-    v9x_s32 base;
-    DWORD corner;
-
-    base = triangle[0].u;
-    if (triangle[1].u < base) {
-        base = triangle[1].u;
-    }
-    if (triangle[2].u < base) {
-        base = triangle[2].u;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    for (corner = 0ul; corner < 3ul; ++corner) {
-        triangle[corner].u -= base;
-    }
-
-    base = triangle[0].v;
-    if (triangle[1].v < base) {
-        base = triangle[1].v;
-    }
-    if (triangle[2].v < base) {
-        base = triangle[2].v;
-    }
-    base = v9x_d3d_soft_repeat_base(base);
-    for (corner = 0ul; corner < 3ul; ++corner) {
-        triangle[corner].v -= base;
-    }
-}
-
-/*
  * One DDHAL vertex as the rasterizer wants it.
  *
- * The colour is 0x00RRGGBB - the core has already folded the specular and fog
- * contributions into it - and is unpacked into separate channels because each
+ * The colour is 0x00RRGGBB and is unpacked into separate channels because each
  * one is interpolated independently. Packing to RGB565 happens per pixel, at
  * the far end of the interpolation, not here.
+ *
+ * base_u and base_v are the whole repeats the triangle is moved by, the same
+ * for its three vertices or the texture would shear across it; 0 under CLAMP.
  */
 static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
                                 const V9X_R3D_DRAW *draw,
-                                int wrapping,
+                                int wrapping, float base_u, float base_v,
                                 V9X_D3D_RASTER_VERTEX *result)
 {
     result->x = v9x_d3d_soft_coordinate(source->sx, draw->target.width);
     result->y = v9x_d3d_soft_coordinate(source->sy, draw->target.height);
     result->z = v9x_d3d_soft_depth(source->sz);
-    result->u = v9x_d3d_soft_texcoord(source->tu, wrapping);
-    result->v = v9x_d3d_soft_texcoord(source->tv, wrapping);
+    result->u = v9x_d3d_soft_texcoord(source->tu - base_u, wrapping);
+    result->v = v9x_d3d_soft_texcoord(source->tv - base_v, wrapping);
     result->red = (v9x_s32)((source->color >> 16) & 0xfful);
     result->green = (v9x_s32)((source->color >> 8) & 0xfful);
     result->blue = (v9x_s32)(source->color & 0xfful);
@@ -1049,22 +1044,16 @@ static void v9x_d3d_soft_vertex(const V9X_R3D_VERTEX *source,
      * with no blend ignores it, and reading it only when blending is enabled
      * would make the vertex mean two different things. */
     result->alpha = (v9x_s32)((source->color >> 24) & 0xfful);
-    /* Affine, as this engine has always drawn: its caps do not claim
-     * D3DPTEXTURECAPS_PERSPECTIVE, and feeding the vertex's rhw here is a
-     * Direct3D behaviour change that gets its own gate. */
+    /* Affine until v9x_d3d_soft_perspective sets a textured triangle's. */
     result->q = V9X_D3D_RASTER_Q_ONE;
-    /* Unfogged, and the draw carries no fog colour: the core has folded
-     * fog into the vertex colour already on the path that fogs at all. */
-    result->fog = 255l;
+    /* The fog factor, 255 for none; read only when the draw is fogged. */
+    result->fog = (v9x_s32)(source->specular >> 24);
+    /* Read only when the draw adds specular. */
+    result->specular_red = (v9x_s32)((source->specular >> 16) & 0xfful);
+    result->specular_green = (v9x_s32)((source->specular >> 8) & 0xfful);
+    result->specular_blue = (v9x_s32)(source->specular & 0xfful);
 }
 
-/*
- * The pairs describe_caps advertises, which is no longer everything the
- * rasterizer accepts: Phase 2 of the OpenGL plan widened it to the whole
- * factor set for the render core's other client. Direct3D keeps the five
- * until a guest gate says otherwise, so a pair outside them is skipped and
- * counted exactly as before and the caps and the picture still agree.
- */
 /*
  * An explicit draw's CPU texture (V9X_R3D_TEXTURE.levels) as the rasterizer
  * samples it. The render interface validated every level's extent and
@@ -1132,7 +1121,7 @@ static int v9x_d3d_soft_texture_levels(const V9X_R3D_TEXTURE *source,
 }
 
 /*
- * Perspective for an explicit triangle: q is each vertex's rhw over the
+ * Perspective for a textured triangle: q is each vertex's rhw over the
  * triangle's largest, as 1.16 (the rasterizer's V9X_D3D_RASTER_VERTEX.q),
  * never below 1. Equal rhw gives equal q and the affine path. A triangle
  * with a non-positive or non-finite rhw stays affine rather than divide by
@@ -1167,17 +1156,6 @@ static void v9x_d3d_soft_perspective(const V9X_R3D_VERTEX *source,
         }
         triangle[corner].q = (v9x_s32)q;
     }
-}
-
-static int v9x_d3d_soft_blend_advertised(v9x_u32 src, v9x_u32 dst)
-{
-    if (src != V9X_D3D_RASTER_BLEND_SRC_ONE &&
-        src != V9X_D3D_RASTER_BLEND_SRC_SRCALPHA &&
-        src != V9X_D3D_RASTER_BLEND_SRC_DESTCOLOR) {
-        return 0;
-    }
-    return dst == V9X_D3D_RASTER_BLEND_DST_ZERO ||
-           dst == V9X_D3D_RASTER_BLEND_DST_INVSRCALPHA;
 }
 
 /*
@@ -1217,7 +1195,13 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     int explicit_draw;
     int wrapping;
     int wrapping1 = 0;
+    V9X_SOFT_ROWS_STATE sharing;
+    V9X_SOFT_ROWS *rows;
     DWORD index;
+#ifdef V9X_SOFT_CENSUS_BUILD
+    DWORD census_started = v9x_rdtsc_low();
+    DWORD census_convert = 0ul;
+#endif
 
     if (draw == 0 || vertices == 0 || v9x_hal == 0) {
         return 0;
@@ -1253,6 +1237,12 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     if (!v9x_d3d_raster_target_valid(&target)) {
         return 0;
     }
+    /* The GT 630 fills and copies on the card and draws here: a clear or a
+     * texture's upload still queued would land on top of this batch, or
+     * after it was read. Costs nothing while nothing is queued. */
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_GF100) {
+        (void)v9x_render_drain(1);
+    }
 
     /*
      * The same three-part test the ViRGE engine's z_active makes, copied
@@ -1287,7 +1277,7 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
      * untextured rather than absent.
      */
     if (draw->texture.object != 0 &&
-        v9x_d3d_soft_texture_setup(draw, &texture)) {
+        v9x_d3d_soft_texture_setup(draw, &texture, mips)) {
         texture_arg = &texture;
     } else if (explicit_draw && draw->texture.levels != 0) {
         /* An explicit draw's CPU texture refuses the batch when it does not
@@ -1344,9 +1334,8 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
         }
         alpha_arg = &alpha;
     } else if (draw->blend_enable != 0ul) {
-        alpha.src = draw->src_blend;
-        alpha.dst = draw->dst_blend;
-        if (!v9x_d3d_soft_blend_advertised(alpha.src, alpha.dst)) {
+        if (!v9x_d3d_state_blend_pair(draw->src_blend, draw->dst_blend,
+                                      &alpha.src, &alpha.dst)) {
             if (v9x_hal != 0) {
                 ++v9x_hal->d3d_diagnostics.blend_skipped;
                 v9x_hal->d3d_diagnostics.blend_last_pair =
@@ -1365,61 +1354,115 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
     wrapping = texture_arg != 0 &&
                texture.address == V9X_D3D_RASTER_ADDRESS_WRAP;
 
-    /* The alpha test and fog, for explicit draws only: Direct3D's caps on
-     * this engine publish neither, and a D3D draw keeps meaning what it
-     * meant. The reference is a byte on this path (the interface's). */
-    if (explicit_draw && draw->alpha_test_enable != 0ul) {
+    /* The alpha test, on both paths: the reference is the low byte, as on
+     * every engine. */
+    if (explicit_draw ? draw->alpha_test_enable != 0ul
+                      : v9x_d3d_state_alpha_tests(draw->alpha_test_enable,
+                                                  draw->alpha_func) != 0ul) {
         alpha_test.compare = draw->alpha_func;
         alpha_test.reference = (v9x_s32)(draw->alpha_ref & 0xfful);
         alpha_test_arg = &alpha_test;
     }
-    if (explicit_draw && draw->fog_enable != 0ul) {
+    if (draw->fog_enable != 0ul) {
         fog.red = (v9x_s32)((draw->fog_color >> 16) & 0xfful);
         fog.green = (v9x_s32)((draw->fog_color >> 8) & 0xfful);
         fog.blue = (v9x_s32)(draw->fog_color & 0xfful);
         fog_arg = &fog;
     }
 
+    sharing.target = &target;
+    sharing.depth = depth_arg;
+    sharing.texture = texture_arg;
+    sharing.texture1 = texture1_arg;
+    sharing.alpha = alpha_arg;
+    sharing.alpha_test = alpha_test_arg;
+    sharing.fog = fog_arg;
+    /* Direct3D's alone, and only where a vertex has some: a scene may leave
+     * the state on over draws without any, which then cost nothing more. */
+    sharing.specular = 0ul;
+    if (!explicit_draw && draw->specular_enable != 0ul) {
+        for (index = 0ul; index < triangle_count * 3ul &&
+             sharing.specular == 0ul; ++index) {
+            sharing.specular = vertices[index].specular & 0x00fffffful;
+        }
+    }
+    if (explicit_draw) {
+        v9x_soft_rows_hold();
+    }
+    rows =v9x_soft_rows_begin(&sharing, vertices, triangle_count);
     for (index = 0ul; index < triangle_count; ++index) {
-        V9X_D3D_RASTER_VERTEX triangle[3];
+        V9X_D3D_RASTER_VERTEX own[3];
+        V9X_D3D_RASTER_VERTEX *triangle =
+            rows != 0 ? v9x_soft_rows_next(rows) : own;
+        float base_u = 0.0f;
+        float base_v = 0.0f;
+        float base_u1 = 0.0f;
+        float base_v1 = 0.0f;
         DWORD corner;
+#ifdef V9X_SOFT_CENSUS_BUILD
+        DWORD census_at = v9x_rdtsc_low();
+#endif
 
+        if (wrapping) {
+            const V9X_R3D_VERTEX *source = &vertices[index * 3ul];
+
+            base_u = v9x_d3d_state_repeat_base(source[0].tu, source[1].tu,
+                                               source[2].tu);
+            base_v = v9x_d3d_state_repeat_base(source[0].tv, source[1].tv,
+                                               source[2].tv);
+        }
+        /* Unit 1 wraps or clamps by its own address mode. */
+        if (wrapping1) {
+            const float *tex1 = &draw->texcoords1[index * 6ul];
+
+            base_u1 = v9x_d3d_state_repeat_base(tex1[0], tex1[2], tex1[4]);
+            base_v1 = v9x_d3d_state_repeat_base(tex1[1], tex1[3], tex1[5]);
+        }
         for (corner = 0ul; corner < 3ul; ++corner) {
             const V9X_R3D_VERTEX *source = &vertices[index * 3ul + corner];
 
-            v9x_d3d_soft_vertex(source, draw, wrapping, &triangle[corner]);
-            /* An explicit draw's fog factor is specular's alpha. */
-            if (explicit_draw) {
-                triangle[corner].fog = (v9x_s32)(source->specular >> 24);
-            }
+            v9x_d3d_soft_vertex(source, draw, wrapping, base_u, base_v,
+                                &triangle[corner]);
             if (texture1_arg != 0) {
                 const float *tex1 =
                     &draw->texcoords1[(index * 3ul + corner) * 2ul];
 
-                triangle[corner].u1 = v9x_d3d_soft_texcoord(tex1[0],
-                                                            wrapping1);
-                triangle[corner].v1 = v9x_d3d_soft_texcoord(tex1[1],
-                                                            wrapping1);
+                triangle[corner].u1 = v9x_d3d_soft_texcoord(
+                    tex1[0] - base_u1, wrapping1);
+                triangle[corner].v1 = v9x_d3d_soft_texcoord(
+                    tex1[1] - base_v1, wrapping1);
             }
         }
-        if (explicit_draw && texture_arg != 0) {
+        /* Direct3D's too since 2026-12-30; it drew flat before, while the
+         * core's clipper already cut its triangles in perspective. */
+        if (texture_arg != 0) {
             v9x_d3d_soft_perspective(&vertices[index * 3ul], triangle);
         }
-        if (wrapping) {
-            v9x_d3d_soft_normalise(triangle);
-        }
-        if (wrapping1) {
-            v9x_d3d_soft_normalise_axis(&triangle[0].u1, &triangle[1].u1,
-                                        &triangle[2].u1);
-            v9x_d3d_soft_normalise_axis(&triangle[0].v1, &triangle[1].v1,
-                                        &triangle[2].v1);
-        }
-        if (!v9x_d3d_raster_triangle2(&target, depth_arg, texture_arg,
-                                      texture1_arg, alpha_arg,
-                                      alpha_test_arg, fog_arg, triangle)) {
+#ifdef V9X_SOFT_CENSUS_BUILD
+        census_convert += v9x_rdtsc_low() - census_at;
+#endif
+        if (rows != 0) {
+            /* Both refuse the same triangles, so a refusal here leaves
+             * nothing of the batch to draw on either side. */
+            if (!v9x_soft_rows_draw(rows)) {
+                v9x_soft_rows_end(rows);
+                return 0;
+            }
+        } else if (!v9x_d3d_raster_triangle_rows(
+                       &target, depth_arg, texture_arg, texture1_arg,
+                       alpha_arg, alpha_test_arg, fog_arg, sharing.specular,
+                       triangle, 1ul, 0ul)) {
             return 0;
         }
     }
+    if (rows != 0) {
+        v9x_soft_rows_end(rows);
+    }
+#ifdef V9X_SOFT_CENSUS_BUILD
+    v9x_d3d_soft_census_batch(draw, vertices, triangle_count,
+                              v9x_rdtsc_low() - census_started,
+                              census_convert);
+#endif
     return 1;
 }
 
@@ -1428,6 +1471,9 @@ static int v9x_d3d_soft_draw(const V9X_R3D_DRAW *draw,
  * represented without the D3D path's skip/substitute behavior. */
 static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
 {
+    v9x_u32 src;
+    v9x_u32 dst;
+
     if (draw == 0 ||
         (draw->target.format != V9X_R3D_FORMAT_RGB565 &&
          draw->target.format != V9X_R3D_FORMAT_XRGB1555 &&
@@ -1449,17 +1495,8 @@ static int v9x_d3d_soft_accepts(const V9X_R3D_DRAW *draw)
         return 1;
     }
     if (draw->blend_enable != 0ul &&
-        !v9x_d3d_soft_blend_advertised(draw->src_blend, draw->dst_blend)) {
-        return 0;
-    }
-    /* D3D's execute-buffer front end may already have folded fog into the
-     * vertex colour, but a neutral caller setting this bit asks for the
-     * post-texture operation. This adapter does not pass one yet. */
-    if (draw->fog_enable != 0ul) {
-        return 0;
-    }
-    if (draw->alpha_test_enable != 0ul &&
-        draw->alpha_func != V9X_R3D_CMP_ALWAYS) {
+        !v9x_d3d_state_blend_pair(draw->src_blend, draw->dst_blend, &src,
+                                  &dst)) {
         return 0;
     }
     if (draw->texture.object != 0) {

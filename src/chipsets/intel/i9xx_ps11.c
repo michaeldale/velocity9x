@@ -606,15 +606,17 @@ static void v9x_i9xx_ps11_texture(V9X_I9XX_PS11_GEN *g,
     v9x_u32 xyz1 = v9x_i9xx_fs_swizzle(tc, V9X_I9XX_FS_SEL_X,
                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Z,
                                        V9X_I9XX_FS_SEL_ONE);
-    v9x_u32 cube = (g->desc->cube & (1ul << stage)) != 0ul;
+    /* A stage that takes three coordinates. */
+    v9x_u32 solid = ((g->desc->cube | g->desc->volume) &
+                     (1ul << stage)) != 0ul;
 
     switch (inst->op) {
     case V9X_PS11_TEX:
-        /* A cube reads x, y and z as they are; a projected 2D stage u
-         * and v over w (TEXLDP divides z too, which 2D does not read). */
+        /* A cube or a volume reads x, y and z as they are; a projected 2D
+         * stage u and v over w (TEXLDP divides z too, which 2D does not read). */
         v9x_i9xx_ps11_lookup(g,
-                             (!cube && (g->desc->projected &
-                                        (1ul << stage)) != 0ul)
+                             (!solid && (g->desc->projected &
+                                         (1ul << stage)) != 0ul)
                                  ? V9X_I9XX_T0_TEXLDP : V9X_I9XX_T0_TEXLD,
                              stage, V9X_I9XX_FS_REG_TYPE_T, stage);
         return;
@@ -637,7 +639,7 @@ static void v9x_i9xx_ps11_texture(V9X_I9XX_PS11_GEN *g,
 
     case V9X_PS11_TEXBEM:
     case V9X_PS11_TEXBEML:
-        if (cube) {
+        if (solid) {
             g->failed = V9X_STATUS_UNSUPPORTED;
             return;
         }
@@ -668,6 +670,9 @@ static v9x_u32 v9x_i9xx_ps11_sample_type(const V9X_I9XX_PS11_GEN *g,
 {
     if ((g->desc->cube & (1ul << inst->dst_reg)) != 0ul) {
         return V9X_I9XX_FS_D0_SAMPLE_CUBE;
+    }
+    if ((g->desc->volume & (1ul << inst->dst_reg)) != 0ul) {
+        return V9X_I9XX_FS_D0_SAMPLE_VOLUME;
     }
     if (inst->op == V9X_PS11_TEXM3X3TEX || inst->op == V9X_PS11_TEXM3X3SPEC ||
         inst->op == V9X_PS11_TEXM3X3VSPEC) {

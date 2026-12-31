@@ -85,3 +85,67 @@ the reporter's reads `kept` with its own level 3 (expected 550/1375).
 550/1375/400, memory running at 399.6
 ([record](2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)). Avon1's
 board has not been run.
+
+## 2026-12-30: the reporter's board to its own level 3, written, not run
+
+The reporter's PC has remote help on now (M-AM8SGR, release 1.13.1). Its
+`V9XN5CLK.INI`, read without running anything there, says what the one of
+2026-12-17 said: `Result=kept`, 400/800/399.6, level 3 at 550/1375/400
+([file](../probe/github-39-9500gt-clocks-2026-12-30/)).
+
+**Another board's level 3 was not the only thing in the way.** `Gpio0to7` is
+44474400h there, 74244440h on Avon1's. The driver took GPIO 5 for the voltage
+line, which is what Avon1's DCB says. Its nibble is 2 on that board (driven,
+reading low, 1.00 V) and 4 on this one (an input, reading high). By Avon1's table
+that is 0.95 V, level 0's voltage. But line 4 is 7 here (driven, high) and 4
+there, so this board may set its voltage on another line. Its VBIOS has not been
+read; nothing here says which.
+
+Written on branch g96-own-clock:
+
+- The level, the voltage it asks for, the voltage table and the GPIO line behind
+  each VID bit are read from the card's own VBIOS, by nouveau's rules
+  (`bios/volt.c`, `bios/gpio.c`, `bios/dcb.c`, `volt/gpio.c`, `gpio/nv50.c`).
+- The clocks are raised only when the voltage selected now is no lower than the
+  level's. It is never moved: no board was measured doing it. Where the tables do
+  not say, only Avon1's own level and line pass, as before.
+- The PLLs get the nearest clock from below. 1375 is not reachable with the
+  shader PLL's input limits (100 x 13.75, 50 x 27.5), so that board's shader would
+  get 1350. The limits are Avon1's VBIOS's, taken as the chip's.
+- `V9XN5CLK.INI` gains `Voltage=ok`, `low` or `unknown`, both voltages, the table
+  versions, the VID and its line.
+
+Host tests: 17 checks failed before the code; Avon1's 19 script words are
+unchanged. The voltage table's and the DCB's layout in the test image are
+nouveau's, their place and header length the test's own.
+
+**Not run on any card.** On this board it may well keep the clocks with
+`Voltage=low`. Then the card needs its voltage raised first, which is a step of
+its own, and the record will name the line.
+
+## 2026-12-30, later: run on that board, kept; it has one voltage
+
+`55c3385f5` on M-AM8SGR, agent start 11. `Result=kept`, still 400/800, and the
+new keys say why: `Voltage=unknown`, `PerfMicrovolts=0`, `VoltVersion=20h`,
+`GpioVersion=40h`, `VidMask=0`. Level 3 names no voltage, and no VID bit of the
+voltage table has a line. Both guesses above were wrong: the board is not at a
+lower voltage chosen by a line, it has no line to choose one with. NVIDIA's
+driver runs it at 550/1375 as it is (GPU-Z and HWiNFO under Windows 2000).
+
+The rule took "nothing to select" for "not known". Now a board whose tables were
+read and give no VID line counts as having one voltage, and may be raised to a
+level that names none. `VoltFixed` and `VidWanted` are recorded too. Four host
+checks failed before. On branch g96-gamma, not run on the card yet.
+
+## 2026-12-30, last: raised on that board, 550/1350
+
+`d9eb2c715` on M-AM8SGR, agent start 12, about 06:21 UTC: `Result=raised`, core
+550,000 and shader 1,350,000 kHz by the registers read back, `Voltage=ok`,
+`VoltFixed=1`. `VidWanted=3`: the voltage table names two VID bits and the DCB has
+a line for neither, which nouveau treats the same way.
+
+The release probes ran at the new clocks: V9XD32's verdicts are the same, line for
+line, as at 400/800 an hour before, T5 its one failure there too; V9XGLP, V9XGLIDP,
+V9XR3DP, V9XWPRS and V9XFBCMP pass. That is a few minutes of 3D. **No game and no
+long load has run at these clocks**, and no score was taken. The reporter was asked
+to play.

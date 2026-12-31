@@ -43,7 +43,11 @@
  */
 #define V9X_GA102_SPH_TYPE_VTG       1ul
 #define V9X_GA102_SPH_TYPE_PS        2ul
+#ifdef V9X_GA102_AS_GF108
+#define V9X_GA102_SPH_VERSION        (3ul << 5)
+#else
 #define V9X_GA102_SPH_VERSION        (4ul << 5)
+#endif
 #define V9X_GA102_SPH_STAGE_SHIFT    10u
 #define V9X_GA102_SPH_SASS           (1ul << 17)
 /* Both Mesa drivers may set this for one colour target too. */
@@ -53,6 +57,7 @@
 #define V9X_GA102_SPH_NO_STORE_REQ   0x000ff000ul
 /* Pixels read position.w: nouveau notes a trap without it. */
 #define V9X_GA102_SPH_POSITION_W     0x80000000ul
+#define V9X_GA102_SPH_POSITION_XY    0x30000000ul
 
 /* Bit 0 of word 5 is attribute address 0, for inputs. Outputs start 40h
  * bytes in at word 13. A pixel program's inputs take two bits each from
@@ -130,6 +135,11 @@ void v9x_ga102_sph_pixel_colour(v9x_u32 *header)
 void v9x_ga102_sph_pixel_depth(v9x_u32 *header)
 {
     header[V9X_GA102_SPH_DEPTH_WORD] |= V9X_GA102_SPH_DEPTH;
+}
+
+void v9x_ga102_sph_pixel_position(v9x_u32 *header)
+{
+    header[V9X_GA102_SPH_IN_WORD] |= V9X_GA102_SPH_POSITION_XY;
 }
 
 void v9x_ga102_sph_pixel_kill(v9x_u32 *header)
@@ -252,6 +262,7 @@ v9x_status v9x_ga102_program_pixel_texture(v9x_u32 *words, v9x_u32 max,
     return v9x_ga102_program_end(&sh, program);
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* ---- The graphics channel (gv100_ectx_bind). ---- */
 
 #define V9X_GA102_RAMFC_ENGINES      0x0acul
@@ -486,6 +497,7 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
     state[V9X_GA102_STATE_LIST_ON / 4ul] = 1ul;
     return V9X_STATUS_OK;
 }
+#endif
 
 /* ---- Method words. The names are clc797.h's. ---- */
 
@@ -683,7 +695,9 @@ void v9x_ga102_push_3d_setup(struct v9x_ga102_push *push)
         { V9X_GA102_SET_ANTI_ALIAS_ENABLE, 0ul },
         { V9X_GA102_SET_ANTI_ALIAS, 0ul },
         { V9X_GA102_SET_ANTI_ALIAS_ALPHA_CONTROL, 0ul },
+#ifndef V9X_GA102_AS_GF108
         { V9X_GA102_SET_POST_PS_INITIAL_COVERAGE, 1ul },
+#endif
         { V9X_GA102_SET_PS_SATURATE, 0ul },
         { V9X_GA102_SET_COLOR_CLAMP, 1ul },
         { V9X_GA102_SET_TWO_SIDED_LIGHT, 0ul },
@@ -706,7 +720,9 @@ void v9x_ga102_push_3d_setup(struct v9x_ga102_push *push)
         { V9X_GA102_SET_VIEWPORT_CLIP_CONTROL, V9X_GA102_CLIP_CONTROL },
         { V9X_GA102_SET_API_VISIBLE_CALL_LIMIT, V9X_GA102_CALL_LIMIT_128 },
         { V9X_GA102_SET_SHADER_LOCAL_MEMORY_WINDOW, 0xff000000ul },
+#ifndef V9X_GA102_AS_GF108
         { V9X_GA102_SET_MESH_CONTROL, 0ul },
+#endif
         { V9X_GA102_SET_ATTRIBUTE_DEFAULT, V9X_GA102_ATTRIBUTE_DEFAULT },
         { V9X_GA102_SET_DA_PRIMITIVE_RESTART, 0ul },
         { V9X_GA102_SET_RESTART_VERTEX_ARRAY, 0ul },
@@ -838,6 +854,7 @@ v9x_status v9x_ga102_push_target(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 
+#ifndef V9X_GA102_AS_GF108
 static void v9x_ga102_push_stage(struct v9x_ga102_push *push, v9x_u32 stage,
                                  v9x_u32 address,
                                  const struct v9x_ga102_program *program,
@@ -890,6 +907,7 @@ v9x_status v9x_ga102_push_programs(struct v9x_ga102_push *push,
     }
     return V9X_STATUS_OK;
 }
+#endif
 
 void v9x_ga102_push_clear(struct v9x_ga102_push *push,
                           const v9x_u32 rgba[4])
@@ -947,7 +965,9 @@ v9x_status v9x_ga102_push_depth_target(struct v9x_ga102_push *push,
     v9x_ga102_set(push, V9X_GA102_SET_ZT_LAYER, 0ul);
     /* The page kind is the uncompressed one. */
     v9x_ga102_set(push, V9X_GA102_SET_Z_COMPRESSION, 0ul);
+#ifndef V9X_GA102_AS_GF108
     v9x_ga102_set(push, V9X_GA102_SET_ZT_SPARSE, 0ul);
+#endif
     v9x_ga102_set(push, V9X_GA102_SET_ZT_SELECT, 1ul);
     return V9X_STATUS_OK;
 }
@@ -975,6 +995,7 @@ v9x_status v9x_ga102_push_depth_state(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* ---- Textures. The names are clc797tex.h's. ---- */
 
 /* Components 8:8:8:8, each a normalised integer; memory order is blue,
@@ -1050,6 +1071,7 @@ v9x_status v9x_ga102_push_textures(struct v9x_ga102_push *push,
     v9x_ga102_set(push, V9X_GA102_INVALIDATE_TEXTURE_CACHE, 0ul);
     return V9X_STATUS_OK;
 }
+#endif
 
 v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
                                     v9x_u32 address, v9x_u32 bytes)
@@ -1061,7 +1083,7 @@ v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
     }
     v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_CONSTANT_BUFFER_A,
                                         3ul));
-    v9x_ga102_word(push, bytes);
+    v9x_ga102_word(push, V9X_GA102_CONSTANT_SIZE(bytes));
     v9x_ga102_word(push, 0ul);
     v9x_ga102_word(push, address);
     /* Valid, as buffer 0. */
@@ -1070,6 +1092,7 @@ v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 
+#ifndef V9X_GA102_AS_GF108
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count)
 {
@@ -1100,6 +1123,7 @@ v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
     v9x_ga102_set(push, V9X_GA102_END, 0ul);
     return V9X_STATUS_OK;
 }
+#endif
 
 void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
                                v9x_u32 payload)
@@ -1263,6 +1287,7 @@ v9x_status v9x_ga102_push_2d_copy(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 
+#ifndef V9X_GA102_AS_GF108
 void v9x_ga102_push_release(struct v9x_ga102_push *push, v9x_u32 address,
                             v9x_u32 payload)
 {
@@ -1274,3 +1299,4 @@ void v9x_ga102_push_release(struct v9x_ga102_push *push, v9x_u32 address,
         v9x_ga102_word(push, words[index]);
     }
 }
+#endif

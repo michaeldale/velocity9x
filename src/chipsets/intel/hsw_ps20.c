@@ -1918,19 +1918,67 @@ static void v9x_hsw_ps20_texture14(V9X_HSW_PS20_GEN *g,
  * A, then source depth, with no oMask, recalled from the PRM's message
  * layout and Mesa's; the draw must also set the pixel shader's computed
  * depth mode (H4). Not measured. */
+/* Ivy Bridge (v9x_intel_hsw_ps20_set_ivb): a predicated EOT write is
+ * drawn whole there (hsw_ps11.c's v9x_hsw_ps11_write), so a texkill goes
+ * through the write's header as hsw_ps11.c's Ivy Bridge kernels send it:
+ * and(1) g1.14:UW f0.0:UW g1.14:UW {NoMask}, the kept pixels into the
+ * dispatch mask's copy, then g0 and g1 to g110-g111 (the answer
+ * registers, free by now) ahead of the colours, header present. */
+static int v9x_hsw_ps20_ivb;
+
+void v9x_intel_hsw_ps20_set_ivb(int ivb)
+{
+    v9x_hsw_ps20_ivb = ivb != 0;
+}
+
+#define V9X_HSW_PS20_G_HEADER ((v9x_u8)110u)
+
+static void v9x_hsw_ps20_kill_header(V9X_HSW_PS20_GEN *g)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u8 k;
+
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_AND, 1u);
+    inst.exec_size = V9X_HSW_EU_EXEC_1;
+    inst.mask_disable = 1u;
+    inst.dst.type = V9X_HSW_EU_TYPE_UW;
+    inst.dst.subnr = 28u;
+    inst.src0 = v9x_hsw_ps20_scalar(0x30u, 0ul);
+    inst.src0.file = V9X_HSW_EU_FILE_ARF;
+    inst.src0.type = V9X_HSW_EU_TYPE_UW;
+    inst.src1 = v9x_hsw_ps20_scalar(1u, 7ul);
+    inst.src1.type = V9X_HSW_EU_TYPE_UW;
+    v9x_hsw_ps20_emit(g, &inst);
+    for (k = 0u; k < 2u; ++k) {
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV,
+                          (v9x_u8)(V9X_HSW_PS20_G_HEADER + k));
+        inst.mask_disable = 1u;
+        inst.dst.type = V9X_HSW_EU_TYPE_UD;
+        inst.src0 = v9x_hsw_ps20_reg(k);
+        inst.src0.type = V9X_HSW_EU_TYPE_UD;
+        v9x_hsw_ps20_emit(g, &inst);
+    }
+}
+
 static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
 {
     struct v9x_hsw_eu_inst inst;
     v9x_u32 function;
     v9x_u32 desc;
+    int header = kill && v9x_hsw_ps20_ivb;
 
     if (v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
                                      &function) != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(depth ? 5u : 4u, 0u, 0u, function,
+        v9x_intel_hsw_eu_send_desc((v9x_u8)((depth ? 5u : 4u) +
+                                            (header ? 2u : 0u)),
+                                   0u, header ? 1u : 0u, function,
                                    &desc) !=
             V9X_STATUS_OK) {
         g->failed = 1;
         return;
+    }
+    if (header) {
+        v9x_hsw_ps20_kill_header(g);
     }
     v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_SEND, 0u);
     inst.sfid = V9X_HSW_SFID_DP_RC;
@@ -1938,9 +1986,10 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
     inst.desc = desc;
     inst.dst = v9x_hsw_ps20_null();
     inst.dst.type = V9X_HSW_EU_TYPE_UD;
-    inst.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_OUT);
+    inst.src0 = v9x_hsw_ps20_reg(header ? V9X_HSW_PS20_G_HEADER
+                                        : V9X_HSW_PS20_G_OUT);
     inst.src0.type = V9X_HSW_EU_TYPE_UD;
-    if (kill) {
+    if (kill && !header) {
         inst.pred_ctrl = 1u;
         inst.flag_subreg = V9X_HSW_PS20_FLAG_KILL;
     }
@@ -1994,8 +2043,7 @@ static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
     }
     switch (src->file) {
     case V9X_SM_FILE_TEMP:
-        return src->index < (g->ps30 ? V9X_HSW_PS30_TEMPS
-                                     : V9X_HSW_PS20_TEMPS);
+        return src->index < V9X_HSW_PS30_TEMPS;
     case V9X_SM_FILE_INPUT:
         return src->index < V9X_HSW_PS20_COLOURS;
     case V9X_SM_FILE_TEXTURE:
@@ -2480,8 +2528,7 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
              !(g->ps30 && v9x_hsw_ps20_p0_ok(&inst->pred))) ||
             inst->dst.shift != 0u ||
             !((inst->dst.file == V9X_SM_FILE_TEMP &&
-               inst->dst.index < (g->ps30 ? V9X_HSW_PS30_TEMPS
-                                         : V9X_HSW_PS20_TEMPS)) ||
+               inst->dst.index < V9X_HSW_PS30_TEMPS) ||
               (inst->dst.file == V9X_SM_FILE_COLOROUT &&
                inst->dst.index == 0u) ||
               (inst->dst.file == V9X_SM_FILE_DEPTHOUT &&
@@ -3390,6 +3437,32 @@ static int v9x_hsw_ps20_reads_temp(const V9X_SM_INST *inst, v9x_u32 t)
             (inst->flags & V9X_SM_INST_PREDICATED) != 0u);
 }
 
+/* Whether a program names a temporary that has no block of its own number:
+ * a 2.0 one may, under caps that offer 32 (d3d_shader9.c, v9x_sm_limit). One
+ * that is only read is 0, and has a block by live range too. */
+static int v9x_hsw_ps20_past_blocks(const V9X_SM_PROGRAM *program)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if ((inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+            inst->dst.file == V9X_SM_FILE_TEMP &&
+            inst->dst.index >= V9X_HSW_PS20_TEMPS) {
+            return 1;
+        }
+        for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+            if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+                inst->src[k].index >= V9X_HSW_PS20_TEMPS) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Whether inst writes temporary t. */
 static int v9x_hsw_ps20_writes_temp(const V9X_SM_INST *inst, v9x_u32 t)
 {
@@ -3618,6 +3691,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
      * one at a time under the Win16 lock. Cleared below. */
     static V9X_HSW_PS20_GEN g;
     v9x_u32 touched = 0ul;
+    int ranges;
     int kills = 0;
     int depth = 0;
     v9x_u32 i;
@@ -3644,10 +3718,12 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     }
 
     /* H5e: the constants' push slots, and the temporaries' registers (by
-     * live range at 3.0). Constants read past the slots are pulled
+     * live range at 3.0, and at 2.0 under more than there are blocks).
+     * Constants read past the slots are pulled
      * (H5e2); more temporaries live at once than blocks is refused. */
     (void)v9x_hsw_ps20_const_map(program, g.const_slot);
-    if (g.ps30) {
+    ranges = g.ps30 || v9x_hsw_ps20_past_blocks(program);
+    if (ranges) {
         if (!v9x_hsw_ps20_allocate(&g)) {
             return V9X_STATUS_UNSUPPORTED;
         }
@@ -3697,9 +3773,9 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             touched |= ((1ul << V9X_HSW_PS20_1X_STAGES) - 1ul) << 6;
         }
     }
-    /* 3.0: the temporaries whose range starts at 0 (v9x_hsw_ps20_allocate)
-     * in place of those named. */
-    if (g.ps30) {
+    /* By live range: the temporaries whose range starts at 0
+     * (v9x_hsw_ps20_allocate) in place of those named. */
+    if (ranges) {
         touched = g.temp_zero;
     }
     for (i = 0ul; i < V9X_HSW_PS30_TEMPS; ++i) {

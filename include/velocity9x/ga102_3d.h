@@ -47,6 +47,8 @@ void v9x_ga102_sph_pixel_in(v9x_u32 *header, v9x_u32 address,
 /* It writes colour target 0 (R0 to R3), writes depth (R5), discards. */
 void v9x_ga102_sph_pixel_colour(v9x_u32 *header);
 void v9x_ga102_sph_pixel_depth(v9x_u32 *header);
+/* That the program reads its position's x and y. */
+void v9x_ga102_sph_pixel_position(v9x_u32 *header);
 void v9x_ga102_sph_pixel_kill(v9x_u32 *header);
 
 /* A program: header, then code. */
@@ -221,7 +223,8 @@ v9x_status v9x_ga102_push_textures(struct v9x_ga102_push *push,
                                    v9x_u32 headers, v9x_u32 samplers,
                                    v9x_u32 count);
 /* The pixel program's constant buffer 0: 256-byte aligned, 16 bytes to
- * 64 KiB. */
+ * 64 KiB. The class is told V9X_GA102_CONSTANT_SIZE of it. */
+#define V9X_GA102_CONSTANT_SIZE(bytes) (bytes)
 v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
                                     v9x_u32 address, v9x_u32 bytes);
 /* Draws count vertices, a multiple of three, as a triangle list. */

@@ -62,6 +62,7 @@ extern const V9X_HW16_DEVICE v9x_r600_rv630_device;
 extern const V9X_HW16_DEVICE v9x_r600_rv610_device;
 extern const V9X_HW16_DEVICE v9x_r600_rs880_device;
 extern const V9X_HW16_DEVICE v9x_r700_rv730_device;
+extern const V9X_HW16_DEVICE v9x_r700_m92_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9250_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200se_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200_5961_device;
@@ -70,6 +71,9 @@ extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 extern const V9X_HW16_DEVICE v9x_rv515_m52_device;
 extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
 extern const V9X_HW16_DEVICE v9x_rv380_x600_device;
+/* cezanne_palette16.c. */
+void V9X_LEAF_FAR v9x_cezanne_palette_leave(void);
+
 /* cezanne_hw16.c: the register and window map's outcome. */
 void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
 /* carrizo_hw16.c: the SDMA engine hook's outcome. */
@@ -85,8 +89,10 @@ extern const V9X_HW16_DEVICE v9x_si_pitcairn_w7000_device;
 extern const V9X_HW16_DEVICE v9x_si_tahiti_w9000_device;
 /* oland_hw16.c: the same, for the Oland row. */
 void v9x_oland_publish_diagnostics(v9x_hw16_write_fn write);
-/* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan. */
+/* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan, and the
+ * Evergreen and GCN 1 cards' for a monitor past a single link. */
 void V9X_LEAF_FAR v9x_rv515_plan_timing(void);
+void V9X_LEAF_FAR v9x_ati_plan_wide(const V9X_HW16_DEVICE *device);
 extern const V9X_HW16_DEVICE v9x_mach64_vt3_device;
 extern const V9X_HW16_DEVICE v9x_mach64_vt4_device;
 extern const V9X_HW16_DEVICE v9x_ati_4754_device;
@@ -219,6 +225,7 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     &v9x_r600_rv610_device,
     &v9x_r600_rs880_device,
     &v9x_r700_rv730_device,
+    &v9x_r700_m92_device,
     /* RV280 (Radeon 9250): VBE modes and the screen shadow for now
      * (rv280_hw16.c). */
     &v9x_rv280_9250_device,
@@ -381,7 +388,8 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
         device == &v9x_r600_rv630_device ||
         device == &v9x_r600_rv610_device ||
         device == &v9x_r600_rs880_device ||
-        device == &v9x_r700_rv730_device) {
+        device == &v9x_r700_rv730_device ||
+        device == &v9x_r700_m92_device) {
         v9x_cedar_publish_diagnostics(write);
     }
     if (device == &v9x_vi_carrizo_device) {
@@ -414,6 +422,19 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
      * (ati_timing16.c). */
     if (device == &v9x_rv515_x1300_device) {
         v9x_rv515_plan_timing();
+    }
+    /* A 4K monitor's 1600x1200 and 1920x1080, which these cards' BIOSes pass
+     * over: the same, by their own rule. The integrated ones (Palm, Trinity)
+     * stand on AMD boards, where the plan stops at the host bridge. */
+    if (device == &v9x_evergreen_cedar_device ||
+        device == &v9x_evergreen_cedar_68fa_device ||
+        device == &v9x_evergreen_caicos_device ||
+        device == &v9x_evergreen_caicos_6779_device ||
+        device == &v9x_evergreen_juniper_device ||
+        device == &v9x_evergreen_redwood_device ||
+        device == &v9x_evergreen_turks_device ||
+        v9x_ati_si_row(device)) {
+        v9x_ati_plan_wide(device);
     }
 }
 
@@ -455,6 +476,7 @@ static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
         device == &v9x_r600_rv610_device ||
         device == &v9x_r600_rs880_device ||
         device == &v9x_r700_rv730_device ||
+        device == &v9x_r700_m92_device ||
         device == &v9x_rv380_x600_device ||
         device == &v9x_soc15_cezanne_device ||
         device == &v9x_vi_carrizo_device ||
@@ -520,7 +542,8 @@ const V9X_HW16_OPS v9x_hw16 = {
      * ramp (docs\probe\a8u4i5-rage-xl-pal8-2026-10-14\run2-palread).
      */
     v9x_ati_load_gamma,
-    /* The Mach64-class rows' DAC and the AVIVO rows' LUT (ati_gamma16.c). */
+    /* The Mach64-class rows' DAC, the AVIVO rows' LUT and the DCE 4 to 11
+     * rows' (ati_gamma16.c). */
     v9x_ati_gamma_device
 #ifdef V9X_HW16_AFTER_MODE_SET
     /* HDMI audio on the DCE4 rows (HD 5450, 5570, 5770) and DP audio on
@@ -540,5 +563,9 @@ const V9X_HW16_OPS v9x_hw16 = {
 #if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LOAD_PALETTE)
     /* The AVIVO rows' LUT, as the gamma ramp's (ati_gamma16.c). */
     , v9x_ati_load_palette
+#endif
+#if defined(V9X_HW16_SET_MODE) || defined(V9X_HW16_LEAVE_MODE)
+    /* The Cezanne out of 256 colours; every other row: nothing to do. */
+    , v9x_cezanne_palette_leave
 #endif
 };

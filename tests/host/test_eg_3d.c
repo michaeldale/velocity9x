@@ -690,7 +690,7 @@ static void test_state(void)
     CHECK(v9x_eg_3d_build_state(&state, &stream) ==
           V9X_STATUS_INVALID_ARGUMENT);
     fill_state(&state);
-    state.texture_format = 0x05ul;
+    state.texture_format = 0x06ul;
     CHECK(v9x_eg_3d_build_state(&state, &stream) ==
           V9X_STATUS_INVALID_ARGUMENT);
     /* A texture row is a whole number of 64 bytes, measured on M-BXMFA8
@@ -816,7 +816,7 @@ static void test_mip(void)
     /* Too many levels for the edges, or an unsampled format: refused. */
     CHECK(v9x_eg_3d_mip_layout(V9X_EG_COLOR_8_8_8_8, 32ul, 32ul, 7ul,
                                offsets, pitches, &total) == 0);
-    CHECK(v9x_eg_3d_mip_layout(0x05ul, 32ul, 32ul, 2ul, offsets, pitches,
+    CHECK(v9x_eg_3d_mip_layout(0x06ul, 32ul, 32ul, 2ul, offsets, pitches,
                                &total) == 0);
 
     /* A chained texture: linear aligned, MIP_ADDRESS, LAST_LEVEL, the mip
@@ -1020,11 +1020,493 @@ static void test_draw(void)
     CHECK(buffer[10] == 0xc0034300ul && buffer[11] == 0x06804040ul);
     CHECK(buffer[15] == 0xc0016800ul && buffer[16] == 0x140ul &&
           buffer[17] == 0x12345678ul);
+
+    /* evergreen_fence_ring_emit's packet: CACHE_FLUSH_AND_INV_EVENT_TS at
+     * event index 5, DATA_SEL 1 (the low dword), no interrupt. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_fence_memory(&stream, 0x0ful, 0x0f014040ul, 0x9abcdef0ul);
+    CHECK(stream.overflow == 0ul && stream.count == 6ul);
+    CHECK(walks(buffer, stream.count));
+    CHECK(buffer[0] == 0xc0044700ul && buffer[1] == 0x514ul &&
+          buffer[2] == 0x0f014040ul && buffer[3] == 0x2000000ful &&
+          buffer[4] == 0x9abcdef0ul && buffer[5] == 0ul);
+}
+
+/* The states DirectX 9 adds: each written when asked for, and not else. */
+static void test_state9(void)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_pm4 stream;
+    v9x_u32 at;
+
+    fill_state(&state);
+    state.blend_constant = 0ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK(find_reg(buffer, stream.count, 0x28414ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28430ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28814ul) == stream.count &&
+          find_reg(buffer, stream.count, 0x28b78ul) == stream.count &&
+          find_reg(buffer, stream.count, 0xa400ul) == stream.count);
+
+    state.has_depth = 1ul;
+    state.depth_32 = 1ul;
+    state.depth_gpu = 0x00300000ul;
+    state.has_stencil = 1ul;
+    state.stencil_gpu = 0x00380000ul;
+    state.stencil_ref = 0x11ul;
+    state.stencil_mask = 0x22ul;
+    state.stencil_write_mask = 0x33ul;
+    state.blend_constant = 1ul;
+    state.blend_color[0] = 1ul;
+    state.blend_color[1] = 2ul;
+    state.blend_color[2] = 3ul;
+    state.blend_color[3] = 4ul;
+    state.poly_offset = 1ul;
+    state.poly_scale = 5ul;
+    state.poly_units = 6ul;
+    state.poly_db_bits = 0xe8ul;
+    state.ps_stack = 9ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count));
+    CHECK(reg_value(buffer, stream.count, 0x28044ul) == 1ul &&
+          reg_value(buffer, stream.count, 0x28048ul) == 0x3000ul &&
+          reg_value(buffer, stream.count, 0x2804cul) == 0x3800ul &&
+          reg_value(buffer, stream.count, 0x28050ul) == 0x3000ul &&
+          reg_value(buffer, stream.count, 0x28054ul) == 0x3800ul);
+    CHECK(reg_value(buffer, stream.count, 0x28430ul) == 0x332211ul &&
+          reg_value(buffer, stream.count, 0x28434ul) == 0x332211ul);
+    for (at = 0ul; at < 4ul; ++at) {
+        CHECK(reg_value(buffer, stream.count, 0x28414ul + 4ul * at) ==
+              at + 1ul);
+    }
+    CHECK(reg_value(buffer, stream.count, 0x28b78ul) == 0xe8ul &&
+          reg_value(buffer, stream.count, 0x28b7cul) == 0ul &&
+          reg_value(buffer, stream.count, 0x28b80ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x28b84ul) == 6ul &&
+          reg_value(buffer, stream.count, 0x28b88ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x28b8cul) == 6ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 0x1804ul);
+    CHECK(reg_value(buffer, stream.count, 0x28844ul) ==
+          (state.ps_gprs | 0x900ul));
+    for (at = 0ul; at + 2ul < stream.count; ++at) {
+        if (buffer[at] == 0xc0016c00ul) {
+            break;
+        }
+    }
+    CHECK(buffer[at + 1ul] == 0ul && buffer[at + 2ul] == 0x01000ffful);
+
+    /* A stencil wants a 24-bit depth beside it and 256 bytes. */
+    state.depth_32 = 0ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.depth_32 = 1ul;
+    state.stencil_gpu = 0x00380080ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* What a vertex shader adds: its buffers in the vertex shader's slots, its
+ * constants, and the card's clipping, division, viewport and culling. */
+static void test_vertex(void)
+{
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    struct v9x_eg_3d_vertex vertex;
+    struct v9x_eg_pm4 stream;
+    v9x_u32 at;
+    v9x_u32 n;
+
+    fill_state(&state);
+    state.gpu_high = 0xful;
+    state.vertex_stride = 0ul;
+    CHECK(v9x_eg_3d_build_state(&state, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.own_vertices = 1ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    /* No vertex buffer from the state itself. */
+    for (at = 0ul; at + 1ul < stream.count; ++at) {
+        CHECK(buffer[at] != 0xc0086d00ul || buffer[at + 1ul] != 0x580ul);
+    }
+
+    memset(&ps11, 0, sizeof(ps11));
+    ps11.input_count = 3ul;
+    ps11.input[0] = 5u;
+    ps11.input[1] = 1u;
+    ps11.input[2] = 0u;
+    memset(&vertex, 0, sizeof(vertex));
+    vertex.buffers = 0x10002ul;
+    vertex.buffer[1].gpu = 0x0f200404ul;
+    vertex.buffer[1].stride = 36ul;
+    vertex.buffer[1].bytes = 3600ul;
+    vertex.buffer[16].gpu = 0x0f1ff000ul;
+    vertex.buffer[16].stride = 16ul;
+    vertex.buffer[16].bytes = 8192ul;
+    vertex.constants_gpu = 0x0f200000ul;
+    vertex.constants_bytes = 272ul;
+    for (n = 0ul; n < 6ul; ++n) {
+        vertex.viewport[n] = 0x40ul + n;
+    }
+    vertex.z_range[1] = 0x3f800000ul;
+    vertex.z_clip = 1ul;
+    vertex.cull = 2ul;
+    vertex.flat = 1ul;
+    vertex.primitive = V9X_EG_PRIM_TRIANGLE_STRIP;
+    vertex.count = 9ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count));
+    CHECK(buffer[0] == 0xc0086d00ul && buffer[1] == 0x588ul &&
+          buffer[2] == 0x0f200404ul && buffer[3] == 3599ul &&
+          buffer[4] == ((36ul << 8) | 0xful) && buffer[9] == 0xc0000000ul);
+    CHECK(buffer[10] == 0xc0086d00ul && buffer[11] == 0x600ul &&
+          buffer[12] == 0x0f1ff000ul);
+    CHECK(reg_value(buffer, stream.count, 0x28180ul) == 2ul &&
+          reg_value(buffer, stream.count, 0x28980ul) == 0x0f0f2000ul);
+    for (n = 0ul; n < 6ul; ++n) {
+        CHECK(reg_value(buffer, stream.count, 0x2843cul + 4ul * n) ==
+              0x40ul + n);
+    }
+    CHECK(reg_value(buffer, stream.count, 0x282d4ul) == 0x3f800000ul &&
+          reg_value(buffer, stream.count, 0x28818ul) == 0x43ful &&
+          reg_value(buffer, stream.count, 0x28810ul) == 0x01080000ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 5ul &&
+          reg_value(buffer, stream.count, 0x286d4ul) == 1ul);
+    CHECK(find_reg(buffer, stream.count, 0x28644ul) == stream.count &&
+          reg_value(buffer, stream.count, 0x28648ul) == 0x501ul &&
+          reg_value(buffer, stream.count, 0x2864cul) == 0x500ul);
+
+    vertex.z_clip = 0ul;
+    vertex.cull = 3ul;
+    vertex.flat = 0ul;
+    state.poly_offset = 1ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(reg_value(buffer, stream.count, 0x28810ul) == 0x0d080000ul &&
+          reg_value(buffer, stream.count, 0x28814ul) == 0x1806ul &&
+          find_reg(buffer, stream.count, 0x286d4ul) == stream.count);
+
+    /* The draw, from the vertices in order and by indices. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_draw_vertex(&stream, &vertex, 0xful);
+    CHECK(walks(buffer, stream.count) && buffer[2] == 6ul &&
+          buffer[7] == 0xc0012d00ul && buffer[8] == 9ul &&
+          buffer[9] == 2ul);
+    vertex.indexed = 1ul;
+    vertex.index_gpu = 0x0f200802ul;
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_draw_vertex(&stream, &vertex, 0xful);
+    CHECK(walks(buffer, stream.count) && buffer[7] == 0xc0032b00ul &&
+          buffer[8] == 0x0f200802ul && buffer[9] == 0xful &&
+          buffer[10] == 9ul && buffer[11] == 0ul);
+
+    /* What the hardware cannot take writes nothing. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    vertex.buffer[1].stride = 2048ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    vertex.buffer[1].stride = 36ul;
+    vertex.primitive = 1ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    vertex.primitive = V9X_EG_PRIM_TRIANGLE_LIST;
+    state.own_vertices = 0ul;
+    CHECK(v9x_eg_3d_build_vertex(&state, &ps11, &vertex, &stream) ==
+          V9X_STATUS_INVALID_ARGUMENT && stream.count == 0ul);
+}
+
+/* A volume: 8888 rows on 256 bytes, each level's slices together. */
+static void test_volume(void)
+{
+    v9x_u32 offsets[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_EG_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 16ul, 5ul,
+                                  offsets, slices, pitches, &total) == 1);
+    CHECK(slices[0] == 0x400ul && slices[1] == 0x200ul &&
+          slices[2] == 0x100ul && slices[4] == 0x100ul);
+    CHECK(offsets[0] == 0ul && offsets[1] == 0x4000ul &&
+          offsets[2] == 0x5000ul && offsets[3] == 0x5400ul &&
+          offsets[4] == 0x5600ul && total == 0x5700ul);
+    CHECK(pitches[0] == 64ul && pitches[4] == 64ul);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_5_6_5, 256ul, 1ul, 1ul, 1ul,
+                                  offsets, slices, pitches, &total) == 1 &&
+          pitches[0] == 256ul && total == 0x200ul);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 16ul, 6ul,
+                                  offsets, slices, pitches, &total) == 0);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_COLOR_8_8_8_8, 8ul, 4ul, 6ul, 1ul,
+                                  offsets, slices, pitches, &total) == 0);
+    CHECK(v9x_eg_3d_volume_layout(V9X_EG_FORMAT_BC1, 32ul, 32ul, 4ul, 1ul,
+                                  offsets, slices, pitches, &total) == 0);
+}
+
+/* ---- Only what changes ----------------------------------------------- */
+
+/* A card as far as its state goes. A clear leaves each register a value of
+ * its own that no draw sets. */
+struct card {
+    v9x_u32 context[1024];
+    v9x_u32 written[1024];
+    v9x_u32 resource[16][8];
+    v9x_u32 sampler[16][3];
+};
+
+static void card_takes(struct card *card, const v9x_u32 *dwords,
+                       v9x_u32 count)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 n;
+
+    memset(card->written, 0, sizeof(card->written));
+    while (at < count) {
+        v9x_u32 op = op_of(dwords[at]);
+        v9x_u32 body = body_of(dwords[at]);
+
+        if (dwords[at] == V9X_EG_PACKET2) {
+            ++at;
+            continue;
+        }
+        for (n = 0ul; op == V9X_EG_P3_CLEAR_STATE && n < 1024ul; ++n) {
+            card->context[n] = 0xc1ea0000ul | n;
+        }
+        for (n = 0ul; op == V9X_EG_P3_SET_CONTEXT_REG && n + 1ul < body;
+             ++n) {
+            card->context[dwords[at + 1ul] + n] = dwords[at + 2ul + n];
+            card->written[dwords[at + 1ul] + n] = 1ul;
+        }
+        if (op == V9X_EG_P3_SET_RESOURCE && dwords[at + 1ul] < 128ul) {
+            memcpy(card->resource[dwords[at + 1ul] / 8ul], &dwords[at + 2ul],
+                   32u);
+        }
+        if (op == V9X_EG_P3_SET_SAMPLER && dwords[at + 1ul] < 48ul) {
+            memcpy(card->sampler[dwords[at + 1ul] / 3ul], &dwords[at + 2ul],
+                   12u);
+        }
+        at += 1ul + body;
+    }
+}
+
+static v9x_u32 shadow_seed;
+
+static v9x_u32 roll(v9x_u32 count)
+{
+    shadow_seed = shadow_seed * 1664525ul + 1013904223ul;
+    return ((shadow_seed >> 16) & 0x7ffful) % count;
+}
+
+struct any_draw {
+    struct v9x_eg_3d_state state;
+    struct v9x_eg_3d_ps11 ps11;
+    struct v9x_eg_3d_vertex vertex;
+    v9x_u32 translated;
+    v9x_u32 transformed;
+};
+
+/* A few values of each thing, so that many draws agree and many do not. */
+static void roll_draw(struct any_draw *draw)
+{
+    v9x_u32 n;
+
+    fill_state(&draw->state);
+    draw->state.ps_gpu += 256ul * roll(3ul);
+    draw->state.target_gpu += 0x100000ul * roll(2ul) * 8ul;
+    draw->state.has_depth = roll(4ul) != 0ul ? 1ul : 0ul;
+    draw->state.depth_control = v9x_eg_3d_depth_control(1ul, roll(2ul), 3ul);
+    draw->state.blend_control = v9x_eg_3d_blend(roll(2ul), 5ul, 6ul);
+    draw->state.blend_constant = roll(4ul) == 0ul ? 1ul : 0ul;
+    draw->state.blend_color[1] = roll(3ul);
+    draw->state.masked_channels = roll(4ul) == 0ul ? 2ul : 0ul;
+    draw->state.write_alpha = roll(2ul);
+    draw->state.kill = roll(2ul);
+    draw->state.scissor_left = roll(3ul);
+    draw->state.alpha_ref = roll(3ul);
+    draw->state.has_texture = roll(2ul);
+    draw->state.texture_gpu += 0x10000ul * roll(3ul);
+    if (draw->state.has_depth != 0ul && roll(3ul) == 0ul) {
+        draw->state.depth_32 = 1ul;
+        draw->state.has_stencil = 1ul;
+        draw->state.stencil_gpu = 0x00380000ul;
+        draw->state.stencil_ref = roll(3ul);
+    }
+    if (roll(4ul) == 0ul) {
+        draw->state.poly_offset = 1ul;
+        draw->state.poly_units = roll(3ul);
+    }
+    memset(&draw->ps11, 0, sizeof(draw->ps11));
+    memset(&draw->vertex, 0, sizeof(draw->vertex));
+    draw->translated = roll(4ul) != 0ul ? 1ul : 0ul;
+    draw->transformed = draw->translated != 0ul ? roll(2ul) : 0ul;
+    draw->state.has_texture &= 1ul - draw->translated;
+    draw->ps11.export_count = 11ul;
+    draw->ps11.input_count = 1ul + roll(4ul);
+    for (n = 0ul; n < draw->ps11.input_count; ++n) {
+        draw->ps11.input[n] = (v9x_u8)roll(11ul);
+    }
+    draw->ps11.position = roll(4ul) == 0ul ? 2ul : 0ul;
+    draw->ps11.face = roll(4ul) == 0ul ? 3ul : 0ul;
+    draw->ps11.constants_gpu = 0x0f200000ul + 256ul * roll(4ul);
+    draw->ps11.constants_bytes = 256ul;
+    draw->ps11.textures = roll(16ul);
+    for (n = 0ul; n < 4ul; ++n) {
+        struct v9x_eg_3d_texture *texture = &draw->ps11.texture[n];
+
+        texture->gpu = 0x00400000ul + 0x10000ul * roll(3ul);
+        texture->width = texture->height = 64ul;
+        texture->pitch = 64ul;
+        texture->levels = 1ul;
+        texture->format = V9X_EG_COLOR_8_8_8_8;
+        texture->sampler_word0 = v9x_eg_3d_sampler(roll(2ul), 1ul, 0ul, 0ul);
+    }
+    if (draw->transformed == 0ul) {
+        return;
+    }
+    draw->state.own_vertices = 1ul;
+    draw->vertex.buffers = 1ul;
+    draw->vertex.buffer[0].gpu = 0x0f210000ul;
+    draw->vertex.buffer[0].stride = 32ul;
+    draw->vertex.buffer[0].bytes = 320ul;
+    draw->vertex.constants_gpu = 0x0f220000ul + 256ul * roll(4ul);
+    draw->vertex.constants_bytes = roll(4ul) != 0ul ? 512ul : 0ul;
+    draw->vertex.viewport[0] = roll(3ul);
+    draw->vertex.z_range[1] = roll(2ul);
+    draw->vertex.z_clip = roll(2ul);
+    draw->vertex.cull = 1ul + roll(3ul);
+    draw->vertex.flat = roll(4ul) == 0ul ? 1ul : 0ul;
+    draw->vertex.primitive = V9X_EG_PRIM_TRIANGLE_LIST;
+    draw->vertex.count = 9ul;
+}
+
+static int build_draw(const struct any_draw *draw, struct v9x_eg_pm4 *stream)
+{
+    v9x_eg_3d_default_state(stream, 0ul);
+    if (v9x_eg_3d_build_state(&draw->state, stream) != V9X_STATUS_OK ||
+        (draw->translated != 0ul &&
+         v9x_eg_3d_build_ps11(&draw->state, &draw->ps11, stream) !=
+             V9X_STATUS_OK) ||
+        (draw->transformed != 0ul &&
+         v9x_eg_3d_build_vertex(&draw->state, &draw->ps11, &draw->vertex,
+                                stream) != V9X_STATUS_OK)) {
+        return 0;
+    }
+    if (draw->transformed != 0ul) {
+        v9x_eg_3d_draw_vertex(stream, &draw->vertex, 0ul);
+    } else {
+        v9x_eg_3d_draw(stream, 9ul);
+    }
+    v9x_eg_pm4_pad(stream);
+    return stream->overflow == 0ul;
+}
+
+/* Two cards, one sent whole streams and one what differs, are alike at each
+ * draw: in every register the draw or the default context sets, and in the
+ * textures and samplers it reads. */
+static void test_shadow(void)
+{
+    static struct v9x_eg_pm4_shadow shadow;
+    static struct card whole;
+    static struct card less;
+    static v9x_u32 other[BUFFER_DWORDS];
+    static struct any_draw draw;
+    static struct any_draw last;
+    struct v9x_eg_pm4 a;
+    struct v9x_eg_pm4 b;
+    v9x_u32 whole_dwords = 0ul;
+    v9x_u32 less_dwords = 0ul;
+    v9x_u32 wrong = 0ul;
+    v9x_u32 n;
+    v9x_u32 reg;
+    v9x_u32 used;
+
+    memset(&shadow, 0, sizeof(shadow));
+    memset(&less, 0xee, sizeof(less));
+    shadow_seed = 0x68f9ul;
+    for (n = 0ul; n < 4000ul && wrong == 0ul; ++n) {
+        roll_draw(&draw);
+        v9x_eg_pm4_begin(&a, buffer, BUFFER_DWORDS);
+        v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+        b.shadow = &shadow;
+        /* Whatever the card holds by then. */
+        if (roll(20ul) == 0ul) {
+            v9x_eg_pm4_shadow_forget(&shadow);
+            memset(&less, 0xdd, sizeof(less));
+        }
+        if (!build_draw(&draw, &a) || !build_draw(&draw, &b)) {
+            CHECK(!"a random draw does not build");
+            return;
+        }
+        /* One that is built and never sent. */
+        if (roll(20ul) == 0ul) {
+            v9x_eg_pm4_shadow_forget(&shadow);
+            continue;
+        }
+        CHECK(walks(buffer, a.count) && walks(other, b.count));
+        card_takes(&whole, buffer, a.count);
+        card_takes(&less, other, b.count);
+        whole_dwords += a.count;
+        less_dwords += b.count;
+        for (reg = 0ul; reg < 1024ul; ++reg) {
+            if (whole.written[reg] != 0ul &&
+                whole.context[reg] != less.context[reg]) {
+                printf("draw %lu register %lx: %lx, whole %lx\n",
+                       (unsigned long)n,
+                       (unsigned long)(0x28000ul + 4ul * reg),
+                       (unsigned long)less.context[reg],
+                       (unsigned long)whole.context[reg]);
+                ++wrong;
+            }
+        }
+        /* The constant buffers whole and ahead of the last sync, as a
+         * card needs them though a register keeps its value. */
+        if (draw.translated != 0ul) {
+            CHECK(less.written[0x50] != 0ul && less.written[0x250] != 0ul);
+        }
+        if (draw.transformed != 0ul &&
+            draw.vertex.constants_bytes != 0ul) {
+            CHECK(less.written[0x60] != 0ul && less.written[0x260] != 0ul);
+            CHECK(find_reg(other, b.count, 0x28980ul) <
+                  find_reg(other, b.count, 0x8958ul));
+        }
+        used = draw.translated != 0ul ? draw.ps11.textures
+                                      : draw.state.has_texture;
+        for (reg = 0ul; reg < 4ul; ++reg) {
+            if ((used & (1ul << reg)) != 0ul &&
+                (memcmp(whole.resource[reg], less.resource[reg], 32u) != 0 ||
+                 memcmp(whole.sampler[reg], less.sampler[reg], 12u) != 0)) {
+                printf("draw %lu texture %lu\n", (unsigned long)n,
+                       (unsigned long)reg);
+                ++wrong;
+            }
+        }
+    }
+    CHECK(wrong == 0ul);
+    CHECK(less_dwords * 2ul < whole_dwords);
+
+    /* The same draw again: the caches, the vertices and the draw. */
+    last = draw;
+    v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+    b.shadow = &shadow;
+    CHECK(build_draw(&last, &b));
+    v9x_eg_pm4_begin(&b, other, BUFFER_DWORDS);
+    b.shadow = &shadow;
+    CHECK(build_draw(&last, &b) && b.count <= 64ul &&
+          find_reg(other, b.count, 0x28c60ul) == b.count);
+    printf("eg_3d shadow: %lu dwords for %lu\n", (unsigned long)less_dwords,
+           (unsigned long)whole_dwords);
 }
 
 unsigned int v9x_run_eg_3d_tests(void)
 {
     failures = 0u;
+    test_shadow();
+    test_state9();
+    test_vertex();
+    test_volume();
     test_packets();
     test_cp_streams();
     test_gpu_init();

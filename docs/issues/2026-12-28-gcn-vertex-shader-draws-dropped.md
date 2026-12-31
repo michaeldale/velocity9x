@@ -3,8 +3,8 @@
 Date: 2026-12-28. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`), reproduced on the
 HP t630 (R7E, `1002:9874`).
 
-Status: fixed, and measured on the t630. Not yet run on M-VEYK4N. Never in a
-release: 1.12.0 does not have it.
+Status: FIXED, measured on the t630 and confirmed by the owner of M-VEYK4N in
+the game on 1.13.0. Never in a release: 1.12.0 does not have it.
 
 ## Reported
 
@@ -63,3 +63,9 @@ Files: [`../probe/t630-vertex-shaders-dropped-2026-12-28/`](../probe/t630-vertex
 
 - The owner's GTA run on the fixed driver.
 - The R7 250 and R3E, which run the same code, have not run it.
+
+## Closed, 2026-12-29
+
+The owner of M-VEYK4N, on 1.13.0: "All persons are visible" (chat, 2026-12-28
+21:41 UTC, and again after a long session on 2026-12-29). The R7 250 and R3E
+are still not run on this fix as far as this record knows.

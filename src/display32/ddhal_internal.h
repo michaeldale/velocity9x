@@ -316,7 +316,13 @@ static DWORD v9x_cpuid1_edx(void);
 #pragma aux v9x_cpuid1_edx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
     value [edx] modify exact [eax ebx ecx edx];
 
+static DWORD v9x_cpuid1_ecx(void);
+#pragma aux v9x_cpuid1_ecx = 0xb8 0x01 0x00 0x00 0x00 0x0f 0xa2 \
+    value [ecx] modify exact [eax ebx ecx edx];
+
 extern int v9x_hal_tsc;
+/* Nonzero where MOVNTDQA may be used (stream_read.h). */
+extern int v9x_hal_stream_read;
 
 #define V9X_TIME_D3D_CALLS     0u   /* the four D3D draw entry points   */
 #define V9X_TIME_ENGINE_DRAW   1u   /* Gen3 draw_triangles, whole       */
@@ -576,6 +582,35 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
 extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
+extern const V9X_ENGINE32_OPS v9x_engine32_gf108;
+/* engines\eng_gf108.c: 0 where the GT 630 has no 2D engine to use, or it
+ * failed. v9x_engine32 then answers none and its page flips, which need
+ * none, go on. */
+int v9x_gf108_offered(void);
+/* Only the latter. */
+int v9x_gf108_failed(void);
+/* Its 3D half, for d3d\d3d_gf108.c: the RTX 3080's functions below, by this
+ * chip's name, on the one channel its fills and copies use too. possible:
+ * there is an engine, and memory past DirectDraw's for tiled surfaces. A
+ * segment is taken, filled and submitted in turn, with nothing between. */
+struct v9x_ga102_push;
+int v9x_gf108_3d_possible(void);
+int v9x_gf108_3d_ready(DWORD *generation);
+int v9x_gf108_3d_take(DWORD bytes, volatile DWORD **memory, DWORD *address);
+int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
+                        struct v9x_ga102_push *push, int settle);
+int v9x_gf108_3d_idle(void);
+volatile DWORD *v9x_gf108_3d_code(DWORD *address);
+int v9x_gf108_copies_done(void);
+/* d3d\d3d_gf108.c, for eng_gf108.c and d3d_core.c, likewise. resolve
+ * leaves its copies queued. */
+int v9x_d3d_gf108_resolve(void);
+void v9x_d3d_gf108_target_written(DWORD offset);
+int v9x_d3d_gf108_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD layout,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel);
+int v9x_d3d_gf108_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
+                             DWORD value, DWORD mask);
 /* engines\eng_ga102_3d.c: starts the RTX 3080's graphics engine, once in a
  * Windows start, or checks that it still draws. For eng_ga102.c, whose
  * ready() must have said yes. */
@@ -611,10 +646,15 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled
  * textures, and the slots for tiled targets and Z buffers
  * (docs\plans\nvidia-ga102-3d.md, Step 5). */
-#define V9X_GA102_VM_WINDOW        0x04000000ul
-#define V9X_GA102_VM_WINDOW_BYTES  0x04000000ul
-/* The card's own first 16 MiB, where a converted mode's screen is. */
-#define V9X_GA102_VM_SCREEN        0x03000000ul
+/* The window holds video memory, up to V9X_GA102_MAP_BYTES of it, or the
+ * block of system memory of a copied or converted mode, up to
+ * V9X_GA102_VM_BLOCK_BYTES, which is what its tables of small pages reach.
+ * Beside a block its end shows the card's own first 16 MiB, where such a
+ * mode's screen is. */
+#define V9X_GA102_VM_WINDOW        0x01000000ul
+#define V9X_GA102_VM_WINDOW_BYTES  0x07000000ul
+#define V9X_GA102_VM_BLOCK_BYTES   0x04000000ul
+#define V9X_GA102_VM_SCREEN        0x07000000ul
 #define V9X_GA102_VM_SCREEN_BYTES  0x01000000ul
 #define V9X_GA102_VM_POOL          0x09000000ul
 #define V9X_GA102_VM_POOL_BYTES    0x04000000ul
@@ -643,8 +683,16 @@ void v9x_d3d_ga102_target_written(DWORD offset);
  * the caller drains and converts. */
 int v9x_d3d_ga102_can_show(DWORD offset);
 int v9x_d3d_ga102_show(DWORD offset, DWORD front);
+/* mask is fill_masked's, 0 for the whole cell. */
+/* A Direct3D clear's rectangle of the target, of a V9X_D3D_TARGET_FORMAT_*
+ * layout, to a pixel of it (a float one's as A8R8G8B8), drawn behind the
+ * draws before it; 0 when it was not, and the caller fills the surface. For
+ * d3d_core.c. */
+int v9x_d3d_ga102_colour_fill(const V9X_DD_SURFACE_LCL *surface, DWORD layout,
+                              LONG x1, LONG y1, LONG x2, LONG y2,
+                              DWORD pixel);
 int v9x_d3d_ga102_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                             DWORD value);
+                             DWORD value, DWORD mask);
 extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 extern const V9X_ENGINE32_OPS v9x_engine32_svga;
 /* engines\eng_svga.c: a flip to the page at `offset`, already drained, shown
@@ -666,9 +714,10 @@ int v9x_d3d_g4_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                           DWORD value, int wait);
 /* Evergreen's Z16 is 1D tiled: eng_eg.c's DMA fill takes a whole depth
  * surface and hands any smaller rectangle to d3d\d3d_eg.c, which draws it
- * on the CP. Arguments and outcome as v9x_d3d_hsw_depth_fill, 16-bit only. */
+ * on the CP, as it does every fill of a D24S8. Arguments and outcome as
+ * v9x_d3d_hsw_depth_fill; mask is fill_masked's, 0 for the whole cell. */
 int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait);
+                          DWORD value, DWORD mask, int wait);
 /* GCN's go to the CP whole or in part: eng_vi.c's fill hands every Z16
  * fill to d3d\d3d_vi.c, which draws it, and the SDMA fill takes one only
  * when the CP declines. mask (slice 5f4) is fill_masked's, 0 for the
@@ -730,6 +779,7 @@ int v9x_nv3_set_display_start(DWORD byte_offset);
  * CR35, CR34<5:0> behind CR3F), in engines/eng_nv50.c: active only for
  * NV50, GF100 and GA102 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
+int v9x_nv50_in_vblank(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
 /* The FX 5200's start address (PCRTC 600800h, in bytes), in
  * engines/eng_nv34.c: active only for NV34 stamped with
@@ -868,6 +918,9 @@ int v9x_eg_flip_pending(void);
 int v9x_eg_flip_queues(void);
 int v9x_eg_set_display_start_now(DWORD byte_offset);
 void v9x_eg_flip_advance(void);
+/* The core's word for the page a queued flip is about to show, drawn: GDI's
+ * pointer goes into it (ddhal_core.c). */
+void v9x_flip_cursor_before_show(void);
 void v9x_eg_note_flip_done(void);
 void v9x_eg_scanout_reset(void);
 /* The Cezanne's DCN 2.1 HUBP0 and OTG0, in engines/soc15_scanout.c:
@@ -1038,11 +1091,20 @@ int v9x_eg_cp_drain(int wait);
 int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
+/* For the shadow of a stream about to be built for submit_open (eg_3d.h):
+ * what the card holds, or null on Trinity, whose state is its own. One
+ * attached and not submitted makes the next start from nothing, and so do
+ * a submission without it and every drain. */
+struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);
 int v9x_eg_cp_vertex_space(DWORD bytes, volatile DWORD **linear, DWORD *gpu);
 /* Slot which of the translated pixel shaders (eg_3d.h,
  * V9X_EG_WINDOW_PROGRAMS), to be written: everything queued is drained
  * first, as a batch still running may use what the slot held. */
 int v9x_eg_cp_program_space(DWORD which, volatile DWORD **linear, DWORD *gpu);
+/* The same in the room for DirectX 9's (V9X_EG_WINDOW_PROGRAMS9): bytes from
+ * at, both the caller's to keep. */
+int v9x_eg_cp_program9_space(DWORD at, DWORD bytes, volatile DWORD **linear,
+                             DWORD *gpu);
 /* Where the framebuffer mapping starts in the GPU's address space, read
  * from the chip without starting the CP: bits 39:32 of every address in
  * gpu_high, the heap's bits 31:0 in heap_gpu; zero when it cannot be. After
@@ -1101,6 +1163,9 @@ void v9x_vi_cp_note_dma(void);
  * (one read each, no wait). */
 void v9x_vi_frame_mark(DWORD *cp_fence, DWORD *dma_sequence);
 int v9x_vi_frame_done(DWORD cp_fence, DWORD dma_sequence);
+/* What the engines wrote, for the CPU to read, and what the CPU wrote, for
+ * the display (HDP's caches). */
+void v9x_vi_frame_visible(void);
 /* engines/eng_vi.c: the 4 MiB window's GPU address, as heap_address. */
 int v9x_vi_window_address(DWORD *high, DWORD *low);
 /* The Carrizo graphics CP, in engines/vi_cp.c, as Evergreen's above:
@@ -1459,6 +1524,13 @@ void v9x_d3d_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data);
  * (d3d_internal.h, lock_surface). */
 void v9x_d3d_lock_surface(const V9X_DD_SURFACE_LCL *surface);
 void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
+/* A locked rectangle's address (rect as DirectDraw has it, left, top, right,
+ * bottom; null for the whole surface) in a format that has a code and no bit
+ * count, from which DirectDraw would work it out: L16, the float ones, and a
+ * rectangle of a DXT one. 0 for any other surface, whose address is
+ * DirectDraw's to give. */
+DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
+                           const LONG *rect);
 /* The engine's surface_access op (d3d_internal.h): a surface, or with 0
  * every surface, about to be reached other than by the engine's draws. */
 void v9x_d3d_surface_access(const V9X_DD_SURFACE_LCL *surface, int write);

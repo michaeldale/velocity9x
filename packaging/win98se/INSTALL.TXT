@@ -44,6 +44,7 @@ the driver's settings. If they appear under Settings, Advanced instead,
 they move back to the top after the next restart.
 
 @GLIDE@
+@FAMILY_NOTES@
 
 V9XGL.DLL is the OpenGL 1.1 driver. OpenGL programs use it on a desktop
 the card can draw into, and Windows' own software OpenGL everywhere else.

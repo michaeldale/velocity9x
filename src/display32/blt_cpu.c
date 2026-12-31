@@ -15,6 +15,14 @@
 #include "ddhal_internal.h"
 #include "velocity9x/blt_key.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/stream_read.h"
+
+/* The streaming load as a function blt_key.c can be given. */
+static void v9x_key_stream_reader(v9x_u8 *to, const v9x_u8 *from,
+                                  v9x_u32 blocks)
+{
+    v9x_stream_read_blocks(to, from, blocks);
+}
 
 /*
  * Copy one row, in the direction that keeps an overlapping copy correct.
@@ -25,12 +33,24 @@
  * the HEL this callback displaced. Moving a dword per iteration where the
  * ends allow it is what keeps the CPU fallback competitive with the
  * emulation it replaced.
+ *
+ * Where they do not, or where the streaming load can be had, the row goes
+ * through v9x_blt_row_copy. Bytes were the way out until 2026-12-30: a 16 bpp
+ * map dragged by an odd number of pixels never has both ends on a DWORD, and
+ * Settlers IV spent 41% of a session in them
+ * (docs\issues\2026-12-29-cezanne-settlers-iv-with-the-mouse.md).
  */
 static void v9x_copy_row(BYTE *destination, const BYTE *source, DWORD bytes)
 {
     DWORD blocks;
 
     if (destination == source || bytes == 0ul) {
+        return;
+    }
+    if (v9x_hal_stream_read ||
+        (((DWORD)destination | (DWORD)source) & 3ul) != 0ul) {
+        v9x_blt_row_copy(destination, source, bytes,
+                         v9x_hal_stream_read ? v9x_key_stream_reader : 0);
         return;
     }
     if (destination < source) {
@@ -100,6 +120,9 @@ void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
     DWORD height = (DWORD)(data->rSrc[3] - data->rSrc[1]);
     DWORD row;
 
+    if (v9x_hal_stream_read) {
+        v9x_stream_fence();
+    }
     source_offset += (DWORD)data->rSrc[1] * source_pitch +
                      (DWORD)data->rSrc[0] * bytes_per_pixel;
     destination_offset += (DWORD)data->rDest[1] * destination_pitch +
@@ -139,12 +162,16 @@ void v9x_cpu_copy_keyed_in(V9X_DDHAL_BLTDATA *data,
                      (DWORD)data->rSrc[0] * bytes_per_pixel;
     destination_offset += (DWORD)data->rDest[1] * (DWORD)destination_pitch +
                           (DWORD)data->rDest[0] * bytes_per_pixel;
+    if (v9x_hal_stream_read) {
+        v9x_stream_fence();
+    }
     v9x_blt_key_copy(destination_base + destination_offset,
                      destination_pitch,
                      source_base + source_offset, source_pitch,
                      (DWORD)(data->rSrc[2] - data->rSrc[0]),
                      (DWORD)(data->rSrc[3] - data->rSrc[1]),
-                     bytes_per_pixel, key);
+                     bytes_per_pixel, key,
+                     v9x_hal_stream_read ? v9x_key_stream_reader : 0);
 }
 
 void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,
@@ -153,6 +180,9 @@ void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,
 {
     DWORD row;
 
+    if (v9x_hal_stream_read) {
+        v9x_stream_fence();
+    }
     for (row = 0ul; row < rows; ++row) {
         v9x_copy_row(destination_base + offset + row * pitch,
                      source_base + offset + row * pitch, row_bytes);

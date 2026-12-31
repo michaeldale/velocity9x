@@ -41,6 +41,7 @@
 #include "velocity9x/diag_log.h"
 #include "gl_state.h"
 #include "gl_surface.h"
+#include "velocity9x/r3d_storage.h"
 #include "gl_prim.h"
 #include "gl_texture.h"
 #include "gl_combine.h"
@@ -1580,7 +1581,18 @@ static void V9X_GL_API v9x_gl_pop_matrix(void)
 static long v9x_gl_whole(GLfloat value);
 #pragma aux v9x_gl_whole =     "sub esp,4"     "fistp dword ptr [esp]"     "pop eax"     parm [8087] value [eax] modify exact [eax];
 
-/* The texture tables' storage: the process heap, which the ICD owns. */
+/* The textures' storage, the tables of them included. */
+static void *v9x_gl_texture_alloc(v9x_u32 bytes)
+{
+    return v9x_r3d_storage_take(v9x_gl_device_interface(), bytes);
+}
+
+static void v9x_gl_texture_release(void *memory)
+{
+    v9x_r3d_storage_give(memory);
+}
+
+/* Everything else's: the process heap, which the ICD owns. */
 static void *v9x_gl_heap_alloc(v9x_u32 bytes)
 {
     return HeapAlloc(GetProcessHeap(), 0, bytes);
@@ -6474,8 +6486,8 @@ static V9X_DHGLRC v9x_gl_context_create(HDC hdc)
                 context->lighting = 0;
                 context->cpu_light = 0;
                 context->pending.tnl = 0;
-                v9x_gl_textures_init(&context->textures, v9x_gl_heap_alloc,
-                                     v9x_gl_heap_free);
+                v9x_gl_textures_init(&context->textures, v9x_gl_texture_alloc,
+                                     v9x_gl_texture_release);
                 context->textures.hw_release = v9x_gl_hwtex_free;
                 /* The card's own largest texture, which programs ask
                  * for; it was one number for every card before. */

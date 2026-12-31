@@ -1136,6 +1136,71 @@ static void test_depth_clip(void)
     }
 }
 
+/*
+ * A corner put on the near or far plane comes in a rounding step past it:
+ * 3DMark03's fill-rate tests draw full-screen rectangles at the far plane
+ * whose corners are up to one float step above 1, and the cut took slivers
+ * of them away, to exact thirds of their edges, since the steps above 1 are
+ * twice those below. Such a corner is on the plane; one truly past it is
+ * cut still.
+ */
+static void test_depth_rounding(void)
+{
+    static const float offs[4] = { 1.0f / 8388608.0f, 8.0f / 8388608.0f,
+                                   16.0f / 8388608.0f, 0.01f };
+    V9X_R3D_VERTEX triangle[3];
+    V9X_R3D_VERTEX result[V9X_R3D_CLIP_MAX_VERTICES];
+    float wide[3 * 6];
+    float scratch[2 * V9X_R3D_CLIP_MAX_VERTICES * 6];
+    float wide_result[V9X_R3D_CLIP_MAX_VERTICES * 6];
+    float inside;
+    float past;
+    int far_plane;
+    int count;
+    int kept;
+    int n;
+    int k;
+
+    for (n = 0; n < 8; ++n) {
+        far_plane = n & 1;
+        kept = (n >> 1) < 2;
+        past = far_plane ? 1.0f + offs[n >> 1] : -offs[n >> 1];
+        /* The largest float below 1, or as far above 0. */
+        inside = far_plane ? 1.0f - 0.5f / 8388608.0f : 0.5f / 8388608.0f;
+        triangle[0] = clip_vertex(0.0f, 768.0f, 1.5f, 0xff000000ul, 0.0f,
+                                  0.0f);
+        triangle[1] = clip_vertex(1024.0f, 768.0f, 2.7f, 0xff000000ul, 1.0f,
+                                  0.0f);
+        triangle[2] = clip_vertex(1024.0f, 0.0f, 2.6f, 0xff000000ul, 1.0f,
+                                  1.0f);
+        triangle[0].sz = inside;
+        triangle[1].sz = past;
+        triangle[2].sz = inside;
+        for (k = 0; k < 3; ++k) {
+            wide[k * 6] = triangle[k].sx;
+            wide[k * 6 + 1] = triangle[k].sy;
+            wide[k * 6 + 2] = triangle[k].sz;
+            wide[k * 6 + 3] = triangle[k].rhw;
+            wide[k * 6 + 4] = triangle[k].tu;
+            wide[k * 6 + 5] = triangle[k].tv;
+        }
+        count = v9x_r3d_clip_depth(triangle, result);
+        CLCHECK(count == (kept ? 3 : 4));
+        CLCHECK(v9x_r3d_clip_depth_wide(wide, 6ul, scratch, wide_result) ==
+                count);
+        for (k = 0; k < count; ++k) {
+            CLCHECK(result[k].sz >= 0.0f && result[k].sz <= 1.0f);
+            CLCHECK(wide_result[k * 6] == result[k].sx &&
+                    wide_result[k * 6 + 2] == result[k].sz);
+        }
+        if (kept && count == 3) {
+            CLCHECK(result[1].sx == 1024.0f && result[1].sy == 768.0f);
+            CLCHECK(result[1].sz == (far_plane ? 1.0f : 0.0f));
+            CLCHECK(result[0].sz == inside);
+        }
+    }
+}
+
 /* The same cut on wide vertices (sx sy sz rhw, then attributes), every
  * attribute perspective-correct. */
 static void test_depth_clip_wide(void)
@@ -1183,6 +1248,73 @@ static void test_depth_clip_wide(void)
                                     scratch, result) < 0);
 }
 
+/*
+ * Two passes of one surface, the first a plain vertex's and the second a
+ * pixel shader's, are cut by different functions and must land on the same
+ * bits: a step apart in depth, a LESSEQUAL second pass is lost in a speckle
+ * (Max Payne on the RTX 3080, docs\issues\2026-12-29-two-passes-cut-
+ * apart.md).
+ */
+static float clip_pick(unsigned long *seed, float low, float high)
+{
+    *seed = *seed * 1103515245ul + 12345ul;
+    return low + (high - low) *
+        (float)(long)((*seed >> 8) & 0xfffffful) / 16777216.0f;
+}
+
+static void test_both_cut_alike(void)
+{
+    static V9X_R3D_VERTEX plain[3];
+    static V9X_R3D_VERTEX plain_cut[V9X_R3D_CLIP_MAX_VERTICES];
+    static float wide[3u * V9X_R3D_SHADER_FLOATS];
+    static float wide_cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    static const V9X_R3D_RECT rect = { 996.0f, 142.0f, 1041.0f, 462.0f };
+    unsigned long seed = 12345ul;
+    unsigned long apart = 0ul;
+    unsigned int n;
+    int depth;
+    int count;
+    int i;
+    int k;
+
+    for (n = 0u; n < 20000u; ++n) {
+        /* Every other one across the near plane instead of the edges. */
+        depth = (n & 1u) != 0u;
+        for (i = 0; i < 3; ++i) {
+            plain[i].sx = clip_pick(&seed, -200.0f, 1800.0f);
+            plain[i].sy = clip_pick(&seed, -200.0f, 1200.0f);
+            plain[i].sz = depth ? clip_pick(&seed, -0.5f, 1.0f)
+                                : clip_pick(&seed, 0.99f, 0.9999f);
+            plain[i].rhw = clip_pick(&seed, 0.001f, 0.05f);
+            wide[i * (int)V9X_R3D_SHADER_FLOATS] = plain[i].sx;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 1] = plain[i].sy;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 2] = plain[i].sz;
+            wide[i * (int)V9X_R3D_SHADER_FLOATS + 3] = plain[i].rhw;
+        }
+        count = depth ? v9x_r3d_clip_depth(plain, plain_cut)
+                      : v9x_r3d_clip_triangle_rect(plain, &rect, plain_cut);
+        CLCHECK((depth ? v9x_r3d_clip_depth_wide(
+                                wide, V9X_R3D_SHADER_FLOATS, scratch,
+                                wide_cut)
+                          : v9x_r3d_clip_wide_rect(wide, &rect, scratch,
+                                                   wide_cut)) == count);
+        for (i = 0; i < count; ++i) {
+            const float *from = &plain_cut[i].sx;
+
+            for (k = 0; k < 4; ++k) {
+                if (*(const v9x_u32 *)&from[k] !=
+                    *(const v9x_u32 *)&wide_cut[
+                        i * (int)V9X_R3D_SHADER_FLOATS + k]) {
+                    ++apart;
+                }
+            }
+        }
+    }
+    CLCHECK(apart == 0ul);
+}
+
 unsigned int v9x_run_r3d_clip_tests(void)
 {
     test_rect_clip();
@@ -1211,7 +1343,9 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_wide_clip();
     test_wide_clip_floats();
     test_depth_clip();
+    test_depth_rounding();
     test_depth_clip_wide();
+    test_both_cut_alike();
     if (clip_failures == 0u) {
         puts("PASS: neutral core clipper and list builder");
     }

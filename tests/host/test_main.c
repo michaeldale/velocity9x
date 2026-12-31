@@ -60,6 +60,8 @@ unsigned int v9x_run_gfxhub9_tests(void);
 unsigned int v9x_run_sdma41_tests(void);
 unsigned int v9x_run_gfx9_cp_tests(void);
 unsigned int v9x_run_dcn21_scanout_tests(void);
+unsigned int v9x_run_dcn21_palette_tests(void);
+unsigned int v9x_run_cezanne_palette_tests(void);
 /* tests\host\test_dcn21_overlay.c: the DCN 2.1 overlay's placement on
  * M-VEYK4N's desktop and panel, same convention. */
 unsigned int v9x_run_dcn21_overlay_tests(void);
@@ -81,6 +83,7 @@ unsigned int v9x_run_vbios_panel_tests(void);
 /* tests\host\test_atom_vesa.c: the AtomBIOS VESA timing patch, route M on
  * ATI, same convention. */
 unsigned int v9x_run_atom_vesa_tests(void);
+unsigned int v9x_run_image_fit_tests(void);
 
 /* tests\host\test_mtrr.c: the write-combining decision, over the MSR states
  * ring 0 reports, same convention. */
@@ -159,6 +162,16 @@ unsigned int v9x_run_d3d_zfixed_tests(void);
 /* tests\host\test_d3d_raster.c: the CPU rasterizer's coverage rule, its
  * refusals and its Gouraud interpolation, same convention. */
 unsigned int v9x_run_d3d_raster_tests(void);
+
+/* tests\host\test_d3d_share_heap.c: texture storage for VelocityCore. */
+unsigned int v9x_run_d3d_share_heap_tests(void);
+
+/* tests\host\test_d3d_soft_queue.c: its draws queued for several processors
+ * leave the bytes of drawing them in order. */
+unsigned int v9x_run_d3d_soft_queue_tests(void);
+
+/* tests\host\test_soft_census.c: the counts of a measurement build. */
+unsigned int v9x_run_soft_census_tests(void);
 
 /* tests\host\test_r3d_cull.c: which triangles D3DRENDERSTATE_CULLMODE
  * removes, in screen space where y grows down, and the caps gate. */
@@ -351,6 +364,7 @@ unsigned int v9x_run_i9xx_pool_tests(void);
 /* tests\host\test_i9xx_vbuf.c: Gen3 vertices from a buffer
  * (docs\plans\gen3-vertex-buffers.md). */
 unsigned int v9x_run_i9xx_vbuf_tests(void);
+unsigned int v9x_run_i9xx_dx9_tests(void);
 /* tests\host\test_frame_grab.c: the flip-path frame grab's read plan, pixel
  * decode, BMP layout and schedule. */
 unsigned int v9x_run_frame_grab_tests(void);
@@ -359,6 +373,8 @@ unsigned int v9x_run_blt_key_tests(void);
 
 /* tests\host\test_blt_mask.c: masked 32-bit fills (depth or stencil only). */
 unsigned int v9x_run_blt_mask_tests(void);
+/* tests\host\test_blt_present.c: which copies the Blt callback takes. */
+unsigned int v9x_run_blt_present_tests(void);
 
 /* tests\host\test_i9xx_mmio.c: read-only Gen3 fingerprint decoding. */
 unsigned int v9x_run_i9xx_mmio_tests(void);
@@ -404,6 +420,12 @@ unsigned int v9x_run_intel_hsw_fetch_tests(void);
 
 /* tests\host\test_d3d_cut.c: the depth cut for draws read in place. */
 unsigned int v9x_run_d3d_cut_tests(void);
+
+/* tests\host\test_d3d_vs9_funcs.c: DirectX 9's vertex shader functions. */
+unsigned int v9x_run_d3d_vs9_funcs_tests(void);
+
+/* tests\host\test_d3d_stretch.c: StretchRect's linear filter. */
+unsigned int v9x_run_d3d_stretch_tests(void);
 
 /* tests\host\test_intel_hsw_display.c: Haswell plane base and vblank. */
 unsigned int v9x_run_intel_hsw_display_tests(void);
@@ -505,11 +527,24 @@ unsigned int v9x_run_nv50_chan_tests(void);
  * and copy engine words against nouveau's and NVIDIA's encodings. */
 unsigned int v9x_run_ga102_chan_tests(void);
 
+/* tests\host\test_gf108_chan.c: the GT 630's channel, page directory and
+ * copy engine words against nouveau's encodings. */
+unsigned int v9x_run_gf108_chan_tests(void);
+
+/* tests\host\test_gf108_gr.c: its graphics start-up against nouveau's
+ * register writes, and the 2D class's words. */
+unsigned int v9x_run_gf108_gr_tests(void);
+/* tests\host\test_gf108_d3d.c and test_gf108_ps11.c: its Direct3D words and
+ * programs. */
+unsigned int v9x_run_gf108_d3d_tests(void);
+unsigned int v9x_run_gf108_ps11_tests(void);
+
 /* The RTX 3080 3D host step: instruction words and schedules, shader
  * headers, state and draw words, and the owner-supplied file check. */
 unsigned int v9x_run_ga102_shader_tests(void);
 unsigned int v9x_run_ga102_3d_tests(void);
 unsigned int v9x_run_ga102_d3d_tests(void);
+unsigned int v9x_run_ga102_ps11_tests(void);
 unsigned int v9x_run_ga102_files_tests(void);
 unsigned int v9x_run_ga102_gr_tests(void);
 unsigned int v9x_run_ga102_start_tests(void);
@@ -655,6 +690,20 @@ unsigned int v9x_run_ts_sim_tests(void);
 /* tests\host\test_ts_ps11.c: pixel shaders 1.x translated for
  * TeraScale and run in that model against the interpreter. */
 unsigned int v9x_run_ts_ps11_tests(void);
+
+/* tests\host\test_ts_ps20.c: and pixel shader 2.0's, after
+ * test_vi_ps20.c has handed it its corpus. */
+unsigned int v9x_run_ts_ps20_tests(void);
+
+/* tests\host\test_ts_vs.c: and vertex shaders 1.1 and 2.0, after
+ * test_vi_vs.c has handed it its programs. */
+unsigned int v9x_run_ts_vs_tests(void);
+
+/* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
+unsigned int v9x_run_ga102_ps20_tests(void);
+
+/* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
+unsigned int v9x_run_ga102_vs_tests(void);
 
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
@@ -1749,12 +1798,15 @@ int main(int argc, char **argv)
     failures += v9x_run_sdma41_tests();
     failures += v9x_run_gfx9_cp_tests();
     failures += v9x_run_dcn21_scanout_tests();
+    failures += v9x_run_dcn21_palette_tests();
+    failures += v9x_run_cezanne_palette_tests();
     failures += v9x_run_dcn21_overlay_tests();
     failures += v9x_run_gfx9_zorder_tests();
     failures += v9x_run_gfx9_standard_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_atom_vesa_tests();
+    failures += v9x_run_image_fit_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();
     failures += v9x_run_update_proto_tests();
@@ -1781,6 +1833,9 @@ int main(int argc, char **argv)
     puts("SKIP: ViRGE x87 depth conversion (requires Open Watcom)");
 #endif
     failures += v9x_run_d3d_raster_tests();
+    failures += v9x_run_d3d_share_heap_tests();
+    failures += v9x_run_d3d_soft_queue_tests();
+    failures += v9x_run_soft_census_tests();
     failures += v9x_run_r3d_cull_tests();
     failures += v9x_run_r3d_clip_tests();
     failures += v9x_run_r3d_line_tests();
@@ -1854,9 +1909,11 @@ int main(int argc, char **argv)
     failures += v9x_run_surface_range_tests();
     failures += v9x_run_i9xx_pool_tests();
     failures += v9x_run_i9xx_vbuf_tests();
+    failures += v9x_run_i9xx_dx9_tests();
     failures += v9x_run_frame_grab_tests();
     failures += v9x_run_blt_key_tests();
     failures += v9x_run_blt_mask_tests();
+    failures += v9x_run_blt_present_tests();
     failures += v9x_run_i9xx_mmio_tests();
     failures += v9x_run_i9xx_gtt_tests();
     failures += v9x_run_intel_hsw_tests();
@@ -1870,6 +1927,8 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_pipe_tests();
     failures += v9x_run_intel_hsw_fetch_tests();
     failures += v9x_run_d3d_cut_tests();
+    failures += v9x_run_d3d_vs9_funcs_tests();
+    failures += v9x_run_d3d_stretch_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
     failures += v9x_run_intel_g4_tests();
@@ -1911,9 +1970,14 @@ int main(int argc, char **argv)
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
     failures += v9x_run_ga102_chan_tests();
+    failures += v9x_run_gf108_chan_tests();
+    failures += v9x_run_gf108_gr_tests();
+    failures += v9x_run_gf108_d3d_tests();
+    failures += v9x_run_gf108_ps11_tests();
     failures += v9x_run_ga102_shader_tests();
     failures += v9x_run_ga102_3d_tests();
     failures += v9x_run_ga102_d3d_tests();
+    failures += v9x_run_ga102_ps11_tests();
     failures += v9x_run_ga102_files_tests();
     failures += v9x_run_ga102_gr_tests();
     failures += v9x_run_ga102_start_tests();
@@ -1949,6 +2013,10 @@ int main(int argc, char **argv)
     failures += v9x_run_eg_shader_tests();
     failures += v9x_run_ts_sim_tests();
     failures += v9x_run_ts_ps11_tests();
+    failures += v9x_run_ts_ps20_tests();
+    failures += v9x_run_ts_vs_tests();
+    failures += v9x_run_ga102_ps20_tests();
+    failures += v9x_run_ga102_vs_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

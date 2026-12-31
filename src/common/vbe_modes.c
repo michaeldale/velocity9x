@@ -749,6 +749,140 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_display_outcome(v9x_u16 source,
  * past its budget. Every 32-bit build and the host tests keep it. */
 #if !defined(_M_I86) || defined(V9X_HW16_PANEL_ROWS)
 
+v9x_u16 V9X_LEAF_FAR v9x_vbe_carried_rows(V9X_HW16_MODE *table,
+                                          struct v9x_mode_masks *masks,
+                                          v9x_u8 *publication, v9x_u16 count,
+                                          v9x_u16 capacity)
+{
+    v9x_u16 existing = count;
+    v9x_u16 index;
+    V9X_HW16_MODE *row;
+
+    for (index = 0u; index < existing; ++index) {
+        if (table[index].bits_per_pixel == 8u &&
+            (publication[index] & V9X_MODE_PUB_PUBLISHED) != 0u) {
+            return count;
+        }
+    }
+    for (index = 0u; index < existing && count < capacity; ++index) {
+        if (table[index].bits_per_pixel != 16u ||
+            (publication[index] & V9X_MODE_PUB_PUBLISHED) == 0u) {
+            continue;
+        }
+        row = &table[count];
+        *row = table[index];
+        row->bits_per_pixel = 8u;
+        row->pitch = (v9x_u16)(row->pitch >> 1);
+        row->vbe_mode = (v9x_u16)(row->vbe_mode | V9X_MODE_CARRIED_8BPP);
+        masks[count].red = 0ul;
+        masks[count].green = 0ul;
+        masks[count].blue = 0ul;
+        publication[count] = V9X_MODE_PUB_PUBLISHED;
+        ++count;
+    }
+    return count;
+}
+
+/* The sizes DirectDraw games ask for below 640x480. */
+static const v9x_u16 v9x_small_sizes[][2] = {
+    { 640u, 400u }, { 320u, 240u }, { 320u, 200u }
+};
+#define V9X_SMALL_SIZES \
+    (sizeof(v9x_small_sizes) / sizeof(v9x_small_sizes[0]))
+#define V9X_SMALL_CARRIER_WIDTH  640u
+#define V9X_SMALL_CARRIER_HEIGHT 480u
+
+/* The published 8 bpp row of a size, or COUNT. */
+static v9x_u16 v9x_vbe_find_8bpp(const V9X_HW16_MODE *table,
+                                 const v9x_u8 *publication, v9x_u16 count,
+                                 v9x_u16 width, v9x_u16 height)
+{
+    v9x_u16 index;
+
+    for (index = 0u; index < count; ++index) {
+        if (table[index].width == width && table[index].height == height &&
+            table[index].bits_per_pixel == 8u &&
+            (publication[index] & V9X_MODE_PUB_PUBLISHED) != 0u) {
+            break;
+        }
+    }
+    return index;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
+                                        struct v9x_mode_masks *masks,
+                                        v9x_u8 *publication, v9x_u16 count,
+                                        v9x_u16 capacity)
+{
+    v9x_u16 carrier;
+    v9x_u16 size;
+    V9X_HW16_MODE *row;
+
+    carrier = v9x_vbe_find_8bpp(table, publication, count,
+                                V9X_SMALL_CARRIER_WIDTH,
+                                V9X_SMALL_CARRIER_HEIGHT);
+    if (carrier == count ||
+        (table[carrier].vbe_mode & V9X_MODE_CARRIED_8BPP) == 0u ||
+        table[carrier].pitch != V9X_SMALL_CARRIER_WIDTH) {
+        return count;
+    }
+    for (size = 0u; size < V9X_SMALL_SIZES && count < capacity; ++size) {
+        if (v9x_vbe_find_8bpp(table, publication, count,
+                              v9x_small_sizes[size][0],
+                              v9x_small_sizes[size][1]) != count) {
+            continue;
+        }
+        row = &table[count];
+        *row = table[carrier];
+        row->width = v9x_small_sizes[size][0];
+        row->height = v9x_small_sizes[size][1];
+        row->pitch = row->width;
+        row->vbe_mode = (v9x_u16)(row->vbe_mode | V9X_MODE_CARRIED_SMALL);
+        masks[count] = masks[carrier];
+        publication[count] = V9X_MODE_PUB_PUBLISHED;
+        ++count;
+    }
+    return count;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small_height(v9x_u16 width, v9x_u16 pitch,
+                                          v9x_u32 visible_bytes)
+{
+    v9x_u16 size;
+
+    for (size = 0u; size < V9X_SMALL_SIZES; ++size) {
+        if (width == v9x_small_sizes[size][0] &&
+            visible_bytes ==
+                V9X_LEAF_MUL16(pitch, v9x_small_sizes[size][1])) {
+            return v9x_small_sizes[size][1];
+        }
+    }
+    return 0u;
+}
+
+void V9X_LEAF_FAR v9x_vbe_carrier_geometry(const V9X_HW16_MODE *row,
+                                           v9x_u16 *width,
+                                           v9x_u16 *height, v9x_u16 *bpp,
+                                           v9x_u16 *pitch)
+{
+    *width = row->width;
+    *height = row->height;
+    *bpp = row->bits_per_pixel;
+    *pitch = row->pitch;
+    if ((row->vbe_mode & V9X_MODE_CARRIED_8BPP) == 0u) {
+        return;
+    }
+    if ((row->vbe_mode & V9X_MODE_CARRIED_SMALL) != 0u) {
+        *width = V9X_SMALL_CARRIER_WIDTH;
+        *height = V9X_SMALL_CARRIER_HEIGHT;
+        if (*pitch < V9X_SMALL_CARRIER_WIDTH) {
+            *pitch = V9X_SMALL_CARRIER_WIDTH;
+        }
+    }
+    *bpp = 16u;
+    *pitch = (v9x_u16)(*pitch << 1);
+}
+
 /* The depths a panel row is made at, in the order they are appended. */
 static const v9x_u16 v9x_panel_depths[] = { 8u, 16u, 32u };
 

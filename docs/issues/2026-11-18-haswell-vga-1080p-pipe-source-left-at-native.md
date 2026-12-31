@@ -108,3 +108,26 @@ under an 800x600 pipe with the fitter on, through V9XHSWMM's new
 ([record](../decisions/2026-11-28-hd4600-pipe-source-write-measured.md)).
 The picture was not looked at, and the field's own sequence has still
 not been reproduced.
+
+## A sequence that shows it, 2026-12-29
+
+The i5-4570 again, on the **`vbe`** package (`882c2e89d`, boot 687), 1024x768x16,
+into the 1080p capture. The desktop, two test pictures and 3DMark 2000 filled the
+screen (Michael's recording, 20:58 to 21:00). Then a full-screen DOS box, `ver`, and
+back to a window. A still at about 21:03 has the desktop unscaled: 1024 pixels at the
+left, the next row's start beside it, black below row 768
+([still](../probe/hd4600-vbe-dos-box-2026-12-29/after-dos-box-1080p.png)). That is a
+1920x1080 source under a 1024-pixel plane, as in November. The registers were not read
+then. So the return from a full-screen DOS box is the likely trigger, seen once.
+
+Repeated with the capture moved to another PC, on the `vbe` build from before that
+day's change: the output is a true 1024x768 before and after the box, source to match,
+fitter on. The fault needs the 1080p display.
+
+By reading, `v9x_hsw_fit_pipe_source` runs at Enable and at each DirectDraw session,
+not on the return from a DOS box. So the `intel-gma` package may show this too until
+the next program opens DirectDraw. Not tested.
+
+Next, with a 1080p display on it: the same DOS box on `intel-gma`, reading
+`V9XHSWMM /pipesrc:00000000` before and after. If it shows, call the repair on that
+return as well. The `vbe` package would need its own.

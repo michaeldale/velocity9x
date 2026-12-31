@@ -274,9 +274,14 @@ static void refusal_tests(void)
     static const v9x_u32 dsx2x[] = {
         PS(2, 1), OP(91, 2), DST(0, 0, 0xf), SRC(0, 1, XYZW), END
     };
-    /* mov r12, r0: 12 temps at 2.0, 32 at 2.x (um\d3dhal.h 2440-2441) */
+    /* mov r12, r0: 12 temps at 2.0 and 32 at 2.x (um\d3dhal.h 2440-2441),
+     * but the runtime lets shaders marked 2.0 have what the caps offer:
+     * Portal's name r15. r32 is none. */
     static const v9x_u32 r12_20[] = {
         PS(2, 0), OP(1, 2), DST(0, 12, 0xf), SRC(0, 0, XYZW), END
+    };
+    static const v9x_u32 r32_20[] = {
+        PS(2, 0), OP(1, 2), DST(0, 32, 0xf), SRC(0, 0, XYZW), END
     };
     static const v9x_u32 r12_2x[] = {
         PS(2, 1), OP(1, 2), DST(0, 12, 0xf), SRC(0, 0, XYZW), END
@@ -301,7 +306,8 @@ static void refusal_tests(void)
 
     CHECK(PARSE(dsx20) == V9X_SM_UNSUPPORTED && where == 1ul);
     CHECK(PARSE(dsx2x) == V9X_SM_OK);
-    CHECK(PARSE(r12_20) == V9X_SM_INVALID);
+    CHECK(PARSE(r12_20) == V9X_SM_OK);
+    CHECK(PARSE(r32_20) == V9X_SM_INVALID);
     CHECK(PARSE(r12_2x) == V9X_SM_OK);
     CHECK(PARSE(op49) == V9X_SM_UNSUPPORTED);
     CHECK(PARSE(to_const) == V9X_SM_INVALID);

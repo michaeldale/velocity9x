@@ -242,6 +242,137 @@ static void test_display_size(void)
               V9X_DISPLAY_UNKNOWN);
 }
 
+/*
+ * The t630's table: the four 8 bpp rows of our own hidden, as its BIOS has
+ * none, and the 16 and 32 bpp ones it has. Each published 16 bpp row gets an
+ * 8 bpp one over the same mode at half the pitch.
+ */
+static void test_carried_rows(void)
+{
+    V9X_HW16_MODE table[12];
+    struct v9x_mode_masks masks[12];
+    v9x_u8 publication[12];
+    v9x_u16 index;
+
+    memset(masks, 0xff, sizeof(masks));
+    for (index = 0u; index < BASELINE_SEVEN_COUNT; ++index) {
+        table[index] = baseline_seven[index];
+        publication[index] = table[index].bits_per_pixel == 8u
+                                 ? V9X_MODE_PUB_HIDE_SCAN
+                                 : V9X_MODE_PUB_PUBLISHED;
+    }
+    table[5].pitch = 1664u;     /* 800x600x16, as the t630's BIOS has it */
+    table[7] = baseline_seven[6];
+    table[7].bits_per_pixel = 32u;
+    table[7].pitch = 4096u;
+    table[7].vbe_mode = 0x0123u;
+    publication[7] = V9X_MODE_PUB_PUBLISHED;
+
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 12u) ==
+              11u);
+    MODECHECK(table[8].width == 640u && table[8].height == 480u &&
+              table[8].bits_per_pixel == 8u && table[8].pitch == 640u &&
+              table[8].vbe_mode == (0x0111u | V9X_MODE_CARRIED_8BPP) &&
+              table[8].english_low == 254);
+    MODECHECK(table[9].width == 800u && table[9].pitch == 832u &&
+              table[9].vbe_mode == (0x0114u | V9X_MODE_CARRIED_8BPP));
+    MODECHECK(table[10].width == 1024u && table[10].pitch == 1024u &&
+              table[10].vbe_mode == (0x0117u | V9X_MODE_CARRIED_8BPP));
+    MODECHECK(publication[8] == V9X_MODE_PUB_PUBLISHED &&
+              publication[10] == V9X_MODE_PUB_PUBLISHED &&
+              publication[0] == V9X_MODE_PUB_HIDE_SCAN);
+    MODECHECK(masks[8].red == 0ul && masks[8].green == 0ul &&
+              masks[8].blue == 0ul);
+
+    /* Not twice, and not at all beside one 8 bpp row of the BIOS's own. */
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 11u, 12u) ==
+              11u);
+    publication[0] = V9X_MODE_PUB_PUBLISHED;
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 12u) == 8u);
+
+    /* A hidden 16 bpp row carries nothing; capacity stops the rest. */
+    publication[0] = V9X_MODE_PUB_HIDE_SCAN;
+    publication[4] = V9X_MODE_PUB_HIDE_SCAN;
+    MODECHECK(v9x_vbe_carried_rows(table, masks, publication, 8u, 9u) == 9u);
+    MODECHECK(table[8].width == 800u);
+}
+
+static void small_geometry(const V9X_HW16_MODE *row, v9x_u16 width,
+                           v9x_u16 height, v9x_u16 bpp, v9x_u16 pitch)
+{
+    v9x_u16 got[4];
+
+    v9x_vbe_carrier_geometry(row, &got[0], &got[1], &got[2], &got[3]);
+    MODECHECK(got[0] == width && got[1] == height && got[2] == bpp &&
+              got[3] == pitch);
+}
+
+/* The sizes below 640x480, over the carried row of it. */
+static void test_small_rows(void)
+{
+    static const v9x_u16 sizes[3][2] = {
+        { 640u, 400u }, { 320u, 240u }, { 320u, 200u }
+    };
+    V9X_HW16_MODE table[16];
+    struct v9x_mode_masks masks[16];
+    v9x_u8 publication[16];
+    v9x_u16 index;
+    v9x_u16 count;
+
+    memset(masks, 0xff, sizeof(masks));
+    for (index = 0u; index < BASELINE_SEVEN_COUNT; ++index) {
+        table[index] = baseline_seven[index];
+        publication[index] = table[index].bits_per_pixel == 8u
+                                 ? V9X_MODE_PUB_HIDE_SCAN
+                                 : V9X_MODE_PUB_PUBLISHED;
+    }
+    /* No carried row, no small ones. */
+    MODECHECK(v9x_vbe_small_rows(table, masks, publication, 7u, 16u) == 7u);
+
+    count = v9x_vbe_carried_rows(table, masks, publication, 7u, 16u);
+    MODECHECK(count == 10u);
+    MODECHECK(v9x_vbe_small_rows(table, masks, publication, count, 16u) ==
+              13u);
+    for (index = 0u; index < 3u; ++index) {
+        const V9X_HW16_MODE *row = &table[10u + index];
+
+        MODECHECK(row->width == sizes[index][0] &&
+                  row->height == sizes[index][1] &&
+                  row->bits_per_pixel == 8u && row->pitch == row->width &&
+                  row->vbe_mode == (0x0111u | V9X_MODE_CARRIED_8BPP |
+                                    V9X_MODE_CARRIED_SMALL));
+        MODECHECK(publication[10u + index] == V9X_MODE_PUB_PUBLISHED &&
+                  masks[10u + index].red == 0ul);
+        small_geometry(row, 640u, 480u, 16u, 1280u);
+    }
+    /* The Cezanne's 256-byte lines: the carrier's follow a wider row, and
+     * are its own again over a row of 320. */
+    v9x_mode_rows_pitch_by_rule(&table[10], 3u, V9X_HW16_PITCH_ROUND_256,
+                                0u);
+    MODECHECK(table[10].pitch == 768u && table[11].pitch == 512u);
+    small_geometry(&table[10], 640u, 480u, 16u, 1536u);
+    small_geometry(&table[11], 640u, 480u, 16u, 1280u);
+    /* The height is told from what is shown, whatever the line. */
+    MODECHECK(v9x_vbe_small_height(320u, 320u, 64000ul) == 200u);
+    MODECHECK(v9x_vbe_small_height(320u, 512u, 122880ul) == 240u);
+    MODECHECK(v9x_vbe_small_height(640u, 768u, 307200ul) == 400u);
+    MODECHECK(v9x_vbe_small_height(640u, 640u, 256000ul) == 400u);
+    MODECHECK(v9x_vbe_small_height(640u, 640u, 307200ul) == 0u);
+    MODECHECK(v9x_vbe_small_height(640u, 768u, 368640ul) == 0u);
+    MODECHECK(v9x_vbe_small_height(1024u, 1024u, 786432ul) == 0u);
+    small_geometry(&table[8], 800u, 600u, 16u, 1600u);
+    small_geometry(&table[4], 640u, 480u, 16u, 1280u);
+    /* Not twice; and no further than there is room. */
+    MODECHECK(v9x_vbe_small_rows(table, masks, publication, 13u, 16u) ==
+              13u);
+    MODECHECK(v9x_vbe_small_rows(table, masks, publication, 10u, 12u) ==
+              12u);
+    /* A carrier with a wider line is not one of these. */
+    table[7].pitch = 768u;
+    MODECHECK(v9x_vbe_small_rows(table, masks, publication, 10u, 16u) ==
+              10u);
+}
+
 static void test_panel_rows(void)
 {
     V9X_HW16_MODE table[12];
@@ -1754,6 +1885,8 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_rows_pitch_by_rule();
     test_map_retry();
     test_panel_rows();
+    test_carried_rows();
+    test_small_rows();
     test_display_size();
     return modes_failures;
 }

@@ -1,0 +1,39 @@
+mode hr=00000000
+mouse present 1, ShowCursor count 0, foreground is ours 1
+driver block 8ED4C000
+2 pages, still         flips 240 hr=00000000 | old page still shown 237, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 233 (in GDI's page 115), not the pointer's picture 0, pixels 0 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, SetCursor     flips 240 hr=00000000 | old page still shown 237, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 232 (in GDI's page 113), not the pointer's picture 0, pixels 0 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, two shapes    flips 240 hr=00000000 | old page still shown 237, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 119 (in GDI's page 0), not the pointer's picture 0, pixels 0 to 530 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 2 of 237, at most 585 pixels
+3 pages, still         flips 240 hr=00000000 | old page still shown 237, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 236 (in GDI's page 78), not the pointer's picture 0, pixels 0 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+2 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 119 (in GDI's page 0), not the pointer's picture 0, pixels 0 to 105 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 0 of 237, at most 0 pixels
+-- 3 pages, moving frame 225 page 00000000 pointer 365,240 hold 1 front 00000000 serial 1973 stale 0 (0,0,0,0) events 8645..8652
+...................................................................... |??????????????+++++++++++++++#########################################
+...................................................................... |??????????????+++++++++++++++#########################################
+...................................................................... |??????????????+++++++++++++++#########################################
+...................................................................... |??????????????+++++++++++++++#########################################
+..................................#................................... |666666333333333333333.............#...................................
+..................................#oo#................................ |666666333333333333333.............#oo#................................
+..................................#ooooo#............................. |666666333333333333333.............#ooooo#.............................
+..................................#oooooooo#.......................... |666666333333333333333.............#oooooooo#..........................
+..................................#o#.#oo#............................ |666666333333333333333.............#o#.#oo#............................
+.............................3333333333#oo#333333333333333333......... |66666633333333333333333333...3333333333#oo#333333333333333333.........
+.............................333333333333##333333333333333333......... |66666633333333333333333333...333333333333##333333333333333333.........
+.............................33333333333333333333333333333333......... |66666633333333333333333333...33333333333333333333333333333333.........
+.............................33333333333333333333333333333333......... |66666633333333333333333333...33333333333333333333333333333333.........
+.............................33333333333333333333333333333333......... |66666633333333333333333333...33333333333333333333333333333333.........
+.............................33333333333333333333333333333333......... |66666633333333333333333333...33333333333333333333333333333333.........
+  8645 kind 7 detail 0001 (360,240,0,0)
+  8646 kind 4 detail 0002 (347,239,395,273)
+  8647 kind 4 detail 0001 (352,239,400,273)
+  8648 kind 7 detail 0001 (365,240,0,0)
+  8649 kind 4 detail 0002 (352,239,400,273)
+  8650 kind 4 detail 0001 (352,239,400,273)
+  8651 kind 4 detail 0001 (357,239,405,273)
+3 pages, moving        flips 240 hr=00000000 | old page still shown 0, pointer gone 0 (in GDI's page 0) | new page shown 237, pointer missing 158 (in GDI's page 0), not the pointer's picture 1, pixels 0 to 352 (first 105: 47 black 58 white)
+    frames with an older picture round the pointer: 1 of 237, at most 530 pixels
+RESULT DONE

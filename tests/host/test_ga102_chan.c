@@ -181,6 +181,26 @@ static void test_region_start(void)
           0x00e00000ul);
 }
 
+/* Surfaces lie on the screen's side of the region or in the heap, whole. */
+static void test_surface_fits(void)
+{
+    CHECK(v9x_ga102_surface_fits(0ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x00dff000ul, 0x1000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x00dff000ul, 0x1001ul) == 0u);
+    /* The channel's region, and the BIOS's data at 010E0000h. */
+    CHECK(v9x_ga102_surface_fits(0x00e00000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x010e0000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x011ffffful, 2ul) == 0u);
+    /* A 1920x1080x32 back buffer at each end of the heap. */
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x03817000ul, 0x007e9001ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x06817000ul, 0x007e9000ul) != 0u);
+    CHECK(v9x_ga102_surface_fits(0x06817000ul, 0x007e9001ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x07000000ul, 4ul) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0xfffffffful) == 0u);
+    CHECK(v9x_ga102_surface_fits(0x01200000ul, 0ul) == 0u);
+}
+
 static void test_runlist(void)
 {
     CHECK(word_at(0x5000ul) == 0x80030001ul);
@@ -289,6 +309,15 @@ static void test_copy_words(void)
     set_blt(&blt, 1ul);
     CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
     CHECK(push[7] == 33ul);
+    /* A float surface's, moved as the bytes they are. */
+    set_blt(&blt, 8ul);
+    CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
+    CHECK(push[7] == 264ul);
+    blt.dest_pitch = 512ul;
+    blt.width = 32ul;
+    blt.bytes_per_pixel = 16ul;
+    CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 11ul);
+    CHECK(push[7] == 512ul);
 }
 
 static void test_fill_words(void)
@@ -326,6 +355,9 @@ static void test_blt_refusals(void)
     set_blt(&blt, 3ul);
     CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);
     CHECK(v9x_ga102_push_copy(push, &blt, 0ul, 0ul) == 0ul);
+    /* A fill's colour is 32 bits. */
+    set_blt(&blt, 8ul);
+    CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);
     set_blt(&blt, 4ul);
     blt.width = 0ul;
     CHECK(v9x_ga102_push_fill(push, &blt, 0ul, 0ul) == 0ul);
@@ -453,5 +485,6 @@ unsigned int v9x_run_ga102_chan_tests(void)
     test_bands();
     test_driver_directory();
     test_region_start();
+    test_surface_fits();
     return failures;
 }
