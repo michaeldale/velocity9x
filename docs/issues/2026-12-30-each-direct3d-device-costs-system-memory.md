@@ -57,3 +57,15 @@ Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x/20261230-112351/LIFE`: `[R
 of `D100` to `D102` (a new device each round) and `R103` to `R105` (one device), and
 `Before=` of each step in `DBLIFE.TXT`. The other three columns were run by hand and
 not kept.
+
+## 2026-12-31: DirectX 8 and 9 answered by reading, DirectX 7 still open
+
+A night's soak found 3.26 MB lost with each DirectX 9 device that had 1,286 textures.
+The driver's own copies of the textures, 2,524 bytes each, are not freed with their
+device: [record](2026-12-30-held-texture-copies-outlive-their-device.md). The 45 and 31
+KB above would be some 18 and 12 such copies; that was not counted.
+
+DirectX 7 keeps no copies, so its 13 KB, and what does not come back when the program
+ends, are not explained by it. The same soak through DirectX 7 lost some 85 KB of
+physical memory every ten seconds, about 9 bytes for each texture made, in 10 and 20
+minutes alike (driver 1.14.0 build e4467f5d8, boot 552).
