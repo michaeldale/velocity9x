@@ -2,7 +2,9 @@
 
 Date: 2026-12-28. Status: **Phase 1 passed on the t5730's X1200 on 2026-12-28,
 read 2026-12-30: the ring works from video memory and sending costs less than a
-quarter. By Phase 2's rule, go on.** Phase 3, the driver, is not started.
+quarter. By Phase 2's rule, go on.** **Phase 3, the driver, runs on the same PC since
+2026-12-31: small triangles cost about half the CPU time, and no picture check
+changed. No game has been run on it.**
 
 Asked for by the owner of the HP t5730 on
 [GitHub 94](../issues/2026-12-28-github-94-t5730-x1200-no-engine.md). The
@@ -99,6 +101,54 @@ faster at best. That is arithmetic from two runs, not a measurement.
 4. **The same for the X1300 and X600,** each with its own microcode
    (`R520_cp.bin`, `R300_cp.bin`), once measured on one of them.
 
+## Phase 3's run, 2026-12-31
+
+`893a6351c` on the t5730 (M-V916Z6, boot 14), over remote help. Files in
+[`t5730-x1200-ring-driver-2026-12-31/`](../probe/t5730-x1200-ring-driver-2026-12-31/).
+
+What was built (`engines/rs690_cp.c`):
+
+- The ring is 256 KiB off the top of the DirectDraw heap, in the memory the CPU
+  can reach. On this PC that is 16 MiB.
+- The CP starts at a program's first 3D draw and stops when its Direct3D
+  context ends, so a mode set or a DOS box after that finds it off.
+- While it runs, 2D fills and copies go through the ring too.
+- If the reserve, the start or the ring test fails, the driver writes registers
+  as before. A later stall is written to `C:\V9XDIAG\V9XRSCP.TXT`.
+
+`DB3D.EXE` (dispbench) through DirectX 6 at 640x480x16, before (the owner's
+test build `4c50ac4ad`, by registers) and after.
+CPU cycles, whole batch, so drawing is in it:
+
+| | Before | Ring | |
+|---|---|---|---|
+| 1-pixel triangles, 512 a call | 2,438 | 1,268 | 1.92x |
+| 16-pixel triangles, 1 a call | 3,006 | 1,835 | 1.64x |
+| 16-pixel triangles, 4,096 a call | 2,437 | 1,302 | 1.87x |
+| A texture change every triangle | 17,214 | 17,668 | 0.97x |
+| A texture change every 8 | 4,709 | 3,682 | 1.28x |
+| Clear, a pixel | 3.1 | 3.4 | 0.91x |
+
+- The same 115 tests are not verified before and after; most ask for DirectX 7
+  to 9 features this PC or this engine does not have.
+- V9XD32 passes twice, the OpenGL, Glide, render-interface, windowed-present and
+  frame-buffer probes pass. V9XD9 did not run: no DirectX 9 there.
+- The full matrix at 1024x768x32 finishes. Since the restart 1,094,317 draws and
+  21,984,038 triangles, all of them through the ring (`M64BlendDraws` equals
+  `M64Draws`), no timeout, no reset, none refused, and no `V9XRSCP.TXT`.
+
+**What this disputes.** The ring does nothing for a draw whose state changes:
+that costs about 17,000 cycles either way. The time is not in sending the state.
+A flush and a wait for the 3D engine follow every draw (`build_3d_finish`), and
+they are the first suspect; not measured. Clears are 9% slower, cause not looked
+for.
+
+**Not done.** No game or 3DMark: neither is on this PC now. A full-screen DOS box,
+a mode change while a 3D program runs, and two 3D programs at once were not tried.
+M-GB8KRE, the other X1200, is offline, and whether its BIOS turns PCI bus
+mastering on is not known; without it the ring test fails and the driver writes
+registers. `Direct3D=hardware-rs690-pio` in V9XHW.INI keeps its old name.
+
 ## The test program
 
 `V9XRING.EXE`, with `RS3D.VXD` beside it, writes `C:\V9XDIAG\V9XRING.TXT`.
@@ -141,6 +191,6 @@ Rules:
 ## Testing without the chip here
 
 We have no X1200. M-GB8KRE last came online 2026-11-14. The only one in
-use is the t5730, whose owner runs builds by hand and has not joined remote
-help. A failed CP can hang the PC, so ask first and say so. One run of
+use is the t5730, on remote help as M-V916Z6 since 2026-12-31 (restart it with
+`reset`: Windows' own restart hangs there). A failed CP can hang the PC, so ask first and say so. One run of
 Phase 1 answers the open question either way.
