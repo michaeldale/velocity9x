@@ -1704,8 +1704,8 @@ V9XSHADOWFLUSH ENDP
 ;
 ; One run of bytes between memory a C far pointer reaches and the shadow or
 ; the frame buffer, which are both larger than a segment. way bit 0: the
-; shadow, else the frame buffer at the page V9xShadowFlush copies to; bit 1:
-; write it from row, else read it into row. Also run from the mouse
+; shadow, else the frame buffer at the page V9xShadowFlush copies to, or at its
+; start with bit 2 (V9X_DCE_CURSOR); bit 1: write it from row, else read it into row. Also run from the mouse
 ; interrupt.
 PUBLIC V9XSHADOWROW
 V9XSHADOWROW PROC FAR
@@ -1728,6 +1728,11 @@ V9XSHADOWROW PROC FAR
     test    word ptr [bp+6], 1
     jnz     short V9xShadowRowSide
     mov     ax, V9xScreenSelector
+IFDEF V9X_DCE_CURSOR
+    ; The pointer's image: an offset from the frame buffer's start.
+    test    word ptr [bp+6], 4
+    jnz     short V9xShadowRowSide
+ENDIF
     movzx   ecx, _v9x_shadow_page
     shl     ecx, 8
     add     edx, ecx
@@ -5267,6 +5272,33 @@ V9xEgAudioRmwDone:
     pop     bp
     retf    12
 V9XEGAUDIORMW ENDP
+
+; void FAR PASCAL V9xPointerWrite(WORD offset, DWORD value)
+;
+; V9XENGINEWRITE for the hardware pointer (dce_cursor16.c), which the mouse
+; interrupt moves: every register is kept, EAX's upper half too. offset at
+; [bp+10], value at [bp+6].
+PUBLIC V9XPOINTERWRITE
+V9XPOINTERWRITE PROC FAR
+    push    bp
+    mov     bp, sp
+    push    eax
+    push    bx
+    push    es
+    mov     bx, V9xEngineSel
+    or      bx, bx
+    je      short V9xPointerWriteDone
+    mov     es, bx
+    mov     bx, word ptr [bp+10]
+    mov     eax, dword ptr [bp+6]
+    mov     es:[bx], eax
+V9xPointerWriteDone:
+    pop     es
+    pop     bx
+    pop     eax
+    pop     bp
+    retf    6
+V9XPOINTERWRITE ENDP
 
 ; void FAR PASCAL V9xDcnWrite(DWORD offset, DWORD value)
 ;

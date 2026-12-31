@@ -237,6 +237,25 @@ static unsigned short v9x_ati_load_gamma_avivo(
     return 1u;
 }
 
+/* The active chip, once the panel_rows hook has been asked at load, when it
+ * has one of these display engines. */
+static const V9X_HW16_DEVICE *v9x_ati_dce_active = 0;
+
+/* For the hardware pointer (dce_cursor16.c): that chip or 0, and how far on
+ * its second controller's registers are: evergreen_reg.h's
+ * EVERGREEN_CRTC1_REGISTER_OFFSET, and on Carrizo dce_11_0_d.h's
+ * mmCRTC1_CRTC_CONTROL less mmCRTC0_CRTC_CONTROL. */
+const V9X_HW16_DEVICE * V9X_LEAF_FAR v9x_ati_dce_display(
+    unsigned short *second)
+{
+    *second = v9x_ati_dce_active != 0 &&
+                      v9x_ati_dce_active->fill_engine_descriptor ==
+                          v9x_vi_carrizo_device.fill_engine_descriptor
+                  ? V9X_DCE11_SECOND_CONTROLLER
+                  : V9X_DCE_SECOND_CONTROLLER;
+    return v9x_ati_dce_active;
+}
+
 /* Whether the first controller is the one scanning. A second one's
  * registers are another 0C00h on, and no PC has been seen to use it. */
 static unsigned short v9x_ati_dce_live(void)
@@ -312,6 +331,7 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
 {
     unsigned short rows;
 
+    v9x_ati_dce_active = v9x_ati_dce_row(device) ? device : 0;
     if (!v9x_ati_dce_row(device) && device != &v9x_soc15_cezanne_device) {
         return count;
     }

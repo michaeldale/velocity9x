@@ -1868,6 +1868,28 @@ WORD __loadds FAR PASCAL V9xShadowOutput(void FAR *device, WORD style,
     return result;
 }
 
+#ifdef V9X_DCE_CURSOR
+/* dce_cursor16.c. */
+extern WORD V9X_LEAF_FAR v9x_pointer_set(const void FAR *shape);
+extern void V9X_LEAF_FAR v9x_pointer_move(WORD x, WORD y);
+/* The last shape is the display engine's: to everyone else there is none. */
+static WORD v9x_shadow_pointer_taken;
+
+void FAR * __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape)
+{
+    WORD saved = v9x_shadow_enter();
+
+    v9x_shadow_pointer_taken = v9x_shadow_on != V9X_FALSE
+                                   ? v9x_pointer_set(shape) : 0u;
+    if (v9x_shadow_pointer_taken != 0u) {
+        shape = 0;
+    }
+    v9x_shadow_before_set_cursor(shape);
+    ++v9x_shadow_in_cursor;
+    v9x_shadow_flags_restore(saved);
+    return shape;
+}
+#else
 void __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape)
 {
     WORD saved = v9x_shadow_enter();
@@ -1876,11 +1898,15 @@ void __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape)
     ++v9x_shadow_in_cursor;
     v9x_shadow_flags_restore(saved);
 }
+#endif
 
 void __loadds FAR PASCAL V9xShadowBeforeMoveCursor(WORD x, WORD y)
 {
     WORD saved = v9x_shadow_enter();
 
+#ifdef V9X_DCE_CURSOR
+    v9x_pointer_move(x, y);
+#endif
     v9x_shadow_before_move_cursor(x, y);
     ++v9x_shadow_in_cursor;
     v9x_shadow_flags_restore(saved);
@@ -1899,6 +1925,11 @@ void __loadds FAR PASCAL V9xShadowSetCursor(void FAR *shape)
 {
     WORD saved = v9x_shadow_enter();
 
+#ifdef V9X_DCE_CURSOR
+    if (v9x_shadow_pointer_taken != 0u) {
+        shape = 0;
+    }
+#endif
     v9x_shadow_cursor_left();
     v9x_shadow_set_cursor(shape);
     v9x_flip_cursor_note_shape(shape);

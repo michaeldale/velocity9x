@@ -616,6 +616,11 @@ static void v9x_dd_publish_engine_stamp(DWORD engine_type, DWORD engine_caps,
 #ifdef V9X_CONVERT_16BPP
 DWORD v9x_dd_heap_start = 0ul;
 #define V9X_DD_HEAP_START v9x_dd_heap_start
+#elif defined(V9X_DCE_CURSOR)
+/* Behind the hardware pointer's image (dce_cursor16.c). */
+extern DWORD V9X_LEAF_FAR v9x_pointer_heap_start(DWORD visible);
+static DWORD v9x_dd_heap_behind;
+#define V9X_DD_HEAP_START v9x_dd_heap_behind
 #else
 #define V9X_DD_HEAP_START shared->fb.visible_bytes
 #endif
@@ -879,6 +884,9 @@ static void v9x_dd_refresh_framebuffer(void)
     shared->fb.visible_bytes = (DWORD)pitch * (DWORD)height;
 #ifdef V9X_CONVERT_16BPP
     v9x_dd_heap_start = shared->fb.visible_bytes;
+#endif
+#ifdef V9X_DCE_CURSOR
+    v9x_dd_heap_behind = v9x_pointer_heap_start(shared->fb.visible_bytes);
 #endif
     if (v9x_hw16.reserve_video_memory != 0) {
         shared->fb.vram_bytes = v9x_hw16.reserve_video_memory(

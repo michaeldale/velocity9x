@@ -20,6 +20,9 @@
 #define V9X_DCE_GRPH_ENABLE             0x6800u
 #define V9X_DCE_CRTC_CONTROL            0x6e70u
 #define V9X_DCE_ENABLED                 0x00000001ul
+/* The second controller's registers from the first's. */
+#define V9X_DCE_SECOND_CONTROLLER       0x0c00u
+#define V9X_DCE11_SECOND_CONTROLLER     0x0800u
 /* GRPH_CONTROL's depth, 0 for 8 bpp, and format, 0 for indexed there;
  * GRPH_UPDATE's lock holds the plane's new state until it is let go. */
 #define V9X_DCE_GRPH_CONTROL            0x6804u

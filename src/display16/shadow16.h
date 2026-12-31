@@ -117,7 +117,13 @@ WORD __loadds FAR PASCAL V9xShadowOutput(void FAR *device, WORD style,
 /* Called by the cursor thunks in dib_thunks.asm before the DIB Engine
  * draws or lifts the cursor: an engine's stale pixels under it come back
  * from the frame buffer first. */
+#ifdef V9X_DCE_CURSOR
+/* With a hardware pointer: returns the shape the DIB Engine is to draw, null
+ * when the display engine shows it (src\chipsets\ati\dce_cursor16.c). */
+void FAR * __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape);
+#else
 void __loadds FAR PASCAL V9xShadowBeforeSetCursor(void FAR *shape);
+#endif
 void __loadds FAR PASCAL V9xShadowBeforeMoveCursor(WORD x, WORD y);
 void __loadds FAR PASCAL V9xShadowBeforeCheckCursor(void);
 

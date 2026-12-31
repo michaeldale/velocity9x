@@ -1446,6 +1446,10 @@
             # also dispatches the family's after_mode_set.
             @{ Name = 'dcn21_audio'; Path = 'src\chipsets\ati\soc15\dcn21_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_audio16'; Path = 'src\chipsets\ati\soc15\cezanne_audio16.c'; CodeSegment = 'LEAFCODE' }
+            # The hardware pointer of DCE 4 to 11: the image and its place
+            # (pure) and the registers.
+            @{ Name = 'dce_cursor'; Path = 'src\chipsets\ati\dce_cursor.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'dce_cursor16'; Path = 'src\chipsets\ati\dce_cursor16.c'; CodeSegment = 'LEAFCODE' }
             # The Cezanne's 256 colours: the table's layout (pure) and the
             # registers.
             @{ Name = 'dcn21_palette'; Path = 'src\chipsets\ati\soc15\dcn21_palette.c'; CodeSegment = 'LEAFCODE' }
@@ -1521,16 +1525,21 @@
         # X1200's and X1300's own colour table (ati_gamma16.c).
         # V9X_HW16_LEAVE_MODE: the leave_mode hook (hw16.h), for the
         # Cezanne's way out of 256 colours (cezanne_palette16.c).
+        # V9X_DCE_CURSOR: the hardware pointer (dce_cursor16.c) in front of
+        # the shadow's (shadow16.c, dib_thunks.asm, dd16.c); V9X_HW_CURSOR:
+        # ddi.c's and sswitch16.c's calls to turn it off and on again.
         # V9X_ATI_FAMILY: dd16.c's overlay caps for the Cezanne, compiled
         # here alone (the other families' _TEXT has no room for them).
         Defines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
                     'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF',
                     'V9X_HW16_PANEL_ROWS', 'V9X_HW16_LOAD_PALETTE',
-                    'V9X_HW16_LEAVE_MODE')
+                    'V9X_HW16_LEAVE_MODE', 'V9X_HW_CURSOR',
+                    'V9X_DCE_CURSOR')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;
         # V9X_PAT_ROUTE_LEAF, its PAT verbs in LEAFCODE, for ati_wc16.c.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',
-                           'V9X_SCREEN_SHADOW', 'V9X_PAT_ROUTE_LEAF')
+                           'V9X_SCREEN_SHADOW', 'V9X_PAT_ROUTE_LEAF',
+                           'V9X_DCE_CURSOR')
         SkeletonOutput = 'build\win16-ddi-ati'
         PackageOutput = 'build\win98se-ati'
         VmStageDirectory = 'build\vm-probe\ATI'
