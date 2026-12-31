@@ -1020,6 +1020,16 @@ static void test_draw(void)
     CHECK(buffer[10] == 0xc0034300ul && buffer[11] == 0x06804040ul);
     CHECK(buffer[15] == 0xc0016800ul && buffer[16] == 0x140ul &&
           buffer[17] == 0x12345678ul);
+
+    /* evergreen_fence_ring_emit's packet: CACHE_FLUSH_AND_INV_EVENT_TS at
+     * event index 5, DATA_SEL 1 (the low dword), no interrupt. */
+    v9x_eg_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_eg_3d_fence_memory(&stream, 0x0ful, 0x0f014040ul, 0x9abcdef0ul);
+    CHECK(stream.overflow == 0ul && stream.count == 6ul);
+    CHECK(walks(buffer, stream.count));
+    CHECK(buffer[0] == 0xc0044700ul && buffer[1] == 0x514ul &&
+          buffer[2] == 0x0f014040ul && buffer[3] == 0x2000000ful &&
+          buffer[4] == 0x9abcdef0ul && buffer[5] == 0ul);
 }
 
 /* The states DirectX 9 adds: each written when asked for, and not else. */

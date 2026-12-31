@@ -87,11 +87,14 @@
 static int v9x_eg_cp_state = V9X_EG_CP_NOT_TRIED;
 static DWORD v9x_eg_cp_wptr;
 /* The CP's read pointer as last read. It only moves on towards ours, so the
- * room it leaves is there, if not all there is. A read of the register
+ * room it leaves is there, if not all there is. A read of the card's memory
  * comes back only when the writes ahead of it have reached the card: two a
  * batch were most of 37% of Far Cry's time on an HD 5450 (docs\decisions\
  * 2026-12-30-hd5450-far-cry-frame-time.md). */
 static DWORD v9x_eg_cp_rptr;
+/* The last fence put for a drain, and whether nothing was put behind it. */
+static DWORD v9x_eg_cp_sequence;
+static int v9x_eg_cp_fenced;
 static DWORD v9x_eg_cp_gpu_high;
 static DWORD v9x_eg_cp_window_gpu;
 static DWORD v9x_eg_cp_heap_gpu;
@@ -244,6 +247,17 @@ static void v9x_eg_cp_write_record(DWORD tag)
     v9x_eg_cp_log_hex(file, "CP_RB_CNTL=", v9x_eg_cp_read32(V9X_EG_CP_RB_CNTL));
     v9x_eg_cp_log_hex(file, "CP_ME_CNTL=", v9x_eg_cp_read32(V9X_EG_CP_ME_CNTL));
     v9x_eg_cp_log_hex(file, "CP_STAT=", v9x_eg_cp_read32(V9X_EG_CP_STAT));
+    v9x_eg_cp_log_hex(file, "CP_STALLED_STAT1=",
+                      v9x_eg_cp_read32(V9X_EG_CP_STALLED_STAT1));
+    v9x_eg_cp_log_hex(file, "CP_STALLED_STAT2=",
+                      v9x_eg_cp_read32(V9X_EG_CP_STALLED_STAT2));
+    v9x_eg_cp_log_hex(file, "CP_BUSY_STAT=",
+                      v9x_eg_cp_read32(V9X_EG_CP_BUSY_STAT));
+    v9x_eg_cp_log_hex(file, "RptrWriteback=",
+                      v9x_eg_cp_window(V9X_EG_WINDOW_CP_WRITEBACK)[0]);
+    v9x_eg_cp_log_hex(file, "Sequence=", v9x_eg_cp_sequence);
+    v9x_eg_cp_log_hex(file, "Fence=",
+                      v9x_eg_cp_window(V9X_EG_WINDOW_CP_FENCE)[0]);
     v9x_eg_cp_log_hex(file, "GRBM_STATUS=",
                       v9x_eg_cp_read32(V9X_EG_GRBM_STATUS));
     v9x_eg_cp_log_hex(file, "SCRATCH_REG0=",
@@ -328,10 +342,20 @@ static DWORD v9x_eg_cp_pending_known(void)
     return (v9x_eg_cp_wptr - v9x_eg_cp_rptr) & (V9X_EG_CP_RING_DWORDS - 1ul);
 }
 
-/* Dwords the CP has not yet read, between its read pointer and ours. */
+/*
+ * Dwords the CP may not yet have read, between its read pointer and ours.
+ *
+ * The read pointer is the one the CP writes back to memory, as Linux reads
+ * it, not CP_RB_RPTR: polling that register went with the Oland's stalls
+ * in 3DMark 2001 SE, and with an HD 5450's, the CP busy over an idle pipe
+ * (docs\issues\2026-11-17-oland-3dmark2001se-cp-stall-hang.md and
+ * 2026-12-31-hd5450-cp-stall-3dmark2001.md). It is written a block of the
+ * ring at a time (RB_BLKSZ), so it says what room there is and not when
+ * the CP is done: a drain waits for a fence.
+ */
 static DWORD v9x_eg_cp_pending(void)
 {
-    v9x_eg_cp_rptr = v9x_eg_cp_read32(V9X_EG_CP_RB_RPTR) &
+    v9x_eg_cp_rptr = v9x_eg_cp_window(V9X_EG_WINDOW_CP_WRITEBACK)[0] &
                      (V9X_EG_CP_RING_DWORDS - 1ul);
     return v9x_eg_cp_pending_known();
 }
@@ -394,15 +418,54 @@ static int v9x_eg_cp_put(const v9x_u32 *dwords, DWORD dword_count,
     }
     v9x_eg_cp_wptr &= V9X_EG_CP_RING_DWORDS - 1ul;
     entry->wptr_after = v9x_eg_cp_wptr;
+    v9x_eg_cp_fenced = 0;
     v9x_eg_cp_kick();
     return 1;
 }
 
-/* All of it read and the GUI idle. */
+/* A fence behind everything put, unless the last thing put is one.
+ * Non-zero on success. */
+static int v9x_eg_cp_put_fence(void)
+{
+    v9x_u32 buffer[V9X_EG_CP_ALIGN_DWORDS];
+    struct v9x_eg_pm4 stream;
+
+    if (v9x_eg_cp_fenced) {
+        return 1;
+    }
+    v9x_eg_pm4_begin(&stream, buffer, sizeof(buffer) / sizeof(buffer[0]));
+    v9x_eg_3d_fence_memory(&stream, v9x_eg_cp_gpu_high,
+                           v9x_eg_cp_window_gpu + V9X_EG_WINDOW_CP_FENCE,
+                           v9x_eg_cp_sequence + 1ul);
+    v9x_eg_pm4_pad(&stream);
+    if (stream.overflow != 0ul ||
+        !v9x_eg_cp_put(stream.dwords, stream.count, 0, 0ul)) {
+        return 0;
+    }
+    ++v9x_eg_cp_sequence;
+    v9x_eg_cp_fenced = 1;
+    return 1;
+}
+
+/* The last fence landed, within the given reads of memory. */
+static int v9x_eg_cp_poll_fence(DWORD reads)
+{
+    while (reads-- != 0ul) {
+        if (v9x_eg_cp_window(V9X_EG_WINDOW_CP_FENCE)[0] ==
+            v9x_eg_cp_sequence) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* All of it read and the GUI idle, from the registers: the bring-up's
+ * wait, before a fence can be drawn on. */
 static int v9x_eg_cp_poll_idle(DWORD reads)
 {
     while (reads-- != 0ul) {
-        if (v9x_eg_cp_pending() == 0ul &&
+        if (((v9x_eg_cp_wptr - v9x_eg_cp_read32(V9X_EG_CP_RB_RPTR)) &
+             (V9X_EG_CP_RING_DWORDS - 1ul)) == 0ul &&
             (v9x_eg_cp_read32(V9X_EG_GRBM_STATUS) & V9X_EG_GUI_ACTIVE) ==
                 0ul) {
             return 1;
@@ -591,7 +654,10 @@ static void v9x_eg_cp_load_cayman(DWORD ring_gpu)
         v9x_eg_cp_write32(rptr[ring], 0ul);
         v9x_eg_cp_write32(wptr[ring], 0ul);
         v9x_eg_cp_delay(V9X_EG_CP_SHORT_READS);
-        v9x_eg_cp_write32(cntl[ring], size[ring] | V9X_EG_RB_NO_UPDATE);
+        /* The three share one write-back slot: only the ring in use
+         * writes it (v9x_eg_cp_pending). */
+        v9x_eg_cp_write32(cntl[ring], ring == 0ul ? size[ring] :
+                                      size[ring] | V9X_EG_RB_NO_UPDATE);
     }
     v9x_eg_cp_wptr = 0ul;
     v9x_eg_cp_rptr = 0ul;
@@ -664,8 +730,9 @@ static void v9x_eg_cp_load(DWORD ring_gpu)
                                         V9X_EG_WINDOW_CP_WRITEBACK + 0x100ul));
     v9x_eg_cp_write32(V9X_EG_SCRATCH_UMSK, 0ul);
     v9x_eg_cp_delay(V9X_EG_CP_SHORT_READS);
-    v9x_eg_cp_write32(V9X_EG_CP_RB_CNTL,
-                      V9X_EG_CP_RB_CNTL_VALUE | V9X_EG_RB_NO_UPDATE);
+    /* RB_NO_UPDATE clear: the CP writes its read pointer to memory
+     * (v9x_eg_cp_pending). */
+    v9x_eg_cp_write32(V9X_EG_CP_RB_CNTL, V9X_EG_CP_RB_CNTL_VALUE);
     v9x_eg_cp_write32(V9X_EG_CP_RB_BASE, v9x_eg_cp_base256(ring_gpu));
     v9x_eg_cp_write32(V9X_EG_CP_DEBUG, V9X_EG_CP_DEBUG_VALUE);
     v9x_eg_cp_wptr = 0ul;
@@ -796,6 +863,15 @@ static int v9x_eg_cp_start(void)
     if (!v9x_eg_cp_locate()) {
         return 0;
     }
+
+    /* What the CP writes back, cleared before it runs: video memory keeps
+     * an earlier boot's values. */
+    v9x_eg_cp_window(V9X_EG_WINDOW_CP_WRITEBACK)[0] = 0ul;
+    v9x_eg_cp_window(V9X_EG_WINDOW_CP_FENCE)[0] = 0ul;
+    v9x_wc_drain();
+    v9x_eg_cp_write32(V9X_EG_HDP_MEM_COHERENCY_FLUSH, 1ul);
+    v9x_eg_cp_sequence = 0ul;
+    v9x_eg_cp_fenced = 0;
 
     v9x_eg_cp_gpu_init();
     if (v9x_eg_cp_trinity()) {
@@ -1012,13 +1088,19 @@ int v9x_eg_cp_drain(int wait)
     if (!v9x_eg_cp_close()) {
         return 0;
     }
-    if (!v9x_eg_cp_poll_idle(wait ? V9X_EG_CP_SPINS
-                                  : V9X_EG_CP_QUICK_READS)) {
+    if (!v9x_eg_cp_put_fence()) {
+        v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_PUT);
+        return 0;
+    }
+    if (!v9x_eg_cp_poll_fence(wait ? V9X_EG_CP_SPINS
+                                   : V9X_EG_CP_QUICK_READS)) {
         if (wait) {
             v9x_eg_cp_quarantine(V9X_EG_CP_FAULT_DRAIN);
         }
         return 0;
     }
+    /* The fence was the last thing in the ring: all of it is read. */
+    v9x_eg_cp_rptr = v9x_eg_cp_wptr;
     v9x_eg_cp_write32(V9X_EG_HDP_MEM_COHERENCY_FLUSH, 1ul);
     v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
     v9x_eg_cp_dirty = 0;
