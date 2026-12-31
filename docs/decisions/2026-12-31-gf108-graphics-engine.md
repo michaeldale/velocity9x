@@ -3,7 +3,8 @@
 Date: 2026-12-31
 
 Status: **[The plan](../plans/nvidia-gf108-gt630.md)'s Phase 4 ran from a
-probe; the driver does not use the engine yet.** Of its gate, FECS reports
+probe.** The driver uses the engine since the same day
+([record](2026-12-31-gf108-driver-2d.md)). Of the gate, FECS reports
 its context size and fills, copies and overlapping copies are exact. V9XDDP
 on this engine and an hour of desktop wait for the driver.
 
@@ -51,7 +52,8 @@ The other columns are from the
 
 About three times the copy engine, 3.1 GB/s. Byte for byte its fill is about
 twice the CPU's, so **on this engine fills are worth sending too**, which on
-the copy engine they were not. 10,000 16x16 operations took 96 ms, 9.6 us
+the copy engine they were not. (Only as 32 bpp pixels: at 8 bpp it takes as
+long for a quarter of the bytes, which the driver's record found.) 10,000 16x16 operations took 96 ms, 9.6 us
 each; the copy engine 17.
 
 ## What it needed

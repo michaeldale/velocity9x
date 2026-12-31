@@ -68,6 +68,9 @@ static struct v9x_model_falcon *v9x_gr_falcon;
 static v9x_u32 v9x_gr_bound;
 static v9x_u32 v9x_gr_loaded;
 static v9x_u32 v9x_gr_methods[0x900ul / 4ul];
+/* An overlapping copy's source, held whole: 8 MiB is more than any. */
+#define V9X_MODEL_HELD_BYTES 0x00800000ul
+static BYTE *v9x_gr_held;
 #define V9X_GR_AT(offset)    v9x_gr[((offset) - V9X_MODEL_GR) / 4ul]
 
 static v9x_u32 v9x_phys_read(v9x_u32 address)
@@ -293,7 +296,7 @@ static void v9x_2d_write(v9x_u32 address, v9x_u32 value, v9x_u32 byte)
 
 static void v9x_2d_draw(int copy)
 {
-    static BYTE held[0x10000];
+    BYTE *held = v9x_gr_held;
     v9x_u32 size = v9x_2d_size(v9x_2d(0x200ul));
     v9x_u32 x = v9x_2d(copy ? 0x8b0ul : 0x600ul);
     v9x_u32 y = v9x_2d(copy ? 0x8b4ul : 0x604ul);
@@ -312,6 +315,7 @@ static void v9x_2d_draw(int copy)
     if (size == 0ul || v9x_2d(0x204ul) != 1ul || v9x_2d(0x20cul) != 1ul ||
         v9x_2d(0x220ul) != 0ul || v9x_2d(0x2acul) != 3ul ||
         v9x_2d(0x290ul) != 0ul || v9x_2d(0x29cul) != 0ul ||
+        width * height > V9X_MODEL_HELD_BYTES ||
         (x * size + width) > v9x_2d(0x218ul) * size ||
         y + height > v9x_2d(0x21cul) ||
         (copy && (v9x_2d(0x230ul) != v9x_2d(0x200ul) ||
@@ -324,8 +328,17 @@ static void v9x_2d_draw(int copy)
         v9x_intr_1 |= V9X_MODEL_ERROR;
         return;
     }
-    /* A copy of up to 64 KiB is held whole; a larger one goes a line at a
-     * time, and none of the probe's overlap. */
+    /* What the card refuses, as it did on M-WR8B90: it draws nothing, says so
+     * and takes no more methods until told to. The model goes on. */
+    if ((v9x_2d(0x224ul) & 127ul) != 0ul ||
+        (v9x_2d(0x214ul) & 127ul) != 0ul ||
+        x * size + width > v9x_2d(0x214ul) ||
+        (copy && ((v9x_2d(0x254ul) & 63ul) != 0ul ||
+                  (v9x_2d(0x244ul) & 31ul) != 0ul))) {
+        V9X_GR_AT(0x400100ul) |= 0x00100000ul;
+        V9X_GR_AT(0x400500ul) = 0ul;
+        return;
+    }
     for (pass = 0ul; pass < 2ul; ++pass) {
         for (row = 0ul; row < height; ++row) {
             for (at = 0ul; at < width && v9x_intr_1 == 0ul; ++at) {
@@ -340,13 +353,6 @@ static void v9x_2d_draw(int copy)
                     }
                     v9x_2d_write(dest + row * v9x_2d(0x214ul) + at, value,
                                  at);
-                } else if (width * height > sizeof(held)) {
-                    if (pass == 0ul) {
-                        v9x_2d_write(dest + row * v9x_2d(0x214ul) + at,
-                                     v9x_byte_read(source + row *
-                                                   v9x_2d(0x244ul) + at),
-                                     at);
-                    }
                 } else if (pass == 0ul) {
                     held[row * width + at] = (BYTE)v9x_byte_read(
                         source + row * v9x_2d(0x244ul) + at);
@@ -867,6 +873,19 @@ static void v9x_mmio_write(v9x_u32 offset, v9x_u32 value)
     }
 }
 
+/* The graphics engine's part of the model; 0 without the memory for it. */
+static int v9x_model_graphics(void)
+{
+    v9x_gr = (v9x_u32 *)VirtualAlloc(0, V9X_MODEL_GR_BYTES, MEM_COMMIT,
+                                     PAGE_READWRITE);
+    v9x_gr_falcon = (struct v9x_model_falcon *)VirtualAlloc(
+        0, 2ul * sizeof(struct v9x_model_falcon), MEM_COMMIT,
+        PAGE_READWRITE);
+    v9x_gr_held = (BYTE *)VirtualAlloc(0, V9X_MODEL_HELD_BYTES, MEM_COMMIT,
+                                       PAGE_READWRITE);
+    return v9x_gr != 0 && v9x_gr_falcon != 0 && v9x_gr_held != 0;
+}
+
 static v9x_u32 v9x_span_ok(v9x_u32 offset, v9x_u32 words)
 {
     return (offset & 3ul) == 0ul && words != 0ul &&
@@ -996,12 +1015,7 @@ void v9x_gfch_model_run(const struct v9x_gfch_request *request,
     if (v9x_vram == 0) {
         v9x_vram = (v9x_u32 *)VirtualAlloc(0, V9X_WINDOW_BYTES, MEM_COMMIT,
                                            PAGE_READWRITE);
-        v9x_gr = (v9x_u32 *)VirtualAlloc(0, V9X_MODEL_GR_BYTES, MEM_COMMIT,
-                                         PAGE_READWRITE);
-        v9x_gr_falcon = (struct v9x_model_falcon *)VirtualAlloc(
-            0, 2ul * sizeof(struct v9x_model_falcon), MEM_COMMIT,
-            PAGE_READWRITE);
-        if (v9x_vram == 0 || v9x_gr == 0 || v9x_gr_falcon == 0) {
+        if (v9x_vram == 0 || !v9x_model_graphics()) {
             result->status = V9X_ST_REFUSED;
             return;
         }

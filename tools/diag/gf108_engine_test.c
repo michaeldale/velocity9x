@@ -31,6 +31,8 @@ static DWORD boot_word = 0x0c1000a1ul;
 static DWORD hung;
 static DWORD submissions;
 
+#define ALL_UNITS (V9X_ENABLE_BITS | V9X_GF108_PMC_FFB)
+
 static DWORD v9x_gf108_read32(DWORD offset)
 {
     DWORD value;
@@ -47,7 +49,7 @@ static void v9x_gf108_write32(DWORD offset, DWORD value)
     EnterCriticalSection(&card);
     ++register_writes;
     if (offset == V9X_GF108_PMC_ENABLE) {
-        v9x_enable_write(V9X_ENABLE_BITS, value);
+        v9x_enable_write(ALL_UNITS, value);
     } else {
         v9x_mmio_write(offset, value);
     }
@@ -58,6 +60,8 @@ static void v9x_gf108_write32(DWORD offset, DWORD value)
 #include "eng_gf108.c"
 
 V9X_DD_SHARED *v9x_hal;
+/* What the card would have stopped at: the model notes it and goes on. */
+#define REFUSED() (V9X_GR_AT(0x400100ul) | V9X_GR_AT(0x400108ul))
 static V9X_DD_SHARED shared;
 
 void v9x_trace_flush_fault(DWORD code, DWORD address)
@@ -144,6 +148,38 @@ static int copy(DWORD from, DWORD from_pitch, DWORD to, DWORD to_pitch,
     return v9x_engine32_gf108.copy(&data, from, to, size, 1);
 }
 
+static int fill(DWORD to, DWORD pitch, LONG x, LONG y, LONG width,
+                LONG height, DWORD size, DWORD colour)
+{
+    static V9X_DD_SURFACE_GBL gbl;
+    static V9X_DD_SURFACE_LCL dest;
+    static V9X_DDHAL_BLTDATA data;
+
+    gbl.lPitch = (LONG)pitch;
+    dest.lpGbl = &gbl;
+    data.lpDDDestSurface = &dest;
+    data.rDest[0] = x;
+    data.rDest[1] = y;
+    data.rDest[2] = x + width;
+    data.rDest[3] = y + height;
+    data.bltFX.dwFillColor = colour;
+    return v9x_engine32_gf108.fill(&data, to, size, 1);
+}
+
+static void expect_fill(DWORD to, DWORD pitch, LONG x, LONG y, LONG width,
+                        LONG height, DWORD size, DWORD colour)
+{
+    DWORD at;
+    LONG row;
+
+    for (row = 0l; row < height; ++row) {
+        for (at = 0ul; at < (DWORD)width * size; ++at) {
+            expect[to + (DWORD)(y + row) * pitch + (DWORD)x * size + at] =
+                (BYTE)(colour >> ((at % size) * 8ul));
+        }
+    }
+}
+
 /* The rectangle by way of a buffer, so overlap cannot matter. */
 static void expect_copy(DWORD from, DWORD from_pitch, DWORD to,
                         DWORD to_pitch, LONG sx, LONG sy, LONG dx, LONG dy,
@@ -175,15 +211,22 @@ static void test_random(DWORD count)
     LONG height;
     LONG at[4];
     DWORD overlapped = 0ul;
+    DWORD filled = 0ul;
+    DWORD colour;
 
     for (number = 0ul; number < count; ++number) {
         size = 1ul << pick(3ul);
-        pitch = (pick(32ul) + 1ul) * 64ul;
-        other = pick(2ul) != 0ul ? pitch : (pick(32ul) + 1ul) * 64ul;
-        from = pick(0x1000ul) * 8ul;
+        /* Rows of whole 8s, as a screen's may be, and of whole 128s, as
+         * DirectDraw is asked for; starts likewise. */
+        pitch = pick(2ul) != 0ul ? (pick(16ul) + 1ul) * 128ul :
+                                   (pick(249ul) + 2ul) * 8ul;
+        other = pick(2ul) != 0ul ? pitch : (pick(249ul) + 2ul) * 8ul;
+        from = pick(2ul) != 0ul ? pick(0x100ul) * 128ul :
+                                  pick(0x1000ul) * 8ul;
         to = from;
         if (pick(3ul) != 0ul) {
-            to = 0x00100000ul + pick(0x1000ul) * 8ul;
+            to = 0x00100000ul + (pick(2ul) != 0ul ? pick(0x100ul) * 128ul :
+                                                    pick(0x1000ul) * 8ul);
         } else {
             other = pitch;
             ++overlapped;
@@ -194,6 +237,15 @@ static void test_random(DWORD count)
         at[1] = (LONG)pick(60ul);
         at[2] = (LONG)pick(other / size - (DWORD)width + 1ul);
         at[3] = (LONG)pick(60ul);
+        if (pick(3ul) == 0ul) {
+            colour = pick(0xfffffffful);
+            CHECK(fill(to, other, at[2], at[3], width, height, size,
+                       colour) == V9X_BLT_DONE);
+            expect_fill(to, other, at[2], at[3], width, height, size,
+                        colour);
+            ++filled;
+            continue;
+        }
         CHECK(copy(from, pitch, to, other, at[0], at[1], at[2], at[3], width,
                    height, size) == V9X_BLT_DONE);
         expect_copy(from, pitch, to, other, at[0], at[1], at[2], at[3],
@@ -201,9 +253,10 @@ static void test_random(DWORD count)
     }
     CHECK(v9x_engine32_gf108.wait_idle(1) == 1);
     CHECK(memcmp(v9x_vram, expect, TESTED_BYTES) == 0);
-    printf("%lu copies, %lu on one surface, %lu starts, model error %lX\n",
-           count, overlapped, v9x_hal->engine.reset_count, v9x_intr_1);
-    CHECK(v9x_intr_1 == 0ul);
+    printf("%lu operations, %lu fills, %lu on one surface, %lu starts, "
+           "errors %lX %lX\n", count, filled, overlapped,
+           v9x_hal->engine.reset_count, v9x_intr_1, REFUSED());
+    CHECK(v9x_intr_1 == 0ul && REFUSED() == 0ul);
 }
 
 /* A screen moved over itself in several bands, both ways. */
@@ -215,8 +268,29 @@ static void test_bands(void)
     CHECK(copy(0ul, 7680ul, 0ul, 7680ul, 5l, 9l, 1l, 2l, 1900l, 400l, 4ul) ==
           V9X_BLT_DONE);
     expect_copy(0ul, 7680ul, 0ul, 7680ul, 5l, 9l, 1l, 2l, 1900l, 400l, 4ul);
+    /* A screen whose row is no whole number of 128s, 800x600 at 8 and 16
+     * bpp and 320x240 at 8: scrolled, which goes through the scratch, copied
+     * to an aligned surface and back, and filled. */
+    CHECK(copy(0ul, 1600ul, 0ul, 1600ul, 0l, 0l, 1l, 9l, 799l, 591l, 2ul) ==
+          V9X_BLT_DONE);
+    expect_copy(0ul, 1600ul, 0ul, 1600ul, 0l, 0l, 1l, 9l, 799l, 591l, 2ul);
+    CHECK(copy(0ul, 800ul, 0ul, 800ul, 3l, 5l, 0l, 0l, 797l, 595l, 1ul) ==
+          V9X_BLT_DONE);
+    expect_copy(0ul, 800ul, 0ul, 800ul, 3l, 5l, 0l, 0l, 797l, 595l, 1ul);
+    CHECK(copy(0ul, 800ul, 0x200000ul, 896ul, 0l, 0l, 0l, 0l, 800l, 600l,
+               1ul) == V9X_BLT_DONE);
+    expect_copy(0ul, 800ul, 0x200000ul, 896ul, 0l, 0l, 0l, 0l, 800l, 600l,
+                1ul);
+    CHECK(copy(0x200000ul, 896ul, 0ul, 320ul, 7l, 7l, 0l, 0l, 320l, 240l,
+               1ul) == V9X_BLT_DONE);
+    expect_copy(0x200000ul, 896ul, 0ul, 320ul, 7l, 7l, 0l, 0l, 320l, 240l,
+                1ul);
+    CHECK(fill(0ul, 1600ul, 0l, 300l, 800l, 300l, 2ul, 0x1234ul) ==
+          V9X_BLT_DONE);
+    expect_fill(0ul, 1600ul, 0l, 300l, 800l, 300l, 2ul, 0x1234ul);
     CHECK(v9x_engine32_gf108.wait_idle(1) == 1);
     CHECK(memcmp(v9x_vram, expect, TESTED_BYTES) == 0);
+    CHECK(v9x_intr_1 == 0ul && REFUSED() == 0ul);
 }
 
 /* What must be left to the CPU, without a word to the ring. */
@@ -233,6 +307,13 @@ static void test_declined(void)
     CHECK(copy(0ul, 256ul, 0x100000ul, 256ul, 0l, 0l, 0l, 0l, 65l, 1l,
                4ul) == V9X_BLT_DECLINED);
     CHECK(v9x_engine32_gf108.fill(0, 0ul, 4ul, 1) == V9X_BLT_DECLINED);
+    CHECK(fill(V9X_GF108_REGION_START, 4096ul, 0l, 0l, 1l, 1l, 4ul,
+               1ul) == V9X_BLT_DECLINED);
+    CHECK(fill(V9X_GF108_REGION_START - 4096ul, 4096ul, 0l, 0l, 1024l,
+               2l, 4ul, 1ul) == V9X_BLT_DECLINED);
+    /* Rows of 8 bytes: not 16 of them reach a boundary past a whole row. */
+    CHECK(fill(0ul, 8ul, 0l, 0l, 2l, 40l, 4ul, 1ul) == V9X_BLT_DECLINED);
+    CHECK(fill(0ul, 260ul, 0l, 0l, 2l, 40l, 4ul, 1ul) == V9X_BLT_DECLINED);
     CHECK(v9x_gf108_serial == serial);
     /* The last bytes below the region are the heap's. */
     CHECK(copy(0ul, 4096ul, V9X_GF108_REGION_START - 4096ul, 4096ul, 0l, 0l,
@@ -264,8 +345,8 @@ static void test_lost_copies(void)
     EnterCriticalSection(&card);
     CHECK(copy(0ul, 256ul, 0x00700000ul, 256ul, 0l, 0l, 0l, 0l, 8l, 8l,
                4ul) == V9X_BLT_DONE);
-    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_PMC_COPY0);
-    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_ENABLE_BITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_GR_UNITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, ALL_UNITS);
     /* So that the model does not find the old GP_PUT. */
     v9x_vram[(V9X_USERD_AT + V9X_GF108_USERD_GP_PUT) / 4ul] = 0ul;
     LeaveCriticalSection(&card);
@@ -291,16 +372,16 @@ static void test_restarts(void)
     test_random(20ul);
     CHECK(v9x_hal->engine.reset_count == starts + 1ul);
     /* Each unit reset behind the driver's back. */
-    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_PMC_COPY0);
-    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_ENABLE_BITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_GR_UNITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, ALL_UNITS);
     test_random(20ul);
     CHECK(v9x_hal->engine.reset_count == starts + 2ul);
     v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_PMC_FIFO);
     test_random(20ul);
     CHECK(v9x_hal->engine.reset_count == starts + 3ul);
-    /* The copy engine off and on: both units look right again. */
+    /* Graphics off and on: both units look right again. */
     v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_PMC_FIFO);
-    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_ENABLE_BITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, ALL_UNITS);
     test_random(20ul);
     CHECK(v9x_hal->engine.reset_count == starts + 4ul);
     /* The DLL loaded afresh over a running channel. */
@@ -318,6 +399,33 @@ static void test_failures(void)
 {
     DWORD writes;
 
+    /* Stopped by an error: given up at once, not started again and not
+     * waited for until the wait runs out. */
+    CHECK(v9x_gf108_offered() == 1);
+    EnterCriticalSection(&card);
+    hung = 1ul;
+    LeaveCriticalSection(&card);
+    CHECK(copy(0ul, 256ul, 0x100000ul, 256ul, 0l, 0l, 0l, 0l, 8l, 8l,
+               4ul) == V9X_BLT_DONE);
+    writes = v9x_hal->engine.reset_count;
+    EnterCriticalSection(&card);
+    V9X_GR_AT(0x400100ul) = 0x00100000ul;
+    V9X_GR_AT(0x400500ul) = 0ul;
+    LeaveCriticalSection(&card);
+    CHECK(v9x_engine32_gf108.wait_idle(0) == 0);
+    CHECK(v9x_hal->engine.reset_count == writes);
+    CHECK(v9x_hal->engine.idle_timeouts == 1ul);
+    CHECK(v9x_gf108_offered() == 0);
+    CHECK((v9x_enable & V9X_GF108_GR_UNITS) == 0ul);
+    EnterCriticalSection(&card);
+    hung = 0ul;
+    v9x_vram[(V9X_USERD_AT + V9X_GF108_USERD_GP_PUT) / 4ul] = 0ul;
+    v9x_gp_get = 0ul;
+    LeaveCriticalSection(&card);
+    v9x_gf108_given_up = 0ul;
+    v9x_hal->engine.idle_timeouts = 0ul;
+    test_random(20ul);
+
     CHECK(v9x_gf108_offered() == 1);
     EnterCriticalSection(&card);
     hung = 1ul;
@@ -326,7 +434,7 @@ static void test_failures(void)
                4ul) == V9X_BLT_DONE);
     CHECK(v9x_engine32_gf108.wait_idle(1) == 0);
     CHECK(v9x_hal->engine.idle_timeouts == 1ul);
-    CHECK((v9x_enable & V9X_GF108_PMC_COPY0) == 0ul);
+    CHECK((v9x_enable & V9X_GF108_GR_UNITS) == 0ul);
     CHECK(v9x_gf108_offered() == 0);
     /* Flips go on: the record is still valid. */
     CHECK((v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul);
@@ -350,7 +458,7 @@ int main(void)
     v9x_vram = (v9x_u32 *)VirtualAlloc(0, V9X_WINDOW_BYTES, MEM_COMMIT,
                                        PAGE_READWRITE);
     expect = (BYTE *)malloc(TESTED_BYTES);
-    if (v9x_vram == 0 || expect == 0) {
+    if (v9x_vram == 0 || expect == 0 || !v9x_model_graphics()) {
         printf("FAIL no memory\n");
         return 2;
     }
@@ -365,6 +473,7 @@ int main(void)
     shared.engine.flags = V9X_DD_ENGINE_VALID;
     shared.engine.engine_type = V9X_DD_ENGINE_TYPE_GF100;
     shared.engine.engine_caps = V9X_DD_ENGINE_CAP_FLIP |
+                                V9X_DD_ENGINE_CAP_SOLID_FILL |
                                 V9X_DD_ENGINE_CAP_SCREEN_COPY;
     shared.engine.control_linear_base = 1ul;
     shared.engine.mapped_aperture_bytes = 0x01000000ul;

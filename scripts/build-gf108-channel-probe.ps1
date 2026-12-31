@@ -128,7 +128,10 @@ if ($EngineTest) {
                           'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
                           'src\chipsets\nvidia\gf108\gf108_chan.c',
                           'src\chipsets\nvidia\gf108\gf108_fb.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
                           'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
+                          'src\chipsets\nvidia\gf108\gf108_2d.c',
                           'src\chipsets\nvidia\ga102\ga102_chan.c')) {
         $object = Join-Path $outputDir ('test_' +
             [IO.Path]::GetFileNameWithoutExtension($source) + '.obj')

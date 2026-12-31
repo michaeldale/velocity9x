@@ -4,7 +4,7 @@
  * ctxgf108.c), flattened in the order nouveau writes them. The values
  * are unchanged. For src\chipsets\nvidia\gf108\gf108_gr.c.
  *
- * Copyright 2010 Red Hat Inc.
+ * Copyright 2010, 2013 Red Hat Inc.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),

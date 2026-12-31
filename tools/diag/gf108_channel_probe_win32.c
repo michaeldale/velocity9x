@@ -37,7 +37,9 @@
  *   state    the first drawing state made and saved by FECS, and copied for
  *            the channel;
  *   then host, blits, speed and soak as above, through class 902Dh.
- * /stop:units, /stop:fecs and /stop:state end it there.
+ * /stop:units, /stop:fecs and /stop:state end it there, and /stop:passes after
+ * the blits and the rectangles the driver draws in passes. /align tries, after
+ * the blits, which addresses and pitches the class takes, and ends.
  *
  * /stop:pre, /stop:window, /stop:engine, /stop:host, /stop:blits and
  * /stop:speed end the run after that stage, with everything taken down.
@@ -1940,6 +1942,298 @@ static void v9x_stage_blits(const char *section)
     }
 }
 
+/* ---- Which addresses and pitches the 2D class takes. ---- */
+
+/* The words of the builders in gf108_2d.c that hold them. */
+#define V9X_WORD_DEST_PITCH    6u
+#define V9X_WORD_DEST_WIDTH    7u
+#define V9X_WORD_DEST_ADDRESS  10u
+#define V9X_WORD_SOURCE_PITCH  8u
+#define V9X_WORD_SOURCE_WIDTH  9u
+#define V9X_WORD_SOURCE_ADDRESS 12u
+#define V9X_WORD_COPY_DEST     13u /* where a copy's destination starts */
+#define V9X_ALIGN_FILL         0u
+#define V9X_ALIGN_DEST         1u
+#define V9X_ALIGN_SOURCE       2u
+#define V9X_ALIGN_DEST_AT      0x8000ul
+#define V9X_ALIGN_WIDTH        40ul
+#define V9X_ALIGN_HEIGHT       30ul
+
+static const struct {
+    const char *name;
+    DWORD role;
+    DWORD pitch;
+    DWORD offset;
+    DWORD x;
+    DWORD width;     /* the surface's, in pixels; past the pitch in two */
+} v9x_aligned[] = {
+    { "FillPitch64", V9X_ALIGN_FILL, 576ul, 0ul, 8ul, 128ul },
+    { "FillPitch32", V9X_ALIGN_FILL, 544ul, 0ul, 8ul, 128ul },
+    { "FillPitch16", V9X_ALIGN_FILL, 528ul, 0ul, 8ul, 128ul },
+    { "FillPitch8", V9X_ALIGN_FILL, 520ul, 0ul, 8ul, 128ul },
+    { "FillAt128", V9X_ALIGN_FILL, 512ul, 128ul, 8ul, 128ul },
+    { "FillAt64", V9X_ALIGN_FILL, 512ul, 64ul, 8ul, 128ul },
+    { "FillAt32", V9X_ALIGN_FILL, 512ul, 32ul, 8ul, 128ul },
+    { "FillAt8", V9X_ALIGN_FILL, 512ul, 8ul, 8ul, 128ul },
+    { "FillWide", V9X_ALIGN_FILL, 512ul, 0ul, 110ul, 160ul },
+    { "ToPitch64", V9X_ALIGN_DEST, 576ul, 0ul, 8ul, 128ul },
+    { "ToPitch32", V9X_ALIGN_DEST, 544ul, 0ul, 8ul, 128ul },
+    { "ToPitch16", V9X_ALIGN_DEST, 528ul, 0ul, 8ul, 128ul },
+    { "ToPitch8", V9X_ALIGN_DEST, 520ul, 0ul, 8ul, 128ul },
+    { "ToAt64", V9X_ALIGN_DEST, 512ul, 64ul, 8ul, 128ul },
+    { "ToAt8", V9X_ALIGN_DEST, 512ul, 8ul, 8ul, 128ul },
+    { "ToWide", V9X_ALIGN_DEST, 512ul, 0ul, 110ul, 160ul },
+    { "FromPitch64", V9X_ALIGN_SOURCE, 576ul, 0ul, 8ul, 128ul },
+    { "FromPitch32", V9X_ALIGN_SOURCE, 544ul, 0ul, 8ul, 128ul },
+    { "FromPitch16", V9X_ALIGN_SOURCE, 528ul, 0ul, 8ul, 128ul },
+    { "FromPitch8", V9X_ALIGN_SOURCE, 520ul, 0ul, 8ul, 128ul },
+    { "FromAt128", V9X_ALIGN_SOURCE, 512ul, 128ul, 8ul, 128ul },
+    { "FromAt64", V9X_ALIGN_SOURCE, 512ul, 64ul, 8ul, 128ul },
+    { "FromAt8", V9X_ALIGN_SOURCE, 512ul, 8ul, 8ul, 128ul },
+    { "FromWide", V9X_ALIGN_SOURCE, 512ul, 0ul, 110ul, 160ul }
+};
+#define V9X_ALIGNED_COUNT (sizeof(v9x_aligned) / sizeof(v9x_aligned[0]))
+
+/* The builders refuse what is tried here, so they build an aligned case and
+ * its words are changed. A wrong picture or an error is a result, not the
+ * end; an engine that does not go on is, and /from:n starts after it. */
+static void v9x_stage_align(void)
+{
+    v9x_u32 push[V9X_PUSH_WORDS];
+    struct v9x_gf108_surface plain;
+    struct v9x_gf108_area area;
+    DWORD number;
+    DWORD words;
+    DWORD at;
+    DWORD wait;
+    DWORD trap[4];
+    DWORD late;
+    DWORD stops;
+    DWORD from_at;
+    DWORD to_at;
+    DWORD from_pitch;
+    DWORD to_pitch;
+    DWORD from_x;
+    DWORD to_x;
+    DWORD colour;
+    DWORD x;
+    DWORD y;
+
+    for (number = v9x_switch_hex("/from:", 0ul); number < V9X_ALIGNED_COUNT;
+         ++number) {
+        v9x_log("align", v9x_aligned[number].name);
+        for (x = 0ul; x < V9X_SURFACE_WORDS; ++x) {
+            v9x_expect_a[x] = v9x_random();
+        }
+        colour = v9x_random();
+        plain.address = V9X_WINDOW_VRAM + V9X_SURFACE_A;
+        plain.pitch = 1024ul;
+        plain.width = 256ul;
+        plain.height = 32ul;
+        plain.bytes_per_pixel = 4ul;
+        area.x = 8ul;
+        area.y = 1ul;
+        area.width = V9X_ALIGN_WIDTH;
+        area.height = V9X_ALIGN_HEIGHT;
+        from_at = 0ul;
+        from_pitch = 512ul;
+        from_x = 8ul;
+        to_at = V9X_ALIGN_DEST_AT;
+        to_pitch = 512ul;
+        to_x = 8ul;
+        if (v9x_aligned[number].role == V9X_ALIGN_SOURCE) {
+            from_at += v9x_aligned[number].offset;
+            from_pitch = v9x_aligned[number].pitch;
+            from_x = v9x_aligned[number].x;
+        } else {
+            to_at += v9x_aligned[number].offset;
+            to_pitch = v9x_aligned[number].pitch;
+            to_x = v9x_aligned[number].x;
+        }
+        area.x = to_x;
+        if (v9x_aligned[number].role == V9X_ALIGN_FILL) {
+            words = v9x_gf108_push_2d_fill(push, &plain, &area, colour);
+            at = 0ul;
+        } else {
+            words = v9x_gf108_push_2d_copy(push, &plain, from_x, 1ul, &plain,
+                                           &area);
+            at = V9X_WORD_COPY_DEST;
+            push[V9X_WORD_SOURCE_PITCH] = from_pitch;
+            push[V9X_WORD_SOURCE_WIDTH] = v9x_aligned[number].width;
+            push[V9X_WORD_SOURCE_ADDRESS] = plain.address + from_at;
+        }
+        push[at + V9X_WORD_DEST_PITCH] = to_pitch;
+        push[at + V9X_WORD_DEST_WIDTH] = v9x_aligned[number].width;
+        push[at + V9X_WORD_DEST_ADDRESS] = plain.address + to_at;
+        ++v9x_payload;
+        words += v9x_gf108_push_idle_release(push + words, V9X_WINDOW_VRAM +
+                                             V9X_GF108_SEMAPHORE,
+                                             v9x_payload);
+        v9x_begin();
+        v9x_vram_data(V9X_SURFACE_A, v9x_expect_a, V9X_SURFACE_WORDS);
+        wait = v9x_kick(push, words, v9x_payload);
+        if (!v9x_run("align")) {
+            v9x_fail("ALIGN-REFUSED", 16u);
+        }
+        late = v9x_value(wait) == V9X_OP_TIMEOUT ? 1ul : 0ul;
+        /* An error stops the engine until it is acknowledged, as nouveau's
+         * interrupt handler does (gf100_gr_intr). */
+        v9x_begin();
+        trap[0] = v9x_read(0x400100ul);
+        trap[1] = v9x_read(0x400108ul);
+        trap[2] = v9x_read(0x400110ul);
+        trap[3] = v9x_read(0x400704ul);
+        v9x_write(0x400108ul, 0xfffffffful);
+        v9x_write(0x400100ul, 0xfffffffful);
+        v9x_write(0x400500ul, 0x00010001ul);
+        wait = v9x_op(V9X_OP_WAIT_VRAM, V9X_GF108_SEMAPHORE, v9x_payload,
+                      V9X_SEMAPHORE_WAIT);
+        if (!v9x_run("align")) {
+            v9x_fail("ALIGN-REFUSED", 16u);
+        }
+        for (x = 0ul; x < 4ul; ++x) {
+            trap[x] = v9x_value(trap[x]);
+        }
+        /* Each later method that depends on the refused one stops it again. */
+        stops = 1ul;
+        while (v9x_value(wait) == V9X_OP_TIMEOUT && stops < 16ul) {
+            v9x_begin();
+            v9x_write(0x400108ul, 0xfffffffful);
+            v9x_write(0x400100ul, 0xfffffffful);
+            v9x_write(0x400500ul, 0x00010001ul);
+            wait = v9x_op(V9X_OP_WAIT_VRAM, V9X_GF108_SEMAPHORE, v9x_payload,
+                          V9X_SEMAPHORE_WAIT / 10ul);
+            if (!v9x_run("align")) {
+                v9x_fail("ALIGN-REFUSED", 16u);
+            }
+            ++stops;
+        }
+        if (late != 0ul || (trap[0] | trap[1]) != 0ul) {
+            v9x_key("AlignIntr", v9x_aligned[number].name,
+                    trap[0]);
+            v9x_key("AlignTrap", v9x_aligned[number].name,
+                    trap[1]);
+            v9x_key("AlignCode", v9x_aligned[number].name,
+                    trap[2]);
+            v9x_number("AlignStops", v9x_aligned[number].name, stops);
+            v9x_key("AlignMethod", v9x_aligned[number].name,
+                    trap[3]);
+        }
+        if (v9x_value(wait) == V9X_OP_TIMEOUT) {
+            v9x_text("Align", "TimedOut", v9x_aligned[number].name);
+            v9x_fail("ALIGN-TIMEOUT", 16u);
+        }
+        for (y = 1ul; y <= V9X_ALIGN_HEIGHT; ++y) {
+            for (x = 0ul; x < V9X_ALIGN_WIDTH; ++x) {
+                v9x_expect_a[(to_at + y * to_pitch) / 4ul + to_x + x] =
+                    v9x_aligned[number].role == V9X_ALIGN_FILL ? colour :
+                    v9x_expect_a[(from_at + y * from_pitch) / 4ul + from_x +
+                                 x];
+            }
+        }
+        v9x_compare("Align", v9x_aligned[number].name, V9X_SURFACE_A,
+                    v9x_expect_a);
+    }
+    v9x_text("Align", "Result", "DONE");
+}
+
+/* Rectangles in passes, as the driver draws them on a screen whose row is no
+ * whole number of 128s (v9x_gf108_2d_passes), each compared over the whole 64
+ * KiB: every pitch filled and copied at three pixel sizes, from odd places. */
+static void v9x_stage_passes(void)
+{
+    static const DWORD pitches[] = { 800ul, 1600ul, 320ul, 1000ul };
+    v9x_u32 push[V9X_PUSH_WORDS];
+    struct v9x_gf108_blt blt;
+    DWORD number;
+    DWORD size;
+    DWORD copy;
+    DWORD passes;
+    DWORD pass;
+    DWORD words;
+    DWORD wait = 0ul;
+    DWORD from;
+    DWORD to;
+    DWORD row;
+    DWORD at;
+    DWORD bad = 0ul;
+    char key[24];
+
+    for (number = 0ul; number < 24ul; ++number) {
+        copy = number & 1ul;
+        size = 1ul << ((number >> 1) % 3ul);
+        for (at = 0ul; at < V9X_SURFACE_WORDS; ++at) {
+            v9x_expect_a[at] = v9x_random();
+        }
+        blt.dest_pitch = pitches[number / 6ul];
+        blt.source_pitch = blt.dest_pitch;
+        /* Odd starts, and at last a whole row from a boundary's middle. */
+        from = 3ul * size;
+        to = 0x8000ul + 5ul * size;
+        blt.width = blt.dest_pitch / size - 7ul;
+        blt.height = 0x7000ul / blt.dest_pitch - 1ul;
+        if (blt.height > 21ul) {
+            blt.height = 21ul;
+        }
+        if ((number / 2ul) % 3ul == 2ul) {
+            from = 0ul;
+            to = 0x8000ul + 64ul;
+            blt.width = blt.dest_pitch / size;
+        }
+        blt.source = V9X_WINDOW_VRAM + V9X_SURFACE_A + from;
+        blt.dest = V9X_WINDOW_VRAM + V9X_SURFACE_A + to;
+        blt.bytes_per_pixel = size;
+        blt.colour = v9x_random();
+        for (row = 0ul; row < blt.height; ++row) {
+            for (at = 0ul; at < blt.width * size; ++at) {
+                ((BYTE *)v9x_expect_b)[at] = copy != 0ul ?
+                    ((BYTE *)v9x_expect_a)[from + row * blt.source_pitch +
+                                           at] :
+                    (BYTE)(blt.colour >> ((at % size) * 8ul));
+            }
+            if (row == 0ul) {
+                v9x_begin();
+                v9x_vram_data(V9X_SURFACE_A, v9x_expect_a,
+                              V9X_SURFACE_WORDS);
+            }
+            for (at = 0ul; at < blt.width * size; ++at) {
+                ((BYTE *)v9x_expect_a)[to + row * blt.dest_pitch + at] =
+                    ((BYTE *)v9x_expect_b)[at];
+            }
+        }
+        passes = v9x_gf108_2d_passes(&blt, (v9x_u16)copy);
+        if (passes == 0ul) {
+            v9x_fail("PASSES-REFUSED", 17u);
+        }
+        for (pass = 0ul; pass < passes; ++pass) {
+            words = v9x_gf108_push_2d_pass(push, &blt, (v9x_u16)copy, passes,
+                                           pass);
+            ++v9x_payload;
+            words += v9x_gf108_push_idle_release(push + words,
+                                                 V9X_WINDOW_VRAM +
+                                                 V9X_GF108_SEMAPHORE,
+                                                 v9x_payload);
+            wait = v9x_kick(push, words, v9x_payload);
+        }
+        if (!v9x_run("passes")) {
+            v9x_fail("PASSES-REFUSED", 17u);
+        }
+        lstrcpyA(key, copy != 0ul ? "Copy" : "Fill");
+        v9x_decimal(key + 4, blt.dest_pitch);
+        lstrcatA(key, size == 1ul ? "x8x" : size == 2ul ? "x16x" : "x32x");
+        v9x_decimal(key + lstrlenA(key), passes);
+        if (v9x_value(wait) == V9X_OP_TIMEOUT) {
+            v9x_text("Passes", "TimedOut", key);
+            v9x_fail("PASSES-TIMEOUT", 17u);
+        }
+        bad += v9x_compare("Passes", key, V9X_SURFACE_A, v9x_expect_a);
+    }
+    v9x_number("Passes", "BadWords", bad);
+    if (bad != 0ul) {
+        v9x_fail("PASSES-FAILED", 17u);
+    }
+}
+
 /* The speed surfaces: 512 x 512 at 32 bpp, 1 MiB each, over the test ones,
  * and the last 64 KiB of each, the part compared. */
 #define V9X_SPEED_A          0x00200000ul
@@ -2151,6 +2445,12 @@ static void v9x_two_d_run(void)
     v9x_stop_after("/stop:host", "STOPPED-AFTER-HOST");
     v9x_stage_blits("Blits");
     v9x_stop_after("/stop:blits", "STOPPED-AFTER-BLITS");
+    v9x_stage_passes();
+    v9x_stop_after("/stop:passes", "STOPPED-AFTER-PASSES");
+    if (v9x_switch_given("/align")) {
+        v9x_stage_align();
+        v9x_stop_after("/align", "STOPPED-AFTER-ALIGN");
+    }
     v9x_stage_speed();
     v9x_stop_after("/stop:speed", "STOPPED-AFTER-SPEED");
     v9x_stage_soak();

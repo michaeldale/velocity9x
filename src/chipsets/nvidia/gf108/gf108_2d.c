@@ -31,7 +31,8 @@
 #define V9X_GF108_2D_SRCCOPY         3ul
 #define V9X_GF108_2D_PITCH_LAYOUT    1ul
 #define V9X_GF108_2D_RECTANGLES      4ul
-#define V9X_GF108_2D_ALIGN           128ul
+/* Where v9x_gf108_push_2d_copy puts the source's pitch. */
+#define V9X_GF108_2D_COPY_PITCH_AT   8u
 
 /* Host semaphore (cl906f.h): one 32-bit word released. Bit 20, clear here,
  * would skip the wait for idle. */
@@ -55,12 +56,14 @@ static v9x_u32 v9x_gf108_2d_format(v9x_u32 bytes_per_pixel)
 }
 
 static v9x_u16 v9x_gf108_2d_inside(const struct v9x_gf108_surface *surface,
+                                   v9x_u32 address_align,
+                                   v9x_u32 pitch_align,
                                    v9x_u32 x, v9x_u32 y, v9x_u32 width,
                                    v9x_u32 height)
 {
     if (v9x_gf108_2d_format(surface->bytes_per_pixel) == 0ul ||
-        ((surface->address | surface->pitch) &
-         (V9X_GF108_2D_ALIGN - 1ul)) != 0ul ||
+        (surface->address & (address_align - 1ul)) != 0ul ||
+        (surface->pitch & (pitch_align - 1ul)) != 0ul ||
         surface->width > surface->pitch / surface->bytes_per_pixel) {
         return V9X_FALSE;
     }
@@ -119,8 +122,9 @@ v9x_u32 v9x_gf108_push_2d_fill(v9x_u32 *push,
 {
     v9x_u32 at;
 
-    if (v9x_gf108_2d_inside(dest, area->x, area->y, area->width,
-                            area->height) == V9X_FALSE) {
+    if (v9x_gf108_2d_inside(dest, V9X_GF108_2D_DEST_ALIGN,
+                            V9X_GF108_2D_DEST_ALIGN, area->x, area->y,
+                            area->width, area->height) == V9X_FALSE) {
         return 0ul;
     }
     at = v9x_gf108_push_2d_dest(push, dest);
@@ -146,10 +150,13 @@ v9x_u32 v9x_gf108_push_2d_copy(v9x_u32 *push,
     v9x_u32 at = 0ul;
 
     if (source->bytes_per_pixel != dest->bytes_per_pixel ||
-        v9x_gf108_2d_inside(source, source_x, source_y, area->width,
-                            area->height) == V9X_FALSE ||
-        v9x_gf108_2d_inside(dest, area->x, area->y, area->width,
-                            area->height) == V9X_FALSE) {
+        v9x_gf108_2d_inside(source, V9X_GF108_2D_SOURCE_ALIGN,
+                            V9X_GF108_2D_SOURCE_PITCH, source_x,
+                            source_y, area->width, area->height) ==
+            V9X_FALSE ||
+        v9x_gf108_2d_inside(dest, V9X_GF108_2D_DEST_ALIGN,
+                            V9X_GF108_2D_DEST_ALIGN, area->x, area->y,
+                            area->width, area->height) == V9X_FALSE) {
         return 0ul;
     }
     /* The source is read as a texture: earlier drawing has to be in memory,
@@ -187,6 +194,125 @@ v9x_u32 v9x_gf108_push_2d_copy(v9x_u32 *push,
     push[at++] = 0ul;
     push[at++] = source_y;
     return at;
+}
+
+void v9x_gf108_2d_widen(struct v9x_gf108_blt *blt, v9x_u16 copy)
+{
+    v9x_u32 bits = blt->dest | blt->dest_pitch |
+                   (blt->width * blt->bytes_per_pixel);
+
+    if (copy != V9X_FALSE) {
+        bits |= blt->source | blt->source_pitch;
+    }
+    if (blt->bytes_per_pixel == 1ul && (bits & 1ul) == 0ul) {
+        blt->colour = (blt->colour & 0xfful) | ((blt->colour & 0xfful) << 8);
+        blt->bytes_per_pixel = 2ul;
+        blt->width >>= 1;
+    }
+    if (blt->bytes_per_pixel == 2ul && (bits & 3ul) == 0ul) {
+        blt->colour = (blt->colour & 0xfffful) | (blt->colour << 16);
+        blt->bytes_per_pixel = 4ul;
+        blt->width >>= 1;
+    }
+}
+
+v9x_u32 v9x_gf108_2d_passes(const struct v9x_gf108_blt *blt, v9x_u16 copy)
+{
+    v9x_u32 size = blt->bytes_per_pixel;
+    v9x_u32 mask = V9X_GF108_2D_DEST_ALIGN - 1ul;
+    v9x_u32 passes;
+    v9x_u32 before;
+    v9x_u32 line;
+
+    if (v9x_gf108_2d_format(size) == 0ul || blt->width == 0ul ||
+        blt->height == 0ul || blt->width > blt->dest_pitch / size ||
+        ((blt->dest | blt->dest_pitch) & (size - 1ul)) != 0ul) {
+        return 0ul;
+    }
+    if (copy != V9X_FALSE &&
+        (blt->width > blt->source_pitch / size ||
+         ((blt->source | blt->source_pitch) & (size - 1ul)) != 0ul)) {
+        return 0ul;
+    }
+    line = blt->width * size;
+    for (passes = 1ul; passes <= V9X_GF108_2D_PASSES_MAX; passes <<= 1) {
+        if (((blt->dest_pitch * passes) & mask) != 0ul ||
+            (copy != V9X_FALSE &&
+             ((blt->source_pitch * passes) &
+              (V9X_GF108_2D_SOURCE_PITCH - 1ul)) != 0ul)) {
+            continue;
+        }
+        /* From the boundary before it to its end, a line written has to fit
+         * the pitch. With one pass every line starts as far past a boundary
+         * as the first; with more it may be anything up to 127 bytes. */
+        before = passes == 1ul ? blt->dest & mask : mask;
+        if (before + line <= blt->dest_pitch * passes) {
+            return passes < blt->height ? passes : blt->height;
+        }
+    }
+    return 0ul;
+}
+
+/* The surface a pass sees: every passes-th line from the pass's first. A
+ * height below the full number of passes leaves one line a pass, whose pitch
+ * only has to be one the class takes. */
+static void v9x_gf108_2d_pass_surface(v9x_u32 address, v9x_u32 pitch,
+                                      v9x_u32 align, v9x_u32 pass,
+                                      v9x_u32 lines, v9x_u32 passes,
+                                      const struct v9x_gf108_blt *blt,
+                                      struct v9x_gf108_surface *surface,
+                                      v9x_u32 *x)
+{
+    address += pass * pitch;
+    *x = (address & (align - 1ul)) / blt->bytes_per_pixel;
+    surface->address = address & ~(align - 1ul);
+    surface->pitch = lines == 1ul ?
+        ((*x + blt->width) * blt->bytes_per_pixel +
+         V9X_GF108_2D_DEST_ALIGN - 1ul) & ~(V9X_GF108_2D_DEST_ALIGN - 1ul) :
+        pitch * passes;
+    surface->width = *x + blt->width;
+    surface->height = lines;
+    surface->bytes_per_pixel = blt->bytes_per_pixel;
+}
+
+v9x_u32 v9x_gf108_push_2d_pass(v9x_u32 *push, const struct v9x_gf108_blt *blt,
+                               v9x_u16 copy, v9x_u32 passes, v9x_u32 pass)
+{
+    struct v9x_gf108_surface source;
+    struct v9x_gf108_surface dest;
+    struct v9x_gf108_area area;
+    v9x_u32 lines;
+    v9x_u32 x;
+
+    if (passes == 0ul || pass >= passes || pass >= blt->height) {
+        return 0ul;
+    }
+    lines = (blt->height - pass + passes - 1ul) / passes;
+    v9x_gf108_2d_pass_surface(blt->dest, blt->dest_pitch,
+                              V9X_GF108_2D_DEST_ALIGN, pass, lines, passes,
+                              blt, &dest, &area.x);
+    area.y = 0ul;
+    area.width = blt->width;
+    area.height = lines;
+    if (copy == V9X_FALSE) {
+        return v9x_gf108_push_2d_fill(push, &dest, &area, blt->colour);
+    }
+    v9x_gf108_2d_pass_surface(blt->source, blt->source_pitch,
+                              V9X_GF108_2D_SOURCE_ALIGN, pass, lines, passes,
+                              blt, &source, &x);
+    /* Read, a line may run past its pitch, which the plain builder
+     * refuses: it is told of room it does not use. */
+    lines = source.pitch;
+    if (source.width * source.bytes_per_pixel > lines) {
+        source.pitch = (source.width * source.bytes_per_pixel +
+                        V9X_GF108_2D_DEST_ALIGN - 1ul) &
+                       ~(V9X_GF108_2D_DEST_ALIGN - 1ul);
+    }
+    x = v9x_gf108_push_2d_copy(push, &source, x, 0ul, &dest, &area);
+    if (x != 0ul) {
+        push[V9X_GF108_2D_COPY_PITCH_AT] = lines;
+    }
+    return x;
 }
 
 v9x_u32 v9x_gf108_push_idle_release(v9x_u32 *push, v9x_u32 address,

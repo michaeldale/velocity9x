@@ -5,7 +5,8 @@ Machine: M-WR8B90 (remote help), GeForce GT 630 `10DE:0F00`, i7-3770,
 Windows 98 SE, boots 43 and 44.
 [Plan](../plans/nvidia-gf108-gt630.md), Phase 3b.
 [The probe's record](2026-12-31-gf108-copy-engine.md) has the hardware facts
-this rests on.
+this rests on. Later the same day the graphics engine took over the copies,
+and the fills ([record](2026-12-31-gf108-driver-2d.md)).
 
 **DirectDraw's copies inside video memory run on the card, every compared byte
 right at 8, 16 and 32 bpp. A 512x512 copy at 8 bpp takes 0.25 ms where the CPU

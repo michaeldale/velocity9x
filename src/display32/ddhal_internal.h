@@ -583,7 +583,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
 extern const V9X_ENGINE32_OPS v9x_engine32_ga102;
 extern const V9X_ENGINE32_OPS v9x_engine32_gf108;
-/* engines\eng_gf108.c: 0 where the GT 630 has no copy engine to use, or it
+/* engines\eng_gf108.c: 0 where the GT 630 has no 2D engine to use, or it
  * failed. v9x_engine32 then answers none and its page flips, which need
  * none, go on. */
 int v9x_gf108_offered(void);

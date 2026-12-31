@@ -11,10 +11,10 @@
  *
  * The VBE sets modes. DirectDraw's heap is the first 62 of those 64 MiB, and
  * pages flip through the VGA start address (engines\eng_nv50.c). DirectDraw's
- * copies run on copy engine 0 with nouveau's microcode (engines\eng_gf108.c,
- * docs\decisions\2026-12-31-gf108-copy-engine.md), whose channel has the last
- * 2 MiB (gf108_fb.h). Fills stay with the CPU, which is faster at them here,
- * and so does everything else: the graphics engine is not started.
+ * fills and copies run on the graphics engine with nouveau's microcode
+ * (engines\eng_gf108.c, docs\decisions\2026-12-31-gf108-driver-2d.md), which
+ * has the last 2 MiB (gf108_fb.h). The CPU does everything else, GDI and
+ * Direct3D included.
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
@@ -77,8 +77,8 @@ static unsigned long v9x_gf108_reserve_offset(void)
 #define V9X_GF108_MMIO_BYTES 0x01000000ul
 
 /*
- * hw16.h fill_engine_descriptor: flips always, copies when BAR0 is ours to
- * use. The start address a flip writes is the GT218's four CRTC registers
+ * hw16.h fill_engine_descriptor: flips always, fills and copies when BAR0 is
+ * ours to use. The start address a flip writes is the GT218's four CRTC registers
  * behind CR3F, read from this card's own BIOS (4F07h at C000:79DF calls the
  * writer at C000:637C), so flips need no BAR0.
  */
@@ -99,7 +99,8 @@ static void v9x_gf108_fill_engine(unsigned long framebuffer_linear_base,
     *engine_type = V9X_DD_ENGINE_TYPE_GF100;
     *engine_caps = V9X_DD_ENGINE_CAP_FLIP;
     if (control != 0ul) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_SCREEN_COPY;
+        *engine_caps |= V9X_DD_ENGINE_CAP_SOLID_FILL |
+                        V9X_DD_ENGINE_CAP_SCREEN_COPY;
     }
     *gtt_linear_base = 0ul;
     *ring_linear_base = 0ul;
@@ -113,7 +114,7 @@ const V9X_HW16_DEVICE v9x_gf108_device = {
     "10DE", "0F00",
     "nvidia-gf108-unavailable-v1",
     "vbe-lfb",
-    "directdraw-copy",
+    "directdraw-fill-copy",
     "not-advertised",
     0,
     v9x_gf108_fill_engine,

@@ -294,6 +294,23 @@ static void test_2d(void)
     CHECK(push[1] == 0xe8ul);
     surface.address += 64ul;
     CHECK(v9x_gf108_push_2d_fill(push, &surface, &area, 1ul) == 0ul);
+    /* Read, 64 is enough, and a pitch on 32. */
+    other = surface;
+    other.address = 0x06210000ul;
+    area.height = 8ul;
+    CHECK(v9x_gf108_push_2d_copy(push, &surface, 0ul, 0ul, &other, &area) ==
+          39ul);
+    CHECK(v9x_gf108_push_2d_copy(push, &other, 0ul, 0ul, &surface, &area) ==
+          0ul);
+    surface.pitch = 544ul;
+    CHECK(v9x_gf108_push_2d_copy(push, &surface, 0ul, 0ul, &other, &area) ==
+          39ul);
+    surface.address -= 32ul;
+    CHECK(v9x_gf108_push_2d_copy(push, &surface, 0ul, 0ul, &other, &area) ==
+          0ul);
+    surface.address += 32ul;
+    surface.pitch = 512ul;
+    area.height = 32ul;
     surface.address -= 64ul;
     area.y = 97ul;
     CHECK(v9x_gf108_push_2d_fill(push, &surface, &area, 1ul) == 0ul);
@@ -302,6 +319,115 @@ static void test_2d(void)
     area.width = 0ul;
     CHECK(v9x_gf108_push_2d_fill(push, &surface, &area, 1ul) == 0ul);
     CHECK(push[V9X_GF108_2D_MAX_WORDS] == 0x5a5a5a5aul);
+}
+
+static void test_passes(void)
+{
+    v9x_u32 push[V9X_GF108_2D_MAX_WORDS];
+    struct v9x_gf108_blt blt;
+
+    /* 800x600x8, a rectangle at (3, 2): every fourth line. */
+    blt.dest = 0x00200000ul + 2ul * 800ul + 3ul;
+    blt.dest_pitch = 800ul;
+    blt.source = 0ul;
+    blt.source_pitch = 800ul;
+    blt.width = 700ul;
+    blt.height = 10ul;
+    blt.bytes_per_pixel = 1ul;
+    blt.colour = 7ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 4ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_FALSE, 4ul, 1ul) == 20ul);
+    /* Its second line starts at 963h past the surface: 63h past 900h. */
+    CHECK(push[10] == 0x00200900ul && push[6] == 3200ul);
+    CHECK(push[16] == 0x63ul && push[17] == 0ul && push[18] == 0x31ful);
+    CHECK(push[7] == 0x31ful && push[8] == 3ul && push[19] == 3ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_FALSE, 4ul, 3ul) == 20ul);
+    CHECK(push[8] == 2ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_FALSE, 4ul, 4ul) == 0ul);
+    /* Fewer lines than passes: a line each. */
+    blt.height = 3ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 3ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_FALSE, 3ul, 2ul) == 20ul);
+    CHECK((push[6] & 127ul) == 0ul && push[6] >= push[7] && push[8] == 1ul);
+
+    /* 800x600x16 is 1600: two. Read, 1600 would do as it is. */
+    blt.dest = 0x00200000ul;
+    blt.dest_pitch = 1600ul;
+    blt.source_pitch = 1600ul;
+    blt.width = 800ul;
+    blt.height = 600ul;
+    blt.bytes_per_pixel = 2ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_TRUE) == 2ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_TRUE, 2ul, 1ul) == 39ul);
+    CHECK(push[8] == 3200ul && push[12] == 1600ul && push[36] == 0ul);
+    CHECK(push[19] == 3200ul && push[23] == 0x00200600ul &&
+          push[27] == 0x20ul);
+    blt.dest_pitch = 1664ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_TRUE) == 1ul);
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_TRUE, 1ul, 0ul) == 39ul);
+    CHECK(push[8] == 1600ul && push[19] == 1664ul);
+    /* A source line may run past its pitch from the boundary before it. */
+    blt.source = 0x20ul;
+    CHECK(v9x_gf108_push_2d_pass(push, &blt, V9X_TRUE, 1ul, 0ul) == 39ul);
+    CHECK(push[8] == 1600ul && push[9] == 816ul && push[12] == 0ul &&
+          push[36] == 16ul);
+    /* A line written may not: a whole row from 64 bytes in needs two. */
+    blt.dest = 0x00200040ul;
+    blt.dest_pitch = 1600ul + 64ul;
+    blt.width = 832ul;
+    blt.source_pitch = 1664ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_TRUE) == 2ul);
+
+    blt.width = 833ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 0ul);
+    blt.width = 8ul;
+    blt.dest = 0x00200041ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 0ul);
+    blt.dest = 0x00200040ul;
+    blt.dest_pitch = 1602ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 0ul);
+    blt.dest_pitch = 1608ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 16ul);
+    blt.height = 0ul;
+    CHECK(v9x_gf108_2d_passes(&blt, V9X_FALSE) == 0ul);
+}
+
+static void test_widen(void)
+{
+    struct v9x_gf108_blt blt;
+
+    blt.dest = 0x1004ul;
+    blt.dest_pitch = 800ul;
+    blt.source = 0x3ul;
+    blt.source_pitch = 13ul;
+    blt.width = 64ul;
+    blt.height = 5ul;
+    blt.bytes_per_pixel = 1ul;
+    blt.colour = 0xffffff5aul;
+    v9x_gf108_2d_widen(&blt, V9X_TRUE);
+    CHECK(blt.bytes_per_pixel == 1ul && blt.width == 64ul);
+    /* A fill's source does not count. */
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    CHECK(blt.bytes_per_pixel == 4ul && blt.width == 16ul);
+    CHECK(blt.colour == 0x5a5a5a5aul && blt.height == 5ul);
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    CHECK(blt.bytes_per_pixel == 4ul && blt.width == 16ul);
+
+    blt.bytes_per_pixel = 1ul;
+    blt.width = 6ul;
+    blt.colour = 0x12ul;
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    CHECK(blt.bytes_per_pixel == 2ul && blt.width == 3ul &&
+          blt.colour == 0x1212ul);
+    blt.width = 8ul;
+    blt.colour = 0xabcd1234ul;
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    CHECK(blt.bytes_per_pixel == 4ul && blt.width == 4ul &&
+          blt.colour == 0x12341234ul);
+    blt.bytes_per_pixel = 2ul;
+    blt.dest = 0x1002ul;
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    CHECK(blt.bytes_per_pixel == 2ul && blt.width == 4ul);
 }
 
 unsigned int v9x_run_gf108_gr_tests(void)
@@ -316,6 +442,8 @@ unsigned int v9x_run_gf108_gr_tests(void)
     test_failures();
     test_state();
     test_2d();
+    test_passes();
+    test_widen();
     free(registers);
     return failures;
 }

@@ -1,35 +1,46 @@
 /*
- * NVIDIA GF108 (GeForce GT 630) copy engine for V9XHAL.DLL: DirectDraw's
- * copies inside video memory, through copy engine 0.
+ * NVIDIA GF108 (GeForce GT 630) 2D for V9XHAL.DLL: DirectDraw's fills and
+ * copies inside video memory, through the graphics engine's class 902Dh.
  *
  * Registers through BAR0, which the 16-bit side had the mini-VDD map
- * (gf108_hw16.c). The engine is a microcontroller that runs nouveau's
- * microcode (gf108_ce_fw.c; its licence is in NOTICES.TXT), fed by one host
- * channel. The channel's structures lie in the last 2 MiB of the 64 MiB of
- * BAR1 the driver maps (gf108_fb.h) and come from the host-tested builders
- * in gf108_chan.c. The start, submit and stop sequences are V9XGFCH.EXE's,
- * which ran on M-WR8B90 with every compared byte right
- * (docs\decisions\2026-12-31-gf108-copy-engine.md).
+ * (gf108_hw16.c). The engine's two microcontrollers run nouveau's microcode
+ * (gf108_gr_fw.c; its licence is in NOTICES.TXT), and one host channel feeds
+ * it. The channel's structures, the engine's buffers and its drawing state
+ * lie in the last 2 MiB of the 64 MiB of BAR1 the driver maps (gf108_fb.h);
+ * the start-up and the words come from the host-tested builders in
+ * gf108_chan.c, gf108_gr.c and gf108_2d.c. The sequences are V9XGFCH.EXE
+ * /2d's, which ran on M-WR8B90 with every compared byte right
+ * (docs\decisions\2026-12-31-gf108-graphics-engine.md, and for this module
+ * 2026-12-31-gf108-driver-2d.md).
  *
  * What the measurements fix here:
  *
- * - Copies only. The CPU fills this card's memory faster than the engine
- *   does at the clocks the BIOS leaves, and reads it at under 1 MB/s.
+ * - This engine and not the copy engine, which was used first: it is about
+ *   three times as fast, and its fills beat the CPU's as long as they are
+ *   drawn in 32-bit pixels: it counts pixels, not bytes
+ *   (v9x_gf108_2d_widen).
  * - The page table maps the 64 MiB to themselves with 4 KiB pages, so a
  *   surface's address is its offset. Large pages would show the same memory
  *   in another order.
  * - There is no doorbell: the host unit watches the CPU's writes of GP_PUT
  *   through BAR1.
- * - Each copy ends by writing its number at one address, and waiting is
- *   reading that address.
- * - The engine's order within a copy is not documented, so an overlapping
- *   copy goes through scratch memory in bands (v9x_ga102_band).
+ * - Each operation ends with the host waiting for the engine and writing the
+ *   operation's number at one address; waiting is reading that address.
+ * - Surfaces written have to start on 128 bytes and have a pitch of whole
+ *   128s. DirectDraw is asked for that (surface_align), but a screen's pitch
+ *   is the BIOS's, 800 at 800x600x8: those rectangles go in passes
+ *   (v9x_gf108_2d_passes).
+ * - The class does an overlapping copy itself when both sides are one
+ *   surface it takes whole. In passes it could not, so such a copy goes
+ *   through scratch memory in bands (v9x_ga102_band).
  *
- * A wait that runs out raises idle_timeouts, writes V9XGF108.TXT, switches
- * the engine off, gives it up for the session and declines to the CPU.
+ * A wait that runs out, or an error the engine stops with, raises
+ * idle_timeouts, writes V9XGF108.TXT, switches the engine off, gives it up
+ * for the session and declines to the CPU.
  */
 #include "ddhal_internal.h"
 #include "velocity9x/gf108_chan.h"
+#include "velocity9x/gf108_gr.h"
 #include "velocity9x/gf108_fb.h"
 #include "velocity9x/diagpaths.h"
 
@@ -57,40 +68,31 @@
 #define V9X_GF108_PBDMA_13C      0x13cul
 #define V9X_GF108_PBDMA_13C_OFF  0x10000100ul
 
-/* Copy engine 0's microcontroller (engine/falcon.c). */
-#define V9X_GF108_CE_INTR_MASK   0x104014ul
-#define V9X_GF108_CE_ACCESS      0x104048ul
-/* Methods and channel switches taken. */
-#define V9X_GF108_CE_ACCESS_ALL  0x00000003ul
-#define V9X_GF108_CE_NUMBER      0x104084ul
-#define V9X_GF108_CE_START       0x104100ul
-#define V9X_GF108_CE_ENTRY       0x104104ul
-#define V9X_GF108_CE_SIZES       0x104108ul
-#define V9X_GF108_CE_BLOCK       0x10410cul
-#define V9X_GF108_CE_VERSION     0x10412cul
-#define V9X_GF108_CE_CODE_AT     0x104180ul
-#define V9X_GF108_CE_CODE_PORT   0x104184ul
-#define V9X_GF108_CE_CODE_TAG    0x104188ul
-#define V9X_GF108_CE_DATA_AT     0x1041c0ul
-#define V9X_GF108_CE_DATA_PORT   0x1041c4ul
-#define V9X_GF108_CE_STEP_WRITE  0x01000000ul
-#define V9X_GF108_CE_TAG_WORDS   64ul
-/* More data memory than this is not the processor nouveau describes. */
-#define V9X_GF108_CE_DATA_MAX    0x4000ul
+/* The graphics engine: errors, and whether it takes methods. An error
+ * clears the latter until it is acknowledged, and so does a reset. */
+#define V9X_GF108_GR_INTR        0x400100ul
+#define V9X_GF108_GR_TRAP        0x400108ul
+#define V9X_GF108_GR_ACCESS      0x400500ul
+#define V9X_GF108_GR_ACCESS_ON   0x00010001ul
+/* FECS's command register, 409504h, is never read: that makes FECS deaf. */
+#define V9X_GF108_GR_UNITS \
+    (V9X_GF108_PMC_FFB | V9X_GF108_PMC_GRAPH)
 
-/* A slot of methods per ring entry. An overlapping copy is at most 68
- * bands: 62 MiB through a scratch that holds at least 15/16 of its MiB in
- * whole lines. With them the ring's 512 entries are never reached. */
-#define V9X_GF108_SLOT_BYTES     128ul
-#define V9X_GF108_QUEUE_MAX      400ul
+/* Method slots: fewer than the ring's 512 entries, so no more operations
+ * than slots are ever queued. */
+#define V9X_GF108_SLOT_BYTES     256ul
+#define V9X_GF108_SLOTS          (V9X_GF108_PUSH_BYTES / V9X_GF108_SLOT_BYTES)
+#define V9X_GF108_QUEUE_MAX      200ul
+#define V9X_GF108_WORDS          (V9X_GF108_SLOT_BYTES / 4ul)
 
-/* The microcode takes a line of at most FFFFh bytes. */
+/* So the sums over a surface cannot wrap. */
 #define V9X_GF108_PITCH_MAX      0x0000ff00ul
+#define V9X_GF108_LINES_MAX      0x00001ffful
 
 /*
  * Bounded waits, in reads across the bus, each about 1.3 us here. The idle
  * wait counts reads since the last operation finished: the longest there
- * is, 62 MiB in and out of scratch at 1 GB/s, is about 0.13 s in all.
+ * is, 62 MiB at 3 GB/s, is about 0.02 s.
  */
 #define V9X_GF108_IDLE_SPINS     2000000ul
 #define V9X_GF108_REG_SPINS      200000ul
@@ -120,6 +122,11 @@ static DWORD v9x_gf108_serial;
  * each fill and lock cost it about 50 us apiece on M-WR8B90. */
 static DWORD v9x_gf108_queued;
 static DWORD v9x_gf108_units;
+/* Why the last bring-up failed, for the fault file: 1 the chip or its
+ * state, 2 the structures, 3 graphics, 4 the host unit, 5 the page table,
+ * 6 the first drawing state, 7 the channel, 8 the check. */
+static DWORD v9x_gf108_stage;
+static struct v9x_gf108_gr v9x_gf108_gr_state;
 static v9x_u32 v9x_gf108_structs[V9X_GF108_STRUCT_WORDS];
 
 /* tools\diag\gf108_engine_test.c puts a model of the card here instead. */
@@ -187,7 +194,7 @@ static void v9x_gf108_reset_unit(DWORD bit)
     }
 }
 
-/* How many copies the engine has not finished. */
+/* How many operations the engine has not finished. */
 static DWORD v9x_gf108_pending(void)
 {
     return v9x_gf108_serial - *v9x_gf108_region(V9X_GF108_SEMAPHORE);
@@ -220,7 +227,8 @@ static int v9x_gf108_wait_pending(DWORD limit)
  */
 static void v9x_gf108_submit(const v9x_u32 *words, DWORD count)
 {
-    DWORD slot = V9X_GF108_PUSH + v9x_gf108_put * V9X_GF108_SLOT_BYTES;
+    DWORD slot = V9X_GF108_PUSH + (v9x_gf108_put % V9X_GF108_SLOTS) *
+                 V9X_GF108_SLOT_BYTES;
     volatile DWORD *target = v9x_gf108_region(slot);
     volatile DWORD *ring = v9x_gf108_region(V9X_GF108_GPFIFO +
                                             v9x_gf108_put * 8ul);
@@ -246,7 +254,7 @@ static void v9x_gf108_submit(const v9x_u32 *words, DWORD count)
 
 /*
  * The probe's v9x_stop_channel: the channel off and preempted, an empty
- * runlist, unbound; then the host unit and the engine as the BIOS left
+ * runlist, unbound; then the host unit and graphics as the BIOS left
  * them. 0 when the host did not let go in time; both are switched off all
  * the same, so nothing can write to memory afterwards.
  */
@@ -269,54 +277,109 @@ static int v9x_gf108_stop(void)
     v9x_gf108_write32(V9X_GF108_FIFO_CONTROL, 0ul);
     v9x_gf108_write32(V9X_GF108_USERD_BASE, 0ul);
     v9x_gf108_write32(V9X_GF108_PBDMA_ENABLE, 0ul);
-    v9x_gf108_switch(V9X_GF108_PMC_COPY0, 0ul);
     v9x_gf108_reset_unit(V9X_GF108_PMC_FIFO);
+    v9x_gf108_switch(V9X_GF108_GR_UNITS, 0ul);
     return stopped;
 }
 
-/* The microcode into the copy engine's processor, and the start, which
- * waits for the first channel (engine/falcon.c nvkm_falcon_init). */
+/* gf108_gr.c's way to the card. */
+static v9x_u32 v9x_gf108_card_read(v9x_u32 offset)
+{
+    return v9x_gf108_read32(offset);
+}
+
+static void v9x_gf108_card_write(v9x_u32 offset, v9x_u32 value)
+{
+    v9x_gf108_write32(offset, value);
+}
+
+static v9x_u16 v9x_gf108_card_wait(v9x_u32 offset, v9x_u32 mask,
+                                   v9x_u32 value)
+{
+    return v9x_gf108_wait(offset, mask, value) ? V9X_TRUE : V9X_FALSE;
+}
+
+static void v9x_gf108_card_pause(void)
+{
+    DWORD reads;
+
+    for (reads = 0ul; reads < V9X_GF108_RESET_READS; ++reads) {
+        (void)v9x_gf108_read32(V9X_GF108_PTIMER);
+    }
+}
+
+static const struct v9x_gf108_card v9x_gf108_card = {
+    v9x_gf108_card_read,
+    v9x_gf108_card_write,
+    v9x_gf108_card_wait,
+    v9x_gf108_card_pause,
+    0
+};
+
+static const struct v9x_gf108_gr_buffers v9x_gf108_buffers = {
+    V9X_GF108_REGION_START + V9X_GF108_REGION_PAGEPOOL,
+    V9X_GF108_REGION_START + V9X_GF108_REGION_BUNDLE,
+    V9X_GF108_REGION_START + V9X_GF108_REGION_ATTRIBUTE,
+    V9X_GF108_REGION_START + V9X_GF108_REGION_FAULT_WRITE,
+    V9X_GF108_REGION_START + V9X_GF108_REGION_FAULT_READ
+};
+
+typedef char v9x_gf108_buffers_fit[
+    V9X_GF108_REGION_ATTRIBUTE + V9X_GF108_ATTRIBUTE_BYTES <=
+        V9X_GF108_REGION_PAGEPOOL &&
+    V9X_GF108_REGION_PAGEPOOL + V9X_GF108_PAGEPOOL_BYTES <=
+        V9X_GF108_REGION_BUNDLE &&
+    V9X_GF108_REGION_BUNDLE + V9X_GF108_BUNDLE_BYTES <=
+        V9X_GF108_REGION_LIST &&
+    V9X_GF108_REGION_SCRATCH + V9X_GF108_SCRATCH_BYTES <=
+        V9X_GF108_REGION_BYTES &&
+    V9X_GF108_2D_MAX_WORDS <= V9X_GF108_WORDS ? 1 : -1];
+
+/* Graphics from off to its microcontrollers running. */
 static int v9x_gf108_start_engine(void)
 {
-    DWORD sizes;
-    DWORD version;
-    DWORD data_words;
+    v9x_gf108_switch(V9X_GF108_PMC_FFB, V9X_GF108_PMC_FFB);
+    v9x_gf108_reset_unit(V9X_GF108_PMC_GRAPH);
+    return v9x_gf108_gr_units(&v9x_gf108_card, &v9x_gf108_gr_state) == 0 &&
+        v9x_gf108_gr_start(&v9x_gf108_card, &v9x_gf108_gr_state,
+                           &v9x_gf108_buffers) == 0 &&
+        v9x_gf108_gr_state.context_bytes >= 0x1000ul &&
+        v9x_gf108_gr_state.context_bytes <= V9X_GF108_STATE_BYTES;
+}
+
+/*
+ * The first drawing state, saved where the channel will load it from: with
+ * one channel no copy of it is needed. Its head names the buffers. FECS
+ * walks the page directory for this, so the table is flushed before it.
+ */
+static int v9x_gf108_start_state(void)
+{
+    volatile DWORD *state = v9x_gf108_region(V9X_GF108_REGION_STATE);
+    volatile DWORD *target = v9x_gf108_region(V9X_GF108_REGION_LIST);
+    v9x_u32 list[V9X_GF108_BUFFER_PAIRS * 2ul];
+    v9x_u32 head[2];
+    DWORD pairs;
     DWORD index;
 
-    v9x_gf108_reset_unit(V9X_GF108_PMC_COPY0);
-    sizes = v9x_gf108_read32(V9X_GF108_CE_SIZES);
-    version = v9x_gf108_read32(V9X_GF108_CE_VERSION);
-    data_words = ((sizes & 0x3fe00ul) >> 1) / 4ul;
-    /* Version 3's upload, for a processor that takes unsigned code. */
-    if ((sizes & 0xffff0000ul) == 0xbadf0000ul || (version & 0xful) < 3ul ||
-        (version & 0x30ul) != 0ul ||
-        ((sizes & 0x1fful) << 8) < V9X_GF108_CE_CODE_WORDS * 4ul ||
-        data_words < V9X_GF108_CE_DATA_WORDS ||
-        data_words > V9X_GF108_CE_DATA_MAX / 4ul) {
+    if (v9x_gf108_gr_first_context(&v9x_gf108_card, &v9x_gf108_gr_state,
+                                   &v9x_gf108_buffers,
+                                   V9X_GF108_REGION_START +
+                                   V9X_GF108_INST) != 0) {
         return 0;
     }
-
-    v9x_gf108_write32(V9X_GF108_CE_INTR_MASK, 0xfffffffful);
-    v9x_gf108_write32(V9X_GF108_CE_CODE_AT, V9X_GF108_CE_STEP_WRITE);
-    for (index = 0ul; index < V9X_GF108_CE_CODE_WORDS; ++index) {
-        if (index % V9X_GF108_CE_TAG_WORDS == 0ul) {
-            v9x_gf108_write32(V9X_GF108_CE_CODE_TAG,
-                              index / V9X_GF108_CE_TAG_WORDS);
-        }
-        v9x_gf108_write32(V9X_GF108_CE_CODE_PORT, v9x_gf108_ce_code[index]);
+    pairs = v9x_gf108_gr_buffer_list(&v9x_gf108_gr_state,
+                                     &v9x_gf108_buffers, list);
+    for (index = 0ul; index < pairs * 2ul; ++index) {
+        target[index] = list[index];
     }
-    v9x_gf108_write32(V9X_GF108_CE_DATA_AT, V9X_GF108_CE_STEP_WRITE);
-    for (index = 0ul; index < data_words; ++index) {
-        v9x_gf108_write32(V9X_GF108_CE_DATA_PORT,
-                          index < V9X_GF108_CE_DATA_WORDS ?
-                          v9x_gf108_ce_data[index] : 0ul);
-    }
-    v9x_gf108_write32(V9X_GF108_CE_BLOCK, 1ul);
-    v9x_gf108_write32(V9X_GF108_CE_ENTRY, 0ul);
-    v9x_gf108_write32(V9X_GF108_CE_START, 2ul);
-    v9x_gf108_write32(V9X_GF108_CE_ACCESS, V9X_GF108_CE_ACCESS_ALL);
-    v9x_gf108_write32(V9X_GF108_CE_NUMBER, 0ul);
-    return 1;
+    v9x_gf108_gr_context_head(head, V9X_GF108_REGION_START +
+                                    V9X_GF108_REGION_LIST, pairs);
+    state[0] = head[0];
+    state[1] = head[1];
+    v9x_wc_drain();
+    v9x_gf108_write32(V9X_GF108_BAR_FLUSH, 1ul);
+    return v9x_gf108_wait(V9X_GF108_BAR_FLUSH, V9X_GF108_BAR_FLUSH_BUSY,
+                          0ul);
 }
 
 /* The host unit from a reset, without its interrupt enables: the probe's
@@ -364,7 +427,8 @@ static int v9x_gf108_start_host(void)
     return 1;
 }
 
-/* The structures, the page table over all 64 MiB and clear USERD pages. */
+/* The structures, the page table over all 64 MiB, clear USERD pages and
+ * clear buffers. */
 static int v9x_gf108_write_region(void)
 {
     volatile DWORD *target = v9x_gf108_region(0ul);
@@ -376,6 +440,8 @@ static int v9x_gf108_write_region(void)
         V9X_STATUS_OK) {
         return 0;
     }
+    v9x_gf108_gr_instance(v9x_gf108_structs, V9X_GF108_REGION_START +
+                                             V9X_GF108_REGION_STATE);
     for (index = 0ul; index < V9X_GF108_STRUCT_WORDS; ++index) {
         target[index] = v9x_gf108_structs[index];
     }
@@ -389,13 +455,17 @@ static int v9x_gf108_write_region(void)
         target[index * 2ul] = entry[0];
         target[index * 2ul + 1ul] = entry[1];
     }
+    target = v9x_gf108_region(V9X_GF108_REGION_FAULT_WRITE);
+    for (index = 0ul; index < (V9X_GF108_REGION_SCRATCH -
+                               V9X_GF108_REGION_FAULT_WRITE) / 4ul;
+         ++index) {
+        target[index] = 0ul;
+    }
     v9x_wc_drain();
     return 1;
 }
 
-/* The page table flush, the channel bound and started, and the runlist:
- * the probe's v9x_stage_channel. */
-static int v9x_gf108_start_channel(void)
+static int v9x_gf108_flush_tables(void)
 {
     v9x_gf108_write32(V9X_GF108_BAR_FLUSH, 1ul);
     if (!v9x_gf108_wait(V9X_GF108_BAR_FLUSH, V9X_GF108_BAR_FLUSH_BUSY,
@@ -409,11 +479,19 @@ static int v9x_gf108_start_channel(void)
                         V9X_GF108_MMU_FLUSH_SENT)) {
         return 0;
     }
+    return 1;
+}
+
+/* The channel bound and started, and the runlist: the probe's
+ * v9x_channel_start. nouveau's start word leaves the engine to the class,
+ * which is graphics here. */
+static int v9x_gf108_start_channel(void)
+{
     v9x_gf108_write32(V9X_GF108_CHAN_INST(V9X_GF108_CHANNEL_ID),
                       V9X_GF108_CHAN_BOUND |
                       ((V9X_GF108_REGION_START + V9X_GF108_INST) >> 12));
     v9x_gf108_write32(V9X_GF108_CHAN_CONTROL(V9X_GF108_CHANNEL_ID),
-                      V9X_GF108_CHAN_START);
+                      V9X_GF108_CHAN_START_NONE);
     v9x_gf108_write32(V9X_GF108_RL_ADDRESS,
                       (V9X_GF108_REGION_START + V9X_GF108_RUNLIST) >> 12);
     v9x_gf108_write32(V9X_GF108_RL_COUNT, V9X_GF108_RL_COUNT_BASE |
@@ -426,23 +504,33 @@ static int v9x_gf108_start_channel(void)
     return 1;
 }
 
+/* An operation's words and its number, and off they go. */
+static void v9x_gf108_send(v9x_u32 *words, DWORD count)
+{
+    count += v9x_gf108_push_idle_release(words + count,
+                                         V9X_GF108_REGION_START +
+                                         V9X_GF108_SEMAPHORE,
+                                         v9x_gf108_serial + 1ul);
+    v9x_gf108_submit(words, count);
+}
+
 /*
- * The first work on a new channel: the copy class bound, and a line of
- * different words copied beside itself. A channel that finishes but does
- * not copy right is as useless as one that never finishes, and the CPU can
- * still draw everything.
+ * The first work on a new channel: the 2D class set up, a line of different
+ * words copied beside itself and the line after it filled. A channel that
+ * finishes but does not draw right is as useless as one that never
+ * finishes, and the CPU can still draw everything.
  */
 static int v9x_gf108_check(void)
 {
     volatile DWORD *line = v9x_gf108_region(V9X_GF108_REGION_SCRATCH);
     struct v9x_gf108_blt blt;
-    v9x_u32 words[V9X_GF108_PUSH_MAX_WORDS];
-    DWORD count;
+    v9x_u32 words[V9X_GF108_WORDS];
     DWORD index;
 
     for (index = 0ul; index < V9X_GF108_CHECK_WORDS; ++index) {
         line[index] = V9X_GF108_CHECK_PATTERN + index;
         line[V9X_GF108_CHECK_WORDS + index] = 0ul;
+        line[2ul * V9X_GF108_CHECK_WORDS + index] = 0ul;
     }
     blt.source = V9X_GF108_REGION_START + V9X_GF108_REGION_SCRATCH;
     blt.source_pitch = V9X_GF108_CHECK_WORDS * 4ul;
@@ -451,19 +539,21 @@ static int v9x_gf108_check(void)
     blt.width = V9X_GF108_CHECK_WORDS;
     blt.height = 1ul;
     blt.bytes_per_pixel = 4ul;
-    blt.colour = 0ul;
-    count = v9x_gf108_push_bind(words);
-    count += v9x_gf108_push_copy(words + count, &blt,
-                                 V9X_GF108_REGION_START +
-                                 V9X_GF108_SEMAPHORE,
-                                 v9x_gf108_serial + 1ul);
-    v9x_gf108_submit(words, count);
+    blt.colour = V9X_GF108_CHECK_PATTERN;
+    v9x_gf108_send(words, v9x_gf108_push_2d_setup(words));
+    v9x_gf108_send(words, v9x_gf108_push_2d_pass(words, &blt, V9X_TRUE, 1ul,
+                                                 0ul));
+    blt.dest += V9X_GF108_CHECK_WORDS * 4ul;
+    v9x_gf108_send(words, v9x_gf108_push_2d_pass(words, &blt, V9X_FALSE, 1ul,
+                                                 0ul));
     if (!v9x_gf108_wait_pending(0ul)) {
         return 0;
     }
     for (index = 0ul; index < V9X_GF108_CHECK_WORDS; ++index) {
         if (line[V9X_GF108_CHECK_WORDS + index] !=
-            V9X_GF108_CHECK_PATTERN + index) {
+                V9X_GF108_CHECK_PATTERN + index ||
+            line[2ul * V9X_GF108_CHECK_WORDS + index] !=
+                V9X_GF108_CHECK_PATTERN) {
             return 0;
         }
     }
@@ -473,6 +563,7 @@ static int v9x_gf108_check(void)
 static int v9x_gf108_bring_up(void)
 {
     v9x_gf108_up = 0ul;
+    v9x_gf108_stage = 1ul;
     /* What the probe's VxD insisted on: this chip, its interrupts masked,
      * BAR1 without a page table, 64 KiB large pages. */
     if ((v9x_gf108_read32(V9X_GF108_PMC_BOOT_0) & V9X_GF108_BOOT_MASK) !=
@@ -495,11 +586,35 @@ static int v9x_gf108_bring_up(void)
     v9x_gf108_serial = 0ul;
     v9x_gf108_queued = 0ul;
     v9x_gf108_started = 1ul;
-    if (!v9x_gf108_write_region() || !v9x_gf108_start_engine() ||
-        !v9x_gf108_start_host() || !v9x_gf108_start_channel() ||
-        !v9x_gf108_check()) {
+    v9x_gf108_stage = 2ul;
+    if (!v9x_gf108_write_region()) {
         return 0;
     }
+    v9x_gf108_stage = 3ul;
+    if (!v9x_gf108_start_engine()) {
+        return 0;
+    }
+    v9x_gf108_stage = 4ul;
+    if (!v9x_gf108_start_host()) {
+        return 0;
+    }
+    v9x_gf108_stage = 5ul;
+    if (!v9x_gf108_flush_tables()) {
+        return 0;
+    }
+    v9x_gf108_stage = 6ul;
+    if (!v9x_gf108_start_state()) {
+        return 0;
+    }
+    v9x_gf108_stage = 7ul;
+    if (!v9x_gf108_start_channel()) {
+        return 0;
+    }
+    v9x_gf108_stage = 8ul;
+    if (!v9x_gf108_check()) {
+        return 0;
+    }
+    v9x_gf108_stage = 0ul;
     v9x_gf108_queued = 0ul;
     v9x_gf108_up = 1ul;
     return 1;
@@ -507,14 +622,24 @@ static int v9x_gf108_bring_up(void)
 
 /*
  * Neither unit was reset since the channel was started: a reset empties the
- * host unit's runlist address and closes the copy engine to methods. A unit
- * that is off answers BADFxxxxh, which is neither.
+ * host unit's runlist address and closes graphics to methods. A unit that
+ * is off answers BADFxxxxh, which is neither.
  */
 static int v9x_gf108_units_hold(void)
 {
     return v9x_gf108_read32(V9X_GF108_RL_ADDRESS) ==
                (V9X_GF108_REGION_START + V9X_GF108_RUNLIST) >> 12 &&
-           v9x_gf108_read32(V9X_GF108_CE_ACCESS) == V9X_GF108_CE_ACCESS_ALL;
+           v9x_gf108_read32(V9X_GF108_GR_ACCESS) == V9X_GF108_GR_ACCESS_ON;
+}
+
+/* Graphics is on and has stopped itself with an error: something it was
+ * sent is wrong, and would be again. */
+static int v9x_gf108_refused(void)
+{
+    return (v9x_gf108_read32(V9X_GF108_PMC_ENABLE) &
+            V9X_GF108_PMC_GRAPH) != 0ul &&
+        (v9x_gf108_read32(V9X_GF108_GR_INTR) |
+         v9x_gf108_read32(V9X_GF108_GR_TRAP)) != 0ul;
 }
 
 /*
@@ -525,7 +650,7 @@ static int v9x_gf108_units_hold(void)
  */
 static int v9x_gf108_state_holds(void)
 {
-    DWORD units = V9X_GF108_PMC_COPY0 | V9X_GF108_PMC_FIFO;
+    DWORD units = V9X_GF108_GR_UNITS | V9X_GF108_PMC_FIFO;
 
     return v9x_gf108_up != 0ul &&
         (v9x_gf108_read32(V9X_GF108_PMC_ENABLE) & units) == units &&
@@ -563,7 +688,7 @@ static void v9x_gf108_fault_line(HANDLE file, const char *key, DWORD value)
 }
 
 /* The engine's state at the first give-up, the registers V9XGFCH.EXE
- * reports. The copy engine's own are read only while it is on: a unit that
+ * reports. Graphics' own are read only while it is on: a unit that
  * is off answers with an error the card keeps. */
 static void v9x_gf108_write_fault(DWORD code)
 {
@@ -583,24 +708,35 @@ static void v9x_gf108_write_fault(DWORD code)
         { "RunlistStatus", V9X_GF108_RL_STATUS },
         { "SchedError", 0x00254cul },
         { "FaultUnits", 0x00259cul },
-        { "CopyStatus", 0x002650ul },
+        { "GraphStatus", 0x002640ul },
         { "FaultHostLow", 0x002874ul },
         { "FaultHostType", 0x00287cul },
-        { "FaultCopyLow", 0x002954ul },
-        { "FaultCopyType", 0x00295cul },
+        { "FaultGraphLow", 0x002804ul },
+        { "FaultGraphType", 0x00280cul },
         { "ChannelInst", V9X_GF108_CHAN_INST(V9X_GF108_CHANNEL_ID) },
         { "ChannelControl", V9X_GF108_CHAN_CONTROL(V9X_GF108_CHANNEL_ID) },
         { "HostIntr", V9X_GF108_PBDMA(0ul) + V9X_GF108_PBDMA_INTR },
         { "HostChannel", V9X_GF108_PBDMA(0ul) + 0x120ul },
-        { "CopyIntr", 0x104008ul },
-        { "CopyRoute", 0x10401cul },
-        { "CopyError", 0x104040ul },
-        { "CopyErrorData", 0x104044ul },
-        { "CopyChannel", 0x104050ul },
-        { "CopyControl", V9X_GF108_CE_START }
+        { "GraphIntr", V9X_GF108_GR_INTR },
+        { "GraphTrap", V9X_GF108_GR_TRAP },
+        { "GraphError", 0x400110ul },
+        { "GraphAccess", V9X_GF108_GR_ACCESS },
+        { "GraphBusy", 0x40060cul },
+        { "GraphStatus1", 0x400700ul },
+        { "GraphMethod", 0x400704ul },
+        { "GraphData", 0x400708ul },
+        { "FecsSignals", 0x409400ul },
+        { "FecsDone", 0x409800ul },
+        { "FecsStateBytes", 0x409804ul },
+        { "FecsError", 0x409814ul },
+        { "FecsWait", 0x409818ul },
+        { "FecsTrace", 0x40981cul },
+        { "FecsChannel", 0x409b00ul },
+        { "FecsNext", 0x409b04ul },
+        { "ClusterTrace", 0x50281cul }
     };
     HANDLE file;
-    DWORD copy_on;
+    DWORD graph_on;
     DWORD index;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
@@ -611,6 +747,7 @@ static void v9x_gf108_write_fault(DWORD code)
         return;
     }
     v9x_gf108_fault_line(file, "Code", code);
+    v9x_gf108_fault_line(file, "Stage", v9x_gf108_stage);
     v9x_gf108_fault_line(file, "Serial", v9x_gf108_serial);
     v9x_gf108_fault_line(file, "Put", v9x_gf108_put);
     v9x_gf108_fault_line(file, "HostUnits", v9x_gf108_units);
@@ -621,10 +758,9 @@ static void v9x_gf108_write_fault(DWORD code)
                                            V9X_GF108_CHANNEL_ID *
                                            V9X_GF108_USERD_PAGE +
                                            V9X_GF108_USERD_GP_GET));
-    copy_on = v9x_gf108_read32(V9X_GF108_PMC_ENABLE) & V9X_GF108_PMC_COPY0;
+    graph_on = v9x_gf108_read32(V9X_GF108_PMC_ENABLE) & V9X_GF108_PMC_GRAPH;
     for (index = 0ul; index < sizeof(regs) / sizeof(regs[0]); ++index) {
-        if ((regs[index].reg & 0xfffff000ul) != 0x104000ul ||
-            copy_on != 0ul) {
+        if (regs[index].reg < 0x400000ul || graph_on != 0ul) {
             v9x_gf108_fault_line(file, regs[index].key,
                                  v9x_gf108_read32(regs[index].reg));
         }
@@ -710,9 +846,13 @@ static int v9x_gf108_wait_idle(int wait)
         v9x_gf108_queued = 0ul;
         return 1;
     }
-    /* Reset with copies still queued: they are lost, and waiting would only
-     * run out. */
+    /* Reset with work still queued: it is lost, and waiting would only run
+     * out. Stopped by an error, it would be again after a restart. */
     if (!v9x_gf108_units_hold()) {
+        if (v9x_gf108_refused()) {
+            v9x_gf108_give_up(V9X_GF108_FAULT_IDLE);
+            return 0;
+        }
         return v9x_gf108_restart();
     }
     if (!wait) {
@@ -732,7 +872,7 @@ static int v9x_gf108_can_blt(void)
     return v9x_gf108_wait_idle(0);
 }
 
-/* Room for one more copy: V9X_BLT_DONE, _BUSY for a caller that will not
+/* Room for one more operation: V9X_BLT_DONE, _BUSY for a caller that will not
  * wait, or _DECLINED once the engine has been given up. */
 static int v9x_gf108_room(int wait)
 {
@@ -768,9 +908,9 @@ static int v9x_gf108_place(const V9X_DD_SURFACE_LCL *surface, DWORD offset,
         return 0;
     }
     *pitch = (DWORD)surface->lpGbl->lPitch;
-    /* So the sums below cannot wrap, and the microcode takes the numbers. */
+    /* So the sums below cannot wrap. */
     if (*pitch > V9X_GF108_PITCH_MAX ||
-        rect[3] > (LONG)V9X_GF108_COPY_LINES_MAX ||
+        rect[3] > (LONG)V9X_GF108_LINES_MAX ||
         (DWORD)rect[2] > *pitch / bytes_per_pixel) {
         return 0;
     }
@@ -785,37 +925,141 @@ static int v9x_gf108_place(const V9X_DD_SURFACE_LCL *surface, DWORD offset,
     return 1;
 }
 
-/* Every fill is the CPU's, which is faster; the core waits for the engine
- * before it draws. */
+/* The channel is still there, or there is one again; and room in it. */
+static int v9x_gf108_open(int wait)
+{
+    if (!v9x_gf108_units_hold()) {
+        if (v9x_gf108_refused()) {
+            v9x_gf108_give_up(V9X_GF108_FAULT_IDLE);
+            return V9X_BLT_DECLINED;
+        }
+        if (!v9x_gf108_restart()) {
+            return V9X_BLT_DECLINED;
+        }
+    }
+    return v9x_gf108_room(wait);
+}
+
+/* A rectangle in its passes. The first has been given room; the others wait
+ * for theirs, since half a rectangle is no answer. */
+static int v9x_gf108_send_passes(const struct v9x_gf108_blt *blt,
+                                 v9x_u16 copy, DWORD passes)
+{
+    v9x_u32 words[V9X_GF108_WORDS];
+    DWORD pass;
+
+    for (pass = 0ul; pass < passes; ++pass) {
+        if (pass != 0ul && v9x_gf108_room(1) != V9X_BLT_DONE) {
+            return V9X_BLT_DECLINED;
+        }
+        v9x_gf108_send(words, v9x_gf108_push_2d_pass(words, blt, copy,
+                                                     passes, pass));
+    }
+    return V9X_BLT_DONE;
+}
+
 static int v9x_gf108_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
                           DWORD bytes_per_pixel, int wait)
 {
-    (void)data;
-    (void)offset;
-    (void)bytes_per_pixel;
-    (void)wait;
-    return V9X_BLT_DECLINED;
+    struct v9x_gf108_blt blt;
+    DWORD passes;
+    int result;
+
+    if (data == 0 || !v9x_gf108_validate() ||
+        !v9x_gf108_place(data->lpDDDestSurface, offset, data->rDest,
+                         bytes_per_pixel, &blt.dest, &blt.dest_pitch)) {
+        return V9X_BLT_DECLINED;
+    }
+    blt.source = blt.dest;
+    blt.source_pitch = blt.dest_pitch;
+    blt.width = (DWORD)(data->rDest[2] - data->rDest[0]);
+    blt.height = (DWORD)(data->rDest[3] - data->rDest[1]);
+    blt.bytes_per_pixel = bytes_per_pixel;
+    blt.colour = data->bltFX.dwFillColor;
+    v9x_gf108_2d_widen(&blt, V9X_FALSE);
+    passes = v9x_gf108_2d_passes(&blt, V9X_FALSE);
+    if (passes == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    result = v9x_gf108_open(wait);
+    if (result != V9X_BLT_DONE) {
+        return result;
+    }
+    result = v9x_gf108_send_passes(&blt, V9X_FALSE, passes);
+    if (result == V9X_BLT_DONE) {
+        v9x_present_note_submission();
+    }
+    return result;
 }
 
-/* One band into the scratch and out again, in one ring entry: the methods
- * run in order, and the probe's overlap cases ran this way. */
-static DWORD v9x_gf108_band_words(v9x_u32 *words,
-                                  const struct v9x_gf108_blt *band,
-                                  DWORD scratch_pitch)
+/* One operation over both surfaces whole, which is what an overlapping copy
+ * needs; the words, or 0 when the class does not take them. blt is the same
+ * copy, widened: its pixels are used, and a surface that starts where this
+ * class takes one starts on such a pixel. */
+static DWORD v9x_gf108_whole_words(v9x_u32 *words,
+                                   const V9X_DDHAL_BLTDATA *data,
+                                   DWORD source_offset,
+                                   DWORD destination_offset,
+                                   DWORD bytes_per_pixel,
+                                   const struct v9x_gf108_blt *blt)
 {
-    struct v9x_gf108_blt part = *band;
-    DWORD count;
+    struct v9x_gf108_surface source;
+    struct v9x_gf108_surface dest;
+    struct v9x_gf108_area area;
 
-    part.dest = V9X_GF108_REGION_START + V9X_GF108_REGION_SCRATCH;
-    part.dest_pitch = scratch_pitch;
-    count = v9x_gf108_push_copy(words, &part, 0ul, 0ul);
-    part = *band;
-    part.source = V9X_GF108_REGION_START + V9X_GF108_REGION_SCRATCH;
-    part.source_pitch = scratch_pitch;
-    return count + v9x_gf108_push_copy(words + count, &part,
-                                       V9X_GF108_REGION_START +
-                                       V9X_GF108_SEMAPHORE,
-                                       v9x_gf108_serial + 1ul);
+    source.address = source_offset;
+    source.pitch = (DWORD)data->lpDDSrcSurface->lpGbl->lPitch;
+    source.width = source.pitch / blt->bytes_per_pixel;
+    source.height = (DWORD)data->rSrc[3];
+    source.bytes_per_pixel = blt->bytes_per_pixel;
+    dest.address = destination_offset;
+    dest.pitch = (DWORD)data->lpDDDestSurface->lpGbl->lPitch;
+    dest.width = dest.pitch / blt->bytes_per_pixel;
+    dest.height = (DWORD)data->rDest[3];
+    dest.bytes_per_pixel = blt->bytes_per_pixel;
+    area.x = (DWORD)data->rDest[0] * bytes_per_pixel /
+             blt->bytes_per_pixel;
+    area.y = (DWORD)data->rDest[1];
+    area.width = blt->width;
+    area.height = blt->height;
+    return v9x_gf108_push_2d_copy(words, &source,
+                                  (DWORD)data->rSrc[0] * bytes_per_pixel /
+                                  blt->bytes_per_pixel,
+                                  (DWORD)data->rSrc[1], &dest, &area);
+}
+
+/* An overlapping copy the class does not take whole: each band into the
+ * scratch, then out of it. Bands run in the order that never writes a line
+ * still to be read. */
+static int v9x_gf108_copy_bands(const struct v9x_gf108_blt *blt)
+{
+    struct v9x_gf108_blt band;
+    struct v9x_gf108_blt part;
+    v9x_u32 scratch_pitch;
+    DWORD passes;
+    DWORD index;
+
+    for (index = 0ul;
+         v9x_ga102_band(blt, V9X_GF108_SCRATCH_BYTES, index, &band,
+                        &scratch_pitch) != V9X_FALSE; ++index) {
+        part = band;
+        part.dest = V9X_GF108_REGION_START + V9X_GF108_REGION_SCRATCH;
+        part.dest_pitch = scratch_pitch;
+        passes = v9x_gf108_2d_passes(&part, V9X_TRUE);
+        if (passes == 0ul || v9x_gf108_room(1) != V9X_BLT_DONE ||
+            v9x_gf108_send_passes(&part, V9X_TRUE, passes) != V9X_BLT_DONE) {
+            return V9X_BLT_DECLINED;
+        }
+        part = band;
+        part.source = V9X_GF108_REGION_START + V9X_GF108_REGION_SCRATCH;
+        part.source_pitch = scratch_pitch;
+        passes = v9x_gf108_2d_passes(&part, V9X_TRUE);
+        if (passes == 0ul || v9x_gf108_room(1) != V9X_BLT_DONE ||
+            v9x_gf108_send_passes(&part, V9X_TRUE, passes) != V9X_BLT_DONE) {
+            return V9X_BLT_DECLINED;
+        }
+    }
+    return index != 0ul ? V9X_BLT_DONE : V9X_BLT_DECLINED;
 }
 
 static int v9x_gf108_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
@@ -823,12 +1067,10 @@ static int v9x_gf108_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
                           int wait)
 {
     struct v9x_gf108_blt blt;
-    struct v9x_gf108_blt band;
-    v9x_u32 words[V9X_GF108_PUSH_MAX_WORDS];
-    v9x_u32 scratch_pitch;
+    v9x_u32 words[V9X_GF108_WORDS];
     DWORD count;
-    DWORD index;
-    int room;
+    DWORD passes = 0ul;
+    int result;
 
     if (data == 0 || !v9x_gf108_validate() ||
         !v9x_gf108_place(data->lpDDSrcSurface, source_offset, data->rSrc,
@@ -838,42 +1080,43 @@ static int v9x_gf108_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
                          &blt.dest_pitch)) {
         return V9X_BLT_DECLINED;
     }
-    if (!v9x_gf108_units_hold() && !v9x_gf108_restart()) {
-        return V9X_BLT_DECLINED;
-    }
+    /* The core has checked that the rectangles are the same size. */
     blt.width = (DWORD)(data->rSrc[2] - data->rSrc[0]);
     blt.height = (DWORD)(data->rSrc[3] - data->rSrc[1]);
     blt.bytes_per_pixel = bytes_per_pixel;
     blt.colour = 0ul;
-    /* The core has checked that the rectangles are the same size. */
-    room = v9x_gf108_room(wait);
-    if (room != V9X_BLT_DONE) {
-        return room;
+    v9x_gf108_2d_widen(&blt, V9X_TRUE);
+    count = v9x_gf108_whole_words(words, data, source_offset,
+                                  destination_offset, bytes_per_pixel,
+                                  &blt);
+    if (count != 0ul && source_offset != destination_offset &&
+        v9x_ga102_blt_overlaps(&blt) != V9X_FALSE) {
+        /* Two surfaces over the same memory: whether the class sees that
+         * was not tried. */
+        count = 0ul;
     }
-
-    if (v9x_ga102_blt_overlaps(&blt) == V9X_FALSE) {
-        count = v9x_gf108_push_copy(words, &blt, V9X_GF108_REGION_START +
-                                    V9X_GF108_SEMAPHORE,
-                                    v9x_gf108_serial + 1ul);
-        if (count == 0ul) {
+    if (count == 0ul && v9x_ga102_blt_overlaps(&blt) == V9X_FALSE) {
+        passes = v9x_gf108_2d_passes(&blt, V9X_TRUE);
+        if (passes == 0ul) {
             return V9X_BLT_DECLINED;
         }
-        v9x_gf108_submit(words, count);
-        v9x_present_note_submission();
-        return V9X_BLT_DONE;
+    }
+    result = v9x_gf108_open(wait);
+    if (result != V9X_BLT_DONE) {
+        return result;
     }
 
-    for (index = 0ul;
-         v9x_ga102_band(&blt, V9X_GF108_SCRATCH_BYTES, index, &band,
-                        &scratch_pitch) != V9X_FALSE; ++index) {
-        count = v9x_gf108_band_words(words, &band, scratch_pitch);
-        v9x_gf108_submit(words, count);
+    if (count != 0ul) {
+        v9x_gf108_send(words, count);
+    } else if (passes != 0ul) {
+        result = v9x_gf108_send_passes(&blt, V9X_TRUE, passes);
+    } else {
+        result = v9x_gf108_copy_bands(&blt);
     }
-    if (index == 0ul) {
-        return V9X_BLT_DECLINED;
+    if (result == V9X_BLT_DONE) {
+        v9x_present_note_submission();
     }
-    v9x_present_note_submission();
-    return V9X_BLT_DONE;
+    return result;
 }
 
 const V9X_ENGINE32_OPS v9x_engine32_gf108 = {
@@ -883,5 +1126,6 @@ const V9X_ENGINE32_OPS v9x_engine32_gf108 = {
     v9x_gf108_can_blt,
     v9x_gf108_wait_idle,
     v9x_gf108_fill,
-    v9x_gf108_copy
+    v9x_gf108_copy,
+    V9X_GF108_2D_DEST_ALIGN
 };
