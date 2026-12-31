@@ -58,3 +58,9 @@ FX-6300 with an HD 5450
 ([record](../decisions/2026-12-31-amd-shadow-write.md)). Not run on M-P2BQPT yet. Its
 owner reports the monitor receiving 1280x1024 with the desktop at 1280x960, as the
 record of 2026-12-30 worked out from the BIOS.
+
+## 2026-12-31: run on M-P2BQPT
+
+1600x1200 is right, by the owner's eye. 1920x1080 has a dark border and smaller 4:3
+sizes are stretched inside it, so this stays open
+([record](../decisions/2026-12-31-route-m-hd7570-4k-run.md)).

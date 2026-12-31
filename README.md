@@ -464,7 +464,9 @@ New in 1.0.0:
 - **Radeon HD 5000 to HD 7000 on a 4K or 2560x1440 monitor, on Intel boards of the
   Ivy Bridge, Haswell, GM965 or G33 generation, and from 1.15.0 with AMD processors
   from the Athlon 64 to the FX:** 1.14.0 adds sizes by changing the timings in
-  the BIOS's copy in memory, at the second start. This has not run on such a monitor. If the
+  the BIOS's copy in memory, at the second start. On an HD 7570 1600x1200 is right, 1920x1080
+  has a dark border, and smaller 4:3 sizes are stretched wide inside it
+  ([record](docs/decisions/2026-12-31-route-m-hd7570-4k-run.md)). If the
   screen stays dark after the second start, `RECOVER.TXT` in the package has the way
   back
   ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
