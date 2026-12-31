@@ -1370,6 +1370,18 @@ static void test_vertex_draw(void)
     CHECK(once(&push, 0ul, 0x0d78ul) == 77ul);
     CHECK(once(&push, 0ul, 0x1618ul) == 1ul);
     CHECK(first_of(&push, 0ul, 0x193cul) == 0x101bul);
+    /* No user clip planes, and the switch not touched; three, on for the
+     * draw and off after it. */
+    (void)value_of(&push, 0ul, 0x1510ul, &times);
+    CHECK(times == 0ul);
+    fetch.planes = 3ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_VERTEX_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw_fetched(&push, &state, &parts, &fetch,
+                                          &vertex, &pixel) == V9X_STATUS_OK);
+    CHECK(first_of(&push, 0ul, 0x1510ul) == 7ul);
+    CHECK(value_of(&push, 0ul, 0x1510ul, &times) == 0ul && times == 2ul);
+    CHECK(first_of(&push, 0ul, 0x1940ul) == 0ul);
+    fetch.planes = 0ul;
     CHECK(value_of(&push, 0ul, 0x1918ul, &times) == 0ul);
     (void)value_of(&push, 0ul, 0x17e0ul, &times);
     CHECK(times == 0ul);

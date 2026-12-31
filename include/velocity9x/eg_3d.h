@@ -680,6 +680,10 @@ struct v9x_eg_3d_vertex {
     v9x_u32 count;              /* vertices, or indices */
     v9x_u32 indexed;            /* nonzero: 16-bit ones, at index_gpu */
     v9x_u32 index_gpu;
+    /* User clip planes, 6 at most, each as floats' bits in clip space:
+     * what gives less than 0 against one is cut, z_clip or not. */
+    v9x_u32 planes;
+    v9x_u32 plane[6][4];
 };
 /* After v9x_eg_3d_build_ps11, with the same state and ps11.
  * INVALID_ARGUMENT, with nothing written, for what the hardware cannot

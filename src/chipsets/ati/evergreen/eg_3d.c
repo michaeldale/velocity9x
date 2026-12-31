@@ -2043,6 +2043,11 @@ v9x_status v9x_eg_3d_build_ps11(const struct v9x_eg_3d_state *state,
  * state sets, is clear. */
 #define EG_CLIP_DIRECT3D            0x01080000ul
 #define EG_CLIP_NO_Z                0x0c000000ul
+/* The user clip planes, X Y Z W each, and UCP_ENA_n (PA_CL_CLIP_CNTL bit
+ * n): the card cuts where the position times the plane is below 0. Linux's
+ * reg_srcs/evergreen; r600g uses them so (evergreen_state.c). */
+#define EG_PA_CL_UCP_0_X            0x285bcul
+#define EG_CLIP_PLANES              6ul
 /* PA_CL_VTE_CNTL: the six scales and offsets, and VTX_W0_FMT, the
  * position's w being w and not one over it. */
 #define EG_VTE_VIEWPORT             0x0000043ful
@@ -2069,7 +2074,8 @@ v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
         vertex->primitive < V9X_EG_PRIM_LINE_LIST ||
         vertex->primitive > V9X_EG_PRIM_TRIANGLE_STRIP ||
         (vertex->indexed != 0ul && (vertex->index_gpu & 1ul) != 0ul) ||
-        (vertex->constants_gpu & (V9X_EG_CONSTANTS_ALIGN - 1ul)) != 0ul) {
+        (vertex->constants_gpu & (V9X_EG_CONSTANTS_ALIGN - 1ul)) != 0ul ||
+        vertex->planes > EG_CLIP_PLANES) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     for (n = 0ul; n < V9X_EG_VERTEX_BUFFERS; ++n) {
@@ -2106,8 +2112,13 @@ v9x_status v9x_eg_3d_build_vertex(const struct v9x_eg_3d_state *state,
     v9x_eg_pm4_set_context(stream, EG_PA_SC_VPORT_ZMIN_0, vertex->z_range,
                            2ul);
     v9x_eg_pm4_set_context1(stream, EG_PA_CL_VTE_CNTL, EG_VTE_VIEWPORT);
+    if (vertex->planes != 0ul) {
+        v9x_eg_pm4_set_context(stream, EG_PA_CL_UCP_0_X, vertex->plane[0],
+                               vertex->planes * 4ul);
+    }
     v9x_eg_pm4_set_context1(stream, EG_PA_CL_CLIP_CNTL, EG_CLIP_DIRECT3D |
-                            (vertex->z_clip != 0ul ? 0ul : EG_CLIP_NO_Z));
+                            (vertex->z_clip != 0ul ? 0ul : EG_CLIP_NO_Z) |
+                            ((1ul << vertex->planes) - 1ul));
     v9x_eg_pm4_set_context1(stream, EG_PA_SU_SC_MODE_CNTL,
                             (state->poly_offset != 0ul ?
                              EG_SC_MODE_POLY_OFFSET : EG_SC_MODE_DEFAULT) |

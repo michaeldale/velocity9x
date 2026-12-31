@@ -28,12 +28,19 @@
  * Constant buffer 0, rows of four words: the constants up to the last the
  * program can read, then its figures: 1 / the viewport's width and height and
  * the least and the most size of a point; the size of a point whose shader
- * gives none, and table fog's a and b.
+ * gives none, and table fog's a and b. Then the user clip planes, a row each,
+ * which the caller writes (info->planes).
  */
 #define V9X_GA102_VS_FIGURES         2ul
 #define V9X_GA102_VS_FIGURE_WORDS    7ul
+#define V9X_GA102_VS_PLANES          6ul
 #define V9X_GA102_VS_TABLE_WORDS \
-    ((V9X_GA102_VS_CONSTANTS + V9X_GA102_VS_FIGURES) * 4ul)
+    ((V9X_GA102_VS_CONSTANTS + V9X_GA102_VS_FIGURES + \
+      V9X_GA102_VS_PLANES) * 4ul)
+/* Where the chip takes the vertex's distance to plane 0, plane 1's a word on:
+ * NVIDIA's system attribute for clip distances (nouveau's nvc0_program.c,
+ * TGSI_SEMANTIC_CLIPDIST). */
+#define V9X_GA102_VS_ATTR_DISTANCE   0x2c0ul
 
 struct v9x_ga102_vs_desc {
     v9x_u32 defaulted;      /* bit n: v_n has no element: (0, 0, 0, 1) */
@@ -48,6 +55,9 @@ struct v9x_ga102_vs_desc {
     v9x_u32 from;
     /* V9X_GA102_VS_GIVE_*: 0 for the eleven varyings above. */
     v9x_u32 give;
+    /* How many user clip planes, in clip space, V9X_GA102_VS_PLANES at most.
+     * A point's are its centre's, so it is kept or cut whole. */
+    v9x_u32 planes;
 };
 
 #define V9X_GA102_VS_FROM_SAME       0x76543210ul
@@ -74,6 +84,7 @@ struct v9x_ga102_vs_info {
     v9x_u32 rows;           /* the table's, at least one */
     v9x_u32 figures;        /* the row they start at, or rows for none */
     v9x_u32 corner;         /* a point's attribute, or NO_CORNER */
+    v9x_u32 planes;         /* the row the clip planes start at */
 };
 
 /* V9X_STATUS_UNSUPPORTED for a program it does not take, or a point's that
@@ -85,7 +96,8 @@ v9x_status v9x_ga102_vs_build(v9x_u32 *words, v9x_u32 max,
                               struct v9x_ga102_program *out);
 
 /* The table's info->rows: the application's c_count constants as float bits
- * (zero after), the program's def over them, then the figures. */
+ * (zero after), the program's def over them, then the figures. The planes'
+ * rows, from info->planes, are left zero. */
 void v9x_ga102_vs_constants(const V9X_SM_PROGRAM *program,
                             const struct v9x_ga102_vs_info *info,
                             const v9x_u32 (*c)[4], v9x_u32 c_count,

@@ -66,6 +66,19 @@ build identifier so exact guest-tested binaries remain traceable.
   and Half-Life draws right in OpenGL. Games that prefer Glide, such as Mortal Kombat 4 and
   Tarzan, now use it here
   ([record](docs/decisions/2026-12-31-ga102-opengl-and-glide.md)).
+- **Every package, on a processor with SSE4.1: Direct3D 8 and 9 games no longer stop for
+  seconds when they take a picture of the screen.** Max Payne did at 1920x1080 on an RTX
+  3080. The call took 2.4 seconds there and takes 0.1. Measured on that card with a test
+  program ([record](docs/issues/2027-01-01-max-payne-front-buffer-freeze.md)).
+- **`nvidia` package, GeForce RTX 3080: water in Half-Life 2: Episode Two is there, and
+  reflects.** The driver told the game that the card has no user clip planes; DirectX 9
+  programs get six, cut on the card. Seen in one saved game
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md)).
+- **`ati` package, HD 5000 and later cards that run DirectX 9 vertex shaders: user clip
+  planes.** Games built on Half-Life 2's engine would have lost their water's
+  reflections there as on the RTX 3080 above. The cutting is exact on a Radeon HD 5450
+  and an HP t630; no such game has been run on a Radeon
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md#the-radeons)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

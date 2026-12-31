@@ -18870,6 +18870,17 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     }
     vs->cull = context->cull_mode;
     vs->z_clip = context->clipping;
+    /* at is 1 for the fixed function, whose planes are the world's. From
+     * the vertex processing state, where this draw's programs come from:
+     * context->tnl is only an engine's with DirectX 7 T&L, so GCN and
+     * TeraScale have none (V9XD9 HwVs9Case5 uncut, t630 boot 144). */
+    vs->planes = 0ul;
+    if (ops->limits != 0 &&
+        (ops->limits->dx9_features & V9X_D3D_DX9_CLIP_PLANES) != 0ul &&
+        context->vp != 0 && context->pid == GetCurrentProcessId()) {
+        vs->planes = v9x_d3d_tnl_clip_planes(
+            &((const V9X_VP_STATE *)context->vp)->tnl, at == 0ul, vs->plane);
+    }
     /* Points: each two triangles, placed by the VS. Their size is
      * POINTSIZE (or oPts), held to POINTSIZE_MIN and to POINTSIZE_MAX no
      * larger than the caps' MaxPointSize (v9x_dp2_point_size's rule);
@@ -21870,6 +21881,12 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
                 caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
                 caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
+                if (ops->limits != 0 &&
+                    (ops->limits->dx9_features & V9X_D3D_DX9_CLIP_PLANES) !=
+                        0ul) {
+                    caps.dx8.MaxUserClipPlanes =
+                        (DWORD)V9X_D3D_TNL_CLIP_PLANES;
+                }
                 tail->VS20Caps = 0ul;
                 tail->VS20DynamicFlowControlDepth = 0ul;
                 tail->VS20NumTemps = V9X_D3D_CAPS9_VS20_TEMPS;

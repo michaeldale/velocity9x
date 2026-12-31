@@ -959,6 +959,10 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 /* Fail, zfail, pass, compare; the reference, its mask, the write mask. */
 #define V9X_GA102_D3D_STENCIL_OPS          0x1384ul
 #define V9X_GA102_D3D_ZETA_SELECT          0x1538ul
+/* A bit a clip distance (clc797.h's SET_USER_CLIP_ENABLE); and whether each
+ * cuts, 0, or drops a triangle whole. */
+#define V9X_GA102_D3D_USER_CLIP            0x1510ul
+#define V9X_GA102_D3D_USER_CLIP_OP         0x1940ul
 #define V9X_GA102_D3D_SLOPE_DEPTH_BIAS     0x156cul
 #define V9X_GA102_D3D_TWO_SIDED_STENCIL    0x1594ul
 #define V9X_GA102_D3D_BACK_STENCIL_OPS     0x1598ul
@@ -1516,6 +1520,11 @@ static void v9x_ga102_d3d_push_viewport(
     } else {
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);
     }
+    if (fetch->planes != 0ul) {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP_OP, 0ul);
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP,
+                          (1ul << fetch->planes) - 1ul);
+    }
     /* The first corner's flat colours, a fan's being its middle one. */
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_PROVOKING_VERTEX, 0ul);
     run[0] = V9X_GA102_D3D_FLOAT_ONE;
@@ -1573,6 +1582,9 @@ static void v9x_ga102_d3d_push_unfetch(
 
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLIP_CONTROL,
                       V9X_GA102_D3D_CLIP_PLAIN);
+    if (fetch->planes != 0ul) {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP, 0ul);
+    }
     if (fetch->cull == V9X_GA102_D3D_CULL_CW ||
         fetch->cull == V9X_GA102_D3D_CULL_CCW) {
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);

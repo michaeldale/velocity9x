@@ -959,6 +959,12 @@ typedef struct v9x_d3d_engine_limits {
  * stage on one is drawn by the stages' own program, as one on a cube is.
  * Set where the fixed-function draw reads a volume as a flat map. */
 #define V9X_D3D_DX9_VOLUME_STAGES 0x00000100ul
+/* CLIP_PLANES: draw_shader9_vs cuts to the planes of its V9X_D3D_VS9;
+ * claims MaxUserClipPlanes 6. Told of none, Half-Life 2's engine cuts at
+ * the water by bending the projection's depth instead, and its water
+ * shader takes that depth for a distance: no reflections, no waves
+ * (docs\issues\2027-01-01-episode-two-water-invisible.md). */
+#define V9X_D3D_DX9_CLIP_PLANES 0x00000200ul
 #define V9X_D3D_DX9_PS30_LIST \
     (V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER | \
      V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME | \
@@ -1552,6 +1558,11 @@ typedef struct v9x_d3d_vs9 {
      * none. */
     DWORD fog;
     float fog_fig[2];
+    /* APPENDED: user clip planes, in clip space and enabled ones only, for
+     * an engine with V9X_D3D_DX9_CLIP_PLANES; what gives less than 0
+     * against one is cut. 0 on any other. */
+    DWORD planes;
+    float plane[6][4];
 } V9X_D3D_VS9;
 
 #define V9X_D3D_VS9_POINTS    1ul

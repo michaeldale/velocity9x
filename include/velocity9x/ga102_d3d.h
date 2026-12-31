@@ -384,6 +384,8 @@ struct v9x_ga102_d3d_fetch {
     v9x_u32 z_max;
     v9x_u32 z_clip;          /* what lies past them is cut, not held */
     v9x_u32 cull;            /* V9X_GA102_D3D_CULL_* */
+    /* How many clip distances the vertex program gives, each cutting. */
+    v9x_u32 planes;
 };
 
 /* The most words it writes. */
