@@ -1,7 +1,7 @@
 /*
  * Runs GFCH.VXD's own op executor on the build machine, assembled with
  * GF_HOST, against plain memory in place of the card: BAR0 as 16 MiB, the
- * window as 4 MiB with a guard on each side. It shows which offsets the
+ * window as 8 MiB with a guard on each side. It shows which offsets the
  * object code accepts, that refused ops touch nothing, and that a wait that
  * runs out ends its list. Finding and mapping the card are not covered.
  *
@@ -15,6 +15,7 @@
 
 extern void __cdecl GfHostRun(void *mmio, void *window, void *request);
 extern struct v9x_gfch_result __cdecl GfHostResult;
+extern v9x_u32 __cdecl GfHostEnable;
 
 #define MMIO_BYTES  0x01000000ul
 #define GUARD_BYTES 0x00010000ul
@@ -85,7 +86,9 @@ static void test_registers(void)
         0x002628ul, 0x04010cul, 0x100c80ul, 0x104010ul, 0x104184ul,
         0x1041c4ul, 0x132000ul, 0x137100ul, 0x1373f0ul, 0x610024ul,
         0x610200ul, 0x614004ul, 0x6194e8ul, 0x6ffffcul, 0x800000ul,
-        0xfffffcul, 0x01000000ul, 0xfffffffcul, 0x000205ul
+        0xfffffcul, 0x01000000ul, 0xfffffffcul, 0x000205ul,
+        0x000264ul, 0x022430ul, 0x100800ul, 0x121c74ul, 0x17e8d8ul,
+        0x3ffffcul, 0x420000ul, 0x4ffffcul, 0x508000ul
     };
     v9x_u32 at;
     v9x_u32 index;
@@ -103,11 +106,16 @@ static void test_registers(void)
         CHECK(!one(V9X_OP_MMIO_WRITE, never[index], 1ul, 0ul));
     }
     for (at = SWEEP_BYTES; at < MMIO_BYTES; at += 0x1000ul) {
-        index = at >= 0x700000ul && at < 0x800000ul;
+        index = (at >= 0x700000ul && at < 0x800000ul) ||
+                (at >= 0x400000ul && at < 0x420000ul) ||
+                (at >= 0x500000ul && at < 0x508000ul);
         CHECK(one(V9X_OP_MMIO_WRITE, at, 1ul, 0ul) == (int)index);
         CHECK(one(V9X_OP_MMIO_READ, at, 0ul, 0ul) == (int)index);
     }
     CHECK(one(V9X_OP_MMIO_WRITE, 0x7ffffcul, 1ul, 0ul));
+    CHECK(one(V9X_OP_MMIO_WRITE, 0x409504ul, 1ul, 0ul));
+    CHECK(!one(V9X_OP_MMIO_READ, 0x409504ul, 0ul, 0ul));
+    CHECK(one(V9X_OP_MMIO_READ, 0x409508ul, 0ul, 0ul));
 }
 
 static void test_enable(void)
@@ -124,13 +132,23 @@ static void test_enable(void)
     CHECK(!one(V9X_OP_ENABLE, 0x2000ul, 0x2000ul, 0ul));
     CHECK(!one(V9X_OP_ENABLE, 0x40000040ul, 0ul, 0ul));
     CHECK(mmio[0x200u / 4u] == 0xe011213dul);
+    /* What was off at first may be switched on and off again; what was
+     * on, never. */
+    GfHostEnable = 0xe011213dul;
+    CHECK(one(V9X_OP_ENABLE, ~0xe011213dul, 0xfffffffful, 0ul));
+    CHECK(mmio[0x200u / 4u] == 0xfffffffful);
+    CHECK(!one(V9X_OP_ENABLE, 0x40000000ul, 0ul, 0ul));
+    CHECK(!one(V9X_OP_ENABLE, 0x00000001ul, 0ul, 0ul));
+    CHECK(one(V9X_OP_ENABLE, ~0xe011213dul, 0ul, 0ul));
+    CHECK(mmio[0x200u / 4u] == 0xe011213dul);
+    GfHostEnable = 0xfffffffful;
 }
 
 static void test_table(void)
 {
     CHECK(one(V9X_OP_BAR1_TABLE, 1ul, 0x100000ul, 0ul));
     CHECK(mmio[0x1704u / 4u] == 0x80006100ul);
-    CHECK(!one(V9X_OP_BAR1_TABLE, 1ul, 0x400000ul, 0ul));
+    CHECK(!one(V9X_OP_BAR1_TABLE, 1ul, V9X_WINDOW_BYTES, 0ul));
     CHECK(!one(V9X_OP_BAR1_TABLE, 1ul, 0x100004ul, 0ul));
     CHECK(!one(V9X_OP_BAR1_TABLE, 2ul, 0x100000ul, 0ul));
     CHECK(mmio[0x1704u / 4u] == 0x80006100ul);

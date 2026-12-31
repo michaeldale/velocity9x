@@ -17,17 +17,20 @@
 ;     tables are laid out for.
 ; All four are as the register probe read them on this card
 ; (docs\decisions\2026-12-27-gf108-register-probe.md). It maps all of BAR0
-; and a 4 MiB window of BAR1 at + 96 MiB. The display driver uses BAR1's
+; and an 8 MiB window of BAR1 at + 96 MiB. The display driver uses BAR1's
 ; first 64 MiB.
 ;
 ;   MMIO read32    - the status and state registers in GFReadWindows.
 ;   MMIO write32   - the registers nouveau's gf100_fifo_init, channel and
 ;                    runlist code (fifo\gf100.c), falcon loader
 ;                    (engine\falcon.c), page table flush (mmu\vmmgf100.c)
-;                    and BAR flush write, and PRAMIN; nothing else. No
-;                    interrupt enable is writable.
+;                    and BAR flush write, and PRAMIN; for Phase 4 the
+;                    graphics engine's own registers and the two others
+;                    its start-up writes; nothing else. The master
+;                    interrupt enable is not writable.
 ;   engine enable  - 000200h, bits 6 (copy engine 0), 8 (host unit) and 12
-;                    (graphics) alone, by an op that keeps every other bit.
+;                    (graphics), and any that was off when this VxD first
+;                    saw the card, by an op that keeps every other bit.
 ;   BAR1's table  - 001704h, off, or on with an instance block inside the
 ;                    window; the caller chooses only which page of it.
 ;   MMIO stream    - a run of dwords to or from the microcontroller's two
@@ -93,7 +96,7 @@ GF_MMIO_BYTES           equ 01000000h
 GF_MMIO_ALIGN           equ 00ffffffh
 GF_BAR1_ALIGN           equ 07ffffffh
 GF_WINDOW_OFFSET        equ 06000000h
-GF_WINDOW_BYTES         equ 00400000h
+GF_WINDOW_BYTES         equ 00800000h
 GF_BOOT_CHIPSET_MASK    equ 1ff00000h
 GF_BOOT_CHIPSET_GF108   equ 0c100000h
 ; What the register probe read, required again before anything is written.
@@ -159,6 +162,7 @@ GFReadWindows label dword
     dd 000100h, 000104h ; PMC_INTR
     dd 000140h, 000144h ; PMC_INTR_EN
     dd 000200h, 000208h ; engine and host unit enables
+    dd 000260h, 000264h ; held at 0 while graphics is set up
     dd 001700h, 00171ch ; PRAMIN window, BAR tables
     dd 002100h, 002104h ; PFIFO interrupts
     dd 002140h, 002144h
@@ -180,10 +184,12 @@ GFReadWindows label dword
     dd 003000h, 003010h ; channels 0 and 1
     dd 009400h, 009404h ; PTIMER time
     dd 009410h, 009414h
+    dd 022430h, 022438h ; the most clusters and shader units
     dd 040000h, 040150h ; host unit 0
     dd 042040h, 042150h ; host unit 1
     dd 044040h, 044150h ; host unit 2
     dd 070000h, 070004h ; BAR flush
+    dd 100800h, 100804h ; memory partitions
     dd 100c80h, 100c84h ; MMU control
     dd 100cb8h, 100cc0h ; page table flush
     dd 104000h, 104064h ; copy engine 0: interrupts, errors, channel
@@ -191,7 +197,16 @@ GFReadWindows label dword
     dd 104100h, 104130h ; its processor: control, sizes, version
     dd 104180h, 10418ch ; code upload
     dd 1041c0h, 1041c8h ; data upload
+    dd 121c4ch, 121c50h ; register ring command
     dd 121c58h, 121c60h ; register ring errors
+    dd 121c70h, 121c7ch ; its hubs, memory partitions and clusters
+    dd 122120h, 12212ch ; the access that failed: hub, partition, cluster
+    dd 124120h, 12412ch
+    dd 128120h, 12812ch
+    dd 17e91ch, 17e920h ; second-level cache, ways
+    dd 400000h, 409504h ; graphics: shared, ROPs, all clusters, but not
+    dd 409508h, 420000h ; 409504h, whose read stops FECS answering
+    dd 500000h, 508000h ; graphics: cluster 0
     dd 700000h, 800000h ; PRAMIN, the GPU's own view of video memory
 GF_READ_WINDOW_COUNT    equ ($ - GFReadWindows) / 8
 
@@ -199,6 +214,7 @@ GF_READ_WINDOW_COUNT    equ ($ - GFReadWindows) / 8
 ; GF_OP_ENABLE.
 GFWriteWindows label dword
     dd 000204h, 000208h ; host unit enables
+    dd 000260h, 000264h ; held at 0 while graphics is set up
     dd 001700h, 001704h ; PRAMIN window, put back by the EXE
     dd 002100h, 002104h ; PFIFO interrupts, acknowledged
     dd 002200h, 002220h ; PFIFO control, host units, assignment
@@ -223,6 +239,10 @@ GFWriteWindows label dword
     dd 104180h, 104184h ; code upload address
     dd 104188h, 10418ch ; code upload tag
     dd 1041c0h, 1041c4h ; data upload address
+    dd 121c4ch, 121c50h ; ring errors, acknowledged (privring\gf100.c)
+    dd 17e91ch, 17e920h ; second-level cache, ways (gr\ctxgf100.c)
+    dd 400000h, 420000h ; graphics (gr\gf100.c, ctxgf100.c)
+    dd 500000h, 508000h ; its cluster 0
     dd 700000h, 800000h ; PRAMIN; the EXE keeps to the window's memory
 GF_WRITE_WINDOW_COUNT   equ ($ - GFWriteWindows) / 8
 
@@ -253,6 +273,13 @@ GFConfig     dd 0
 GFMmio       dd 0
 GFWindow     dd 0
 GFTimedOut   dd 0
+; 000200h as this VxD found it: what was on then is not its to switch,
+; the three of GF_ENABLE_MASK apart.
+IFDEF GF_HOST
+public _GfHostEnable
+_GfHostEnable label dword
+ENDIF
+GFEnableFirst dd 0ffffffffh
 GFData       dd 0
 GFDataCount  dd 0
 VxD_LOCKED_DATA_ENDS
@@ -386,6 +413,9 @@ BeginProc GF_Map
     jnz     GF_Map_Paged
     test    dword ptr [eax+GF_MMU_CONTROL], GF_MMU_LARGE_64K
     jz      GF_Map_Bad_State
+
+    mov     edx, [eax+GF_ENABLE]
+    mov     GFEnableFirst, edx
 
     add     edi, GF_WINDOW_OFFSET
     VMMcall _MapPhysToLinear,<edi,GF_WINDOW_BYTES,0>
@@ -654,7 +684,9 @@ GF_Exec_Not_Wait_Vram:
     jne     short GF_Exec_Not_Enable
     test    edx, edx
     jz      GF_Exec_Refused
-    test    edx, NOT GF_ENABLE_MASK
+    mov     eax, GFEnableFirst
+    and     eax, NOT GF_ENABLE_MASK
+    test    edx, eax
     jnz     GF_Exec_Refused
     mov     ecx, [esi+8]
     and     ecx, edx

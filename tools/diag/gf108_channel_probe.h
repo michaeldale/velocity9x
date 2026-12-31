@@ -7,6 +7,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/gf108_chan.h"
+#include "velocity9x/gf108_gr.h"
 
 #define V9X_GFCH_MAGIC       0x48434647ul
 #define V9X_GFCH_RUN         1u
@@ -48,7 +49,7 @@
  * driver's layout instead. */
 #ifndef V9X_WINDOW_VRAM
 #define V9X_WINDOW_VRAM      0x06000000ul
-#define V9X_WINDOW_BYTES     0x00400000ul
+#define V9X_WINDOW_BYTES     0x00800000ul
 #define V9X_REGION_AT        0x00000000ul
 #endif
 
@@ -130,6 +131,8 @@ struct v9x_gfch_result {
 #define V9X_MODEL_DOORBELL   2ul /* GP_PUT is never noticed */
 #define V9X_MODEL_WRITES     3ul /* registers ignore the CPU */
 #define V9X_MODEL_STRAY      4ul /* a copy writes one byte too many */
+#define V9X_MODEL_FECS       5ul /* graphics' controller never answers */
+#define V9X_MODEL_STATE      6ul /* the saved state has a wrong word */
 
 /* Runs request as GFCH.VXD would, against a card made of plain memory that
  * walks the runlist, the page directory and the ring itself. */

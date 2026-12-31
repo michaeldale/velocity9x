@@ -174,6 +174,21 @@ from the first run.
 Gate: FECS reports its context size; V9XDDP completes with exact fill,
 copy and overlap pixels; the desktop runs an hour.
 
+**The engine ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-graphics-engine.md)), from
+`V9XGFCH.EXE /2d`: FECS reports 89,088 bytes, and fills and copies are
+exact, overlapping ones included. What it changes for the driver:
+
+- `000200h` bit 27 goes on with bit 12.
+- One engine for both: it is faster than the copy engine, and its fills
+  beat the CPU's, so the copy engine is no longer needed.
+- Overlapping copies need no second buffer.
+- It needs up to 1.5 MiB more video memory for its state and buffers, the
+  probe's layout, which is roomy.
+
+Left of this phase: the HAL on this engine, then GDI, then the gate's
+V9XDDP and an hour of desktop.
+
 ### Phase 5: Direct3D 7, then pixel shader 1.1 and DirectX 8
 
 - Class 9197h: render target, depth, viewport, blend, textures.
@@ -197,7 +212,8 @@ native-modes plan.
   machine. Phases 3 and 4 will produce some. The owner's agreement to
   that is needed before Phase 3, not assumed from the VBE test.
 - The relay link is slow, so builds should carry several checks per boot.
-- The microcode is GF100's, run by nouveau on GF108. Not tried by us.
+- The microcode is GF100's, run by nouveau on GF108. Both kinds, the copy
+  engine's and graphics', run on this card (2026-12-31).
 - Taking over BAR3's table can blank the screen: the BIOS framebuffer is
   inside that window. Phase 3 should leave BAR3 alone and move the
   desktop to BAR1 only once BAR1 is proven.
