@@ -293,15 +293,14 @@
             ClockDetector = 'nvidia-gf108-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
             # Fermi: DirectDraw's fills and copies on the graphics engine,
-            # with nouveau's microcode (eng_gf108.c; NOTICES.TXT). No
-            # Direct3D yet (docs\plans\nvidia-gf108-gt630.md). Flips go
-            # through the
-            # GT218's VGA start address (eng_nv50.c), and GDI draws in the
-            # screen shadow.
+            # with nouveau's microcode (eng_gf108.c; NOTICES.TXT), and
+            # Direct3D 8 beside them (d3d_gf108.c, docs\plans\
+            # nvidia-gf108-gt630.md). Flips go through the GT218's VGA start
+            # address (eng_nv50.c), and GDI draws in the screen shadow.
             Acceleration = 'directdraw-fill-copy'
-            Direct3D = 'not-advertised'
+            Direct3D = 'hardware-fermi-gr'
             EngineType = 'GF100'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 14680064
 

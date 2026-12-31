@@ -221,6 +221,11 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
         'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
         'src\chipsets\nvidia\gf108\gf108_2d.c',
+        # GF108 Direct3D: the GA102's builders under its names, no I/O.
+        'src\chipsets\nvidia\gf108\gf108_shader.c',
+        'src\chipsets\nvidia\gf108\gf108_3d.c',
+        'src\chipsets\nvidia\gf108\gf108_d3d.c',
+        'src\chipsets\nvidia\gf108\gf108_ps11.c',
         # Rage 128 2D engine: init, fill and copy register values, no I/O.
         'src\chipsets\ati\rage128\r128_2d.c',
         # Rage 128 3D: CCE state and primitive packet streams, no I/O.
@@ -712,6 +717,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_nv50_chan.c',
         'tests\host\test_gf108_chan.c',
         'tests\host\test_gf108_gr.c',
+        'tests\host\gf108_sh_sim.c',
+        'tests\host\test_gf108_d3d.c',
+        'tests\host\test_gf108_ps11.c',
         'tests\host\test_ga102_chan.c',
         'tests\host\ga102_sh_sim.c',
         'tests\host\test_ga102_shader.c',

@@ -4098,6 +4098,11 @@ static void v9x_withhold_caps(V9X_DD_SHARED *shared)
     DWORD withheld = ops != 0 && ops->caps_withheld != 0 ?
                      ops->caps_withheld() : 0ul;
 
+    /* The GT 630's engine, given up, leaves no table to ask. Nor is there
+     * one before the 16-bit side has mapped it, which takes nothing away. */
+    if (ops == 0 && v9x_gf108_failed()) {
+        withheld = V9X_DD_ENGINE_CAP_D3D;
+    }
     if ((shared->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D_SOFTWARE) !=
         0ul) {
         shared->caps_withheld = 0ul;
