@@ -10,8 +10,9 @@ param(
     [switch]$EngineTest
 )
 
-# GFCH.VXD + V9XGFCH.EXE: the GeForce GT 630 (GF108) host channel and copy
-# engine probe, Phase 3 of docs\plans\nvidia-gf108-gt630.md. Built as
+# GFCH.VXD + V9XGFCH.EXE: the GeForce GT 630 (GF108) host channel, copy
+# engine and, with /2d, graphics engine probe, Phases 3 and 4 of
+# docs\plans\nvidia-gf108-gt630.md. Built as
 # build-nv50-channel-probe.ps1 builds the GT218 one; the publisher also
 # links the channel builder and, for /selftest, a model of the card.
 
@@ -127,6 +128,7 @@ if ($EngineTest) {
                           'src\chipsets\nvidia\gf108\gf108_ce_fw.c',
                           'src\chipsets\nvidia\gf108\gf108_chan.c',
                           'src\chipsets\nvidia\gf108\gf108_fb.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
                           'src\chipsets\nvidia\ga102\ga102_chan.c')) {
         $object = Join-Path $outputDir ('test_' +
             [IO.Path]::GetFileNameWithoutExtension($source) + '.obj')
@@ -159,6 +161,10 @@ $sources = @(
     (Join-Path $repoRoot 'tools\diag\gf108_channel_model.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_ce_fw.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_chan.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_gr.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_gr_lists.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_gr_fw.c'),
+    (Join-Path $repoRoot 'src\chipsets\nvidia\gf108\gf108_2d.c'),
     (Join-Path $repoRoot 'src\chipsets\nvidia\ga102\ga102_chan.c')
 )
 $objects = @()
