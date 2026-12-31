@@ -36,3 +36,11 @@ Fixed means no `maxlevel=ignored`.
 
 Evidence: dispbench `docs/results/w9qi2be2-gma950-v9x`, run `20261230-145557`, the `.JNL`
 files.
+
+## More cards, 2026-12-31
+
+dispbench 05e7114, 640x480 at 16 bits, runs of 2026-12-31 under its `docs/results`.
+
+Now measured on more than the GMA 950: the t630, HD 4600 and VMware fail 51 of 51 through
+DirectX 9, more than here because they draw DXT cube maps too. Through DirectX 7 it is 33
+on the t630 and VMware and 51 on the HD 4600.
