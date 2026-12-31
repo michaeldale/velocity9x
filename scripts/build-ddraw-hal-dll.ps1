@@ -223,6 +223,7 @@ $sources = @(
     "src\chipsets\nvidia\gf108\gf108_d3d.c",
     "src\chipsets\nvidia\gf108\gf108_ps11.c",
     "src\chipsets\nvidia\gf108\gf108_vs.c",
+    "src\chipsets\nvidia\gf108\gf108_clk.c",
     "src\display32\d3d\d3d_gf108_map.c",
     "src\display32\d3d\d3d_gf108.c",
     # The GA102's 3D start-up at the first Direct3D use, from the owner's files:

@@ -812,6 +812,12 @@ V9xVbiosDtdKey   db 'VbiosTimingDtd', 0
 V9xVbiosLimitKey db 'VbiosTimingLimit', 0
 V9xVbiosEdidKey  db 'VbiosEdidPatch', 0
 V9xVbiosModesKey db 'VbiosPanelModes', 0
+; nv_vbios.h's five, in the order they are written.
+V9xVbiosNvPitch8Key db 'VbiosNvPitch8', 0
+V9xVbiosNvPitch16Key db 'VbiosNvPitch16', 0
+V9xVbiosNvPitch32Key db 'VbiosNvPitch32', 0
+V9xVbiosNvCrtcKey db 'VbiosNvCrtc', 0
+V9xVbiosNvSizeKey db 'VbiosNvSize', 0
 V9xVbiosLen      dd 0
 V9xVbiosApplied  dd 0
 V9xVbiosSlotMode dd 0                        ; its first VBE number, 0 for none
@@ -8747,6 +8753,9 @@ V9X_VBIOS_HEADER_BYTES equ 8
 V9X_VBIOS_TIMING_BYTES equ 20           ; atom_vesa.h V9X_ATOM_VESA_PATCH_BYTES
 V9X_VBIOS_WIDE_BYTES   equ 26           ; atom_vesa.h V9X_ATOM_VESA_DTD_PATCH_BYTES
 V9X_VBIOS_LIMIT_BYTES  equ 2            ; atom_vesa.h V9X_ATOM_VESA_LIMIT_BYTES
+V9X_VBIOS_NV_PITCH_BYTES equ 2          ; nv_vbios.h V9X_NV_VBIOS_PITCH_BYTES
+V9X_VBIOS_NV_CRTC_BYTES equ 17          ; nv_vbios.h V9X_NV_VBIOS_CRTC_BYTES
+V9X_VBIOS_NV_SIZE_BYTES equ 8           ; nv_vbios.h V9X_NV_VBIOS_SIZE_BYTES
 V9X_VBIOS_RECORD_BYTES equ 116          ; the longest: 12 + 4 x 26
 V9X_VBIOS_PAM_LOW      equ 91h
 V9X_VBIOS_PAM_HIGH     equ 92h
@@ -8871,7 +8880,9 @@ EndProc V9xMini_Hex_Dtd
 ; StandardVESA_Timing entry, through the same checks and PAM handling. Last,
 ; the two records for a monitor past a single link on a revision 1.2 table:
 ; 26 bytes of an entry, and the 2-byte width the BIOS stops at. Either is
-; harmless without the other.
+; harmless without the other. And an NVIDIA BIOS's 1440x900
+; (include\velocity9x\nv_vbios.h): three modes' pitches and the CRTC set
+; of the size they name, then the size, only once all the others are in.
 BeginProc V9xMini_Vbios_Patch
     push    ebx
     push    edi
@@ -8906,6 +8917,27 @@ V9xMini_Vbios_Panel_Done:
     call    V9xMini_Vbios_Apply
     mov     edi, OFFSET32 V9xVbiosLimitKey
     mov     ebx, V9X_VBIOS_LIMIT_BYTES
+    call    V9xMini_Vbios_Apply
+    mov     edi, OFFSET32 V9xVbiosNvPitch8Key
+    mov     ebx, V9X_VBIOS_NV_PITCH_BYTES
+    call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Patch_Done
+    mov     edi, OFFSET32 V9xVbiosNvPitch16Key
+    call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Patch_Done
+    mov     edi, OFFSET32 V9xVbiosNvPitch32Key
+    call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Patch_Done
+    mov     edi, OFFSET32 V9xVbiosNvCrtcKey
+    mov     ebx, V9X_VBIOS_NV_CRTC_BYTES
+    call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Patch_Done
+    mov     edi, OFFSET32 V9xVbiosNvSizeKey
+    mov     ebx, V9X_VBIOS_NV_SIZE_BYTES
     call    V9xMini_Vbios_Apply
 V9xMini_Vbios_Patch_Done:
     pop     edi

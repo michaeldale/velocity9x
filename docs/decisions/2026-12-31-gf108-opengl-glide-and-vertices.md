@@ -89,3 +89,4 @@ Checked before the card:
   taken from the later chip and was not measured here.
 - A person's look at the monitor.
 - The rest of Phase 6: bilinear and mipmap checks, the engine clock, 1440x900.
+  Done the same day ([record](2026-12-31-gf108-clocks-filters-and-1440x900.md)).

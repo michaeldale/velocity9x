@@ -815,6 +815,12 @@ void v9x_ati_plan_wide(const V9X_HW16_DEVICE *device)
     (void)device;
 }
 
+/* nvidia_vbios16.c's plan, which nvidia_hw16.c's hook calls on the GT 630:
+ * the same, and test_gf108_clk.c's. */
+void v9x_nvidia_plan_mode(void)
+{
+}
+
 #define v9x_hw16 v9x_hw16_ati
 #include "../../src/chipsets/ati/ati_hw16.c"
 #undef v9x_hw16

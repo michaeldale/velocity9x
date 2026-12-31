@@ -27,6 +27,11 @@
  *              same offsets through the BIOS framebuffer, to see how far
  *              BAR1 reaches. Asked for separately because an address BAR1
  *              does not map may raise a fault on the card.
+ *   /bios      also copies the card's whole BIOS image, as it keeps it in
+ *              video memory, to C:\V9XDIAG\V9XNVG.ROM. The copy at C0000h
+ *              has lost its tables after start-up, the clock levels among
+ *              them. GF108 only, and only where the PRAMIN window already
+ *              shows it: the window is not moved.
  *   /selftest  loads the VxD and checks it refuses a bad address and the
  *              host bridge. Touches no display card; for any machine.
  *
@@ -45,6 +50,7 @@
 #endif
 
 #define V9X_NVG_PATH         V9X_DIAG_PATH("V9XNVG.INI")
+#define V9X_NVG_ROM_PATH     V9X_DIAG_PATH("V9XNVG.ROM")
 #define V9X_NVG_VXD          "\\\\.\\NVGMM.VXD"
 #define V9X_NVG_MAGIC        0x3147564eul
 #define V9X_NVG_CAPTURE      1u
@@ -90,6 +96,18 @@
 #define V9X_NVG_INST_PAGE    0x0ffffffful
 #define V9X_NVG_INST_PD      0x200ul
 #define V9X_NVG_PD_DWORDS    64ul
+
+/* The BIOS image: 619F04h bit 3 on, bits 1:0 1 for video memory, 31:8 its
+ * address >> 8, or none for the last 64 KiB of the window
+ * (subdev/bios/shadowramin.c). */
+#define V9X_GF108_ROM_PLACE    0x619f04ul
+#define V9X_GF108_ROM_ON       0x00000008ul
+#define V9X_GF108_ROM_WHERE    0x00000003ul
+#define V9X_GF108_ROM_VRAM     0x00000001ul
+#define V9X_GF108_ROM_AT_PAGE  4u
+#define V9X_GF108_ROM_LAST     0xf0ul
+#define V9X_NVG_ROM_BYTES      0x10000ul
+#define V9X_NVG_ROM_SIGNATURE  0x0000aa55ul
 
 /* Registers read back for a decision or the decode. */
 #define V9X_NVG_PMC_BOOT_0     0x000000ul
@@ -221,6 +239,7 @@ static const struct v9x_nvg_run v9x_gf108_clock[] = {
     { 0x1370e0ul, 2ul, "PCLOCK_PLL_7" },
     { 0x137100ul, 1ul, "PCLOCK_PLL_SELECT" },
     { 0x137120ul, 24ul, "PCLOCK_SOURCES" },
+    { 0x137180ul, 6ul, "PCLOCK_SOURCES_HUB" },
     { 0x1371d0ul, 16ul, "PCLOCK_DIVIDERS" },
     { 0x137250ul, 16ul, "PCLOCK_OUTPUTS" },
     { 0x137300ul, 1ul, "PCLOCK_MEM_SOURCE" },
@@ -1059,6 +1078,60 @@ static void v9x_run_bar1(DWORD id)
                     V9X_NVG_VRAM_SAMPLES, 0);
 }
 
+/* The image, a page at a time, to its own file. */
+static void v9x_run_bios(void)
+{
+    static const struct v9x_nvg_run place = { V9X_GF108_ROM_PLACE, 1ul,
+                                              "PDISP_ROM_PLACE" };
+    HANDLE file;
+    DWORD word;
+    DWORD first;
+    DWORD at;
+    DWORD written;
+
+    v9x_begin_stage("Bios");
+    v9x_read_runs(0ul, &place, 1ul);
+    word = v9x_value(V9X_GF108_ROM_PLACE);
+    if (v9x_is_pri_error(word) || (word & V9X_GF108_ROM_ON) == 0ul ||
+        (word & V9X_GF108_ROM_WHERE) != V9X_GF108_ROM_VRAM) {
+        v9x_text("Stages", "Bios", "skipped-not-in-video-memory");
+        return;
+    }
+    if ((word >> 8) == 0ul) {
+        first = ((v9x_value(V9X_NVG_PRAMIN_WINDOW) & V9X_NVG_WINDOW_MASK)
+                 << V9X_NVG_WINDOW_SHIFT) + V9X_GF108_ROM_LAST;
+    } else {
+        first = (word & 0xffffff00ul) >> V9X_GF108_ROM_AT_PAGE;
+    }
+    v9x_key("Decode", "BiosImagePage", first);
+    file = CreateFileA(V9X_NVG_ROM_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        v9x_text("Stages", "Bios", "no-file");
+        return;
+    }
+    for (at = 0ul; at < V9X_NVG_ROM_BYTES;
+         at += V9X_NVG_OFFSET_MAX * 4ul) {
+        if (!v9x_read_page(first + (at >> V9X_NVG_PAGE_SHIFT),
+                           at & ((1ul << V9X_NVG_PAGE_SHIFT) - 1ul),
+                           V9X_NVG_OFFSET_MAX)) {
+            v9x_text("Stages", "Bios", "outside-pramin-window");
+            break;
+        }
+        if (at == 0ul && (v9x_result.first[0] & 0xfffful) !=
+                             V9X_NVG_ROM_SIGNATURE) {
+            v9x_text("Stages", "Bios", "no-signature");
+            break;
+        }
+        WriteFile(file, v9x_result.first, V9X_NVG_OFFSET_MAX * 4ul,
+                  &written, 0);
+    }
+    CloseHandle(file);
+    if (at == V9X_NVG_ROM_BYTES) {
+        v9x_text("Stages", "Bios", "taken");
+    }
+}
+
 /* The VxD's refusals, on any machine: a malformed configuration address,
  * then the host bridge at 0:0.0, which is neither card. Neither may map
  * anything. */
@@ -1131,6 +1204,9 @@ void __stdcall V9xNvgMmioEntry(void)
             v9x_result.boot0 & V9X_NVG_REVISION_MASK);
     if (v9x_switch_given("/bar1")) {
         v9x_run_bar1(id);
+    }
+    if (id == V9X_GF108_ID && v9x_switch_given("/bios")) {
+        v9x_run_bios();
     }
     v9x_text("Report", "Stage", "done");
     v9x_finish("COMPLETE", 0u);
