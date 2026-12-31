@@ -44,6 +44,12 @@ build identifier so exact guest-tested binaries remain traceable.
   driver claimed none on these cards. Measured on an HD 5450 and a t630, on the
   HD 5450 down to the video output, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **`intel-gma` package, HD 2000 to HD 4600: every page of a full-screen game starts on a
+  4 KiB step in video memory.** At 800x600 every second one did not, and two HD 4000s
+  flash there with vsync on. Right on an HD 4600; not yet run on an HD 4000
+  ([record](docs/issues/2026-12-31-github-102-x230-hd4000-dx9.md)).
+- **Every package with Direct3D: closing a Direct3D program no longer reads a surface that
+  may be freed.** DxDiag faulted there on an HD 4000; found by reading, not reproduced.
 - **`intel-gma` package, HD 3000, HD 2500, HD 4000, HD 4400 and HD 4600: brightness sliders
   work** the same way, but not on the laptop HD 4600. Measured on an HD 4600, also in Quake III
   ([record](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
