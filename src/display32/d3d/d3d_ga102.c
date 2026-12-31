@@ -363,7 +363,8 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND |
         V9X_D3DPSHADECAPS_FOGFLAT | V9X_D3DPSHADECAPS_FOGGOURAUD;
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
-                         V9X_D3DPTEXTURECAPS_ALPHA;
+                         V9X_D3DPTEXTURECAPS_ALPHA |
+                         V9X_D3DPTEXTURECAPS_TRANSPARENCY;
     tri->dwTextureFilterCaps = V9X_D3DPTFILTERCAPS_NEAREST |
                                V9X_D3DPTFILTERCAPS_LINEAR |
                                V9X_D3DPTFILTERCAPS_MIPNEAREST |
@@ -384,6 +385,8 @@ static void v9x_d3d_ga102_describe_caps(V9X_DD_SHARED *shared)
     tri->dwTextureBlendCaps = V9X_D3DPTBLENDCAPS_DECAL |
                               V9X_D3DPTBLENDCAPS_MODULATE |
                               V9X_D3DPTBLENDCAPS_MODULATEALPHA |
+                              V9X_D3DPTBLENDCAPS_DECALALPHA |
+                              V9X_D3DPTBLENDCAPS_ADD |
                               V9X_D3DPTBLENDCAPS_COPY;
     tri->dwTextureAddressCaps = V9X_D3DPTADDRESSCAPS_WRAP |
                                 V9X_D3DPTADDRESSCAPS_MIRROR |

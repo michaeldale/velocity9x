@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-31 Rollcage blends nothing when the driver claims neither colour keys nor the texture blends ADD and DECALALPHA; fixed for the GT 630 and the RTX 3080, and the same three are missing, in part or whole, from most other engines, none tried](2026-12-31-texture-blends-not-claimed.md)
 - [2026-12-31 HD 7570, and by reading the HD 5000 and HD 6000 class: the alpha test takes an alpha equal to its reference as less, so GREATEREQUAL and EQUAL lose those pixels; found by dispbench, not fixed](2026-12-31-hd7570-alpha-equal-to-the-reference.md)
 - [2026-12-31 HD 4600: draws with a W-buffer come out differently after other draws, 69 of 1,267 combinations right alone and wrong among the others; cause unknown; found by dispbench](2026-12-31-hd4600-w-buffer-differs-after-other-draws.md)
 - [2026-12-31 Software Direct3D through DirectX 5: culling, fog, specular and mipmaps have no effect; measured on an 86Box guest whose build may be old, to be run on `main` first; found by dispbench](2026-12-31-directx-5-software-ignores-culling-and-fog.md)
