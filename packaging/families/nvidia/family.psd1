@@ -292,15 +292,16 @@
             Adapter = 'NVIDIA GeForce GT 630'
             ClockDetector = 'nvidia-gf108-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
-            # Fermi: DirectDraw's copies on a copy engine, with nouveau's
-            # microcode (eng_gf108.c; NOTICES.TXT). No graphics engine yet
-            # (docs\plans\nvidia-gf108-gt630.md). Flips go through the
+            # Fermi: DirectDraw's fills and copies on the graphics engine,
+            # with nouveau's microcode (eng_gf108.c; NOTICES.TXT). No
+            # Direct3D yet (docs\plans\nvidia-gf108-gt630.md). Flips go
+            # through the
             # GT218's VGA start address (eng_nv50.c), and GDI draws in the
             # screen shadow.
-            Acceleration = 'directdraw-copy'
+            Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'GF100'
-            EngineCaps = @('SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # What the seen card's VBE reports through 4F00h.
             VideoMemoryBytes = 14680064
 

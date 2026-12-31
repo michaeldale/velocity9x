@@ -186,8 +186,13 @@ exact, overlapping ones included. What it changes for the driver:
 - It needs up to 1.5 MiB more video memory for its state and buffers, the
   probe's layout, which is roomy.
 
-Left of this phase: the HAL on this engine, then GDI, then the gate's
-V9XDDP and an hour of desktop.
+**Phase 4b, DirectDraw in the driver, ran 2026-12-31**
+([record](../decisions/2026-12-31-gf108-driver-2d.md)): fills and copies on
+this engine, byte-exact at three depths, V9XDDP complete. It needed no more
+memory than the copy engine had, and draws 8 and 16 bpp as 32 where it can.
+
+Left of this phase: GDI, then the gate's hour of desktop. Owed from here on:
+a person's look, a game, a full-screen DOS box.
 
 ### Phase 5: Direct3D 7, then pixel shader 1.1 and DirectX 8
 

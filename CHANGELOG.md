@@ -12,13 +12,13 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. 640x400 is still missing, and
   320x200 and 320x240 are not known to show a picture
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
-- **`nvidia` package, GeForce GT 630 (GF108): copies inside video memory run on the
+- **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
-  512x512 picture at 8 bpp took 579 ms and takes 0.25. Fills and Direct3D stay with the
-  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The copy
+  copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. Direct3D stays with the
+  CPU. DirectDraw programs get 62 MiB of video memory, 2 less than before. The graphics
   engine runs the nouveau project's microcode, which is in the package under its MIT
   licence (NOTICES.TXT). Every byte compared is right on one owner's card; no game run yet
-  ([record](docs/decisions/2026-12-31-gf108-driver-copies.md)).
+  ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
 - **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
   (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
   the HD 2500's limits. From one owner's DOS survey; not run on one yet

@@ -17,6 +17,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/status.h"
+#include "velocity9x/gf108_chan.h"
 
 /* ---- Register lists and microcode (gf108_gr_lists.c, gf108_gr_fw.c). ---- */
 
@@ -154,8 +155,18 @@ void v9x_gf108_gr_context_head(v9x_u32 head[2], v9x_u32 list, v9x_u32 pairs);
 /* The most words any builder below writes. */
 #define V9X_GF108_2D_MAX_WORDS       48ul
 
-/* A linear surface; address and pitch multiples of 128 bytes, bytes_per_pixel
- * 1, 2 or 4. */
+/*
+ * What the class takes of a linear surface, measured on M-WR8B90 (docs\
+ * decisions\2026-12-31-gf108-driver-2d.md): written, address and pitch
+ * multiples of 128 bytes and no rectangle past the pitch; read, an address
+ * on 64 and a pitch on 32, past the pitch or not. It stops with a data
+ * error on anything else.
+ */
+#define V9X_GF108_2D_DEST_ALIGN      128ul
+#define V9X_GF108_2D_SOURCE_ALIGN    64ul
+#define V9X_GF108_2D_SOURCE_PITCH    32ul
+
+/* A linear surface; bytes_per_pixel 1, 2 or 4. */
 struct v9x_gf108_surface {
     v9x_u32 address;
     v9x_u32 pitch;
@@ -183,6 +194,31 @@ v9x_u32 v9x_gf108_push_2d_copy(v9x_u32 *push,
                                v9x_u32 source_x, v9x_u32 source_y,
                                const struct v9x_gf108_surface *dest,
                                const struct v9x_gf108_area *area);
+
+/*
+ * The same for a rectangle given by its first byte, whatever its address and
+ * pitch: 800 pixels of 8 or 16 bpp are not whole 128 bytes. A pitch doubled
+ * often enough is, so the lines go in passes: with 2, the even lines and
+ * then the odd ones. A pass starts on the boundary before its first pixel.
+ * Source and destination must not overlap (v9x_ga102_blt_overlaps).
+ */
+#define V9X_GF108_2D_PASSES_MAX      16ul
+/*
+ * The engine draws so many pixels a second, whatever their size: on
+ * M-WR8B90 a 512x512 fill took 325 us at 8 bpp as at 32, and the CPU 129
+ * at 8. So a rectangle all of whose addresses, pitches and lines are whole
+ * words is drawn as one of 32 bpp and a quarter the width; of whole halves,
+ * likewise. Changes blt; a colour is repeated to fill the larger pixel.
+ */
+void v9x_gf108_2d_widen(struct v9x_gf108_blt *blt, v9x_u16 copy);
+/* How many passes, at most the height; 0 for a rectangle passes cannot do:
+ * a pixel across a boundary, a line longer than its pitch, or a pitch no 16
+ * lines of which come out even. copy 0 is a fill. */
+v9x_u32 v9x_gf108_2d_passes(const struct v9x_gf108_blt *blt, v9x_u16 copy);
+/* One of them; passes from v9x_gf108_2d_passes. Returns the words. */
+v9x_u32 v9x_gf108_push_2d_pass(v9x_u32 *push, const struct v9x_gf108_blt *blt,
+                               v9x_u16 copy, v9x_u32 passes, v9x_u32 pass);
+
 /* The host waits for the engine to be idle, then writes payload. */
 v9x_u32 v9x_gf108_push_idle_release(v9x_u32 *push, v9x_u32 address,
                                     v9x_u32 payload);

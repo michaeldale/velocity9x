@@ -1190,7 +1190,7 @@ static void test_every_tesla_row_has_the_gt218_heap(void)
         v9x_test_active_device = device;
         HCHECK("nvidia", v9x_hw16_nvidia.measure_video_memory(
                              0x08000000ul, 0x00e00000ul) == expected);
-        /* The GT 630's heap is cut for its copy engine's channel. */
+        /* The GT 630's heap is cut for its graphics engine. */
         if (device == &v9x_gf108_device) {
             HCHECK("nvidia", v9x_hw16_nvidia.reserve_video_memory(
                                  0x04000000ul, 0x00300000ul) ==

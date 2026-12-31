@@ -207,11 +207,14 @@ $sources = @(
     "src\display32\engines\eng_ga102.c",
     "src\chipsets\nvidia\ga102\ga102_chan.c",
     "src\chipsets\nvidia\ga102\ga102_fb.c",
-    # The GF108's: the same, with nouveau's microcode for its processor
-    # (licence in NOTICES.TXT).
+    # The GF108's graphics engine for 2D: its start-up, register lists and
+    # method words, with nouveau's microcode (licence in NOTICES.TXT).
     "src\display32\engines\eng_gf108.c",
     "src\chipsets\nvidia\gf108\gf108_chan.c",
-    "src\chipsets\nvidia\gf108\gf108_ce_fw.c",
+    "src\chipsets\nvidia\gf108\gf108_gr.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_lists.c",
+    "src\chipsets\nvidia\gf108\gf108_gr_fw.c",
+    "src\chipsets\nvidia\gf108\gf108_2d.c",
     "src\chipsets\nvidia\gf108\gf108_fb.c",
     # The GA102's 3D start-up at the first Direct3D use, from the owner's files:
     # the policy is host-tested against a model of the card.

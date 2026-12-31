@@ -61,16 +61,18 @@ OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-NVIDIA GeForce GT 630 copy engine microcode
--------------------------------------------
+NVIDIA GeForce GT 630 graphics engine microcode and registers
+-------------------------------------------------------------
 
-The microcode V9XHAL.DLL loads into the copy engine of the GeForce GT 630
-(GF108) is the nouveau project's own, from Linux
-(drivers/gpu/drm/nouveau/nvkm/engine/ce/fuc/gf100.fuc3.h, built from
-com.fuc; author Ben Skeggs), carried unchanged as data. It is not
-NVIDIA's.
+The two microcode images V9XHAL.DLL loads into the graphics engine of the
+GeForce GT 630 (GF108) are the nouveau project's own, from Linux
+(drivers/gpu/drm/nouveau/nvkm/engine/gr/fuc/hubgf100.fuc3.h and
+gpcgf100.fuc3.h; author Ben Skeggs), carried unchanged as data. They are
+not NVIDIA's. The registers it sets as it starts that engine, their
+values and their order are from the same project's gf100.c, gf104.c,
+gf108.c, ctxgf100.c, ctxgf104.c and ctxgf108.c beside them.
 
-Copyright 2011 Red Hat Inc.
+Copyright 2010, 2011, 2013 Red Hat Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the "Software"),
