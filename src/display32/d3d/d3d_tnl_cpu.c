@@ -261,29 +261,42 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
     cpu->point_b = state->point_b;
     cpu->point_c = state->point_c;
     cpu->point_scale = state->point_scale != 0ul;
-    cpu->planes = 0ul;
-    if (v9x_d3d_tnl_clips(state)) {
-        float vp[4][4];
-        float inv[4][4];
-        v9x_u32 i;
+    cpu->planes = v9x_d3d_tnl_clip_planes(state, 0, cpu->plane);
+}
 
+v9x_u32 v9x_d3d_tnl_clip_planes(const V9X_D3D_TNL_STATE *state,
+                                int programmed,
+                                float plane[V9X_D3D_TNL_CLIP_PLANES][4])
+{
+    float vp[4][4];
+    float inv[4][4];
+    v9x_u32 planes = 0ul;
+    v9x_u32 i;
+    v9x_u32 r;
+
+    if (!v9x_d3d_tnl_clips(state)) {
+        return 0ul;
+    }
+    if (!programmed) {
         v9x_d3d_tnl_cpu_multiply(vp, state->view, state->projection);
-        if (v9x_d3d_tnl_cpu_invert(vp, inv)) {
-            for (i = 0ul; i < V9X_D3D_TNL_CLIP_PLANES; ++i) {
-                if ((state->clip_enable & (1ul << i)) == 0ul) {
-                    continue;
-                }
-                for (r = 0ul; r < 4ul; ++r) {
-                    cpu->plane[cpu->planes][r] =
-                        inv[r][0] * state->clip_plane[i][0] +
-                        inv[r][1] * state->clip_plane[i][1] +
-                        inv[r][2] * state->clip_plane[i][2] +
-                        inv[r][3] * state->clip_plane[i][3];
-                }
-                ++cpu->planes;
-            }
+        if (!v9x_d3d_tnl_cpu_invert(vp, inv)) {
+            return 0ul;
         }
     }
+    for (i = 0ul; i < V9X_D3D_TNL_CLIP_PLANES; ++i) {
+        if ((state->clip_enable & (1ul << i)) == 0ul) {
+            continue;
+        }
+        for (r = 0ul; r < 4ul; ++r) {
+            plane[planes][r] = programmed ? state->clip_plane[i][r] :
+                inv[r][0] * state->clip_plane[i][0] +
+                inv[r][1] * state->clip_plane[i][1] +
+                inv[r][2] * state->clip_plane[i][2] +
+                inv[r][3] * state->clip_plane[i][3];
+        }
+        ++planes;
+    }
+    return planes;
 }
 
 void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
@@ -295,7 +308,6 @@ void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
                               float width, float height)
 {
     v9x_u32 s;
-    v9x_u32 i;
 
     cpu->vs = program;
     cpu->sets = V9X_D3D_TNL_CPU_SETS;
@@ -326,15 +338,7 @@ void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
     cpu->point_min = state->point_min;
     cpu->point_max = state->point_max;
     cpu->point_scale = 0;
-    cpu->planes = 0ul;
-    for (i = 0ul; i < V9X_D3D_TNL_CLIP_PLANES; ++i) {
-        if ((state->clip_enable & (1ul << i)) != 0ul) {
-            for (s = 0ul; s < 4ul; ++s) {
-                cpu->plane[cpu->planes][s] = state->clip_plane[i][s];
-            }
-            ++cpu->planes;
-        }
-    }
+    cpu->planes = v9x_d3d_tnl_clip_planes(state, 1, cpu->plane);
 }
 
 static float v9x_d3d_tnl_cpu_sat(float x)

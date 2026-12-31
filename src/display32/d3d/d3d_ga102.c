@@ -86,7 +86,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
     8ul,            /* stencil_bits */
-    V9X_D3D_DX9_PS30_LIST,      /* dx9_features */
+    V9X_D3D_DX9_PS30_LIST | V9X_D3D_DX9_CLIP_PLANES, /* dx9_features */
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
@@ -2526,10 +2526,12 @@ static DWORD v9x_d3d_ga102_vertex_program(const struct v9x_d3d_vs9 *vs,
     desc.fog = vs->fog;
     desc.from = feed->from;
     desc.give = feed->give;
+    desc.planes = vs->planes;
     key = desc.defaulted | (desc.ones << 16);
     /* Sets 4 to 7 are never another's: DirectX 8 reads four. */
     more = V9X_D3D_GA102_VERTEX_KEY | desc.points | (desc.fog << 4) |
-           (desc.give << 8) | ((desc.from & 0x7777ul) << 12);
+           (desc.give << 8) | ((desc.from & 0x7777ul) << 12) |
+           (desc.planes << 28);
     index = v9x_d3d_ga102_find_program(vs->owner, vs->serial, key, more);
     if (index != V9X_D3D_GA102_PROGRAMS) {
         return index;
@@ -2854,6 +2856,10 @@ static int v9x_d3d_ga102_send_fetched(const V9X_D3D_GA102_RUN *run,
     v9x_ga102_vs_constants(vs->program != 0 ? vs->program : &none,
                            &vertex->vs, vs->constants, feed->constants,
                            figures, table);
+    for (index = 0ul; index < vs->planes * 4ul; ++index) {
+        value.f = vs->plane[index / 4ul][index % 4ul];
+        table[vertex->vs.planes * 4ul + index] = value.bits;
+    }
     v9x_d3d_ga102_put(memory + V9X_D3D_GA102_VS_CONSTANTS_AT / 4ul, table,
                       vertex->vs.rows * 16ul);
     v9x_d3d_ga102_put(memory + at->pixel / 4ul, run->constants,
@@ -2995,6 +3001,7 @@ static int v9x_d3d_ga102_fetched_body(V9X_D3D_GA102_RUN *run,
     }
     fetch.z_clip = vs->z_clip;
     fetch.cull = vs->cull;
+    fetch.planes = vs->planes;
     slot->dirty = 1ul;
     return v9x_d3d_ga102_send_fetched(run, vs, feed, &at, &fetch, memory,
                                       address);
@@ -3195,6 +3202,7 @@ static int v9x_d3d_ga102_object(const V9X_R3D_TNL *tnl,
                         (DWORD)v9x_float_to_long(tnl->viewport_height);
     vs->cull = tnl->cull;
     vs->z_clip = 1ul;
+    vs->planes = 0ul;
     if (source->points != 0ul) {
         /* Four vertices each, and an index is 16 bits. */
         if (vs->vertex_count > 0x10000ul / V9X_D3D_GA102_CORNERS) {

@@ -108,6 +108,61 @@ static const char *header_wrong(void)
             return "the header names other outputs";
         }
     }
+    for (at = V9X_GA102_VS_ATTR_DISTANCE / 4ul;
+         at < V9X_GA102_VS_ATTR_DISTANCE / 4ul + 8ul; ++at) {
+        named = (program_words[13ul + (at - 16ul) / 32ul] >>
+                 ((at - 16ul) % 32ul)) & 1ul;
+        if (named != sim.out_written[at]) {
+            return "the header names other clip distances";
+        }
+    }
+    return 0;
+}
+
+/* Planes the distances to which tell each component and each plane apart. */
+static const float clip_planes[V9X_GA102_VS_PLANES][4] = {
+    { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, -1.0f, 0.0f, 0.5f },
+    { 0.0f, 0.0f, 2.0f, -1.0f }, { 0.5f, 0.25f, -0.75f, 1.0f },
+    { 0.0f, 0.0f, 0.0f, 1.0f }, { -1.0f, 2.0f, 0.125f, -0.5f }
+};
+
+static void put_planes(const struct v9x_ga102_vs_info *info, v9x_u32 planes)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < planes * 4ul; ++n) {
+        table[info->planes * 4ul + n] = as_bits(clip_planes[n / 4ul][n % 4ul]);
+    }
+}
+
+/* The distances of a program built for `planes`, from its own position; a
+ * point's from its centre, which `centre` is. */
+static int distances_wrong(const char *name, const float *centre,
+                           v9x_u32 planes, float tolerance)
+{
+    float want;
+    v9x_u32 n;
+    v9x_u32 at;
+
+    for (n = 0ul; n < 8ul; ++n) {
+        at = V9X_GA102_VS_ATTR_DISTANCE / 4ul + n;
+        if (sim.out_written[at] != (n < planes ? 1u : 0u)) {
+            printf("FAIL ga102_vs %s: distance %lu of %lu\n", name,
+                   (unsigned long)n, (unsigned long)planes);
+            return 1;
+        }
+        if (n >= planes) {
+            continue;
+        }
+        want = centre[0] * clip_planes[n][0] + centre[1] * clip_planes[n][1] +
+               centre[2] * clip_planes[n][2] + centre[3] * clip_planes[n][3];
+        if (!near_to(as_float(sim.out[at]), want, tolerance)) {
+            printf("FAIL ga102_vs %s: plane %lu is %g, not %g\n", name,
+                   (unsigned long)n, (double)as_float(sim.out[at]),
+                   (double)want);
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -180,6 +235,8 @@ unsigned int v9x_ga102_check_vs(const char *name,
     desc.points = with->points;
     desc.fog = with->fog;
     desc.from = V9X_GA102_VS_FROM_SAME;
+    /* 0 to 6 of them, by turns, so that each count meets many programs. */
+    desc.planes = programs % (V9X_GA102_VS_PLANES + 1ul);
     status = v9x_ga102_vs_build(program_words, PROGRAM_WORDS, program, &desc,
                                 &info, &built);
     if (status != V9X_STATUS_OK) {
@@ -198,6 +255,7 @@ unsigned int v9x_ga102_check_vs(const char *name,
     }
     v9x_ga102_vs_constants(program, &info, (const v9x_u32 (*)[4])c, c_count,
                            figures, table);
+    put_planes(&info, desc.planes);
 
     /* An input with no element, and the w of one whose type has none, are
      * junk: the program must not take them. */
@@ -216,6 +274,11 @@ unsigned int v9x_ga102_check_vs(const char *name,
         sim.in[at + 1ul] = (with->corner & 2ul) != 0ul ? ONE : 0ul;
     }
     if (!run_built(name, &built, &info)) {
+        return 1u;
+    }
+    /* A point's centre is not among what it is held to. */
+    if (with->points == 0ul &&
+        distances_wrong(name, want->pos, desc.planes, tolerance)) {
         return 1u;
     }
     if (compare(name, "oPos", POSITION, want->pos, 4ul, tolerance) != 0u ||
@@ -552,8 +615,19 @@ static void test_rows(void)
     desc.points = 0ul;
     desc.fog = V9X_GA102_VS_FOG_LINEAR;
     CHECK(build(relative, 8ul, &desc, &info) == V9X_STATUS_OK);
-    CHECK(info.rows == 258ul && info.figures == 256ul &&
+    CHECK(info.rows == 258ul && info.figures == 256ul);
+    /* The planes last, and the table full; without figures, where they
+     * would be. */
+    desc.planes = V9X_GA102_VS_PLANES;
+    CHECK(build(relative, 8ul, &desc, &info) == V9X_STATUS_OK);
+    CHECK(info.rows == 264ul && info.figures == 256ul &&
+          info.planes == 258ul &&
           info.rows * 4ul == V9X_GA102_VS_TABLE_WORDS);
+    desc.fog = 0ul;
+    CHECK(build(none, 5ul, &desc, &info) == V9X_STATUS_OK);
+    CHECK(info.rows == 6ul && info.planes == 0ul);
+    desc.planes = V9X_GA102_VS_PLANES + 1ul;
+    CHECK(build(none, 5ul, &desc, &info) == V9X_STATUS_UNSUPPORTED);
 }
 
 static void test_refused(void)

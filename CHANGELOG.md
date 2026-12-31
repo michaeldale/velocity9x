@@ -59,6 +59,10 @@ build identifier so exact guest-tested binaries remain traceable.
   seconds when they take a picture of the screen.** Max Payne did at 1920x1080 on an RTX
   3080. The call took 2.4 seconds there and takes 0.1. Measured on that card with a test
   program ([record](docs/issues/2027-01-01-max-payne-front-buffer-freeze.md)).
+- **`nvidia` package, GeForce RTX 3080: water in Half-Life 2: Episode Two is there, and
+  reflects.** The driver told the game that the card has no user clip planes; DirectX 9
+  programs get six, cut on the card. Seen in one saved game
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).
