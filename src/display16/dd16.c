@@ -434,13 +434,7 @@ extern WORD v9x_modes16_is_published(WORD index);
  * baseline one - so DirectDraw describes exactly the surface the DIB engine
  * draws. 8 bpp is palettized and carries none.
  *
- * Capacity is bounded: when more rows are published than the shared block
- * holds (QEMU publishes 46 against 32 slots), v9x_vbe_dd_subset chooses -
- * 640x480, 800x600 and 1024x768 at every depth, then the other 8/16-bpp
- * rows in table order, then the other 32 bpp rows by ascending area. The
- * active desktop row is then guaranteed a slot: if the subset cut it, it
- * replaces the last (lowest-priority) selection, because a DirectDraw list
- * without the mode the primary surface is in is useless to every caller.
+ * Every published row is offered: the shared block has room for the whole table.
  *
  * Every row's refresh is 0, "the default", as in the Win98 DDK's S3 sample
  * (src\display\mini\s3v\DDDRV.C), not the 60 Hz the inventory records. At
@@ -452,69 +446,24 @@ extern WORD v9x_modes16_is_published(WORD index);
  * inferred, not measured: with an explicit rate DirectDraw appears to judge
  * the mode's implied line rate against the monitor.
  */
+typedef char v9x_dd_every_mode_fits[
+    V9X_DD_MODE_COUNT >= V9X_MODE_TABLE_MAX ? 1 : -1];
+
 static void v9x_dd_fill_modes(V9X_DD_SHARED FAR *shared)
 {
-    /* Static, not stack: 64 words is more than the Win16 stack owes us. */
-    static v9x_u16 chosen_rows[V9X_MODE_TABLE_MAX];
     WORD chosen;
     WORD index;
-    WORD active_width;
-    WORD active_height;
-    WORD active_bpp;
-    WORD active_pitch;
-    WORD have_active;
 
     chosen = 0u;
-    for (index = 0u; index < v9x_runtime_count &&
-                     chosen < (WORD)V9X_MODE_TABLE_MAX; ++index) {
-        if (v9x_modes16_is_published(index) != 0u) {
-            chosen_rows[chosen++] = index;
+    for (index = 0u; index < v9x_runtime_count; ++index) {
+        const V9X_HW16_MODE *source = &v9x_runtime_modes[index];
+        const struct v9x_mode_masks *layout = &v9x_runtime_masks[index];
+        V9X_DDHALMODEINFO FAR *mode = &shared->modes[chosen];
+
+        if (v9x_modes16_is_published(index) == 0u) {
+            continue;
         }
-    }
-    if (chosen > (WORD)V9X_DD_MODE_COUNT) {
-        chosen = v9x_vbe_dd_subset(v9x_runtime_modes, v9x_runtime_count,
-                                   v9x_runtime_publication, chosen_rows,
-                                   (v9x_u16)V9X_DD_MODE_COUNT);
-    }
-
-    /* The active desktop row must be present. v9x_dd_active_mode is gated on
-     * an enabled PDEVICE; before the first Enable there is no desktop row to
-     * guarantee and the ordinary selection stands. */
-    have_active = v9x_dd_active_mode(&active_width, &active_height,
-                                     &active_bpp, &active_pitch);
-    if (have_active != 0u && chosen != 0u) {
-        WORD present = 0u;
-
-        for (index = 0u; index < chosen; ++index) {
-            const V9X_HW16_MODE *row = &v9x_runtime_modes[chosen_rows[index]];
-
-            if (row->width == active_width && row->height == active_height &&
-                row->bits_per_pixel == active_bpp) {
-                present = 1u;
-                break;
-            }
-        }
-        if (present == 0u) {
-            for (index = 0u; index < v9x_runtime_count; ++index) {
-                const V9X_HW16_MODE *row = &v9x_runtime_modes[index];
-
-                if (v9x_modes16_is_published(index) != 0u &&
-                    row->width == active_width &&
-                    row->height == active_height &&
-                    row->bits_per_pixel == active_bpp) {
-                    chosen_rows[chosen - 1u] = index;
-                    break;
-                }
-            }
-        }
-    }
-
-    for (index = 0u; index < chosen; ++index) {
-        const V9X_HW16_MODE *source = &v9x_runtime_modes[chosen_rows[index]];
-        const struct v9x_mode_masks *layout =
-            &v9x_runtime_masks[chosen_rows[index]];
-        V9X_DDHALMODEINFO FAR *mode = &shared->modes[index];
-
+        ++chosen;
         mode->dwWidth = (DWORD)source->width;
         mode->dwHeight = (DWORD)source->height;
         mode->lPitch = (LONG)(DWORD)source->pitch;
