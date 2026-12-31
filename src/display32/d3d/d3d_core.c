@@ -5119,6 +5119,8 @@ static void v9x_d3d_context_drain(void)
     while (drained == V9X_RENDER_DRAIN_BUSY) {
         drained = v9x_render_drain(1);
     }
+    /* The X1200's CP off, for the same mode set (rs690_cp.c). */
+    v9x_rs690_cp_rest();
 }
 
 /* The resident buffers' summary at a context's end (defined with the

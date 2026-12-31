@@ -29,6 +29,7 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/rs690_memory.h"
 
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
@@ -47,6 +48,11 @@ extern void V9X_LEAF_FAR v9x_rs690_size_mapping_leaf(void);
 /* V9X_RS690_MMIO_BYTES in the mini-VDD: the register BAR. */
 #define V9X_RS690_MMIO_BYTES 0x00010000ul
 
+/* rs690_memory16.c (LEAFCODE): the command ring's linear address through
+ * the frame buffer's own mapping, or 0 without one (rs690_cp.c). */
+extern unsigned long V9X_LEAF_FAR v9x_rs690_ring_linear(
+    unsigned long framebuffer_linear_base);
+
 static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *control_linear_base,
                                   unsigned long *mapped_aperture_bytes,
@@ -59,7 +65,6 @@ static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
     unsigned long bar2 = 0ul;
     unsigned long linear = 0ul;
 
-    (void)framebuffer_linear_base;
     *control_linear_base = 0ul;
     *mapped_aperture_bytes = 0ul;
     *engine_type = V9X_DD_ENGINE_TYPE_NONE;
@@ -76,10 +81,12 @@ static void v9x_rs690_fill_engine(unsigned long framebuffer_linear_base,
     }
     *control_linear_base = linear;
     *mapped_aperture_bytes = V9X_RS690_MMIO_BYTES;
+    *ring_linear_base = v9x_rs690_ring_linear(framebuffer_linear_base);
+    *ring_bytes = V9X_RS690_RING_RESERVE_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_RS690;
     /* FLIP: D1GRPH, where the register probe read the VBE desktop
-     * (rs690_scanout.c). D3D: the 3D core by register writes, through
-     * the same window (d3d_rs690.c). */
+     * (rs690_scanout.c). D3D: the 3D core (d3d_rs690.c), through the
+     * command ring or by register writes. */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
                    V9X_DD_ENGINE_CAP_FLIP |

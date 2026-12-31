@@ -35,4 +35,20 @@ v9x_u32 V9X_LEAF_FAR v9x_rs690_map_bytes(v9x_u32 physical_base,
                                          v9x_u32 aperture_bytes,
                                          v9x_u32 memory_bytes);
 
+/*
+ * The command ring's memory (docs\plans\ati-rs690-command-ring.md), taken
+ * off the top of the heap: it has to be memory the CPU can write, and the
+ * t5730 has 16 MiB of that. 256 KiB holds about 2,700 triangles.
+ */
+#define V9X_RS690_RING_RESERVE_BYTES 0x00040000ul
+
+/*
+ * Where the ring starts, which is also where the heap ends, given the bytes
+ * usable through the mapping and the bytes the visible screen takes. 0 when
+ * there is no room above the screen: the heap is then left whole and the
+ * driver writes registers.
+ */
+v9x_u32 V9X_LEAF_FAR v9x_rs690_ring_reserve(v9x_u32 usable_bytes,
+                                            v9x_u32 visible_bytes);
+
 #endif
