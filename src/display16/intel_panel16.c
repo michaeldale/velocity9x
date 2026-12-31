@@ -56,6 +56,11 @@ extern WORD v9x_runtime_count;
 /* A readable ROM window: the selector's limit. */
 #define V9X_PANEL_ROM_BYTES ((v9x_u16)0xFFFFu)
 
+/* Where the old and the new bytes start in the descriptor's record
+ * (v9x_vbios_panel_format). */
+#define V9X_PANEL_RECORD_OLD ((WORD)11u)
+#define V9X_PANEL_RECORD_NEW ((WORD)48u)
+
 #define V9X_PANEL_SYSTEM_INI "SYSTEM.INI"
 #define V9X_PANEL_HW_SECTION "Velocity9xHardware"
 #define V9X_PANEL_HW_KEY "VbiosPanel"
@@ -297,6 +302,41 @@ void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
     }
 }
 
+/*
+ * Nonzero when the stored descriptor record is the one that put this start's
+ * timing in the slot: the plan would change nothing, and the record names the
+ * same place and the same new bytes. Its old bytes are the BIOS's own, which
+ * the next start holds again, so writing the plan over it would have the
+ * mini-VDD refuse it. Uses the note's buffer, already written out.
+ */
+static WORD v9x_panel_record_stands(void)
+{
+    WORD index;
+
+    for (index = 0u; index < (WORD)V9X_VBIOS_DTD_BYTES; ++index) {
+        if (v9x_panel_patch.old_bytes[index] !=
+            v9x_panel_patch.new_bytes[index]) {
+            return 0u;
+        }
+    }
+    if (GetPrivateProfileString(V9X_VBIOS_PATCH_SECTION, V9X_VBIOS_PATCH_KEY,
+                                "", v9x_panel_note_buf,
+                                sizeof(v9x_panel_note_buf),
+                                V9X_PANEL_SYSTEM_INI) !=
+        (int)(V9X_VBIOS_PATCH_TEXT_BYTES - 1u)) {
+        return 0u;
+    }
+    for (index = 0u; index < (WORD)V9X_VBIOS_PATCH_TEXT_BYTES; ++index) {
+        if (index >= V9X_PANEL_RECORD_OLD && index < V9X_PANEL_RECORD_NEW) {
+            continue;
+        }
+        if (v9x_panel_note_buf[index] != v9x_panel_record_buf[index]) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
 void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
 {
     const v9x_u8 *rom;
@@ -352,7 +392,7 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
             v9x_panel_note_buf[at++] = v9x_panel_record_buf[index++];
         }
     }
-    if (code == V9X_VBIOS_PANEL_BLANK) {
+    if (v9x_panel_patch.header_offset != 0u) {
         WORD index = 0u;
 
         v9x_vbios_panel_format_header(&v9x_panel_patch, v9x_panel_header_buf);
@@ -366,14 +406,16 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
 
     /* Only a new plan is stored. "Already" leaves the records that produced
      * it in place, and a refusal leaves any earlier record to the mini-VDD's
-     * own check of the bytes it would replace. A blank slot takes both
-     * records; the mini-VDD writes the header only after the descriptor. */
-    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) {
+     * own check of the bytes it would replace. A blank slot and one hidden
+     * from the panel take both records; the mini-VDD writes the header only
+     * after the descriptor went in or was there already. */
+    if ((code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) &&
+        v9x_panel_record_stands() == 0u) {
         WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
                                   V9X_VBIOS_PATCH_KEY, v9x_panel_record_buf,
                                   V9X_PANEL_SYSTEM_INI);
     }
-    if (code == V9X_VBIOS_PANEL_BLANK) {
+    if (v9x_panel_patch.header_offset != 0u) {
         WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
                                   V9X_VBIOS_HEADER_KEY, v9x_panel_header_buf,
                                   V9X_PANEL_SYSTEM_INI);

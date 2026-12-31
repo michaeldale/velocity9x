@@ -481,12 +481,50 @@ static v9x_u16 v9x_vbios_plan_edid(const v9x_u8 *rom, v9x_u16 rom_bytes,
                                  summary.preferred_height, pam1, patch);
 }
 
+/*
+ * Plan the header too when a slot headed with the panel's size does not name
+ * the panel among its outputs: the BIOS hides such a slot whatever its timing
+ * (V9X_VBIOS_SLOT_OUTPUTS). Only that bit is added. Left alone when the
+ * BIOS's tables describe no panel, or when the header is not in the
+ * descriptor's PAM half, as both records name one.
+ */
+static v9x_u16 v9x_vbios_open_slot(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                   v9x_u16 code,
+                                   struct v9x_vbios_patch *patch)
+{
+    v9x_u16 slot;
+    v9x_u16 index;
+
+    if (code != V9X_VBIOS_PANEL_PLANNED && code != V9X_VBIOS_PANEL_ALREADY) {
+        return code;
+    }
+    slot = (v9x_u16)(patch->rom_offset - V9X_VBIOS_PANEL_HEADER_BYTES);
+    rom_bytes = v9x_vbios_length(rom, rom_bytes);
+    if ((rom[slot + V9X_VBIOS_SLOT_OUTPUTS] & V9X_VBIOS_OUTPUT_PANEL) != 0u ||
+        (slot / V9X_VBIOS_PAM_HALF_BYTES) !=
+            (patch->rom_offset / V9X_VBIOS_PAM_HALF_BYTES) ||
+        v9x_vbios_find_timing(rom, rom_bytes) == 0u) {
+        return code;
+    }
+
+    patch->header_offset = slot;
+    for (index = 0u; index < V9X_VBIOS_PANEL_HEADER_BYTES; ++index) {
+        patch->header_old[index] = rom[slot + index];
+        patch->header_new[index] = rom[slot + index];
+    }
+    patch->header_new[V9X_VBIOS_SLOT_OUTPUTS] |= V9X_VBIOS_OUTPUT_PANEL;
+    return V9X_VBIOS_PANEL_PLANNED;
+}
+
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
                                           const v9x_u8 *edid,
                                           struct v9x_vbios_patch *patch)
 {
-    return v9x_vbios_plan_edid(rom, rom_bytes, edid, V9X_VBIOS_PAM1, patch);
+    v9x_u16 code = v9x_vbios_plan_edid(rom, rom_bytes, edid, V9X_VBIOS_PAM1,
+                                       patch);
+
+    return v9x_vbios_open_slot(rom, rom_bytes, code, patch);
 }
 
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
@@ -497,6 +535,7 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
     v9x_u16 at;
     v9x_u16 width;
     v9x_u16 height;
+    v9x_u16 code;
 
     v9x_vbios_zero(patch);
     rom_bytes = v9x_vbios_length(rom, rom_bytes);
@@ -520,8 +559,9 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
         (timing[17] & 0x80u) != 0u) {
         return V9X_VBIOS_PANEL_NO_VBT;
     }
-    return v9x_vbios_plan_timing(rom, rom_bytes, timing, width, height,
+    code = v9x_vbios_plan_timing(rom, rom_bytes, timing, width, height,
                                  V9X_VBIOS_PAM1, patch);
+    return v9x_vbios_open_slot(rom, rom_bytes, code, patch);
 }
 
 /* Take timing for the replacement when it is larger than the one held. */

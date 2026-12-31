@@ -81,6 +81,8 @@ probe runs exit 0, `VbiosPanel=already`, pool `Result=kept` at 32 MiB.
   them, and that worked on the 945GSE. The Lenovo's filled slot has `03 08`,
   and its panel type is 3, so the second byte may be a mask of panel types, with
   `FF` meaning all. That is a guess.
+  (2026-12-31: it is a mask of display outputs,
+  [record](2026-12-31-pineview-slot-output-mask.md).)
 - The Lenovo already runs at 1024x600 from its own slot. No slot of its is
   headed 1024x600, so the plan fills a second one there (126Ch), a duplicate
   as on the netbook ([2026-12-12](2026-12-12-945gse-panel-slot-patch.md)).
