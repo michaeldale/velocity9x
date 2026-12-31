@@ -33,6 +33,11 @@ By reading each engine's `describe_caps`; what they draw was not looked at:
 | HD 2500 to HD 4600 (`d3d_hsw.c`), TeraScale Radeons (`d3d_eg.c`, `d3d_r6.c`) | yes | no | no |
 | GCN Radeons, Matrox, Rage (`d3d_vi.c`, `d3d_mga.c`, `d3d_mach64.c`) | yes | no | yes |
 
+## On the RTX 3080
+
+Boot 142, 2026-12-31: the demo's Direct3D build blends its lights, flames, menu and
+logo ([frames](../probe/rtx3080-opengl-glide-2026-12-31/rollcage-direct3d.jpg)).
+
 ## Next
 
 Rollcage on a GeForce 210 or HD 4600 in this office shows whether it matters

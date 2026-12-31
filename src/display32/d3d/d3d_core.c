@@ -22491,14 +22491,37 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
-    /* The RTX 3080's engine serves Direct3D alone until OpenGL and Glide,
-     * which the GT 630 draws by the same code, have run on that card
-     * (Step 6 of docs\plans\nvidia-ga102-3d.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
-        ops->draw == 0 || ops == &v9x_d3d_engine_ga102) {
+        ops->draw == 0) {
         return 0;
     }
     return ops;
+}
+
+/*
+ * Starts an engine whose 3D half waits for its first user, as the RTX 3080's
+ * does (ddhal_internal.h, direct3d_used): V9xD3dContextCreate asks for that
+ * for a Direct3D program, and OpenGL and Glide make no context here. Asked at
+ * the first draw or clear of a process and after each change of mode, which
+ * is when a Direct3D program makes its context. Not at describe: Glide and
+ * the pixel formats ask that to see whether there is a card at all.
+ */
+static DWORD v9x_r3d_started_process;
+static DWORD v9x_r3d_started_generation;
+
+static void v9x_r3d_start_engine(void)
+{
+    const V9X_ENGINE32_OPS *engine2d = v9x_engine32();
+    DWORD process = GetCurrentProcessId();
+
+    if (engine2d == 0 || engine2d->direct3d_used == 0 ||
+        (process == v9x_r3d_started_process &&
+         v9x_r3d_generation == v9x_r3d_started_generation)) {
+        return;
+    }
+    v9x_r3d_started_process = process;
+    v9x_r3d_started_generation = v9x_r3d_generation;
+    engine2d->direct3d_used();
 }
 
 /*
@@ -24151,9 +24174,10 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     DWORD index;
 
     if (ops == 0) {
-        /* UNSUPPORTED when no mode or retry could change the answer, so
+        /* UNSUPPORTED when no mode or retry could change the answer, as on
+         * an RTX 3080 without NVIDIA's files or whose engine failed, so
          * that Glide reports no board: Mortal Kombat 4 and Tarzan took the
-         * board it offered on the RTX 3080 and never tried Direct3D
+         * board it once offered there and never tried Direct3D
          * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
         return v9x_d3d_engine() == &v9x_d3d_engine_ga102
                    ? V9X_R3D_RESULT_UNSUPPORTED
@@ -24346,8 +24370,6 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->engine = V9X_R3D_ABI_ENGINE_SVGA3D;
         name = "Velocity9x VMware SVGA3D";
     } else if (ops == &v9x_d3d_engine_ga102) {
-        /* Not reached while v9x_r3d_engine refuses it: named for the day it
-         * is not. */
         out->engine = V9X_R3D_ABI_ENGINE_GA102;
         name = "Velocity9x GeForce RTX 3080";
     } else if (ops == &v9x_d3d_engine_gf108) {
@@ -24663,6 +24685,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw(const V9X_R3D_ABI_DRAW *draw,
      */
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24706,6 +24729,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_tnl(
     }
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_tnl_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24739,6 +24763,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_shader(
     }
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_shader_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24761,6 +24786,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_clear(const V9X_R3D_ABI_CLEAR *clear)
         return V9X_R3D_RESULT_NOT_READY;
     }
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_clear_body(clear);
     v9x_win16_leave();
     return result;

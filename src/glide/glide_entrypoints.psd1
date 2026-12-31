@@ -16,7 +16,8 @@
 # the same disc, read from its import names on 2026-10-08 (Phase 0 census).
 # grHints, grConstantColorValue, grConstantColorValue4 and
 # guColorCombineFunction were written for
-# Carmageddon II (2026-10-11).
+# Carmageddon II (2026-10-11), and the three clipped ones for Mortal Kombat 4
+# (2026-12-31).
 @{
     Entries = @(
         @{ Name = 'ConvertAndDownloadRle'; Bytes = 64; Return = 'void'; Kind = 'Stub' }
@@ -119,11 +120,11 @@
         @{ Name = 'grTriStats'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'gu3dfGetInfo'; Bytes = 8; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'gu3dfLoad'; Bytes = 8; Return = 'u32'; Kind = 'Stub' }
-        @{ Name = 'guAADrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'guAADrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guAlphaSource'; Bytes = 4; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guColorCombineFunction'; Bytes = 4; Return = 'void'; Kind = 'Written' }
-        @{ Name = 'guDrawPolygonVertexListWithClip'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'guDrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'guDrawPolygonVertexListWithClip'; Bytes = 8; Return = 'void'; Kind = 'Written' }
+        @{ Name = 'guDrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guEncodeRLE16'; Bytes = 16; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'guEndianSwapBytes'; Bytes = 4; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'guEndianSwapWords'; Bytes = 4; Return = 'u32'; Kind = 'Stub' }
