@@ -73,7 +73,8 @@ build identifier so exact guest-tested binaries remain traceable.
   t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
   0.03 to 0.18 ms where it took 1.8 or more. Its owner reports
   Settlers IV free of it. No NVIDIA card has been run on it.
-  Intel HD Graphics are not helped by it
+  Games in 256 colours that flip had no pointer at all and have it now, measured on the
+  HD 5450 and the t630. Intel HD Graphics are not helped by it
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
   bottom** of full-screen games that show two pages in turn. A page was cleared while
