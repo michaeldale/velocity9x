@@ -283,6 +283,13 @@ int v9x_ga102_3d_possible(void)
 #define V9X_GA102_3D_CODE        0x00d00000ul
 #define V9X_GA102_3D_TABLES      0x00d80000ul
 #define V9X_GA102_3D_LARGE       0x00200000ul
+/* Past those tables, 32 pages. */
+#define V9X_GA102_3D_REPORTS     0x00dc0000ul
+typedef char v9x_ga102_3d_assert_reports[
+    (V9X_GA102_3D_TABLES + 32ul * V9X_GA102_SMALL_PAGE <=
+         V9X_GA102_3D_REPORTS &&
+     V9X_GA102_3D_REPORTS + V9X_GA102_3D_REPORTS_BYTES <=
+         V9X_GA102_3D_WORK_BYTES) ? 1 : -1];
 /* Nothing over anything else, all in the one directory of 512 MiB
  * (ga102_chan.h), and nothing at address 0. */
 typedef char v9x_ga102_3d_assert_map[
@@ -772,6 +779,28 @@ int v9x_ga102_3d_pace(void)
     }
     v9x_ga102_3d_shown = v9x_ga102_3d_stream.submitted;
     return 1;
+}
+
+DWORD v9x_ga102_3d_last(void)
+{
+    return v9x_ga102_3d_stream.submitted;
+}
+
+int v9x_ga102_3d_reached(DWORD number)
+{
+    if (v9x_ga102_3d_attached == 0ul) {
+        return 1;
+    }
+    if (!v9x_ga102_stream_done(number, v9x_ga102_3d_done)) {
+        v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
+    }
+    return v9x_ga102_stream_done(number, v9x_ga102_3d_done);
+}
+
+volatile DWORD *v9x_ga102_3d_reports(DWORD *address)
+{
+    *address = V9X_GA102_3D_WORK + V9X_GA102_3D_REPORTS;
+    return v9x_ga102_3d_work(V9X_GA102_3D_REPORTS);
 }
 
 volatile DWORD *v9x_ga102_3d_code(DWORD *address)

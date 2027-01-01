@@ -22,7 +22,8 @@ What the frame's draw list shows:
 ## Ruled out or not shown
 
 - **Missing occlusion queries**, which black out Episode One with HDR on: `FEAR.EXE`
-  has no word of them in it. Not proof, but nothing speaks for it.
+  has no word of them in it, and with the queries the RTX 3080 has since boot 160 the
+  scene is black as before, 11 draws in a frame and none of a room.
 - **A format the game asks for and does not get.** Eight questions are answered no at
   the start, for which formats the trace does not say.
 - The trace tool saw none of the calls on this game's device.

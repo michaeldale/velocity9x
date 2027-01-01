@@ -6953,6 +6953,204 @@ static int d9_grey9(D9_OBJECT *device)
 }
 
 /*
+ * Query9: Direct3D 9's occlusion and event queries. Half-Life 2: Episode One
+ * sets its exposure by counting pixels with them and was black with high
+ * dynamic range on where the driver had none (2027-01-01). Squares of 32 by 32
+ * pixels, 1,024, are counted whole, half behind a nearer one, and with every
+ * pixel killed by the alpha test; then a query round nothing, one round
+ * another, and one issued again before its answer is fetched, which has to
+ * give the second count. Each answer is waited for, two seconds at most:
+ * QueryNnnMs is how long, QueryNnnPolls how often GetData said not yet.
+ */
+#define DEV9_CREATE_QUERY 118
+#define QUERY9_GET_DATA_SIZE 5
+#define QUERY9_ISSUE 6
+#define QUERY9_GET_DATA 7
+#define D9_QUERY_EVENT 8ul
+#define D9_QUERY_OCCLUSION 9ul
+#define D9_ISSUE_END 1ul
+#define D9_ISSUE_BEGIN 2ul
+#define D9_GETDATA_FLUSH 1ul
+#define D9_QUERY_WAIT_MS 2000ul
+
+typedef HRESULT (WINAPI *d9_create_query_fn)(D9_OBJECT *, DWORD,
+                                             D9_OBJECT **);
+typedef DWORD (WINAPI *d9_query_size_fn)(D9_OBJECT *);
+typedef HRESULT (WINAPI *d9_query_issue_fn)(D9_OBJECT *, DWORD);
+typedef HRESULT (WINAPI *d9_query_data_fn)(D9_OBJECT *, void *, DWORD, DWORD);
+
+typedef struct d9_query_vertex {
+    float x;
+    float y;
+    float z;
+    float w;
+    DWORD colour;
+} D9_QUERY_VERTEX;
+
+static void d9_query_issue(D9_OBJECT *query, DWORD flags)
+{
+    ((d9_query_issue_fn)query->vtbl[QUERY9_ISSUE])(query, flags);
+}
+
+/* A square of 32 from (x, 16) at depth z. */
+static void d9_query_square(D9_OBJECT *device, float x, float z, DWORD colour)
+{
+    D9_QUERY_VERTEX v[6];
+    static const BYTE corner[6] = { 0u, 1u, 2u, 1u, 3u, 2u };
+    DWORD i;
+
+    for (i = 0ul; i < 6ul; ++i) {
+        v[i].x = x + ((corner[i] & 1u) != 0u ? 32.0f : 0.0f) - 0.5f;
+        v[i].y = 16.0f + ((corner[i] & 2u) != 0u ? 32.0f : 0.0f) - 0.5f;
+        v[i].z = z;
+        v[i].w = 1.0f;
+        v[i].colour = colour;
+    }
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(v[0]));
+}
+
+static int d9_query_is(D9_OBJECT *query, const char *name, DWORD want)
+{
+    DWORD start = GetTickCount();
+    DWORD polls = 0ul;
+    DWORD value = 0xdeadbeeful;
+    char key[40];
+    HRESULT hr;
+    int pass;
+
+    for (;;) {
+        hr = ((d9_query_data_fn)query->vtbl[QUERY9_GET_DATA])(
+            query, &value, sizeof(value), D9_GETDATA_FLUSH);
+        if (hr != 1 || GetTickCount() - start > D9_QUERY_WAIT_MS) {
+            break;
+        }
+        ++polls;
+        Sleep(0ul);
+    }
+    wsprintfA(key, "Query9%sHr", name);
+    d9_hx(key, (DWORD)hr);
+    wsprintfA(key, "Query9%sCount", name);
+    d9_hx(key, value);
+    wsprintfA(key, "Query9%sPolls", name);
+    d9_hx(key, polls);
+    wsprintfA(key, "Query9%sMs", name);
+    d9_hx(key, GetTickCount() - start);
+    pass = hr == 0 && value == want;
+    wsprintfA(key, "Query9%s", name);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static int d9_query9(D9_OBJECT *device)
+{
+    d9_create_query_fn create =
+        (d9_create_query_fn)device->vtbl[DEV9_CREATE_QUERY];
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_OBJECT *outer = 0;
+    D9_OBJECT *inner = 0;
+    D9_OBJECT *event = 0;
+    D9_OBJECT *depth = 0;
+    HRESULT hr;
+    int pass = 1;
+
+    d9_line("Stage", "query9");
+    hr = create(device, D9_QUERY_OCCLUSION, 0);
+    d9_hx("Query9OcclusionHr", (DWORD)hr);
+    d9_hx("Query9EventHr", (DWORD)create(device, D9_QUERY_EVENT, 0));
+    if (hr != 0) {
+        d9_line("Query9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    create(device, D9_QUERY_OCCLUSION, &outer);
+    create(device, D9_QUERY_OCCLUSION, &inner);
+    create(device, D9_QUERY_EVENT, &event);
+    if (outer == 0 || inner == 0 || event == 0) {
+        d9_line("Query9", "NO-OBJECTS");
+        d9_release(outer);
+        d9_release(inner);
+        d9_release(event);
+        return 0;
+    }
+    /* The device has no depth buffer of its own. */
+    ((d9_create_depth_fn)device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+        device, D9_SIDE, D9_SIDE, D9_FMT_D16, 0ul, 0ul, FALSE, &depth, 0);
+    d9_hx("Query9DepthHr", (DWORD)((d9_set_depth_fn)
+              device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device, depth));
+    d9_hx("Query9Size", ((d9_query_size_fn)
+                             outer->vtbl[QUERY9_GET_DATA_SIZE])(outer));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, 0);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    state(device, D9_RS_CULLMODE, D9_CULL_NONE);
+    state(device, 7ul /* ZENABLE */, 1ul);
+    state(device, 14ul /* ZWRITEENABLE */, 1ul);
+    state(device, 23ul /* ZFUNC */, 4ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | 2ul /* ZBUFFER */, 0xff000000ul,
+        1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 0.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(outer, "Whole", 1024ul) && pass;
+
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 16.0f, 0.75f, 0xfffffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(outer, "Half", 512ul) && pass;
+
+    state(device, 15ul /* ALPHATESTENABLE */, 1ul);
+    state(device, 24ul /* ALPHAREF */, 0x80ul);
+    state(device, 25ul /* ALPHAFUNC */, 7ul /* GREATEREQUAL */);
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 0.0f, 0.25f, 0x40fffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(outer, "Killed", 0ul) && pass;
+    state(device, 15ul, 0ul);
+
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(outer, "Nothing", 0ul) && pass;
+
+    state(device, 7ul, 0ul);
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 0.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(inner, D9_ISSUE_BEGIN);
+    d9_query_square(device, 16.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(inner, D9_ISSUE_END);
+    d9_query_square(device, 32.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(inner, "Inner", 1024ul) && pass;
+    pass = d9_query_is(outer, "Outer", 3072ul) && pass;
+
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 0.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    d9_query_issue(outer, D9_ISSUE_BEGIN);
+    d9_query_square(device, 0.0f, 0.5f, 0xfffffffful);
+    d9_query_square(device, 16.0f, 0.5f, 0xfffffffful);
+    d9_query_issue(outer, D9_ISSUE_END);
+    pass = d9_query_is(outer, "Again", 2048ul) && pass;
+
+    d9_query_issue(event, D9_ISSUE_END);
+    pass = d9_query_is(event, "Event", 1ul) && pass;
+
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    0);
+    d9_release(depth);
+    d9_release(outer);
+    d9_release(inner);
+    d9_release(event);
+    d9_line("Query9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * FloatWide9: an A16B16G16R16F target of 1920 x 1080, what a game with
  * high dynamic range draws its frame in, 16 MB. Cleared to FF408020h, the
  * constant (2, 0.25, 0.5, 1) drawn over its top left 64 x 64, then a
@@ -11834,6 +12032,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_lockrect9(device) && pass;
     pass = d9_signed9(device) && pass;
     pass = d9_grey9(device) && pass;
+    pass = d9_query9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

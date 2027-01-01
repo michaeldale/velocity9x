@@ -87,6 +87,8 @@
 #define v9x_ga102_push_2d_fill v9x_gf108_3d_push_2d_fill
 #define v9x_ga102_push_2d_setup v9x_gf108_3d_push_2d_setup
 #define v9x_ga102_push_3d_release v9x_gf108_push_3d_release
+#define v9x_ga102_push_pixel_count v9x_gf108_push_pixel_count
+#define v9x_ga102_push_pixel_report v9x_gf108_push_pixel_report
 #define v9x_ga102_push_3d_setup v9x_gf108_push_3d_setup
 #define v9x_ga102_push_clear v9x_gf108_push_clear
 #define v9x_ga102_push_clear_depth v9x_gf108_push_clear_depth

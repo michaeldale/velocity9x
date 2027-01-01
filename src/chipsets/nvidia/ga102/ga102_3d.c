@@ -621,6 +621,11 @@ v9x_status v9x_ga102_state_bind(v9x_u32 *state, v9x_u32 state_words,
 #define V9X_GA102_STREAM_ENABLE                 0x00001000ul
 /* Release after writes, from the whole pipeline, one word. */
 #define V9X_GA102_REPORT_RELEASE                0x1000f010ul
+/* clc797.h: SET_ZPASS_PIXEL_COUNT, and SET_REPORT_SEMAPHORE_D's REPORT_ONLY
+ * of ZPASS_PIXEL_CNT64 once all before it is through the pipeline. nouveau's
+ * nvc0_query_hw.c sends the same word, and reads the count as the second. */
+#define V9X_GA102_SET_ZPASS_PIXEL_COUNT         0x1514ul
+#define V9X_GA102_REPORT_PIXELS                 0x0100f002ul
 #define V9X_GA102_SURFACE_ALIGN                 128ul
 #define V9X_GA102_TILE_WIDTH                    64ul
 #define V9X_GA102_TILE_LINES                    8ul
@@ -1124,6 +1129,24 @@ v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
     return V9X_STATUS_OK;
 }
 #endif
+
+void v9x_ga102_push_pixel_count(struct v9x_ga102_push *push, v9x_u32 on)
+{
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_ZPASS_PIXEL_COUNT,
+                                        1ul));
+    v9x_ga102_word(push, on != 0ul ? 1ul : 0ul);
+}
+
+void v9x_ga102_push_pixel_report(struct v9x_ga102_push *push,
+                                 v9x_u32 address, v9x_u32 payload)
+{
+    v9x_ga102_word(push, V9X_GA102_HEAD(V9X_GA102_SET_REPORT_SEMAPHORE_A,
+                                        4ul));
+    v9x_ga102_word(push, 0ul);
+    v9x_ga102_word(push, address);
+    v9x_ga102_word(push, payload);
+    v9x_ga102_word(push, V9X_GA102_REPORT_PIXELS);
+}
 
 void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
                                v9x_u32 payload)
