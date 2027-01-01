@@ -1,0 +1,10 @@
+frame buffer at E8D37000, page shown at +00000000, visible 1572864 bytes, heap E8EB7000-F7936FFF
+no answer
+readable: -1000h 1, -2000h 1, -10000h 1
+10000 bytes right in front, flags 08003000: 00000000, error 487
+8000 bytes right in front, flags 08003000: 00000000, error 487
+4000 bytes right in front, flags 08003000: 00000000, error 487
+10000 bytes right in front, flags 00003000: 00000000, error 487
+8000 bytes right in front, flags 00003000: 00000000, error 487
+4000 bytes right in front, flags 00003000: 00000000, error 487
+RESULT DONE

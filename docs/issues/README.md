@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2027-01-01 Need for Speed Porsche crashes in races: it reads two rows above the back buffer, and DirectDraw's own mapping of video memory has nothing there; reproduced without the game on the HD 5450 and the t630; two cures tried without effect, the one left needs the mini-VDD](2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)
 - [2027-01-01 GTA San Andreas quits at its start when its resolution is the desktop's: Direct3D 9 on Windows 98 then leaves a framed window with the inside it had before; fixed in the HAL for full screen Direct3D 9 programs, the game runs on the Cezanne, its owner confirms](2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)
 - [2027-01-01 The HAL's crash recorder calls a program's exception filter that no longer exists and loops until the stack is full, which hides the first fault: Need for Speed Porsche on the Cezanne, whose own crash is unexplained; the recorder is fixed, measured on the t630, the game not run with it](2027-01-01-crash-recorder-calls-a-dead-filter.md)
 - [2027-01-01 DirectDraw programs are offered few or no large 32 bpp modes: the driver told DirectDraw about 32 modes at most and dropped the large 32 bpp ones first, 13 of 16 on the HD 5450; reported from the Cezanne after its 256-colour sizes; the list now holds every mode, measured on the HD 5450 and the Cezanne, not in a game](2027-01-01-directdraw-lacks-32-bpp-modes.md)
