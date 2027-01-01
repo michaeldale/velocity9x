@@ -231,8 +231,15 @@ $required = @(
     "include\velocity9x\rs690_3d.h",
     "src\chipsets\ati\rs690\rs690_3d.c",
     "tests\host\test_rs690_3d.c",
+    "include\velocity9x\rs690_ring.h",
+    "src\chipsets\ati\rs690\rs690_ring.c",
+    "tests\host\test_rs690_ring.c",
+    "include\velocity9x\rs690_cp_microcode.h",
+    "src\chipsets\ati\rs690\rs690_cp_microcode.c",
+    "scripts\gen-rs690-microcode.ps1",
     "src\chipsets\ati\rs690\rs690_hw16.c",
     "src\display32\engines\eng_rs690.c",
+    "src\display32\engines\rs690_cp.c",
     "include\velocity9x\r6_dma.h",
     "src\chipsets\ati\r600\r6_dma.c",
     "src\display32\engines\eng_r6.c",
@@ -888,7 +895,7 @@ foreach ($name in $mtrrShared) {
 $patHeader = Join-Path $repoRoot "include\velocity9x\pat.h"
 $patValues = @{}
 foreach ($line in (Get-Content -LiteralPath $patHeader)) {
-    if ($line -match '^\s*#define\s+(V9X_PAT_CPU_[A-Z0-9_]+)\s+\(\(v9x_u16\)(0[xX][0-9A-Fa-f]+|[0-9]+)u\)') {
+    if ($line -match '^\s*#define\s+(V9X_PAT_(?:CPU|DIOC)_[A-Z0-9_]+)\s+\(\(v9x_u16\)(0[xX][0-9A-Fa-f]+|[0-9]+)u\)') {
         $constantName = $Matches[1]
         $text = $Matches[2]
         $patValues[$constantName] = if ($text -match '^0[xX]') {
@@ -896,7 +903,8 @@ foreach ($line in (Get-Content -LiteralPath $patHeader)) {
         } else { [int]$text }
     }
 }
-foreach ($name in @('V9X_PAT_CPU_CPUID', 'V9X_PAT_CPU_MSR', 'V9X_PAT_CPU_PAT')) {
+foreach ($name in @('V9X_PAT_CPU_CPUID', 'V9X_PAT_CPU_MSR', 'V9X_PAT_CPU_PAT',
+                    'V9X_PAT_DIOC_ALIAS', 'V9X_PAT_DIOC_NO_COVER')) {
     if (-not $patValues.ContainsKey($name)) {
         throw "include\velocity9x\pat.h no longer defines $name."
     }

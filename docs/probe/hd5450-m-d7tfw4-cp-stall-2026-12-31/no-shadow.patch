@@ -1,0 +1,22 @@
+diff --git a/src/display32/engines/eg_cp.c b/src/display32/engines/eg_cp.c
+index ecb98f461..c0826dc14 100644
+--- a/src/display32/engines/eg_cp.c
++++ b/src/display32/engines/eg_cp.c
+@@ -1052,14 +1052,9 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
+ 
+ struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void)
+ {
+-    if (v9x_eg_cp_trinity()) {
+-        return 0;
+-    }
+-    if (v9x_eg_cp_shadow_attached) {
+-        v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
+-    }
+-    v9x_eg_cp_shadow_attached = 1;
+-    return &v9x_eg_cp_shadow;
++    /* A test build for the stall on M-D7TFW4 (docs\issues\2026-12-31-hd5450-
++     * cp-stall-3dmark2001.md): every draw states everything again. */
++    return 0;
+ }
+ 
+ int v9x_eg_cp_before_read(DWORD low)

@@ -1,0 +1,66 @@
+13:05:35 FILL1 started
+13:06:37 FILL1 ENDED at '3DMark Score' after 61 s, full screen seen: False
+13:07:40 FILL1 EngineIdleTimeouts=0
+13:07:40 FILL1 Dp2Triangles=109877
+13:07:40 FILL1 BatchesEngineRefused=2
+13:07:40 series over
+13:10:01 FILL2 started
+13:10:32 FILL2 ENDED at '3DMark Score' after 31 s, full screen seen: True
+13:11:42 FILL2 EngineIdleTimeouts=0
+13:11:42 FILL2 Dp2Triangles=109877
+13:11:42 FILL2 BatchesEngineRefused=2
+13:13:41 VS started
+13:14:16 VS ENDED at '3DMark Score' after 35 s, full screen seen: True
+13:15:27 VS EngineIdleTimeouts=0
+13:15:27 VS Dp2Triangles=109877
+13:15:27 VS BatchesEngineRefused=2
+13:17:27 PS20 started
+13:18:16 PS20 ENDED at '3DMark Score' after 49 s, full screen seen: True
+13:19:26 PS20 EngineIdleTimeouts=0
+13:19:26 PS20 Dp2Triangles=109877
+13:19:26 PS20 BatchesEngineRefused=2
+13:21:23 RAG started
+13:22:13 RAG ENDED at '3DMark Score' after 51 s, full screen seen: True
+13:23:31 RAG EngineIdleTimeouts=0
+13:23:31 RAG Dp2Triangles=109877
+13:23:31 RAG BatchesEngineRefused=2
+13:25:27 GT1 started
+13:25:47 GT1 STALL RECORD after 20 s, full screen seen: True
+13:27:06 GT1 EngineIdleTimeouts=1
+13:27:06 GT1 Dp2Triangles=109877
+13:27:06 GT1 BatchesEngineRefused=2
+13:27:12 GT1 Wptr=00000D60
+13:27:12 GT1 CP_RB_BASE=00000000
+13:27:12 GT1 CP_STAT=00000000
+13:27:12 GT1 GRBM_STATUS=00000000
+13:27:12 GT1 SCRATCH_REG0=00000000
+13:27:12 GT1 Submissions=0002C1E8
+13:28:22 reset: boot 157 desktop True
+13:30:13 GT2 started
+13:31:53 GT2 ENDED at '3DMark Score' after 99 s, full screen seen: True
+13:33:02 GT2 EngineIdleTimeouts=0
+13:33:02 GT2 Dp2Triangles=0
+13:33:02 GT2 BatchesEngineRefused=0
+13:35:04 GT3 started
+13:36:34 GT3 ENDED at '3DMark Score' after 90 s, full screen seen: True
+13:37:49 GT3 EngineIdleTimeouts=0
+13:37:49 GT3 Dp2Triangles=0
+13:37:49 GT3 BatchesEngineRefused=0
+13:39:45 GT4 started
+13:41:16 GT4 ENDED at '3DMark Score' after 90 s, full screen seen: True
+13:42:32 GT4 EngineIdleTimeouts=0
+13:42:32 GT4 Dp2Triangles=0
+13:42:32 GT4 BatchesEngineRefused=0
+13:44:28 CPU1 started
+13:44:46 CPU1 STALL RECORD after 19 s, full screen seen: True
+13:45:14 CPU1 EngineIdleTimeouts=1
+13:45:14 CPU1 Dp2Triangles=11688336
+13:45:14 CPU1 BatchesEngineRefused=0
+13:45:22 CPU1 Wptr=00004E00
+13:45:22 CPU1 CP_RB_BASE=00000000
+13:45:22 CPU1 CP_STAT=00000000
+13:45:22 CPU1 GRBM_STATUS=00000000
+13:45:22 CPU1 SCRATCH_REG0=00000000
+13:45:22 CPU1 Submissions=000AE7DD
+13:46:31 reset: boot 158 desktop True
+13:46:31 series over

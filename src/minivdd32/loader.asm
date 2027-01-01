@@ -25,10 +25,8 @@ DDK_VERSION EQU 400h
 .xlist
 include VMM.INC
 include MINIVDD.INC
-IFDEF V9X_IO_TRACE
-; DIOCParams, for the trace readout's Win32 DeviceIoControl channel.
+; DIOCParams, for the Win32 DeviceIoControl channel.
 include VWIN32.INC
-ENDIF
 .list
 
 ; The device id, handshake magic, contract version, function numbers, cache
@@ -168,6 +166,13 @@ V9xPatWindow        dd 0
 V9xPatCopy          dd 0
 V9xPatSaveCr0       dd 0
 V9xPatSaveCr4       dd 0
+; The largest physical range PAT_COVER has covered, and the PAT it left: the
+; only memory V9xMini_Pat_Alias types. Then its answer.
+V9xPatCoverPhys     dd 0
+V9xPatCoverBytes    dd 0
+V9xPatCoverHigh     dd 0
+V9xPatAliasPages    dd 0
+V9xPatAliasChanged  dd 0
 
 IFDEF V9X_ATI_MOBILITY_MMIO
 ; ATI Rage Mobility-M and Rage IIC: the 4 KiB MMIO register BAR, mapped once
@@ -1071,9 +1076,12 @@ V9xMini_IoTrace_SysVm_Skip:
     ret
 EndProc MiniVDD_Sys_VM_Init
 
-; Win32 readout. CreateFile("\\.\V9XMINI") reaches this statically loaded
-; device by name; code 1 copies the header and the log into the caller's
-; buffer, code 2 clears the log. ESI -> DIOCParams.
+ENDIF
+
+; The Win32 channel. CreateFile("\\.\V9XMINI") reaches this statically loaded
+; device by name. Every build types DirectDraw's mapping (V9X_PAT_DIOC_ALIAS
+; in V9XMAPI.INC); in a trace build code 1 copies the header and the log into
+; the caller's buffer and code 2 clears the log. ESI -> DIOCParams.
 V9X_IOTRACE_DIOC_READ  equ 1
 V9X_IOTRACE_DIOC_RESET equ 2
 BeginProc MiniVDD_W32_DeviceIoControl
@@ -1082,6 +1090,9 @@ BeginProc MiniVDD_W32_DeviceIoControl
     je      V9xMini_Dioc_Ok
     cmp     ecx, DIOC_CLOSEHANDLE
     je      V9xMini_Dioc_Ok
+    cmp     ecx, V9X_PAT_DIOC_ALIAS
+    je      V9xMini_Dioc_Alias
+IFDEF V9X_IO_TRACE
     cmp     ecx, V9X_IOTRACE_DIOC_RESET
     je      V9xMini_Dioc_Reset
     cmp     ecx, V9X_IOTRACE_DIOC_READ
@@ -1138,7 +1149,42 @@ V9xMini_Dioc_Read_Exit:
 V9xMini_Dioc_Reset:
     mov     V9xIoTraceCount, 0
     mov     V9xIoTraceNext, 0
+ELSE
+    jmp     V9xMini_Dioc_Fail
+ENDIF
 V9xMini_Dioc_Ok:
+    xor     eax, eax
+    ret
+
+V9xMini_Dioc_Alias:
+    cmp     [esi.cbInBuffer], 8
+    jb      short V9xMini_Dioc_Fail
+    cmp     [esi.cbOutBuffer], 12
+    jb      short V9xMini_Dioc_Fail
+    cmp     [esi.lpvInBuffer], 0
+    je      short V9xMini_Dioc_Fail
+    cmp     [esi.lpvOutBuffer], 0
+    je      short V9xMini_Dioc_Fail
+    pushad
+    mov     edx, [esi.lpvInBuffer]
+    mov     eax, [edx]
+    mov     V9xPatReqLinear, eax
+    mov     eax, [edx+4]
+    mov     V9xPatReqBytes, eax
+    call    V9xMini_Pat_Alias
+    mov     edx, [esi.lpvOutBuffer]
+    mov     eax, V9xPatWhy
+    mov     [edx], eax
+    mov     eax, V9xPatAliasPages
+    mov     [edx+4], eax
+    mov     eax, V9xPatAliasChanged
+    mov     [edx+8], eax
+    mov     eax, [esi.lpcbBytesReturned]
+    test    eax, eax
+    jz      short V9xMini_Dioc_Alias_Exit
+    mov     dword ptr [eax], 12
+V9xMini_Dioc_Alias_Exit:
+    popad
     xor     eax, eax
     ret
 
@@ -1146,6 +1192,8 @@ V9xMini_Dioc_Fail:
     mov     eax, 1
     ret
 EndProc MiniVDD_W32_DeviceIoControl
+
+IFDEF V9X_IO_TRACE
 
 ; Trap every port of the adapter's I/O BARs with the trace handler, up to
 ; V9X_IOTRACE_BAR_PORTS_MAX per BAR. After V9xMini_Find_Adapter.
@@ -7497,6 +7545,216 @@ BeginProc V9xMini_Pat_Write
     ret
 EndProc V9xMini_Pat_Write
 
+; The page tables as a 4 MiB window, in V9xPatWindow, with ESI the page
+; directory's linear address. Carry set when they are not found, V9xPatWhy
+; saying why. Changes EAX, EBX, ECX and EDX.
+BeginProc V9xMini_Pat_Find_Tables
+    ; Code 4: the page directory, mapped once per CR3.
+    mov     V9xPatWhy, 4
+    mov     eax, cr3
+    and     eax, 0FFFFF000h
+    cmp     V9xPatPdLinear, 0
+    je      short V9xMini_Pat_Find_Map
+    cmp     eax, V9xPatPdPhys
+    je      short V9xMini_Pat_Find_Mapped
+V9xMini_Pat_Find_Map:
+    mov     V9xPatPdPhys, eax
+    VMMcall _MapPhysToLinear,<eax,1000h,0>
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Pat_Find_Failed
+    mov     V9xPatPdLinear, eax
+V9xMini_Pat_Find_Mapped:
+
+    ; Code 5: the directory's entry for itself, which makes the page tables
+    ; a 4 MiB window at that entry's address.
+    mov     V9xPatWhy, 5
+    mov     esi, V9xPatPdLinear
+    mov     edx, V9xPatPdPhys
+    or      edx, 1                      ; present
+    xor     ebx, ebx
+V9xMini_Pat_Find_Next:
+    mov     eax, [esi+ebx*4]
+    and     eax, 0FFFFF001h
+    cmp     eax, edx
+    je      short V9xMini_Pat_Find_Found
+    inc     ebx
+    cmp     ebx, 1024
+    jb      short V9xMini_Pat_Find_Next
+V9xMini_Pat_Find_Failed:
+    stc
+    ret
+V9xMini_Pat_Find_Found:
+    shl     ebx, 22
+    mov     V9xPatWindow, ebx
+    clc
+    ret
+EndProc V9xMini_Pat_Find_Tables
+
+; Whether the window agrees with the VMM's own copy of the requested range's
+; first entry; carry set when not. Accessed and dirty may move between the
+; two reads. Changes EAX, EBX, ECX and EDX.
+BeginProc V9xMini_Pat_Check_Window
+    mov     V9xPatWhy, 5
+    mov     V9xPatCopy, 0
+    mov     ebx, V9xPatReqLinear
+    shr     ebx, 12
+    mov     eax, OFFSET32 V9xPatCopy
+    VMMcall _CopyPageTable,<ebx,1,eax,0>
+    test    eax, eax
+    jz      short V9xMini_Pat_Check_Bad
+    mov     eax, V9xPatWindow
+    mov     eax, [eax+ebx*4]
+    xor     eax, V9xPatCopy
+    test    eax, NOT 60h
+    jnz     short V9xMini_Pat_Check_Bad
+    clc
+    ret
+V9xMini_Pat_Check_Bad:
+    stc
+    ret
+EndProc V9xMini_Pat_Check_Window
+
+; Remember the range PAT_COVER has just typed as physical memory, if it is
+; one piece and larger than the one remembered (the engine reserve is inside
+; the aperture). Changes EAX, ECX, EDX and EDI.
+BeginProc V9xMini_Pat_Note_Cover
+    mov     ecx, V9xPatReqBytes
+    cmp     ecx, V9xPatCoverBytes
+    jbe     short V9xMini_Pat_Note_Done
+    mov     edx, V9xPatWindow
+    mov     edi, V9xPatReqLinear
+    shr     edi, 12
+    mov     eax, [edx+edi*4]
+    and     eax, 0FFFFF000h
+    shr     ecx, 12
+    lea     edi, [edi+ecx-1]
+    mov     edx, [edx+edi*4]
+    and     edx, 0FFFFF000h
+    sub     edx, eax
+    add     edx, 1000h
+    cmp     edx, V9xPatReqBytes
+    jne     short V9xMini_Pat_Note_Done
+    mov     V9xPatCoverPhys, eax
+    mov     V9xPatCoverBytes, edx
+    mov     eax, V9xPatReqNew
+    mov     V9xPatCoverHigh, eax
+V9xMini_Pat_Note_Done:
+    ret
+EndProc V9xMini_Pat_Note_Cover
+
+; Select PAT entry 4 for the pages of the requested range that map memory
+; PAT_COVER has covered, and for no other. See V9X_PAT_DIOC_ALIAS in
+; V9XMAPI.INC. The range comes from a private field of DirectDraw's, so its
+; pages are judged by what they map: a register window or system memory is
+; outside the covered range and keeps its type.
+BeginProc V9xMini_Pat_Alias
+    pushad
+    mov     V9xPatAliasPages, 0
+    mov     V9xPatAliasChanged, 0
+    mov     V9xPatWhy, V9X_PAT_DIOC_NO_COVER
+    cmp     V9xPatCoverBytes, 0
+    je      V9xMini_Pat_Alias_Done
+
+    ; Code 2: whole pages, at or above 2 GiB, not past 4 GiB.
+    mov     V9xPatWhy, 2
+    mov     edi, V9xPatReqLinear
+    mov     ecx, V9xPatReqBytes
+    test    ecx, ecx
+    jz      V9xMini_Pat_Alias_Done
+    mov     eax, edi
+    or      eax, ecx
+    test    eax, 0FFFh
+    jnz     V9xMini_Pat_Alias_Done
+    cmp     edi, 80000000h
+    jb      V9xMini_Pat_Alias_Done
+    mov     eax, edi
+    add     eax, ecx
+    jc      V9xMini_Pat_Alias_Done
+
+    ; Code 3: entry 4 still as PAT_COVER left it.
+    mov     V9xPatWhy, 3
+    mov     ecx, 277h                   ; IA32_PAT
+    rdmsr
+    cmp     edx, V9xPatCoverHigh
+    jne     V9xMini_Pat_Alias_Done
+
+    call    V9xMini_Pat_Find_Tables
+    jc      V9xMini_Pat_Alias_Done
+
+    ; Codes 6 and 7: every directory entry present and not a 4 MiB page.
+    ; Counts the pages to type and those not typed yet.
+    mov     ebx, V9xPatWindow
+    mov     edi, V9xPatReqLinear
+    shr     edi, 12
+    mov     ecx, V9xPatReqBytes
+    shr     ecx, 12
+V9xMini_Pat_Alias_Check_Next:
+    mov     eax, edi
+    shr     eax, 10
+    mov     edx, [esi+eax*4]
+    mov     V9xPatWhy, 6
+    test    edx, 1
+    jz      V9xMini_Pat_Alias_Done
+    mov     V9xPatWhy, 7
+    test    edx, 80h                    ; PS
+    jnz     V9xMini_Pat_Alias_Done
+    mov     eax, [ebx+edi*4]
+    test    eax, 1
+    jz      short V9xMini_Pat_Alias_Check_Skip
+    mov     edx, eax
+    and     edx, 0FFFFF000h
+    sub     edx, V9xPatCoverPhys
+    cmp     edx, V9xPatCoverBytes
+    jae     short V9xMini_Pat_Alias_Check_Skip
+    inc     V9xPatAliasPages
+    and     eax, 98h
+    cmp     eax, 80h
+    je      short V9xMini_Pat_Alias_Check_Skip
+    inc     V9xPatAliasChanged
+V9xMini_Pat_Alias_Check_Skip:
+    inc     edi
+    dec     ecx
+    jnz     short V9xMini_Pat_Alias_Check_Next
+
+    call    V9xMini_Pat_Check_Window
+    jc      short V9xMini_Pat_Alias_Done
+    cmp     V9xPatAliasChanged, 0
+    je      short V9xMini_Pat_Alias_Ok
+
+    ; The edit, as PAT_COVER's: PAT set, PCD and PWT clear, one flush.
+    pushfd
+    cli
+    mov     ebx, V9xPatWindow
+    mov     edi, V9xPatReqLinear
+    shr     edi, 12
+    mov     ecx, V9xPatReqBytes
+    shr     ecx, 12
+V9xMini_Pat_Alias_Edit_Next:
+    mov     eax, [ebx+edi*4]
+    test    eax, 1
+    jz      short V9xMini_Pat_Alias_Edit_Skip
+    mov     edx, eax
+    and     edx, 0FFFFF000h
+    sub     edx, V9xPatCoverPhys
+    cmp     edx, V9xPatCoverBytes
+    jae     short V9xMini_Pat_Alias_Edit_Skip
+    or      eax, 80h
+    and     eax, NOT 18h
+    mov     [ebx+edi*4], eax
+V9xMini_Pat_Alias_Edit_Skip:
+    inc     edi
+    dec     ecx
+    jnz     short V9xMini_Pat_Alias_Edit_Next
+    call    V9xMini_Pat_Flush_Tlb
+    popfd
+V9xMini_Pat_Alias_Ok:
+    mov     V9xPatWhy, 0
+
+V9xMini_Pat_Alias_Done:
+    popad
+    ret
+EndProc V9xMini_Pat_Alias
+
 ; Select PAT entry 4, write-combining, for every page of the requested
 ; range, or refuse with nothing changed. Inputs in V9xPatReq*, outputs in
 ; V9xPatWhy, V9xPatPages and V9xPatBackHigh.
@@ -7559,41 +7817,9 @@ BeginProc V9xMini_Pat_Cover
     jne     V9xMini_Pat_Cover_Done
 V9xMini_Pat_Cover_Entry_Ok:
 
-    ; Code 4: the page directory, mapped once per CR3.
-    mov     V9xPatWhy, 4
-    mov     eax, cr3
-    and     eax, 0FFFFF000h
-    cmp     V9xPatPdLinear, 0
-    je      short V9xMini_Pat_Cover_Pd_Map
-    cmp     eax, V9xPatPdPhys
-    je      short V9xMini_Pat_Cover_Pd_Mapped
-V9xMini_Pat_Cover_Pd_Map:
-    mov     V9xPatPdPhys, eax
-    VMMcall _MapPhysToLinear,<eax,1000h,0>
-    cmp     eax, 0ffffffffh
-    je      V9xMini_Pat_Cover_Done
-    mov     V9xPatPdLinear, eax
-V9xMini_Pat_Cover_Pd_Mapped:
-
-    ; Code 5: the directory's entry for itself, which makes the page tables
-    ; a 4 MiB window at that entry's address.
-    mov     V9xPatWhy, 5
-    mov     esi, V9xPatPdLinear
-    mov     edx, V9xPatPdPhys
-    or      edx, 1                      ; present
-    xor     ebx, ebx
-V9xMini_Pat_Cover_Self_Next:
-    mov     eax, [esi+ebx*4]
-    and     eax, 0FFFFF001h
-    cmp     eax, edx
-    je      short V9xMini_Pat_Cover_Self_Found
-    inc     ebx
-    cmp     ebx, 1024
-    jb      short V9xMini_Pat_Cover_Self_Next
-    jmp     V9xMini_Pat_Cover_Done
-V9xMini_Pat_Cover_Self_Found:
-    shl     ebx, 22
-    mov     V9xPatWindow, ebx
+    ; Codes 4 and 5: the page tables.
+    call    V9xMini_Pat_Find_Tables
+    jc      V9xMini_Pat_Cover_Done
 
     ; Codes 6 and 7: every page's directory entry present and not a 4 MiB
     ; page, and its table entry present.
@@ -7621,21 +7847,9 @@ V9xMini_Pat_Cover_Check_Next:
     dec     ecx
     jnz     short V9xMini_Pat_Cover_Check_Next
 
-    ; Code 5 again: the window agrees with the VMM's own copy of the first
-    ; page's entry. Accessed and dirty may move between the two reads.
-    mov     V9xPatWhy, 5
-    mov     V9xPatCopy, 0
-    mov     ebx, V9xPatReqLinear
-    shr     ebx, 12
-    mov     eax, OFFSET32 V9xPatCopy
-    VMMcall _CopyPageTable,<ebx,1,eax,0>
-    test    eax, eax
-    jz      V9xMini_Pat_Cover_Done
-    mov     eax, V9xPatWindow
-    mov     eax, [eax+ebx*4]
-    xor     eax, V9xPatCopy
-    test    eax, NOT 60h
-    jnz     V9xMini_Pat_Cover_Done
+    ; Code 5 again: the window agrees with the VMM.
+    call    V9xMini_Pat_Check_Window
+    jc      V9xMini_Pat_Cover_Done
 
     pushfd
     cli
@@ -7679,6 +7893,7 @@ V9xMini_Pat_Cover_Edit_Same:
     jnz     short V9xMini_Pat_Cover_Edit_Next
     call    V9xMini_Pat_Flush_Tlb
     popfd
+    call    V9xMini_Pat_Note_Cover
     mov     V9xPatWhy, 0
 
 V9xMini_Pat_Cover_Done:
@@ -9733,8 +9948,8 @@ IFNDEF V9X_NO_INT10_GUARD
 ENDIF
 IFDEF V9X_IO_TRACE
     Control_Dispatch Sys_VM_Init, MiniVDD_Sys_VM_Init
-    Control_Dispatch W32_DeviceIoControl, MiniVDD_W32_DeviceIoControl
 ENDIF
+    Control_Dispatch W32_DeviceIoControl, MiniVDD_W32_DeviceIoControl
 End_Control_Dispatch MiniVDD
 VxD_LOCKED_CODE_ENDS
 

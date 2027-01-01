@@ -848,6 +848,21 @@ V9X_I9XX_POOL_PAGE_MAX      EQU 8192
 V9XMINI_FN_PAT_INFO         EQU 0027h
 V9XMINI_FN_PAT_COVER        EQU 0028h
 
+; A Win32 DeviceIoControl on \\.\V9XMINI, for DirectDraw's own mapping of the
+; aperture, which exists only once a program has made a DirectDraw object
+; (include\velocity9x\heap_alias.h). Codes 1 and 2 are the trace build's.
+;
+;   DIOC_ALIAS  in:  a linear base and a byte count, both page multiples
+;               out: why, pages of the range that map memory PAT_COVER has
+;                    covered, and how many of those changed. Why is as
+;                    PAT_COVER's, and V9X_PAT_DIOC_NO_COVER when PAT_COVER
+;                    has covered nothing
+;
+; Only the pages that map that memory are changed. The rest of the range,
+; absent pages among them, is left as it is, whatever was asked for.
+V9X_PAT_DIOC_ALIAS    EQU 0003h
+V9X_PAT_DIOC_NO_COVER EQU 000Ah
+
 ; What the CPU admits to for the PAT. Shared with include\velocity9x\pat.h;
 ; check-tree.ps1 asserts the two agree.
 V9X_PAT_CPU_CPUID     EQU 0001h

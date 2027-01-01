@@ -13,7 +13,8 @@
  *   gf108_3d.c     ga102_3d.c      the shader header and the setup
  *   gf108_d3d.c    ga102_d3d.c     surfaces, tables, programs, draws
  *   gf108_ps11.c   ga102_ps11.c    DirectX 8's pixel shaders
- *   gf108_vs.c     ga102_ps20.c    vertex programs, by way of its own
+ *   gf108_vs.c     ga102_ps20.c    vertex programs, and DirectX 9's pixel
+ *                                  shaders but for 3.0, by way of its own
  *                                  registers
  *   d3d_gf108.c    d3d_ga102.c     the DirectDraw side
  *   d3d_gf108_map.c d3d_ga102_map.c the neutral draw to state
@@ -45,8 +46,11 @@
 #define v9x_d3d_ga102_target_written v9x_d3d_gf108_target_written
 #define v9x_ga102_3d_code v9x_gf108_3d_code
 #define v9x_ga102_3d_idle v9x_gf108_3d_idle
+#define v9x_ga102_3d_last v9x_gf108_3d_last
 #define v9x_ga102_3d_possible v9x_gf108_3d_possible
+#define v9x_ga102_3d_reached v9x_gf108_3d_reached
 #define v9x_ga102_3d_ready v9x_gf108_3d_ready
+#define v9x_ga102_3d_reports v9x_gf108_3d_reports
 #define v9x_ga102_3d_submit v9x_gf108_3d_submit
 #define v9x_ga102_3d_take v9x_gf108_3d_take
 #define v9x_ga102_attribute_bytes v9x_gf108_attribute_bytes
@@ -87,6 +91,8 @@
 #define v9x_ga102_push_2d_fill v9x_gf108_3d_push_2d_fill
 #define v9x_ga102_push_2d_setup v9x_gf108_3d_push_2d_setup
 #define v9x_ga102_push_3d_release v9x_gf108_push_3d_release
+#define v9x_ga102_push_pixel_count v9x_gf108_push_pixel_count
+#define v9x_ga102_push_pixel_report v9x_gf108_push_pixel_report
 #define v9x_ga102_push_3d_setup v9x_gf108_push_3d_setup
 #define v9x_ga102_push_clear v9x_gf108_push_clear
 #define v9x_ga102_push_clear_depth v9x_gf108_push_clear_depth
@@ -175,6 +181,9 @@
  * and no program has both a depth and a three-row matrix: those need more
  * stages than there are. */
 #define V9X_GA102_PS11_R_DEPTH       51ul
+/* A depth is the word after one colour; the later chips leave one out
+ * (Mesa's nvc0_program.c). Not seen on the card. */
+#define V9X_GA102_PS11_R_DEPTH_OUT   4ul
 #define V9X_GA102_PS11_REGS_KEPT     0ul
 
 /*

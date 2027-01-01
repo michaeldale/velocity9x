@@ -794,6 +794,21 @@ const char *v9x_dcn21_audio_state(void)
     return "not-run";
 }
 
+/* rs690_memory16.c's ring reserve; the arithmetic is test_rs690_2d.c's. */
+unsigned long v9x_rs690_ring_linear(unsigned long framebuffer_linear_base)
+{
+    (void)framebuffer_linear_base;
+    return 0ul;
+}
+unsigned long v9x_rs690_reserve_video_memory(const V9X_HW16_DEVICE *device,
+                                             unsigned long usable_bytes,
+                                             unsigned long visible_bytes)
+{
+    (void)device;
+    (void)visible_bytes;
+    return usable_bytes;
+}
+
 /* rs690_memory16.c's register values, which read the chip; the size they
  * give is tested in test_rs690_2d.c. */
 const char *v9x_rs690_memory_diagnostic(unsigned short index,

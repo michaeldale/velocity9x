@@ -845,6 +845,10 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                                       &result, &with);
         failures += v9x_ga102_check_ps20(name, &program, &constants, &quad,
                                          &result, &with);
+        failures += v9x_gf108_check_ps20(name, &program, &constants, &quad,
+                                         &result, &with);
+        failures += v9x_gf108_tight_check_ps20(name, &program, &constants,
+                                         &quad, &result, &with);
 
         /* The model runs the quad at once. In the second quad lane 3 is
          * a helper: not a pixel, so never exported, but run in

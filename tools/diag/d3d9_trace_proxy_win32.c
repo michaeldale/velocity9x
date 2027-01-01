@@ -19,7 +19,8 @@
  *
  * Every argument the hooked methods take is four bytes (pointers, DWORDs,
  * enums, a float as Clear's Z), so one hook shape per argument count
- * forwards them all.
+ * forwards them all. The first T_TRACE_CALLS device calls are all written;
+ * F11 starts that again.
  */
 #include <windows.h>
 
@@ -36,6 +37,8 @@
  * path, docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md). */
 #define T_TRACE_CALLS   15000ul
 #define T_FAILS_LOGGED  20ul
+/* A game may ask for a format every frame. */
+#define T_CHECKS        300ul
 #define T_PRESENT_EVERY 200ul
 
 /* The classes whose vtables are patched, and their method counts. */
@@ -66,6 +69,13 @@ static HANDLE t_file = INVALID_HANDLE_VALUE;
 static DWORD t_lines;
 static DWORD t_presents;
 static DWORD t_traced;
+/* The live device, whose table the runtime writes again at each state block
+ * it records (F.E.A.R.), and how often it was hooked. */
+static void *t_device;
+static DWORD t_hooked;
+static DWORD t_seconds;
+
+static void t_patch(unsigned cls, void *object);
 static CRITICAL_SECTION t_lock;
 static HMODULE t_real;
 
@@ -100,8 +110,10 @@ static void t_line5(const char *what, DWORD hr, DWORD a, DWORD b, DWORD c,
  * the first T_FAILS_LOGGED of each method. */
 static int t_always(unsigned cls, unsigned index)
 {
+    /* CheckDeviceFormat and CheckDeviceMultiSampleType go by T_CHECKS. */
     if (cls == T_D3D) {
-        return 1;
+        return (index != 10u && index != 11u) ||
+               t_calls[cls][index] <= T_CHECKS;
     }
     if (cls == T_DEV) {
         return index == 13u || index == 16u || (index >= 23u && index <= 29u) ||
@@ -111,14 +123,65 @@ static int t_always(unsigned cls, unsigned index)
     return 0;
 }
 
+/*
+ * The FPU as a call leaves it: its control word and, in the high half, the
+ * tag word, FFFFh when its stack is empty; and MXCSR. A driver that leaves
+ * them changed spoils the arithmetic of a program that says nothing.
+ */
+extern DWORD t_fpu_words(void);
+#pragma aux t_fpu_words =           \
+    "sub esp,28"                    \
+    "fnstenv [esp]"                 \
+    "fldenv [esp]"                  \
+    "movzx eax,word ptr [esp]"      \
+    "movzx edx,word ptr [esp+8]"    \
+    "shl edx,16"                    \
+    "or eax,edx"                    \
+    "add esp,28"                    \
+    __value [__eax] __modify [__edx];
+extern DWORD t_mxcsr(void);
+#pragma aux t_mxcsr =               \
+    "push eax"                      \
+    "db 0x0f,0xae,0x1c,0x24"        \
+    "pop eax"                       \
+    __value [__eax];
+
+#ifdef V9X_TRACE_FPU
+static void t_fpu(unsigned cls, unsigned index)
+{
+    static DWORD last = 0xfffffffful;
+    static DWORD last_mxcsr = 0xfffffffful;
+    static DWORD told;
+    DWORD fpu = t_fpu_words();
+    DWORD mxcsr = t_mxcsr() & ~0x3ful;  /* the sticky flags aside */
+
+    if ((fpu != last || mxcsr != last_mxcsr) && told < 400ul) {
+        ++told;
+        t_line5("fpu now", (cls << 16) | index, last, fpu, last_mxcsr,
+                mxcsr);
+        last = fpu;
+        last_mxcsr = mxcsr;
+    }
+}
+
+#endif
+
 static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
                    DWORD b, DWORD c, DWORD d)
 {
     char what[24];
 
+#ifdef V9X_TRACE_FPU
+    /* Off unless built in: F.E.A.R.'s PC stopped in the one run that had
+     * it (2027-01-01), for a reason not known. */
+    t_fpu(cls, index);
+#endif
     ++t_calls[cls][index];
     if (FAILED(hr)) {
         ++t_fails[cls][index];
+    }
+    if (cls != T_DEV && t_device != 0) {
+        t_patch(T_DEV, t_device);
     }
     /* TestCooperativeLevel answers lost devices: every one that is not OK. */
     if ((cls == T_DEV && index == 3u && hr != 0) || t_always(cls, index) ||
@@ -164,12 +227,22 @@ static void t_patch(unsigned cls, void *object)
         return;
     }
     vtable = *(void ***)object;
-    if (t_vtable[cls] == vtable) {
-        return;
+    /* By what is in it, not by its address: a device has its table in its
+     * own memory, and F.E.A.R. makes one to measure the machine by, lets it
+     * go and makes its real one in the same place (2027-01-01). */
+    for (i = 0u; i < t_class_methods[cls]; ++i) {
+        if (t_hook[cls][i] != 0) {
+            if (vtable[i] == t_hook[cls][i]) {
+                return;
+            }
+            break;
+        }
     }
-    if (t_vtable[cls] != 0) {
-        t_line5("second-vtable", cls, (DWORD)vtable, (DWORD)t_vtable[cls], 0ul,
-                0ul);
+    if (t_vtable[cls] != 0 && t_vtable[cls] != vtable && cls != T_DEV) {
+        if (t_seconds++ < 20ul) {
+            t_line5("second-vtable", cls, (DWORD)vtable,
+                    (DWORD)t_vtable[cls], 0ul, 0ul);
+        }
         return;
     }
     if (!VirtualProtect(vtable, t_class_methods[cls] * sizeof(void *),
@@ -187,7 +260,9 @@ static void t_patch(unsigned cls, void *object)
     (void)VirtualProtect(vtable, t_class_methods[cls] * sizeof(void *), old,
                          &old);
     t_vtable[cls] = vtable;
-    t_line5("patched", cls, (DWORD)vtable, 0ul, 0ul, 0ul);
+    if (cls != T_DEV || t_hooked++ < 20ul) {
+        t_line5("patched", cls, (DWORD)vtable, 0ul, 0ul, 0ul);
+    }
 }
 
 /* Hook shapes: an HRESULT method of n four-byte arguments after `this`. */
@@ -227,7 +302,8 @@ static HRESULT __stdcall n##_h##i(void *s, DWORD a, DWORD b, DWORD d3, \
                                   DWORD d4, DWORD d5, DWORD d6) \
 { HRESULT r = ((HRESULT (__stdcall *)(void *, DWORD, DWORD, DWORD, DWORD, \
       DWORD, DWORD))T_ORIG(c, i))(s, a, b, d3, d4, d5, d6); \
-  t_note(c, i, r, a, b, d3, d4); return r; }
+  t_note(c, i, r, a, c == T_D3D ? d3 : b, c == T_D3D ? d5 : d3, \
+         c == T_D3D ? d6 : d4); return r; }
 #define T_HOOK8(c, n, i) \
 static HRESULT __stdcall n##_h##i(void *s, DWORD a, DWORD b, DWORD d3, \
                                   DWORD d4, DWORD d5, DWORD d6, DWORD d7, \
@@ -244,9 +320,9 @@ static HRESULT __stdcall n##_h##i(void *s, DWORD a, DWORD b, DWORD d3, \
  */
 #define T_D3D_LIST(X) \
     X(3, 1) X(5, 3) X(7, 4) X(8, 2) X(9, 5) X(10, 6) X(11, 6) X(12, 5) \
-    X(13, 4) X(14, 3)
+    X(13, 4)
 #define T_DEV_LIST(X) \
-    X(3, 0) X(5, 0) X(6, 1) X(7, 1) X(8, 2) X(9, 1) X(10, 3) X(13, 2) \
+    X(3, 0) X(5, 0) X(6, 1) X(8, 2) X(9, 1) X(10, 3) X(13, 2) \
     X(14, 2) X(19, 2) X(20, 1) X(30, 4) X(31, 2) X(32, 2) X(33, 2) \
     X(34, 5) X(35, 3) X(37, 2) X(39, 1) X(40, 1) X(41, 0) X(42, 0) X(43, 6) \
     X(44, 2) X(45, 2) X(46, 2) X(47, 1) X(48, 1) X(49, 1) X(50, 1) X(51, 2) \
@@ -299,6 +375,185 @@ static void t_present_params(const char *what, HRESULT hr, const DWORD *p)
     t_write(line);
 }
 
+/*
+ * ValidateDevice, caught in the runtime's own code. D3DX asks it between two
+ * rewrites of the device's table (ID3DXEffect::ValidateTechnique records a
+ * state block first), where a hook in the table is gone. Each answer is a
+ * line: the result, the passes, and the version of the vertex and the pixel
+ * shader it was asked under; a refusal is followed by the code of both, for
+ * the first few.
+ */
+static HRESULT (__stdcall *t_validate_real)(void *, DWORD *);
+static DWORD t_validates;
+static DWORD t_validates_refused;
+
+static void t_shader_code(const char *what, void *shader, DWORD *version,
+                          int whole)
+{
+    static DWORD code[2048];
+    UINT bytes = sizeof(code);
+    DWORD n;
+
+    *version = 0ul;
+    if (shader == 0) {
+        return;
+    }
+    if (FAILED(((HRESULT (__stdcall *)(void *, void *, UINT *))
+                (*(void ***)shader)[4])(shader, code, &bytes))) {
+        *version = 1ul;
+        return;
+    }
+    *version = code[0];
+    if (whole) {
+        for (n = 0ul; n < bytes / 4ul && n < 2040ul; n += 4ul) {
+            t_line5(what, n, code[n], code[n + 1ul], code[n + 2ul],
+                    code[n + 3ul]);
+        }
+    }
+}
+
+/*
+ * Every state the runtime checks itself before it asks the driver: it
+ * compares each render and sampler state with the caps and answers E_FAIL
+ * for one the card does not claim (the code of d3d9.dll 4.09.00.0904).
+ */
+static void t_states(void *s)
+{
+    void **vtable = *(void ***)s;
+    static DWORD caps[80];
+    DWORD fog[3];
+    DWORD stage;
+
+    fog[0] = fog[1] = fog[2] = 0ul;
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 36ul, &fog[0]);
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 37ul, &fog[1]);
+    (void)((HRESULT (__stdcall *)(void *, void *))vtable[7])(s, caps);
+    t_line5("  fog-caps", caps[19], fog[0], fog[1], caps[16], caps[37]);
+    for (stage = 0ul; stage < 76ul; stage += 4ul) {
+        t_line5("  caps", stage, caps[stage], caps[stage + 1ul],
+                caps[stage + 2ul], caps[stage + 3ul]);
+    }
+    for (stage = 0ul; stage < 212ul; stage += 4ul) {
+        DWORD v[4];
+        DWORD i;
+
+        for (i = 0ul; i < 4ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+                s, stage + i, &v[i]);
+        }
+        t_line5("  rs", stage, v[0], v[1], v[2], v[3]);
+    }
+    for (stage = 0ul; stage < 16ul; ++stage) {
+        DWORD v[16];
+        void *texture = 0;
+        DWORD i;
+
+        for (i = 0ul; i < 16ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            if (i != 0ul && i < 14ul) {
+                (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD, DWORD *))
+                       vtable[68])(s, stage, i, &v[i]);
+            }
+        }
+        (void)((HRESULT (__stdcall *)(void *, DWORD, void **))vtable[64])(
+            s, stage, &texture);
+        v[15] = (DWORD)texture;
+        if (texture != 0) {
+            (void)((ULONG (__stdcall *)(void *))(*(void ***)texture)[2])(
+                texture);
+        }
+        for (i = 0ul; i < 16ul; i += 4ul) {
+            t_line5("  ss", (stage << 8) | i, v[i], v[i + 1ul], v[i + 2ul],
+                    v[i + 3ul]);
+        }
+    }
+}
+
+static HRESULT __stdcall t_validate(void *s, DWORD *passes)
+{
+    HRESULT r = t_validate_real(s, passes);
+    void **vtable = *(void ***)s;
+    void *vs = 0;
+    void *ps = 0;
+    DWORD vs_version;
+    DWORD ps_version;
+    int refused = FAILED(r);
+    int whole = refused && t_validates_refused < 6ul;
+
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[93])(s, &vs);
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[108])(s, &ps);
+    t_shader_code("  vs", vs, &vs_version, whole);
+    t_shader_code("  ps", ps, &ps_version, whole);
+    ++t_validates;
+    if (refused) {
+        ++t_validates_refused;
+    }
+    if (t_validates <= 4000ul) {
+        t_line5("ValidateDevice", (DWORD)r, passes != 0 ? *passes : 0ul,
+                vs_version, ps_version, t_validates_refused);
+    }
+    /* Every state at some refusals and some answers given. */
+    if (refused ? (t_validates_refused <= 3ul ||
+                   (t_validates_refused >= 12ul &&
+                    (t_validates_refused % 24ul) == 12ul))
+                : (t_validates - t_validates_refused) % 8ul == 1ul) {
+        t_states(s);
+    }
+    if (vs != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)vs)[2])(vs);
+    }
+    if (ps != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)ps)[2])(ps);
+    }
+    return r;
+}
+
+/* As t_detour_create, for a device's ValidateDevice, once. */
+static void t_detour_validate(void *device)
+{
+    static const BYTE prologue[5] = { 0x8b, 0xff, 0x55, 0x8b, 0xec };
+    BYTE *target = (BYTE *)(*(void ***)device)[70];
+    BYTE *trampoline;
+    DWORD old;
+    DWORD i;
+
+    if (t_validate_real != 0) {
+        if (target[0] != 0xe9) {
+            t_line5("validate-other-target", 0ul, (DWORD)target, 0ul, 0ul,
+                    0ul);
+        }
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        if (target[i] != prologue[i]) {
+            t_line5("validate-prologue-differs", target[0], target[1],
+                    target[2], target[3], target[4]);
+            return;
+        }
+    }
+    trampoline = (BYTE *)VirtualAlloc(0, 16ul, MEM_COMMIT | MEM_RESERVE,
+                                      PAGE_EXECUTE_READWRITE);
+    if (trampoline == 0 ||
+        !VirtualProtect(target, 5ul, PAGE_EXECUTE_READWRITE, &old)) {
+        t_line5("validate-not-detoured", GetLastError(), 0ul, 0ul, 0ul, 0ul);
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        trampoline[i] = prologue[i];
+    }
+    trampoline[5] = 0xe9;
+    *(DWORD *)(trampoline + 6) = (DWORD)((target + 5) - (trampoline + 10));
+    t_validate_real = (HRESULT (__stdcall *)(void *, DWORD *))trampoline;
+    target[0] = 0xe9;
+    *(DWORD *)(target + 1) = (DWORD)((BYTE *)t_validate - (target + 5));
+    (void)VirtualProtect(target, 5ul, old, &old);
+    t_line5("validate-detoured", 0ul, (DWORD)target, (DWORD)trampoline, 0ul,
+            0ul);
+}
+
 /* The written-out hooks. */
 static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
                                  DWORD window, DWORD behavior, DWORD *params,
@@ -313,9 +568,93 @@ static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
             device != 0 ? (DWORD)*device : 0ul);
     t_present_params("  params", r, params);
     if (SUCCEEDED(r) && device != 0) {
-        t_patch(T_DEV, *device);
+        t_device = *device;
+        t_detour_validate(t_device);
+        t_patch(T_DEV, t_device);
     }
     ++t_calls[T_D3D][16];
+    return r;
+}
+
+/*
+ * D3DCAPS9 as the game is to see it: C:\V9XDIAG\V9XD9TR.CAP's lines of a
+ * DWORD's index and its value, both in hex, over what the runtime gave. To
+ * find which cap a program's choice hangs on without a driver for each.
+ */
+#define T_CAPS_PATH   V9X_DIAG_PATH("V9XD9TR.CAP")
+#define T_CAPS_DWORDS 76ul
+
+static DWORD t_hex(const char **at)
+{
+    DWORD value = 0ul;
+
+    while (**at == ' ' || **at == '\r' || **at == '\n' || **at == '\t') {
+        ++*at;
+    }
+    for (;; ++*at) {
+        char c = **at;
+
+        if (c >= '0' && c <= '9') {
+            value = (value << 4) | (DWORD)(c - '0');
+        } else if ((c | 32) >= 'a' && (c | 32) <= 'f') {
+            value = (value << 4) | (DWORD)((c | 32) - 'a' + 10);
+        } else {
+            return value;
+        }
+    }
+}
+
+static void t_caps(DWORD *caps)
+{
+    char text[1024];
+    const char *at = text;
+    DWORD got = 0ul;
+    DWORD index;
+    DWORD value;
+    HANDLE file = CreateFileA(T_CAPS_PATH, GENERIC_READ, FILE_SHARE_READ, 0,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    (void)ReadFile(file, text, sizeof(text) - 1ul, &got, 0);
+    CloseHandle(file);
+    text[got] = '\0';
+    while (*at != '\0') {
+        index = t_hex(&at);
+        value = t_hex(&at);
+        if (index < T_CAPS_DWORDS) {
+            t_line5("  cap", index, caps[index], value, 0ul, 0ul);
+            caps[index] = value;
+        }
+        while (*at == ' ' || *at == '\r' || *at == '\n') {
+            ++at;
+        }
+    }
+}
+
+static HRESULT __stdcall d3d_h14(void *s, DWORD adapter, DWORD type,
+                                 DWORD *caps)
+{
+    HRESULT r = ((HRESULT (__stdcall *)(void *, DWORD, DWORD, DWORD *))
+                 T_ORIG(T_D3D, 14))(s, adapter, type, caps);
+
+    t_note(T_D3D, 14, r, adapter, type, (DWORD)caps, 0ul);
+    if (SUCCEEDED(r)) {
+        t_caps(caps);
+    }
+    return r;
+}
+
+static HRESULT __stdcall dev_h7(void *s, DWORD *caps)
+{
+    HRESULT r = ((HRESULT (__stdcall *)(void *, DWORD *))
+                 T_ORIG(T_DEV, 7))(s, caps);
+
+    t_note(T_DEV, 7, r, (DWORD)caps, 0ul, 0ul, 0ul);
+    if (SUCCEEDED(r)) {
+        t_caps(caps);
+    }
     return r;
 }
 
@@ -332,6 +671,9 @@ static ULONG __stdcall dev_h2(void *s)
     ULONG r = ((ULONG (__stdcall *)(void *))T_ORIG(T_DEV, 2))(s);
 
     ++t_calls[T_DEV][2];
+    if (r == 0ul && s == t_device) {
+        t_device = 0;
+    }
     if (r <= 2ul) {
         t_line5("dev.2 Release", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
     }
@@ -342,7 +684,10 @@ static UINT __stdcall dev_h4(void *s)
 {
     UINT r = ((UINT (__stdcall *)(void *))T_ORIG(T_DEV, 4))(s);
 
-    t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    /* F.E.A.R. asks every frame, and filled the log with it. */
+    if (++t_calls[T_DEV][4] <= 50ul) {
+        t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    }
     return r;
 }
 
@@ -363,6 +708,13 @@ static HRESULT __stdcall dev_h17(void *s, DWORD a, DWORD b, DWORD c, DWORD d)
 
     ++t_presents;
     ++t_calls[T_DEV][17];
+    /* F11 held at a Present starts the record of every call again: a frame
+     * far into a game. */
+    if (GetAsyncKeyState(VK_F11) != 0) {
+        t_traced = 0ul;
+        t_lines = 0ul;
+        t_line5("F11: every call from here", 0ul, t_presents, 0ul, 0ul, 0ul);
+    }
     if (FAILED(r)) {
         ++t_fails[T_DEV][17];
     }
@@ -573,7 +925,9 @@ static void t_fill_hooks(void)
     T_VB_LIST(T_SET_VB)
     T_IB_LIST(T_SET_IB)
     t_hook[T_D3D][2] = (void *)d3d_h2;
+    t_hook[T_D3D][14] = (void *)d3d_h14;
     t_hook[T_D3D][16] = (void *)d3d_h16;
+    t_hook[T_DEV][7] = (void *)dev_h7;
     t_hook[T_DEV][2] = (void *)dev_h2;
     t_hook[T_DEV][4] = (void *)dev_h4;
     t_hook[T_DEV][16] = (void *)dev_h16;

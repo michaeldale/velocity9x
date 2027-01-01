@@ -2929,6 +2929,12 @@ v9x_status v9x_ga102_ps20_build(v9x_u32 *words, v9x_u32 max,
                                    program->minor > 4ul))) {
         return V9X_STATUS_UNSUPPORTED;
     }
+#ifdef V9X_GA102_AS_GF108
+    /* Branches, and 32 temporaries for 63 registers: not taken on. */
+    if (program->major == 3ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+#endif
     if (max < V9X_GA102_SPH_WORDS) {
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }

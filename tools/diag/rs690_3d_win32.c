@@ -12,8 +12,10 @@
  * It refuses to touch the engine unless CP_CSQ_CNTL says both CP queues
  * are off, which is how VBE leaves the chip, and takes the frame buffer's
  * GPU address from HDP_FB_LOCATION. It writes the 3D init list once, then
- * draws only on a 4 KiB test surface at frame buffer offset 16 MiB, off the
- * desktop and above the 16 MiB the driver uses. Every run of register
+ * draws only on a 4 KiB test surface at frame buffer offset 14 MiB, off the
+ * desktop. That is inside the driver's DirectDraw heap, so no DirectDraw
+ * program may be running; the HP t5730's BIOS gives the CPU only 16 MiB, so
+ * there is nowhere above it (GitHub 94). Every run of register
  * writes waits for that many free FIFO entries first. Every test prefills
  * the surface, waits for idle, writes the colour-buffer state, the draw and
  * the finish (3D cache flush, WAIT_UNTIL 3D idle-clean), waits for idle,
@@ -60,6 +62,15 @@
  *   FillAfter3D - a 2D engine fill from rs690_2d.c after all of that,
  *               byte-exact, so the 3D state left behind does not break the
  *               engine the driver's DirectDraw uses.
+ *
+ * Built with RS_RING_PROGRAM it is V9XRING.EXE, the command ring's test
+ * (docs\plans\ati-rs690-command-ring.md), which writes V9XRING.TXT: the
+ * tests above by registers (keys Reg.*, surfaces R3<x>.BIN), then the CP
+ * started and the same tests with every register write sent as packets
+ * (Ring.*, R4<x>.BIN), each surface compared with the first pass's, a timed
+ * burst both ways, a draw across the ring's end, and the CP stopped again.
+ * A wait that runs out stops the CP and ends the run. The chip is never
+ * reset.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -70,18 +81,28 @@
 
 #include "../../src/chipsets/ati/rs690/rs690_2d.c"
 #include "../../src/chipsets/ati/rs690/rs690_3d.c"
+#ifdef RS_RING_PROGRAM
+#include "velocity9x/rs690_cp_microcode.h"
+#include "velocity9x/rs690_ring.h"
+#include "../../src/chipsets/ati/rs690/rs690_cp_microcode.c"
+#include "../../src/chipsets/ati/rs690/rs690_ring.c"
+#endif
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
 #endif
 
+#ifdef RS_RING_PROGRAM
+#define RS_PATH V9X_DIAG_PATH("V9XRING.TXT")
+#else
 #define RS_PATH V9X_DIAG_PATH("V9XRS3D.TXT")
+#endif
 /* The X600 (RV380) and its frame-buffer location register, radeon_reg.h
  * RADEON_MC_FB_LOCATION: 15:0 the start >> 16. */
 #define RS_DEVICE_X600 0x5b62ul
 #define RS_MC_FB_LOCATION 0x0148ul
 #define RS_MAGIC 0x44335352ul
-#define RS_OP_MAX 512u
+#define RS_OP_MAX 2048u
 #define RS_BLOCK_DWORDS 1024u
 #define RS_TIMEOUT 0xfffffffful
 
@@ -93,6 +114,13 @@
 #define RS_OP_LFB_READ_BLOCK 7ul
 #define RS_OP_WAIT_IDLE 8ul
 #define RS_OP_WAIT_FIFO 9ul
+#define RS_OP_LFB_READ32 4ul
+#define RS_OP_WAIT_SCRATCH 11ul
+#define RS_OP_WAIT_QUIET 12ul
+#define RS_OP_TIME 13ul
+#define RS_OP_PCI_COMMAND 14ul
+#define RS_OP_BURST_PORT 15ul
+#define RS_OP_BURST_MEMORY 16ul
 
 #define RS_MAPPED 0x00000002ul
 #define RS_RAN 0x00000004ul
@@ -101,11 +129,11 @@
  * is a quarter of the FIFO. */
 #define RS_FIFO_BATCH 16u
 
-#define TEST_BASE 0x01000000ul
+#define TEST_BASE 0x00e00000ul
 #define TEST_BYTES 4096ul
 #define TEST_WIDTH 64ul
 #define TEST_DWORDS (TEST_BYTES / 4ul)
-#define TEST_FB 0x02000000ul
+#define TEST_FB 0x01000000ul
 #define TEST_PREFILL 0xa5a5a5a5ul
 
 /* The texture: 32 x 16 texels in the surface's format, rows packed, 64 KiB
@@ -213,10 +241,14 @@ static void rs_decimal(char *text, DWORD value)
     text[count] = '\0';
 }
 
+/* Written before every key: which pass of the ring program it is from. */
+static const char *rs_prefix = "";
+
 static void rs_write(const char *key, const char *value)
 {
     DWORD written;
 
+    WriteFile(rs_output, rs_prefix, (DWORD)lstrlenA(rs_prefix), &written, 0);
     WriteFile(rs_output, key, (DWORD)lstrlenA(key), &written, 0);
     WriteFile(rs_output, "=", 1u, &written, 0);
     WriteFile(rs_output, value, (DWORD)lstrlenA(value), &written, 0);
@@ -265,7 +297,7 @@ static void rs_begin(void)
 }
 
 /* The index of the op added. */
-static DWORD rs_add(DWORD code, DWORD a, DWORD b, DWORD c)
+static DWORD rs_add_raw(DWORD code, DWORD a, DWORD b, DWORD c)
 {
     struct rs_op *op;
 
@@ -281,6 +313,112 @@ static DWORD rs_add(DWORD code, DWORD a, DWORD b, DWORD c)
     return rs_request_buffer.count++;
 }
 
+#ifdef RS_RING_PROGRAM
+/*
+ * The ring: 512 KiB of video memory at 15 MiB, 1 MiB past the tests' own
+ * surfaces. While rs_ring_on is set, rs_add collects register writes as
+ * packets instead of queueing them, and a wait for idle sends what has
+ * been collected and waits for its fence. The tests themselves do not
+ * know the difference.
+ */
+#define RS_RING_OFFSET (TEST_BASE + 0x100000ul)
+#define RS_RING_DWORDS 131072ul
+#define RS_STREAM_DWORDS 1600u
+/* The ops a send adds beside its dwords. */
+#define RS_SEND_OPS 8u
+#define RS_FENCE_FIRST 0x56390000ul
+
+static DWORD rs_ring_on;
+static DWORD rs_ring_wptr;
+static DWORD rs_ring_fence = RS_FENCE_FIRST;
+static v9x_u32 rs_ring_words[RS_STREAM_DWORDS];
+static struct v9x_rs690_ring_stream rs_ring_stream;
+
+static int rs_run(void);
+static void rs_ring_give_up(const char *reason);
+
+static void rs_ring_clear_stream(void)
+{
+    v9x_rs690_ring_stream_begin(&rs_ring_stream, rs_ring_words,
+                                RS_STREAM_DWORDS);
+}
+
+/* The frame buffer offset of a dword of the ring. */
+static DWORD rs_ring_at(DWORD position)
+{
+    return RS_RING_OFFSET + (position & (RS_RING_DWORDS - 1ul)) * 4ul;
+}
+
+/* The collected packets with a fence and padding after them, written at
+ * position. Returns the position after them. */
+static DWORD rs_ring_write_stream(DWORD position)
+{
+    DWORD index;
+
+    ++rs_ring_fence;
+    v9x_rs690_ring_put_fence(&rs_ring_stream, rs_ring_fence);
+    v9x_rs690_ring_put_padding(&rs_ring_stream);
+    if (rs_ring_stream.failed != 0ul) {
+        rs_ring_give_up("PACKETS-REFUSED");
+    }
+    if (rs_request_buffer.count + rs_ring_stream.count + RS_SEND_OPS >
+        RS_OP_MAX) {
+        (void)rs_run();
+        rs_begin();
+    }
+    for (index = 0u; index < rs_ring_stream.count; ++index) {
+        rs_add_raw(RS_OP_LFB_WRITE32, rs_ring_at(position + index),
+                   rs_ring_words[index], 0u);
+    }
+    position += rs_ring_stream.count;
+    rs_ring_clear_stream();
+    return position;
+}
+
+/* The CP told of everything before position. The read of the last dword
+ * first puts write-combined writes in memory before the CP looks. */
+static void rs_ring_kick(DWORD position)
+{
+    rs_add_raw(RS_OP_LFB_READ32, rs_ring_at(position - 1ul), 0u, 0u);
+    rs_ring_wptr = position & (RS_RING_DWORDS - 1ul);
+    rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_CP_RB_WPTR, rs_ring_wptr, 0u);
+    rs_add_raw(RS_OP_MMIO_READ32, V9X_RS690_CP_RB_WPTR, 0u, 0u);
+}
+
+/* Sends what was collected and waits for it. The index of the wait. */
+static DWORD rs_ring_send(void)
+{
+    if (rs_ring_stream.count != 0ul || rs_ring_stream.failed != 0ul) {
+        rs_ring_kick(rs_ring_write_stream(rs_ring_wptr));
+        rs_add_raw(RS_OP_WAIT_SCRATCH, 0u, rs_ring_fence, 0u);
+    }
+    return rs_add_raw(RS_OP_WAIT_QUIET, 0u, 0u, 0u);
+}
+#endif
+
+/* An op for the VxD or, while the ring runs, its packets. */
+static DWORD rs_add(DWORD code, DWORD a, DWORD b, DWORD c)
+{
+#ifdef RS_RING_PROGRAM
+    if (rs_ring_on != 0u) {
+        if (code == RS_OP_MMIO_WRITE32) {
+            v9x_u32 offset = a;
+            v9x_u32 value = b;
+
+            v9x_rs690_ring_put_writes(&rs_ring_stream, &offset, &value, 1ul);
+            return 0u;
+        }
+        if (code == RS_OP_WAIT_FIFO) {
+            return 0u;
+        }
+        if (code == RS_OP_WAIT_IDLE) {
+            return rs_ring_send();
+        }
+    }
+#endif
+    return rs_add_raw(code, a, b, c);
+}
+
 /* Register writes in batches, each behind a wait for its length in free
  * FIFO entries. */
 static void rs_add_writes(const DWORD *offsets, const DWORD *values,
@@ -288,6 +426,13 @@ static void rs_add_writes(const DWORD *offsets, const DWORD *values,
 {
     DWORD index;
 
+#ifdef RS_RING_PROGRAM
+    /* Whole, so a draw's VF_CNTL and vertices make one packet. */
+    if (rs_ring_on != 0u) {
+        v9x_rs690_ring_put_writes(&rs_ring_stream, offsets, values, count);
+        return;
+    }
+#endif
     for (index = 0u; index < count; ++index) {
         if (index % RS_FIFO_BATCH == 0u) {
             DWORD batch = count - index;
@@ -312,7 +457,7 @@ static void rs_add_blt(const struct v9x_rs690_blt *blt)
 }
 
 /* Non-zero when the VxD ran every op. */
-static int rs_run(void)
+static int rs_submit(void)
 {
     DWORD returned = 0u;
     DWORD bytes = 4u + rs_request_buffer.count * (DWORD)sizeof(struct rs_op);
@@ -326,6 +471,25 @@ static int rs_run(void)
     }
     return (rs_result_buffer.status & RS_RAN) != 0ul &&
            rs_result_buffer.executed == rs_request_buffer.count;
+}
+
+/* As rs_submit. In the ring program what is known is on disk first, so a
+ * hang leaves the last test that finished, and a run that fails with the
+ * CP on ends the program. */
+static int rs_run(void)
+{
+    int ran;
+
+#ifdef RS_RING_PROGRAM
+    FlushFileBuffers(rs_output);
+#endif
+    ran = rs_submit();
+#ifdef RS_RING_PROGRAM
+    if (!ran && rs_ring_on != 0u) {
+        rs_ring_give_up("RUN-STOPPED");
+    }
+#endif
+    return ran;
 }
 
 /* One register read through the VxD, or 0xffffffff. */
@@ -358,6 +522,45 @@ static void rs_report_refusal(const char *name)
                  rs_read_register(V9X_RS690_RBBM_STATUS));
 }
 
+#ifdef RS_RING_PROGRAM
+/* A sum of each surface the register pass read back, in order, and how
+ * many of the ring pass's differ. */
+#define RS_IMAGES_MAX 80u
+static DWORD rs_image_sums[RS_IMAGES_MAX];
+static DWORD rs_images;
+static DWORD rs_images_different;
+
+/* FNV-1a over the block's dwords. */
+static DWORD rs_block_sum(void)
+{
+    DWORD sum = 0x811c9dc5ul;
+    DWORD index;
+
+    for (index = 0u; index < TEST_DWORDS; ++index) {
+        sum = (sum ^ rs_result_buffer.block[index]) * 0x01000193ul;
+    }
+    return sum;
+}
+
+static void rs_note_image(char letter)
+{
+    DWORD sum = rs_block_sum();
+    char text[2];
+
+    if (rs_images < RS_IMAGES_MAX) {
+        if (rs_ring_on == 0u) {
+            rs_image_sums[rs_images] = sum;
+        } else if (rs_image_sums[rs_images] != sum) {
+            text[0] = letter;
+            text[1] = '\0';
+            rs_write("ImageDiffers", text);
+            ++rs_images_different;
+        }
+    }
+    ++rs_images;
+}
+#endif
+
 static void rs_save_block(char letter)
 {
     char path[32];
@@ -366,6 +569,12 @@ static void rs_save_block(char letter)
 
     lstrcpyA(path, V9X_DIAG_PATH("R3x.BIN"));
     path[lstrlenA(path) - 5] = letter;
+#ifdef RS_RING_PROGRAM
+    rs_note_image(letter);
+    if (rs_ring_on != 0u) {
+        path[lstrlenA(path) - 6] = '4';
+    }
+#endif
     file = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
                        FILE_ATTRIBUTE_NORMAL, 0);
     if (file == INVALID_HANDLE_VALUE) {
@@ -3651,6 +3860,512 @@ static void rs_close(DWORD code)
     ExitProcess(code);
 }
 
+/* Every test, in the order the notes at the top give. */
+static void rs_suite(void)
+{
+    rs_quad_test("Quad", 'Q');
+    rs_triangle_test("Triangle", 0, 'T', 0);
+    rs_triangle_test("Gouraud", 1, 'G', 0);
+    rs_tex_exact_test("TexDecal", 'D', TEX_OFFSET, V9X_RS690_TEXADDR_CLAMP,
+                      4u, 4u + TEX_WIDTH, v9x_rs690_float_integer(1u));
+    rs_tex_exact_test("TexDecalOdd32", '%', TEX_OFFSET_ODD32,
+                      V9X_RS690_TEXADDR_CLAMP, 4u, 4u + TEX_WIDTH,
+                      v9x_rs690_float_integer(1u));
+    rs_tex_exact_test("TexWrap", 'W', TEX_OFFSET, V9X_RS690_TEXADDR_WRAP, 0u,
+                      TEST_WIDTH, v9x_rs690_float_integer(2u));
+    rs_tex_modulate_test();
+    rs_tex_bilinear_test("TexBilinear", 'B', TEX_OFFSET);
+    rs_tex_bilinear_test("TexBilinearOdd32", '&', TEX_OFFSET_ODD32);
+    /* The TL-vertex state, as the HAL will use it. */
+    rs_triangle_test("TlGouraud", 1, 'H', 1);
+    rs_z_test();
+    rs_z24_test();
+    rs_stencil_test();
+    rs_blend_test();
+    rs_alpha_test();
+    rs_scissor_test();
+    rs_channel_mask_test();
+    rs_cull_test();
+    rs_perspective_test();
+    rs_tex_format_test("TexFormat1555", 'R', V9X_RS690_TEXFMT_ARGB1555);
+    rs_tex_format_test("TexFormat4444", 'S', V9X_RS690_TEXFMT_ARGB4444);
+    rs_tex_specular_test();
+    rs_two_stage_test("TwoStageModulate", '(', 0u);
+    rs_two_stage_test("TwoStageAdd", ')', 1u);
+    rs_tex_quadrants_test("TexQuadrants", 'X', TEX_OFFSET);
+    rs_tex_quadrants_test("TexQuadrants500", 'Y', TEX_OFFSET + 0x500u);
+    rs_flat_colour_test("TlSpecularOnly", 'E', 0u, 1u, 0u, 0x0000ff00ul,
+                        0xffffff00ul);
+    rs_flat_colour_test("TlFogFull", 'I', 0u, 0u, 1u, 0x00000000ul,
+                        0xff0000fful);
+    rs_flat_colour_test("TexFogFull", 'O', 1u, 0u, 1u, 0x00000000ul,
+                        0xff0000fful);
+    rs_fog_inst_test("FogInstConst", '1', 0x40050a80ul, 0xff0000fful);
+    rs_fog_inst_test("FogInstFactor", '2', 0x40050a8eul, 0xff000000ul);
+    rs_fog_inst_test("FogInstTemp", '3', 0x40050a84ul, 0xffff0000ul);
+    rs_combine_test("TexAdd", '4', V9X_RS690_TEXCOMBINE_ADD, RS_ADD_DIFFUSE,
+                    0u);
+    rs_combine_test("TexAddSpecular", '5', V9X_RS690_TEXCOMBINE_ADD,
+                    RS_ADD_DIFFUSE, RS_ADD_SPECULAR);
+    rs_combine_test("TexDecalAlpha", '6', V9X_RS690_TEXCOMBINE_DECALALPHA,
+                    RS_DECAL_DIFFUSE, 0u);
+    rs_chroma_test("ChromaForce", '7', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_REPLICATE));
+    rs_chroma_test("ChromaForceZeroFill", '8', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_ZERO_FILL));
+    rs_chroma_test("ChromaForceRaw", '9', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_RAW));
+    rs_chroma_test("ChromaForceRawFF", 'C', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_RAW_FF));
+    rs_chroma_test("ChromaBlend", '0', V9X_RS690_CHROMA_BLEND,
+                   rs_chroma_key(RS_CHROMA_REPLICATE));
+    /* The same key magnified 2x: nearest should kill the 2x2 block of
+     * texel (5, 3), four pixels; bilinear shows what the filter does with
+     * a keyed texel among its four. */
+    rs_chroma_scale = 2u;
+    rs_chroma_test("ChromaNearest2x", '_', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_RAW));
+    rs_chroma_filter = V9X_RS690_TEXFILTER_LINEAR;
+    rs_chroma_test("ChromaLinear2x", '$', V9X_RS690_CHROMA_FORCE,
+                   rs_chroma_key(RS_CHROMA_RAW));
+    rs_chroma_scale = 1u;
+    rs_chroma_filter = V9X_RS690_TEXFILTER_NEAREST;
+    rs_mip_layout_test("MipLayoutPitch", '-', 1);
+    rs_mip_layout_test("MipLayoutNoPitch", '!', 0);
+    rs_mip_select_test();
+    rs_mip_linear_test();
+    rs_fog_test("TlFog", 0u);
+    rs_fog_test("TlFogSpecular", 1u);
+    /* The colour-only state again: texturing, Z, blend, alpha test and
+     * cull must be off once more. */
+    rs_quad_test("QuadAfterTex", 'A');
+    rs_fill_after_test();
+}
+
+#ifdef RS_RING_PROGRAM
+/*
+ * The command ring's own steps. The timed burst is what the HAL sends most:
+ * 42 small Gouraud triangles as TL vertices in one draw, 64 draws, by the
+ * loop d3d_rs690.c uses (RS_OP_BURST_PORT) and by copying the same dwords to
+ * the ring (RS_OP_BURST_MEMORY). Cycles are the time-stamp counter's; CpuKhz
+ * turns them into time.
+ */
+#define RS_SPEED_OFFSET (TEST_BASE + 0x180000ul)
+#define RS_SPEED_TRIANGLES 42u
+#define RS_SPEED_REPEATS 64u
+#define RS_SPEED_COLUMNS 14u
+#define RS_SPEED_CELL_X 4u
+#define RS_SPEED_CELL_Y 5u
+#define RS_SPEED_VERTEX_DWORDS (RS_SPEED_TRIANGLES * 3u * 8u)
+#define RS_SPEED_DWORDS (RS_SPEED_VERTEX_DWORDS + 2u)
+#define RS_CPU_TIME_MS 500u
+
+static DWORD rs_speed_block[RS_SPEED_DWORDS];
+static DWORD rs_speed_sum;
+static DWORD rs_pci_command;
+static DWORD rs_bus_cntl;
+static DWORD rs_isync;
+
+/* What the CP looks like, under a name for the moment. */
+static void rs_ring_state(const char *name)
+{
+    static const char *const names[] = {
+        "RbCntl", "RbBase", "RbRptr", "RbWptr", "CsqCntl", "CsqStat",
+        "CpStat", "Scratch0", "RbbmStatus"
+    };
+    static const DWORD offsets[] = {
+        V9X_RS690_CP_RB_CNTL, V9X_RS690_CP_RB_BASE, V9X_RS690_CP_RB_RPTR,
+        V9X_RS690_CP_RB_WPTR, V9X_RS690_CP_CSQ_CNTL_REG,
+        V9X_RS690_CP_CSQ_STAT, V9X_RS690_CP_STAT, V9X_RS690_SCRATCH_REG0,
+        V9X_RS690_RBBM_STATUS
+    };
+    char key[64];
+    DWORD index;
+
+    for (index = 0u; index < sizeof(offsets) / sizeof(offsets[0]); ++index) {
+        rs_begin();
+        rs_add_raw(RS_OP_MMIO_READ32, offsets[index], 0u, 0u);
+        rs_write_hex(rs_key(key, name, names[index]),
+                     rs_submit() ? rs_result_buffer.ops[0].result :
+                                   0xfffffffful);
+    }
+}
+
+/* CP registers are not behind the engine's FIFO, so no wait for room. */
+static void rs_add_cp_writes(const struct v9x_rs690_3d_list *list)
+{
+    DWORD index;
+
+    for (index = 0u; index < list->count; ++index) {
+        rs_add_raw(RS_OP_MMIO_WRITE32, list->offsets[index],
+                   list->values[index], 0u);
+    }
+}
+
+/* The CP off, then the chip's synchronisation and bus mastering as they
+ * were found. Non-zero when every write went out. */
+static int rs_ring_stop(int wait_first)
+{
+    struct v9x_rs690_3d_list list;
+    int ran;
+
+    rs_ring_on = 0u;
+    (void)v9x_rs690_ring_build_stop(&list);
+    rs_begin();
+    if (wait_first) {
+        rs_add_raw(RS_OP_WAIT_QUIET, 0u, 0u, 0u);
+    }
+    rs_add_cp_writes(&list);
+    ran = rs_submit();
+    rs_begin();
+    rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_ISYNC_CNTL, rs_isync, 0u);
+    if ((rs_bus_cntl & V9X_RS690_BUS_MASTER_DIS) != 0ul) {
+        rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_BUS_CNTL, rs_bus_cntl, 0u);
+    }
+    if ((rs_pci_command & 4ul) == 0ul) {
+        rs_add_raw(RS_OP_PCI_COMMAND, 2u, 0u, 0u);
+    }
+    return rs_submit() && ran;
+}
+
+/* The run cannot go on: says where it stopped, stops the CP, and ends the
+ * program. */
+static void rs_ring_give_up(const char *reason)
+{
+    DWORD index = rs_result_buffer.refused;
+
+    rs_write("GaveUp", reason);
+    rs_write_decimal("GaveUpOp", index);
+    if (index < RS_OP_MAX) {
+        rs_write_hex("GaveUpCode", rs_result_buffer.ops[index].code);
+        rs_write_hex("GaveUpA", rs_result_buffer.ops[index].a);
+        rs_write_hex("GaveUpB", rs_result_buffer.ops[index].b);
+        rs_write_hex("GaveUpResult", rs_result_buffer.ops[index].result);
+    }
+    rs_write_hex("GaveUpFenceWanted", rs_ring_fence);
+    rs_write_hex("GaveUpWptr", rs_ring_wptr);
+    FlushFileBuffers(rs_output);
+    rs_ring_state("GaveUp");
+    FlushFileBuffers(rs_output);
+    rs_write("CpStopped", rs_ring_stop(0) ? "yes" : "no");
+    rs_ring_state("AfterStop");
+    rs_prefix = "";
+    rs_write("Result", "RING-FAILED");
+    FlushFileBuffers(rs_output);
+    rs_close(1u);
+}
+
+/* Microcode in, the CP on, and one fence through it. */
+static void rs_ring_start(const struct v9x_rs690_3d_list *init)
+{
+    struct v9x_rs690_3d_list list;
+    DWORD index;
+
+    rs_isync = rs_read_register(V9X_RS690_ISYNC_CNTL);
+    rs_bus_cntl = rs_read_register(V9X_RS690_BUS_CNTL);
+    rs_begin();
+    rs_add_raw(RS_OP_PCI_COMMAND, 0u, 0u, 0u);
+    (void)rs_run();
+    rs_pci_command = rs_result_buffer.ops[0].result;
+    rs_write_hex("IsyncCntl", rs_isync);
+    rs_write_hex("BusCntl", rs_bus_cntl);
+    rs_write_hex("PciCommand", rs_pci_command);
+    if (v9x_rs690_ring_build_start(rs_fb_gpu_base + RS_RING_OFFSET,
+                                   RS_RING_DWORDS, &list) != V9X_STATUS_OK) {
+        rs_ring_give_up("START-REFUSED");
+    }
+
+    rs_write("Step", "bus-mastering");
+    rs_begin();
+    rs_add_raw(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
+    if ((rs_bus_cntl & V9X_RS690_BUS_MASTER_DIS) != 0ul) {
+        rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_BUS_CNTL,
+                   rs_bus_cntl & ~V9X_RS690_BUS_MASTER_DIS, 0u);
+    }
+    rs_add_raw(RS_OP_PCI_COMMAND, 1u, 0u, 0u);
+    if (!rs_run()) {
+        rs_ring_give_up("BUS-MASTERING");
+    }
+
+    rs_write("Step", "microcode");
+    rs_begin();
+    rs_add_raw(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
+    rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_CP_ME_RAM_ADDR, 0u, 0u);
+    for (index = 0u; index < V9X_RS690_CP_MICROCODE_DWORDS; index += 2u) {
+        rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_CP_ME_RAM_DATAH,
+                   v9x_rs690_cp_microcode[index], 0u);
+        rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_CP_ME_RAM_DATAL,
+                   v9x_rs690_cp_microcode[index + 1u], 0u);
+    }
+    if (!rs_run()) {
+        rs_ring_give_up("MICROCODE");
+    }
+
+    /* The ring holds packets that do nothing before the CP can see it. */
+    rs_write("Step", "cp-start");
+    rs_begin();
+    rs_add_raw(RS_OP_LFB_FILL32, RS_RING_OFFSET, V9X_RS690_PACKET2,
+               RS_RING_DWORDS);
+    rs_add_raw(RS_OP_LFB_READ32, rs_ring_at(RS_RING_DWORDS - 1ul), 0u, 0u);
+    rs_add_raw(RS_OP_MMIO_WRITE32, V9X_RS690_SCRATCH_REG0, 0xcafedeadul, 0u);
+    rs_add_cp_writes(&list);
+    if (!rs_run()) {
+        rs_ring_give_up("CP-START");
+    }
+    rs_ring_state("Started");
+
+    rs_write("Step", "ring-test");
+    rs_ring_clear_stream();
+    rs_ring_wptr = 0u;
+    rs_ring_on = 1u;
+    rs_begin();
+    v9x_rs690_ring_put_sync(&rs_ring_stream);
+    index = rs_ring_send();
+    (void)rs_run();
+    rs_write("RingTest", "PASS");
+    rs_write_decimal("RingTestReads",
+                     rs_result_buffer.ops[index - 1u].result);
+
+    rs_write("Step", "init-by-ring");
+    rs_begin();
+    rs_add_list(init);
+    (void)rs_ring_send();
+    (void)rs_run();
+    rs_write("InitByRing", "PASS");
+}
+
+/* Packets that do nothing up to position, or to the ring's end when
+ * position is 0, and the CP through them. */
+static void rs_ring_skip(DWORD position)
+{
+    DWORD target = position == 0ul ? RS_RING_DWORDS : position;
+
+    rs_begin();
+    rs_add_raw(RS_OP_LFB_FILL32, rs_ring_at(rs_ring_wptr),
+               V9X_RS690_PACKET2, target - rs_ring_wptr);
+    rs_ring_kick(target);
+    v9x_rs690_ring_put_sync(&rs_ring_stream);
+    (void)rs_ring_send();
+    (void)rs_run();
+}
+
+/* The burst's draw as dwords in video memory, where a read puts it in the
+ * VxD's block. */
+static void rs_speed_prepare(void)
+{
+    DWORD *vertex = rs_speed_block + 2;
+    DWORD triangle;
+    DWORD index;
+
+    rs_speed_block[0] = v9x_rs690_ring_draw_header(RS_SPEED_VERTEX_DWORDS);
+    rs_speed_block[1] = v9x_rs690_3d_vf_cntl(V9X_RS690_PRIM_TRIANGLES,
+                                             RS_SPEED_TRIANGLES * 3u);
+    for (triangle = 0u; triangle < RS_SPEED_TRIANGLES; ++triangle) {
+        DWORD x = (triangle % RS_SPEED_COLUMNS) * RS_SPEED_CELL_X;
+        DWORD y = (triangle / RS_SPEED_COLUMNS) * RS_SPEED_CELL_Y;
+
+        rs_tl(vertex, x, y, 0u, RS_FLOAT_ONE, 0xffff0000ul, 0u, 0u);
+        rs_tl(vertex + 8, x + RS_SPEED_CELL_X, y, 0u, RS_FLOAT_ONE,
+              0xff00ff00ul, 0u, 0u);
+        rs_tl(vertex + 16, x, y + RS_SPEED_CELL_X, 0u, RS_FLOAT_ONE,
+              0xff0000fful, 0u, 0u);
+        vertex += 24;
+    }
+    rs_begin();
+    for (index = 0u; index < RS_SPEED_DWORDS; ++index) {
+        rs_add_raw(RS_OP_LFB_WRITE32, RS_SPEED_OFFSET + index * 4u,
+                   rs_speed_block[index], 0u);
+    }
+    (void)rs_run();
+}
+
+static void rs_cpu_speed(void)
+{
+    DWORD first;
+    DWORD ticks;
+
+    rs_begin();
+    rs_add_raw(RS_OP_TIME, 0u, 0u, 0u);
+    (void)rs_run();
+    first = rs_result_buffer.ops[0].result;
+    ticks = GetTickCount();
+    Sleep(RS_CPU_TIME_MS);
+    rs_begin();
+    rs_add_raw(RS_OP_TIME, 0u, 0u, 0u);
+    (void)rs_run();
+    ticks = GetTickCount() - ticks;
+    if (ticks != 0u) {
+        rs_write_decimal("CpuKhz",
+                         (rs_result_buffer.ops[0].result - first) / ticks);
+    }
+}
+
+/* Cycles from the start until the CPU was done sending, and until the
+ * engine had drawn it all. */
+static void rs_speed_report(DWORD start, DWORD sent, DWORD drawn)
+{
+    DWORD triangles = RS_SPEED_TRIANGLES * RS_SPEED_REPEATS;
+    DWORD began = rs_result_buffer.ops[start].result;
+    DWORD send = rs_result_buffer.ops[sent].result - began;
+    DWORD total = rs_result_buffer.ops[drawn].result - began;
+
+    rs_write_decimal("SpeedTriangles", triangles);
+    rs_write_decimal("SpeedSendCycles", send);
+    rs_write_decimal("SpeedDrawnCycles", total);
+    rs_write_decimal("SpeedSendCyclesPerTriangle", send / triangles);
+    rs_write_decimal("SpeedDrawnCyclesPerTriangle", total / triangles);
+}
+
+/* The state the burst draws with, left on the chip by one draw. */
+static void rs_speed_state(void)
+{
+    struct v9x_rs690_3d_state state;
+
+    rs_zero(&state, sizeof(state));
+    (void)rs_draw_tl("SpeedState", &state, V9X_RS690_PRIM_TRIANGLES,
+                     rs_speed_block + 2, 3u, TEST_PREFILL);
+}
+
+static void rs_speed_by_registers(void)
+{
+    struct v9x_rs690_3d_list finish;
+    DWORD start;
+    DWORD sent;
+    DWORD drawn;
+
+    rs_speed_state();
+    (void)v9x_rs690_build_3d_finish(&finish);
+    rs_begin();
+    rs_add(RS_OP_LFB_FILL32, TEST_BASE, TEST_PREFILL, TEST_DWORDS);
+    rs_add(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
+    rs_add(RS_OP_LFB_READ_BLOCK, RS_SPEED_OFFSET, 0u, RS_SPEED_DWORDS);
+    start = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add(RS_OP_BURST_PORT, rs_speed_block[1], RS_SPEED_REPEATS,
+           RS_SPEED_VERTEX_DWORDS);
+    sent = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add_list(&finish);
+    rs_add(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
+    drawn = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add(RS_OP_LFB_READ_BLOCK, TEST_BASE, 0u, TEST_DWORDS);
+    if (!rs_run()) {
+        rs_write("SpeedResult", "NOT-RUN");
+        rs_report_refusal("Speed");
+        rs_failed = 1u;
+        return;
+    }
+    rs_speed_report(start, sent, drawn);
+    rs_speed_sum = rs_block_sum();
+}
+
+/* Non-zero when the ring drew what the registers did. */
+static int rs_speed_by_ring(void)
+{
+    struct v9x_rs690_3d_list finish;
+    DWORD burst = RS_SPEED_DWORDS * RS_SPEED_REPEATS;
+    DWORD after;
+    DWORD start;
+    DWORD sent;
+    DWORD drawn;
+    int same;
+
+    rs_speed_state();
+    /* The burst is one copy, so it must not meet the ring's end. */
+    if (RS_RING_DWORDS - rs_ring_wptr < burst + RS_STREAM_DWORDS) {
+        rs_ring_skip(0ul);
+    }
+    (void)v9x_rs690_build_3d_finish(&finish);
+    rs_begin();
+    rs_add(RS_OP_LFB_FILL32, TEST_BASE, TEST_PREFILL, TEST_DWORDS);
+    rs_add(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
+    rs_add_list(&finish);
+    after = rs_ring_write_stream(rs_ring_wptr + burst);
+    rs_add(RS_OP_LFB_READ_BLOCK, RS_SPEED_OFFSET, 0u, RS_SPEED_DWORDS);
+    start = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add(RS_OP_BURST_MEMORY, rs_ring_at(rs_ring_wptr), RS_SPEED_REPEATS,
+           RS_SPEED_DWORDS);
+    rs_ring_kick(after);
+    sent = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add_raw(RS_OP_WAIT_SCRATCH, 0u, rs_ring_fence, 0u);
+    drawn = rs_add(RS_OP_TIME, 0u, 0u, 0u);
+    rs_add_raw(RS_OP_WAIT_QUIET, 0u, 0u, 0u);
+    rs_add(RS_OP_LFB_READ_BLOCK, TEST_BASE, 0u, TEST_DWORDS);
+    (void)rs_run();
+    rs_speed_report(start, sent, drawn);
+    same = rs_block_sum() == rs_speed_sum;
+    rs_write("SpeedImage", same ? "SAME" : "DIFFERS");
+    return same;
+}
+
+/* The whole program: never returns. */
+static void rs_ring_program(const struct v9x_rs690_3d_list *init)
+{
+    DWORD register_images;
+    DWORD register_failed;
+    DWORD bad = 0u;
+
+    if (rs_x600) {
+        rs_write("Result", "REFUSED-NOT-RS690");
+        rs_close(3u);
+    }
+    rs_cpu_speed();
+
+    rs_prefix = "Reg.";
+    rs_suite();
+    register_images = rs_images;
+    register_failed = rs_failed;
+    rs_speed_prepare();
+    rs_speed_by_registers();
+    rs_write("Suite", register_failed == 0u ? "PASS" : "FAIL");
+
+    rs_prefix = "Ring.";
+    rs_failed = 0u;
+    rs_images = 0u;
+    rs_ring_start(init);
+    rs_suite();
+    rs_write("Suite", rs_failed == 0u ? "PASS" : "FAIL");
+    if (rs_images != register_images || rs_images_different != 0u ||
+        rs_failed != register_failed) {
+        bad = 1u;
+    }
+    rs_write_decimal("Images", rs_images);
+    rs_write_decimal("ImagesDifferent", rs_images_different);
+    if (!rs_speed_by_ring()) {
+        bad = 1u;
+    }
+
+    /* A quad whose packets start 48 dwords before the ring's end: the skip
+     * to 64 before it ends with a fence of its own. */
+    rs_failed = 0u;
+    rs_images = RS_IMAGES_MAX;
+    rs_ring_skip(RS_RING_DWORDS - 64ul);
+    rs_write_decimal("WrapFrom", rs_ring_wptr);
+    rs_quad_test("Wrap", 'w');
+    rs_write_decimal("WrapTo", rs_ring_wptr);
+    if (rs_failed != 0u) {
+        bad = 1u;
+    }
+
+    rs_write("Step", "cp-stop");
+    FlushFileBuffers(rs_output);
+    if (!rs_ring_stop(1)) {
+        bad = 1u;
+    }
+    rs_ring_state("Stopped");
+
+    /* The driver's way must still work. */
+    rs_prefix = "After.";
+    rs_failed = 0u;
+    rs_quad_test("Quad", 'q');
+    rs_fill_after_test();
+    if (rs_failed != 0u) {
+        bad = 1u;
+    }
+    rs_prefix = "";
+    rs_write("Result", bad == 0u ? "PASS" : "FAIL");
+    rs_close(bad == 0u ? 0u : 1u);
+}
+#endif
+
 void WINAPI V9xRs6903dProbeEntry(void)
 {
     static const char header[] = "[Rs6903dProbe]\r\n";
@@ -3807,83 +4522,10 @@ void WINAPI V9xRs6903dProbeEntry(void)
     rs_write_hex("VapCntlStatusAfterInit",
                  rs_read_register(V9X_RS690_VAP_CNTL_STATUS));
 
-    rs_quad_test("Quad", 'Q');
-    rs_triangle_test("Triangle", 0, 'T', 0);
-    rs_triangle_test("Gouraud", 1, 'G', 0);
-    rs_tex_exact_test("TexDecal", 'D', TEX_OFFSET, V9X_RS690_TEXADDR_CLAMP,
-                      4u, 4u + TEX_WIDTH, v9x_rs690_float_integer(1u));
-    rs_tex_exact_test("TexDecalOdd32", '%', TEX_OFFSET_ODD32,
-                      V9X_RS690_TEXADDR_CLAMP, 4u, 4u + TEX_WIDTH,
-                      v9x_rs690_float_integer(1u));
-    rs_tex_exact_test("TexWrap", 'W', TEX_OFFSET, V9X_RS690_TEXADDR_WRAP, 0u,
-                      TEST_WIDTH, v9x_rs690_float_integer(2u));
-    rs_tex_modulate_test();
-    rs_tex_bilinear_test("TexBilinear", 'B', TEX_OFFSET);
-    rs_tex_bilinear_test("TexBilinearOdd32", '&', TEX_OFFSET_ODD32);
-    /* The TL-vertex state, as the HAL will use it. */
-    rs_triangle_test("TlGouraud", 1, 'H', 1);
-    rs_z_test();
-    rs_z24_test();
-    rs_stencil_test();
-    rs_blend_test();
-    rs_alpha_test();
-    rs_scissor_test();
-    rs_channel_mask_test();
-    rs_cull_test();
-    rs_perspective_test();
-    rs_tex_format_test("TexFormat1555", 'R', V9X_RS690_TEXFMT_ARGB1555);
-    rs_tex_format_test("TexFormat4444", 'S', V9X_RS690_TEXFMT_ARGB4444);
-    rs_tex_specular_test();
-    rs_two_stage_test("TwoStageModulate", '(', 0u);
-    rs_two_stage_test("TwoStageAdd", ')', 1u);
-    rs_tex_quadrants_test("TexQuadrants", 'X', TEX_OFFSET);
-    rs_tex_quadrants_test("TexQuadrants500", 'Y', TEX_OFFSET + 0x500u);
-    rs_flat_colour_test("TlSpecularOnly", 'E', 0u, 1u, 0u, 0x0000ff00ul,
-                        0xffffff00ul);
-    rs_flat_colour_test("TlFogFull", 'I', 0u, 0u, 1u, 0x00000000ul,
-                        0xff0000fful);
-    rs_flat_colour_test("TexFogFull", 'O', 1u, 0u, 1u, 0x00000000ul,
-                        0xff0000fful);
-    rs_fog_inst_test("FogInstConst", '1', 0x40050a80ul, 0xff0000fful);
-    rs_fog_inst_test("FogInstFactor", '2', 0x40050a8eul, 0xff000000ul);
-    rs_fog_inst_test("FogInstTemp", '3', 0x40050a84ul, 0xffff0000ul);
-    rs_combine_test("TexAdd", '4', V9X_RS690_TEXCOMBINE_ADD, RS_ADD_DIFFUSE,
-                    0u);
-    rs_combine_test("TexAddSpecular", '5', V9X_RS690_TEXCOMBINE_ADD,
-                    RS_ADD_DIFFUSE, RS_ADD_SPECULAR);
-    rs_combine_test("TexDecalAlpha", '6', V9X_RS690_TEXCOMBINE_DECALALPHA,
-                    RS_DECAL_DIFFUSE, 0u);
-    rs_chroma_test("ChromaForce", '7', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_REPLICATE));
-    rs_chroma_test("ChromaForceZeroFill", '8', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_ZERO_FILL));
-    rs_chroma_test("ChromaForceRaw", '9', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_RAW));
-    rs_chroma_test("ChromaForceRawFF", 'C', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_RAW_FF));
-    rs_chroma_test("ChromaBlend", '0', V9X_RS690_CHROMA_BLEND,
-                   rs_chroma_key(RS_CHROMA_REPLICATE));
-    /* The same key magnified 2x: nearest should kill the 2x2 block of
-     * texel (5, 3), four pixels; bilinear shows what the filter does with
-     * a keyed texel among its four. */
-    rs_chroma_scale = 2u;
-    rs_chroma_test("ChromaNearest2x", '_', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_RAW));
-    rs_chroma_filter = V9X_RS690_TEXFILTER_LINEAR;
-    rs_chroma_test("ChromaLinear2x", '$', V9X_RS690_CHROMA_FORCE,
-                   rs_chroma_key(RS_CHROMA_RAW));
-    rs_chroma_scale = 1u;
-    rs_chroma_filter = V9X_RS690_TEXFILTER_NEAREST;
-    rs_mip_layout_test("MipLayoutPitch", '-', 1);
-    rs_mip_layout_test("MipLayoutNoPitch", '!', 0);
-    rs_mip_select_test();
-    rs_mip_linear_test();
-    rs_fog_test("TlFog", 0u);
-    rs_fog_test("TlFogSpecular", 1u);
-    /* The colour-only state again: texturing, Z, blend, alpha test and
-     * cull must be off once more. */
-    rs_quad_test("QuadAfterTex", 'A');
-    rs_fill_after_test();
+#ifdef RS_RING_PROGRAM
+    rs_ring_program(&init);
+#endif
+    rs_suite();
 
     rs_write_hex("RbbmStatusAtEnd", rs_read_register(V9X_RS690_RBBM_STATUS));
     rs_write("Result", rs_failed == 0u ? "PASS" : "FAIL");

@@ -292,6 +292,12 @@ static void v9x_rdtsc_pair(DWORD *pair);
  * makes the engine read them. A few cycles; harmless where nothing is
  * write-combined.
  */
+/* DirectDraw's own mapping of the frame buffer (ddhal_alias.c): typed
+ * write-combining where the driver's is, before a program is given an
+ * address in it; and forgotten at DriverInit. */
+void v9x_alias_cover(DWORD direct_draw);
+void v9x_alias_new_session(void);
+
 static void v9x_wc_drain(void);
 #pragma aux v9x_wc_drain = 0xf0 0x83 0x0c 0x24 0x00 modify exact [];
 
@@ -607,6 +613,9 @@ int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
                         struct v9x_ga102_push *push, int settle);
 int v9x_gf108_3d_idle(void);
 volatile DWORD *v9x_gf108_3d_code(DWORD *address);
+DWORD v9x_gf108_3d_last(void);
+int v9x_gf108_3d_reached(DWORD number);
+volatile DWORD *v9x_gf108_3d_reports(DWORD *address);
 int v9x_gf108_copies_done(void);
 /* d3d\d3d_gf108.c, for eng_gf108.c and d3d_core.c, likewise. resolve
  * leaves its copies queued. */
@@ -647,6 +656,13 @@ int v9x_ga102_3d_idle(void);
 /* Once a frame, behind its drawing: waits until the frame before is drawn,
  * so the CPU is never more than one ahead. */
 int v9x_ga102_3d_pace(void);
+/* The number of what was submitted last, and whether one is done, without
+ * waiting; a stopped engine has done them all. */
+DWORD v9x_ga102_3d_last(void);
+int v9x_ga102_3d_reached(DWORD number);
+/* Where pixel counts are written, V9X_GA102_3D_REPORTS_BYTES. */
+#define V9X_GA102_3D_REPORTS_BYTES   0x00008000ul
+volatile DWORD *v9x_ga102_3d_reports(DWORD *address);
 /* The memory shader programs are kept in, V9X_GA102_3D_CODE_BYTES. */
 volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled
@@ -1007,6 +1023,29 @@ int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address);
  * not usable. Marks the engine as having drawn, so the next idle wait
  * flushes. */
 int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset);
+/* The RS690's command processor, in engines/rs690_cp.c. settle: the CP off,
+ * a ring of ours finished and stopped, before validation writes the engine;
+ * zero for a CP that is somebody else's. start: the CP on, or left off for
+ * register writes; the engine is idle. While running, every engine write
+ * goes through put_writes (at most V9X_RS690_3D_WRITES) or put_draw, and
+ * kick gives them to the CP; those two answer zero when nothing was
+ * written. drain: finished and flushed, zero while busy; a timeout in it or
+ * in a put clears V9X_DD_ENGINE_VALID. desktop_gpu is the mapped frame
+ * buffer's GPU address. */
+int v9x_rs690_cp_settle(DWORD desktop_gpu);
+void v9x_rs690_cp_start(DWORD desktop_gpu);
+int v9x_rs690_cp_running(void);
+int v9x_rs690_cp_put_writes(const v9x_u32 *offsets, const v9x_u32 *values,
+                            DWORD count);
+int v9x_rs690_cp_put_draw(DWORD vf_cntl, const DWORD *vertices,
+                          const DWORD *uv1, DWORD vertex_count);
+void v9x_rs690_cp_kick(void);
+int v9x_rs690_cp_drain(int wait);
+/* The CP off when a Direct3D context ends, everything drained; the next
+ * draw starts it again. Nothing on another engine. In eng_rs690.c. */
+void v9x_rs690_cp_rest(void);
+/* The CP off, after a drain. */
+void v9x_rs690_cp_stop(void);
 /* The Radeon 9250's (RV280) legacy CRTC, in engines/rv280_scanout.c:
  * active only for ATI_RV280 or ATI_RV380 stamped with
  * V9X_DD_ENGINE_CAP_FLIP. Written
@@ -1098,7 +1137,8 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
 /* For the shadow of a stream about to be built for submit_open (eg_3d.h):
- * what the card holds, or null on Trinity, whose state is its own. One
+ * null on every chip since 1.15.0, so each draw sends all its state, as
+ * Trinity always did (the stall on one HD 5450, in eg_cp.c). One
  * attached and not submitted makes the next start from nothing, and so do
  * a submission without it and every drain. */
 struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);
@@ -1532,9 +1572,9 @@ void v9x_d3d_lock_surface(const V9X_DD_SURFACE_LCL *surface);
 void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
 /* A locked rectangle's address (rect as DirectDraw has it, left, top, right,
  * bottom; null for the whole surface) in a format that has a code and no bit
- * count, from which DirectDraw would work it out: L16, the float ones, and a
- * rectangle of a DXT one. 0 for any other surface, whose address is
- * DirectDraw's to give. */
+ * count, from which DirectDraw would work it out: L16, the signed and the
+ * float ones, and a rectangle of a DXT one. 0 for any other surface, whose
+ * address is DirectDraw's to give. */
 DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
                            const LONG *rect);
 /* The engine's surface_access op (d3d_internal.h): a surface, or with 0

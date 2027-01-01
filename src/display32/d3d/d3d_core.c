@@ -59,6 +59,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_vs9_funcs.h"
+#include "d3d_query.h"
 #include "d3d_stretch.h"
 #include "d3d_ffvs.h"
 #include "d3d_tnl_cpu.h"
@@ -5087,6 +5088,10 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/* Direct3D 9's queries: every process's, as the engine is; a context's own
+ * by its address. */
+static V9X_D3D_QUERY_TABLE v9x_d3d_queries;
+
 /* DDI 8's pixel shader programs (step 5b; the draws that use them follow
  * v9x_d3d_ddi8_shader_draw). A context's are forgotten as it goes. */
 static V9X_D3D_PS_SHADER v9x_d3d_ps_table[V9X_D3D_PS_TABLE_SLOTS];
@@ -5120,6 +5125,8 @@ static void v9x_d3d_context_drain(void)
     while (drained == V9X_RENDER_DRAIN_BUSY) {
         drained = v9x_render_drain(1);
     }
+    /* The X1200's CP off, for the same mode set (rs690_cp.c). */
+    v9x_rs690_cp_rest();
 }
 
 /* The resident buffers' summary at a context's end (defined with the
@@ -5208,6 +5215,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
                        v9x_d3d_ps9_state(context)->triangles, 0ul);
         v9x_d3d_ps9_forget(v9x_d3d_ps9_table, V9X_D3D_PS9_TABLE_SLOTS,
                            context);
+        v9x_d3d_query_forget(&v9x_d3d_queries, context);
     }
     if (context->ddi8 != 0ul) {
         v9x_d3d_ps_log("ps-summary", (DWORD)context, context->ddi8_ps_dropped,
@@ -12202,6 +12210,20 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
         /* By its code alone, with no bit count (3DMark03's volumes;
          * V9XD9 Volume9L16 read them black). */
         *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8 ||
+               pf->dwFourCC == V9X_D3DFMT_L8) {
+        *bytes = 1ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8L8) {
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_L6V5U5) {
+        /* The signed ones, likewise: with no size their uploads were
+         * refused, and Half-Life 2: Episode One's bumped models, lit
+         * through a Q8W8V8U8 cube, were black (M-Y594FB, 2027-01-01). */
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_X8L8V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
+        *bytes = 4ul;
     } else if (pf->dwFourCC >= V9X_D3DFMT_R16F &&
                pf->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
         /* The float formats, likewise by code: 2, 4, 8, 4, 8, 16. */
@@ -12239,6 +12261,11 @@ DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
         }
         row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
     } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               format->dwFourCC != V9X_D3DFMT_A8 &&
+               format->dwFourCC != V9X_D3DFMT_L8 &&
+               format->dwFourCC != V9X_D3DFMT_A8L8 &&
+               (format->dwFourCC < V9X_D3DFMT_V8U8 ||
+                format->dwFourCC > V9X_D3DFMT_Q8W8V8U8) &&
                (format->dwFourCC < V9X_D3DFMT_R16F ||
                 format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
         return 0ul;
@@ -20159,6 +20186,91 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
     return 1;
 }
 
+/* ---- Direct3D 9's queries (d3d_query.h). ---- */
+
+/* CREATEQUERY's and ISSUEQUERY's two words a record, DELETEQUERY's one. What
+ * was gathered is drawn first, so that a count starts and stops between the
+ * draws it was asked for between. */
+static void v9x_d3d_query_records(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                                  v9x_u32 count, const DWORD *words)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    DWORD slot;
+    DWORD i;
+
+    if (ops == 0 || ops->query_mark == 0) {
+        v9x_d3d_ddi7_log("dx9-query", op, count, count != 0ul ? words[0]
+                                                              : 0ul, 0ul);
+        return;
+    }
+    for (i = 0ul; i < count; ++i) {
+        if (op == V9X_DP2OP_DELETEQUERY) {
+            v9x_d3d_query_delete(&v9x_d3d_queries, context, words[i]);
+            continue;
+        }
+        if (op == V9X_DP2OP_CREATEQUERY) {
+            if (v9x_d3d_query_create(&v9x_d3d_queries, context,
+                                     words[i * 2ul], words[i * 2ul + 1ul]) ==
+                V9X_D3D_QUERY_NONE) {
+                v9x_d3d_ddi7_log("dx9-query-full", words[i * 2ul],
+                                 words[i * 2ul + 1ul], 0ul, 0ul);
+            }
+            continue;
+        }
+        slot = v9x_d3d_query_find(&v9x_d3d_queries, context, words[i * 2ul]);
+        if (slot == V9X_D3D_QUERY_NONE) {
+            v9x_d3d_ddi7_log("dx9-query-unknown", words[i * 2ul],
+                             words[i * 2ul + 1ul], 0ul, 0ul);
+            continue;
+        }
+        v9x_d3d_dp2_draw_run();
+        if ((words[i * 2ul + 1ul] & V9X_D3D_QUERY_BEGIN) != 0ul) {
+            v9x_d3d_query_begin(&v9x_d3d_queries, slot);
+            (void)ops->query_mark(slot, 0, 0);
+        }
+        if ((words[i * 2ul + 1ul] & V9X_D3D_QUERY_END) != 0ul) {
+            v9x_d3d_query_end(&v9x_d3d_queries, slot, 0ul);
+            v9x_d3d_queries.query[slot].number =
+                ops->query_mark(slot, 1, v9x_d3d_queries.begun == 0ul);
+        }
+    }
+}
+
+/*
+ * The answers that are ready, over this call's own commands, which are done
+ * with; how many bytes of them. The buffer is the runtime's, its size
+ * lpGbl->dwLinearSize, which an execute buffer's lPitch is.
+ */
+#define V9X_D3D_QUERY_ROOM_MAX 2000ul
+
+static DWORD v9x_d3d_query_answers(const V9X_D3D_CONTEXT *context,
+                                   const V9X_DD_SURFACE_LCL *buffer,
+                                   BYTE *commands, DWORD offset)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    DWORD size;
+    DWORD room;
+
+    if (v9x_d3d_queries.waiting == 0ul || ops == 0 || ops->query_read == 0) {
+        return 0ul;
+    }
+    size = (DWORD)buffer->lpGbl->lPitch;
+    if (size <= offset) {
+        v9x_d3d_ddi7_log("dx9-query-room", size, offset, 0ul, 0ul);
+        return 0ul;
+    }
+    room = size - offset;
+    if (room > V9X_D3D_QUERY_ROOM_MAX) {
+        room = V9X_D3D_QUERY_ROOM_MAX;
+    }
+    if (IsBadWritePtr(commands + offset, room)) {
+        v9x_d3d_ddi7_log("dx9-query-room", size, offset, room, 1ul);
+        return 0ul;
+    }
+    return v9x_d3d_query_respond(&v9x_d3d_queries, context, ops->query_read,
+                                 commands + offset, room);
+}
+
 static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -20408,11 +20520,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_CREATEQUERY:
     case V9X_DP2OP_ISSUEQUERY:
     case V9X_DP2OP_DELETEQUERY:
-        /* No query is claimed (GETD3DQUERYCOUNT 0), so none should come;
-         * one that does is logged with its ID and type or flags. */
-        v9x_d3d_ddi7_log("dx9-query", op, count, bytes >= 4ul ? words[0]
-                                                              : 0ul,
-                         bytes >= 8ul ? words[1] : 0ul);
+        v9x_d3d_query_records(context, op, count, words);
         return 1;
 
     case V9X_DP2OP_BLT:
@@ -20912,7 +21020,11 @@ static DWORD v9x_d3d_draw_primitives2_body(
          * where a driver would write RESPONSEQUERY (the spec's question
          * 7). A call that leaves no response says so. */
         if (user.context->ddi9 != 0ul) {
-            data->dwErrorOffset = data->dwCommandOffset;
+            data->dwErrorOffset = data->dwCommandOffset +
+                v9x_d3d_query_answers(
+                    user.context,
+                    (const V9X_DD_SURFACE_LCL *)data->lpDDCommands, commands,
+                    data->dwCommandOffset);
         }
     }
     /* DDI 9: what the first calls were given and answered, while how the
@@ -20971,6 +21083,16 @@ DWORD __stdcall V9xD3dValidateTextureStageState(
         return V9X_DDHAL_DRIVER_HANDLED;
     }
 #endif
+    /* Under a pixel shader the stages are not used, whatever they are left
+     * at, and the draw is one pass. Judged by them all the same, 102 pairs
+     * of stage operations of 676 were refused (V9XD9 Validate9, the t630
+     * and the HD 5450, 2027-01-01); D3DX asks this of each technique of an
+     * effect, and a program drops the material of one that is refused. */
+    if (context->ddi8_ps != 0ul) {
+        data->dwNumPasses = 1ul;
+        data->ddrval = V9X_DD_OK;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     /* Stages a DDI 8 draw takes through their own pixel shader - a cube,
      * DOTPRODUCT3, BUMPENVMAP - are one pass when that program exists,
      * whatever the two units would have said of them; only when the
@@ -21487,12 +21609,12 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 29ul
+#define V9X_D3D_FORMATS8_ROOM 32ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-    DWORD textures[19];
+    DWORD textures[22];
     DWORD count = v9x_hal->d3d_global.dwNumTextureFormats;
     DWORD depths = v9x_hal->d3d_global.hwCaps.dwDeviceRenderBitDepth;
     DWORD renders = 0ul;
@@ -21540,6 +21662,17 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
      * and it stops at "Unable to create volume texture" without it. */
     if (ops != 0 && ops->limits != 0 && ops->limits->luminance16 != 0ul) {
         textures[count++] = V9X_D3DFMT_L16;
+    }
+    if (ops != 0 && ops->limits != 0) {
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_L8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8L8;
+        }
     }
     /* Direct3D 9's float textures where the engine samples them
      * (limits->float_textures): HDR and shadow-map paths of DirectX 9
@@ -21953,17 +22086,32 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         break;
 
     case V9X_D3DGDI2_TYPE_GETD3DQUERYCOUNT:
-        /* No queries. EVENT needs an answer to ISSUEQUERY, and where a
-         * driver writes D3DDP2OP_RESPONSEQUERY is in no local header (the
-         * spec's question 7); claiming it unanswered could leave a
-         * program waiting on it. Claimed anyway on boot 343, it did not
-         * bring back the HAL that GETDDIVERSION's answer took away
-         * (V9X_D3D_DDI9_VERSION_CLAIMED). */
+        /* EVENT and OCCLUSION where the engine counts pixels, else none: a
+         * query claimed and never answered could leave a program waiting
+         * on it. */
         if (v9x_d3d_ddi9_for_object() &&
             expected >= sizeof(V9X_DD_GETD3DQUERYCOUNTDATA)) {
-            ((V9X_DD_GETD3DQUERYCOUNTDATA *)gdi2)->dwNumQueries = 0ul;
+            const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+            ((V9X_DD_GETD3DQUERYCOUNTDATA *)gdi2)->dwNumQueries =
+                ops != 0 && ops->query_mark != 0 ? 2ul : 0ul;
             data->dwActualSize = sizeof(V9X_DD_GETD3DQUERYCOUNTDATA);
             data->ddRVal = V9X_DD_OK;
+        }
+        break;
+
+    case V9X_D3DGDI2_TYPE_GETD3DQUERY:
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETD3DQUERYDATA)) {
+            V9X_DD_GETD3DQUERYDATA *answer = (V9X_DD_GETD3DQUERYDATA *)gdi2;
+
+            if (answer->dwQueryIndexOrType < 2ul) {
+                answer->dwQueryIndexOrType =
+                    answer->dwQueryIndexOrType == 0ul
+                        ? V9X_D3D_QUERY_EVENT : V9X_D3D_QUERY_OCCLUSION;
+                data->dwActualSize = sizeof(*answer);
+                data->ddRVal = V9X_DD_OK;
+            }
         }
         break;
 

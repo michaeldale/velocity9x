@@ -38,3 +38,10 @@ It takes six minutes there. On a machine with DirectX 7 the same command asks fo
 DirectX 5's interface.
 
 Evidence: dispbench `docs/results/vm-w98se-fast-d3d-v9x`, run `20261231-151358`.
+
+## 2027-01-01: the comparison with the RTX 3080 and the HD 5450 does not hold
+
+Both draw in hardware with the `vbe` package: plain fills of 24,000 and 675 million pixels a second
+in the same runs, and OpenGL names the HD 5450 there. So their passes say nothing about the software
+renderer, through DirectX 5 or 7. Nothing measured here tells the two apart: the software renderer
+has to be run through DirectX 7 too, on a machine that has it.

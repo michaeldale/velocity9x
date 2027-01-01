@@ -283,6 +283,13 @@ int v9x_ga102_3d_possible(void)
 #define V9X_GA102_3D_CODE        0x00d00000ul
 #define V9X_GA102_3D_TABLES      0x00d80000ul
 #define V9X_GA102_3D_LARGE       0x00200000ul
+/* Past those tables, 32 pages. */
+#define V9X_GA102_3D_REPORTS     0x00dc0000ul
+typedef char v9x_ga102_3d_assert_reports[
+    (V9X_GA102_3D_TABLES + 32ul * V9X_GA102_SMALL_PAGE <=
+         V9X_GA102_3D_REPORTS &&
+     V9X_GA102_3D_REPORTS + V9X_GA102_3D_REPORTS_BYTES <=
+         V9X_GA102_3D_WORK_BYTES) ? 1 : -1];
 /* Nothing over anything else, all in the one directory of 512 MiB
  * (ga102_chan.h), and nothing at address 0. */
 typedef char v9x_ga102_3d_assert_map[
@@ -461,15 +468,51 @@ static int v9x_ga102_3d_clear(DWORD offset, DWORD mask)
     return 1;
 }
 
+static void v9x_ga102_3d_ring(DWORD address, DWORD count);
+
+/* A release of number behind whatever is on the ring. */
+static void v9x_ga102_3d_put_release(DWORD number)
+{
+    v9x_u32 words[V9X_GA102_3D_RELEASE_WORDS];
+    volatile DWORD *place = v9x_ga102_3d_work(V9X_GA102_3D_WORDS);
+    struct v9x_ga102_push push;
+    DWORD index;
+
+    v9x_ga102_push_init(&push, words, V9X_GA102_3D_RELEASE_WORDS);
+    v9x_ga102_push_release(&push, V9X_GA102_3D_WORK + V9X_GA102_SEMAPHORE,
+                           number);
+    for (index = 0ul; index < push.count; ++index) {
+        place[index] = words[index];
+    }
+    v9x_ga102_3d_ring(V9X_GA102_3D_WORK + V9X_GA102_3D_WORDS, push.count);
+}
+
+/*
+ * A program ended by force can stop between taking a number and ringing the
+ * doorbell for it: the engine then waits for work, and the next program for
+ * the engine (M-Y594FB, 2027-01-01: put 121h, the host's 120h, no fault). So
+ * one more release goes in before the engine is given up; it brings the
+ * number whether or not the work before it was whole. One that is truly
+ * stuck does not reach it.
+ */
 static int v9x_ga102_3d_wait(DWORD number)
 {
     DWORD spins = V9X_GA102_3D_SPINS;
+    int again = 0;
 
     while (!v9x_ga102_stream_done(number, v9x_ga102_3d_done)) {
         v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
         if (spins-- == 0ul) {
-            v9x_ga102_3d_fail("the engine did not finish");
-            return 0;
+            if (again) {
+                v9x_ga102_3d_fail("the engine did not finish");
+                return 0;
+            }
+            again = 1;
+            spins = V9X_GA102_3D_SPINS;
+            v9x_ga102_3d_log_open(0);
+            v9x_ga102_3d_note("RangAgainFor", v9x_ga102_3d_stream.submitted);
+            v9x_ga102_3d_log_close();
+            v9x_ga102_3d_put_release(v9x_ga102_3d_stream.submitted);
         }
     }
     return 1;
@@ -602,11 +645,7 @@ static void v9x_ga102_3d_ring(DWORD address, DWORD count)
  */
 static int v9x_ga102_3d_attach(void)
 {
-    v9x_u32 words[V9X_GA102_3D_RELEASE_WORDS];
-    volatile DWORD *place = v9x_ga102_3d_work(V9X_GA102_3D_WORDS);
-    struct v9x_ga102_push push;
     DWORD number;
-    DWORD index;
 
     v9x_ga102_3d_put = *v9x_ga102_3d_work(V9X_GA102_USERD +
                                           V9X_GA102_USERD_GP_PUT) %
@@ -614,13 +653,7 @@ static int v9x_ga102_3d_attach(void)
     v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
     number = v9x_ga102_3d_done + V9X_GA102_3D_NUMBER_STEP;
     v9x_ga102_stream_reset(&v9x_ga102_3d_stream, number);
-    v9x_ga102_push_init(&push, words, V9X_GA102_3D_RELEASE_WORDS);
-    v9x_ga102_push_release(&push, V9X_GA102_3D_WORK + V9X_GA102_SEMAPHORE,
-                           number);
-    for (index = 0ul; index < push.count; ++index) {
-        place[index] = words[index];
-    }
-    v9x_ga102_3d_ring(V9X_GA102_3D_WORK + V9X_GA102_3D_WORDS, push.count);
+    v9x_ga102_3d_put_release(number);
     if (!v9x_ga102_3d_wait(number)) {
         return 0;
     }
@@ -746,6 +779,28 @@ int v9x_ga102_3d_pace(void)
     }
     v9x_ga102_3d_shown = v9x_ga102_3d_stream.submitted;
     return 1;
+}
+
+DWORD v9x_ga102_3d_last(void)
+{
+    return v9x_ga102_3d_stream.submitted;
+}
+
+int v9x_ga102_3d_reached(DWORD number)
+{
+    if (v9x_ga102_3d_attached == 0ul) {
+        return 1;
+    }
+    if (!v9x_ga102_stream_done(number, v9x_ga102_3d_done)) {
+        v9x_ga102_3d_done = *v9x_ga102_3d_work(V9X_GA102_SEMAPHORE);
+    }
+    return v9x_ga102_stream_done(number, v9x_ga102_3d_done);
+}
+
+volatile DWORD *v9x_ga102_3d_reports(DWORD *address)
+{
+    *address = V9X_GA102_3D_WORK + V9X_GA102_3D_REPORTS;
+    return v9x_ga102_3d_work(V9X_GA102_3D_REPORTS);
 }
 
 volatile DWORD *v9x_ga102_3d_code(DWORD *address)

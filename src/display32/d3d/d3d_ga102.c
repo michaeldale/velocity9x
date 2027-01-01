@@ -19,7 +19,8 @@
  * - A Z buffer lives in a tiled Z slot of its own as 32-bit float, whatever
  *   its cell. Its DirectDraw memory is there for a Lock and never read.
  * - A mipmapped or a DXT texture is sampled from a tiled copy in the pool,
- *   since the table has neither for a linear one.
+ *   since the table has neither for a linear one. One of a single level has
+ *   a copy while there is room, for speed alone.
  *
  * The slots and the pool are video memory DirectDraw does not know of.
  *
@@ -27,10 +28,10 @@
  * a draw the map refuses draws nothing.
  *
  * d3d_gf108.c compiles this file a second time for the GeForce GT 630
- * (include\velocity9x\gf108_d3d.h): V9X_GA102_AS_GF108 is that build, which
- * has no DirectX 9 and no vertices on the chip.
+ * (include\velocity9x\gf108_d3d.h): V9X_GA102_AS_GF108 is that build.
  */
 #include "d3d_internal.h"
+#include "d3d_query.h"
 #include "d3d_caps8.h"
 #include "d3d_caps9.h"
 #include "d3d_ffvs.h"
@@ -50,6 +51,7 @@
 /* DirectX 7's bump maps, as d3d_nv50.c has it. */
 #define V9X_D3D_GA102_DDPF_BUMPDUDV  0x00080000ul
 #define V9X_D3D_GA102_DDPF_LUMINANCE 0x00020000ul
+#define V9X_D3D_GA102_DDPF_ALPHA     0x00000002ul
 
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
  * clips nor moves the vertices. A target is at most what a slot holds, or,
@@ -102,7 +104,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* float_four_channel */
     0ul,            /* max_anisotropy */
     0ul,            /* fog_per_pixel */
-    1ul             /* srgb */
+    1ul,            /* srgb */
+    V9X_D3D_GREY_ALL /* grey_textures */
 };
 #endif
 
@@ -117,6 +120,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
 
 #ifndef V9X_GA102_AS_GF108
 #define V9X_D3D_GA102_ENGINE_TYPE    V9X_DD_ENGINE_TYPE_GA102
+/* The table at the end, and its limits. */
+#define V9X_D3D_GA102_TABLE          v9x_d3d_engine_ga102
+#define V9X_D3D_GA102_TABLE_LIMITS   v9x_d3d_ga102_limits
 #endif
 
 /* ---- The shared state. HAL statics are every process's. ---- */
@@ -242,7 +248,36 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
                 *bytes_out = 2ul;
                 return V9X_GA102_D3D_TEX_L16;
             }
+            /* And L8, A8L8 and A8, whose dwRGBBitCount is the alpha's. */
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_LUMINANCE) != 0ul &&
+                format->dwRBitMask == 0xfful) {
+                alpha = (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul ?
+                        1ul : 0ul;
+                if (format->dwRGBBitCount == 8ul && alpha == 0ul) {
+                    *bytes_out = 1ul;
+                    return V9X_GA102_D3D_TEX_L8;
+                }
+                if (format->dwRGBBitCount == 16ul && alpha != 0ul) {
+                    *bytes_out = 2ul;
+                    return V9X_GA102_D3D_TEX_A8L8;
+                }
+            }
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_ALPHA) != 0ul &&
+                format->dwRGBBitCount == 8ul) {
+                *bytes_out = 1ul;
+                return V9X_GA102_D3D_TEX_A8;
+            }
             return V9X_GA102_D3D_TEX_NONE;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_L8 ||
+            format->dwFourCC == V9X_D3DFMT_A8) {
+            *bytes_out = 1ul;
+            return format->dwFourCC == V9X_D3DFMT_L8 ?
+                   V9X_GA102_D3D_TEX_L8 : V9X_GA102_D3D_TEX_A8;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_A8L8) {
+            *bytes_out = 2ul;
+            return V9X_GA102_D3D_TEX_A8L8;
         }
         if (format->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
             *bytes_out = 4ul;
@@ -688,7 +723,6 @@ static DWORD v9x_d3d_ga102_shader_program(
                                      &program);
 }
 
-#ifndef V9X_GA102_AS_GF108
 /*
  * And for a DirectX 9 one. The key is sixteen samplers without a texture;
  * a 1.x shader's stages, of which it has six and projects four, then the
@@ -716,8 +750,6 @@ static DWORD v9x_d3d_ga102_shader9_program(
     return v9x_d3d_ga102_add_program(shader->program, shader->serial, key, 0ul,
                                      &program);
 }
-
-#endif
 
 /* One copy, behind everything before it and done before anything after. */
 static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
@@ -755,6 +787,14 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
  * (docs\decisions\2026-12-07-ddi9-lightweight-mipmaps.md): they are placed
  * in one block with the top, and the record is where the core's TEXBLT finds
  * them (v9x_d3d_ga102_texture_level).
+ *
+ * A texture of one level can be sampled where DirectDraw put it, and was:
+ * 24 to 48 times slower than a copy, that being system memory in most modes
+ * (docs\issues\2027-01-01-rtx3080-one-level-textures-slow.md). Its copy, a
+ * spare, is made by the first draw to sample it and is the first to go: a
+ * texture that must have a place and finds none has every spare dropped.
+ * Each time halves what spares may hold, or a game that keeps the pool full
+ * would have them all copied again after every texture it makes.
  */
 /* As many as fill 94 MiB at 94 KiB each. */
 #define V9X_D3D_GA102_MIPS           1024ul
@@ -779,10 +819,56 @@ typedef struct v9x_d3d_ga102_mip {
     DWORD dirty;
     DWORD cube;             /* 0, or a cube's face and 1 */
     DWORD depth;            /* a volume's slices, else 0 */
+    DWORD spare;            /* one level, copied for speed alone */
     v9x_u32 slices[V9X_GA102_D3D_LEVELS_MAX];   /* its tiled ones' bytes */
 } V9X_D3D_GA102_MIP;
 
 static V9X_D3D_GA102_MIP v9x_d3d_ga102_mips[V9X_D3D_GA102_MIPS];
+
+/* The records in use; the pool bytes spares hold and the most they may; and
+ * the bytes of the smallest texture that found no place for one since a
+ * record last went, or 0, so that not every draw of it looks again. */
+static DWORD v9x_d3d_ga102_mips_used;
+static DWORD v9x_d3d_ga102_spare_bytes;
+static DWORD v9x_d3d_ga102_spare_limit = V9X_GA102_VM_POOL_BYTES;
+static DWORD v9x_d3d_ga102_spare_refused;
+
+/* A record and its place given back. */
+static void v9x_d3d_ga102_mip_release(V9X_D3D_GA102_MIP *mip)
+{
+    mip->used = 0ul;
+    v9x_hal->d3d_diagnostics.nv50_pool_used -= mip->pool_bytes;
+    if (mip->spare != 0ul) {
+        v9x_d3d_ga102_spare_bytes -= mip->pool_bytes;
+    }
+    v9x_d3d_ga102_spare_refused = 0ul;
+    --v9x_d3d_ga102_mips_used;
+    /* The next program starts with the whole pool. */
+    if (v9x_d3d_ga102_mips_used == 0ul) {
+        v9x_d3d_ga102_spare_limit = V9X_GA102_VM_POOL_BYTES;
+    }
+}
+
+/* Every spare dropped; 0 when there was none. Draws already sent still read
+ * them rightly: what takes their place is copied there behind those draws,
+ * by the same channel. */
+static int v9x_d3d_ga102_drop_spares(void)
+{
+    DWORD limit = v9x_d3d_ga102_spare_bytes >> 1;
+    DWORD index;
+
+    if (v9x_d3d_ga102_spare_bytes == 0ul) {
+        return 0;
+    }
+    for (index = 0ul; index < V9X_D3D_GA102_MIPS; ++index) {
+        if (v9x_d3d_ga102_mips[index].used != 0ul &&
+            v9x_d3d_ga102_mips[index].spare != 0ul) {
+            v9x_d3d_ga102_mip_release(&v9x_d3d_ga102_mips[index]);
+        }
+    }
+    v9x_d3d_ga102_spare_limit = limit;
+    return 1;
+}
 
 /* V9X_D3D_GA102_NONE when nothing fits. */
 static DWORD v9x_d3d_ga102_pool_take(DWORD bytes)
@@ -936,8 +1022,7 @@ static void v9x_d3d_ga102_mip_keep(V9X_D3D_GA102_MIP *slot,
     slot->base = slot->linear[0];
     stale = v9x_d3d_ga102_mip_at(slot->base);
     if (stale != 0) {
-        stale->used = 0ul;
-        diagnostics->nv50_pool_used -= stale->pool_bytes;
+        v9x_d3d_ga102_mip_release(stale);
     }
     slot->levels = count;
     slot->width = (DWORD)top->lpGbl->wWidth;
@@ -945,7 +1030,9 @@ static void v9x_d3d_ga102_mip_keep(V9X_D3D_GA102_MIP *slot,
     slot->bytes = bytes;
     slot->edge = edge;
     slot->dirty = 1ul;
+    slot->spare = 0ul;
     slot->used = 1ul;
+    ++v9x_d3d_ga102_mips_used;
     diagnostics->nv50_pool_used += slot->pool_bytes;
     if (diagnostics->nv50_pool_used > diagnostics->nv50_pool_peak) {
         diagnostics->nv50_pool_peak = diagnostics->nv50_pool_used;
@@ -980,31 +1067,95 @@ static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_free(void)
     return 0;
 }
 
-/* A free record with a place in the pool for top's chain of count levels.
- * Null, and counted, without one. */
-static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_room(
-    const V9X_DD_SURFACE_LCL *top, DWORD count, DWORD bytes, DWORD edge)
+/* A free record with a place in the pool, of most bytes at most, for top's
+ * chain of count levels. Null without one. */
+static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_fit(
+    const V9X_DD_SURFACE_LCL *top, DWORD count, DWORD bytes, DWORD edge,
+    DWORD most)
 {
-    V9X_D3D_DIAGNOSTICS *diagnostics = &v9x_hal->d3d_diagnostics;
     V9X_D3D_GA102_MIP *slot = v9x_d3d_ga102_mip_free();
     v9x_u32 total;
 
-    diagnostics->nv50_pool_size = V9X_GA102_VM_POOL_BYTES;
+    v9x_hal->d3d_diagnostics.nv50_pool_size = V9X_GA102_VM_POOL_BYTES;
     if (slot == 0 ||
         !v9x_ga102_d3d_chain((v9x_u32)top->lpGbl->wWidth,
                              (v9x_u32)top->lpGbl->wHeight, count, bytes, edge,
                              slot->offsets, slot->blocks, &total)) {
-        ++diagnostics->nv50_pool_refused;
         return 0;
     }
     slot->pool_bytes = (total + V9X_D3D_GA102_POOL_ALIGN - 1ul) &
                        ~(V9X_D3D_GA102_POOL_ALIGN - 1ul);
+    if (slot->pool_bytes > most) {
+        return 0;
+    }
     slot->pool_offset = v9x_d3d_ga102_pool_take(slot->pool_bytes);
     if (slot->pool_offset == V9X_D3D_GA102_NONE) {
-        ++diagnostics->nv50_pool_refused;
         return 0;
     }
     slot->cube = 0ul;
+    return slot;
+}
+
+/* The same for a texture being made, the spares dropped if it takes that.
+ * Null, and counted, without one. */
+static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_room(
+    const V9X_DD_SURFACE_LCL *top, DWORD count, DWORD bytes, DWORD edge)
+{
+    V9X_D3D_GA102_MIP *slot = v9x_d3d_ga102_mip_fit(
+        top, count, bytes, edge, V9X_GA102_VM_POOL_BYTES);
+
+    if (slot == 0 && v9x_d3d_ga102_drop_spares()) {
+        slot = v9x_d3d_ga102_mip_fit(top, count, bytes, edge,
+                                     V9X_GA102_VM_POOL_BYTES);
+    }
+    if (slot == 0) {
+        ++v9x_hal->d3d_diagnostics.nv50_pool_refused;
+    }
+    return slot;
+}
+
+/* Whether a spare is still the shape of the surface at its offset: one may
+ * have gone without a word, in another mode, and another come there. */
+static int v9x_d3d_ga102_spare_holds(const V9X_D3D_GA102_MIP *mip,
+                                     const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD bytes)
+{
+    return mip->width == (DWORD)surface->lpGbl->wWidth &&
+           mip->height == (DWORD)surface->lpGbl->wHeight &&
+           mip->linear_pitch[0] == (DWORD)surface->lpGbl->lPitch &&
+           mip->bytes == bytes;
+}
+
+/* A spare for a texture about to be sampled. Null without room, or for a
+ * surface the copy cannot read. One made to be drawn into is left out: every
+ * change of its picture would cross the bus twice. */
+static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_spare(V9X_DD_SURFACE_LCL *surface,
+                                                  DWORD offset, DWORD bytes)
+{
+    V9X_D3D_GA102_MIP *slot;
+    DWORD pitch = (DWORD)surface->lpGbl->lPitch;
+    DWORD size = pitch * (DWORD)surface->lpGbl->wHeight;
+
+    if ((v9x_d3d_ga102_spare_refused != 0ul &&
+         size >= v9x_d3d_ga102_spare_refused) || bytes == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_3DDEVICE) != 0ul ||
+        (pitch & (V9X_D3D_GA102_PITCH_ALIGN - 1ul)) != 0ul ||
+        pitch < (DWORD)surface->lpGbl->wWidth * bytes ||
+        (offset & (V9X_D3D_GA102_SURFACE_ALIGN - 1ul)) != 0ul) {
+        return 0;
+    }
+    /* Under the limit, always: nothing is added past it, and it is only
+     * lowered with no spare left. */
+    slot = v9x_d3d_ga102_mip_fit(
+        surface, 1ul, bytes, 1ul,
+        v9x_d3d_ga102_spare_limit - v9x_d3d_ga102_spare_bytes);
+    if (slot == 0) {
+        v9x_d3d_ga102_spare_refused = size;
+        return 0;
+    }
+    v9x_d3d_ga102_mip_fill(slot, &surface, 1ul, bytes, 1ul);
+    slot->spare = 1ul;
+    v9x_d3d_ga102_spare_bytes += slot->pool_bytes;
     return slot;
 }
 
@@ -1389,6 +1540,16 @@ static void v9x_d3d_ga102_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (void)v9x_d3d_ga102_flush(slot);
     }
     mip = v9x_d3d_ga102_mip_at(offset);
+    if (mip != 0 && mip->spare != 0ul &&
+        !v9x_d3d_ga102_spare_holds(mip, surface, bytes)) {
+        v9x_d3d_ga102_mip_release(mip);
+        mip = 0;
+    }
+    if (mip == 0 && update && slot == 0 &&
+        !V9X_GA102_D3D_TEX_IS_DXT(texture->format)) {
+        mip = v9x_d3d_ga102_mip_spare((V9X_DD_SURFACE_LCL *)sampler->object,
+                                      offset, bytes);
+    }
     /* +X's top is the surface a stage names; another face alone is an
      * ordinary texture. */
     if (mip != 0 && mip->cube == 1ul) {
@@ -1527,7 +1688,6 @@ static const V9X_D3D_GA102_LAYOUT v9x_d3d_ga102_layout = {
     V9X_D3D_GA102_AT_VERTICES
 };
 
-#ifndef V9X_GA102_AS_GF108
 #define V9X_D3D_GA102_AT_HEADERS9    2176ul
 #define V9X_D3D_GA102_AT_SAMPLERS9   2688ul
 #define V9X_D3D_GA102_AT_VERTICES9   3200ul
@@ -1570,7 +1730,6 @@ typedef char v9x_d3d_ga102_assert_wide9[
     (V9X_R3D_SHADER9_FLOATS * 4ul == V9X_GA102_D3D_WIDE9_BYTES &&
      V9X_R3D_SHADER9_SAMPLERS == V9X_GA102_PS20_SAMPLERS &&
      V9X_R3D_SHADER9_CONSTANTS >= V9X_GA102_PS30_CONSTANTS) ? 1 : -1];
-#endif
 
 typedef char v9x_d3d_ga102_assert_tables[
     (V9X_D3D_GA102_AT_HEADERS + V9X_D3D_GA102_STAGES *
@@ -1977,11 +2136,9 @@ typedef struct v9x_d3d_ga102_run {
 
 static DWORD v9x_d3d_ga102_run_program(const V9X_D3D_GA102_RUN *run)
 {
-#ifndef V9X_GA102_AS_GF108
     if (run->shader9 != 0) {
         return v9x_d3d_ga102_shader9_program(run->shader9, &run->desc9);
     }
-#endif
     if (run->shader11 != 0) {
         return v9x_d3d_ga102_shader_program(run->shader11, &run->desc11);
     }
@@ -2214,7 +2371,6 @@ static int v9x_d3d_ga102_draw_shader(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
-#ifndef V9X_GA102_AS_GF108
 /*
  * DirectX 9's, slices 5 and 6: ga102_ps20.c's programs, 1.1 to 3.0, behind
  * the twelve-vector vertex program, with sixteen samplers.
@@ -2415,8 +2571,6 @@ static int v9x_d3d_ga102_draw_shader9(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
-
-#endif
 
 /*
  * DirectX 9's and the fixed function's vertices on the chip, slice 8: the
@@ -3007,7 +3161,6 @@ static int v9x_d3d_ga102_fetched_body(V9X_D3D_GA102_RUN *run,
                                       address);
 }
 
-#ifndef V9X_GA102_AS_GF108
 /* d3d_internal.h, draw_shader9_vs. Declined with -1 for what it is not given
  * and -5 for the state or a texture; the rest as above. */
 static int v9x_d3d_ga102_vs_body(const V9X_R3D_DRAW *draw,
@@ -3049,8 +3202,6 @@ static int v9x_d3d_ga102_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
-
-#endif
 
 /*
  * DirectX 7 and 8: object-space vertices under the fixed function, with the
@@ -3490,7 +3641,6 @@ static int v9x_d3d_ga102_draw_vs11(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
-
 /* ---- Z buffers. ---- */
 
 /* ddhal_internal.h: value a cell, its depth on the cell's own scale.
@@ -3648,6 +3798,21 @@ static DWORD v9x_d3d_ga102_cube_face(DWORD caps2)
     return face;
 }
 
+/* Free records in a row for a cube's faces, null without them. */
+static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_six(void)
+{
+    DWORD run = 0ul;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_D3D_GA102_MIPS; ++index) {
+        run = v9x_d3d_ga102_mips[index].used == 0ul ? run + 1ul : 0ul;
+        if (run == V9X_GA102_D3D_CUBE_FACES) {
+            return &v9x_d3d_ga102_mips[index + 1ul - run];
+        }
+    }
+    return 0;
+}
+
 /*
  * A cube: the runtime's list is six faces, each its top and then its levels,
  * +X first (d3d_nv50.c). Its place in the pool is found before anything is
@@ -3661,7 +3826,7 @@ static DWORD v9x_d3d_ga102_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
     static v9x_u32 rows[V9X_D3D_GA102_CUBE_SURFACES];
     static V9X_DD_SURFACE_LCL *sorted[V9X_D3D_GA102_CUBE_SURFACES];
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
-    V9X_D3D_GA102_MIP *slot = 0;
+    V9X_D3D_GA102_MIP *slot;
     DWORD levels = data->dwSCnt / V9X_GA102_D3D_CUBE_FACES;
     DWORD side = (DWORD)list[0]->lpGbl->wWidth;
     v9x_u32 step;
@@ -3672,7 +3837,6 @@ static DWORD v9x_d3d_ga102_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD level;
     DWORD face;
     DWORD size;
-    DWORD run = 0ul;
 
     if (levels == 0ul || levels > V9X_GA102_D3D_LEVELS_MAX ||
         data->dwSCnt != levels * V9X_GA102_D3D_CUBE_FACES) {
@@ -3706,12 +3870,9 @@ static DWORD v9x_d3d_ga102_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         rows[index] = (size + edge - 1ul) / edge;
     }
 
-    for (index = 0ul; index < V9X_D3D_GA102_MIPS; ++index) {
-        run = v9x_d3d_ga102_mips[index].used == 0ul ? run + 1ul : 0ul;
-        if (run == V9X_GA102_D3D_CUBE_FACES) {
-            slot = &v9x_d3d_ga102_mips[index + 1ul - run];
-            break;
-        }
+    slot = v9x_d3d_ga102_mip_six();
+    if (slot == 0 && v9x_d3d_ga102_drop_spares()) {
+        slot = v9x_d3d_ga102_mip_six();
     }
     v9x_hal->d3d_diagnostics.nv50_pool_size = V9X_GA102_VM_POOL_BYTES;
     whole = 0ul;
@@ -3721,6 +3882,9 @@ static DWORD v9x_d3d_ga102_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         whole = (step * V9X_GA102_D3D_CUBE_FACES + V9X_D3D_GA102_POOL_ALIGN -
                  1ul) & ~(V9X_D3D_GA102_POOL_ALIGN - 1ul);
         offset = v9x_d3d_ga102_pool_take(whole);
+        if (offset == V9X_D3D_GA102_NONE && v9x_d3d_ga102_drop_spares()) {
+            offset = v9x_d3d_ga102_pool_take(whole);
+        }
     }
     if (offset == V9X_D3D_GA102_NONE) {
         ++v9x_hal->d3d_diagnostics.nv50_pool_refused;
@@ -3798,6 +3962,9 @@ static DWORD v9x_d3d_ga102_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
         depth = depth > 1ul ? depth >> 1 : 1ul;
     }
     v9x_hal->d3d_diagnostics.nv50_pool_size = V9X_GA102_VM_POOL_BYTES;
+    if (slot == 0 && v9x_d3d_ga102_drop_spares()) {
+        slot = v9x_d3d_ga102_mip_free();
+    }
     if (slot != 0 &&
         v9x_ga102_d3d_volume((DWORD)list[0]->lpGbl->wWidth,
                              (DWORD)list[0]->lpGbl->wHeight, whole,
@@ -3806,6 +3973,10 @@ static DWORD v9x_d3d_ga102_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
         slot->pool_bytes = (total + V9X_D3D_GA102_POOL_ALIGN - 1ul) &
                            ~(V9X_D3D_GA102_POOL_ALIGN - 1ul);
         slot->pool_offset = v9x_d3d_ga102_pool_take(slot->pool_bytes);
+        if (slot->pool_offset == V9X_D3D_GA102_NONE &&
+            v9x_d3d_ga102_drop_spares()) {
+            slot->pool_offset = v9x_d3d_ga102_pool_take(slot->pool_bytes);
+        }
     } else {
         slot = 0;
     }
@@ -3898,7 +4069,6 @@ static int v9x_d3d_ga102_create_chain(V9X_DDHAL_CREATESURFACEDATA *data,
     return 1;
 }
 
-#ifndef V9X_GA102_AS_GF108
 /* Level `level` of a chain placed there, for the core's TEXBLT. The rows
  * are DirectDraw's, DXT's too: the tiled copy is made of them. Known by the
  * record alone: the surface the core holds may be a copy whose
@@ -3927,7 +4097,6 @@ static int v9x_d3d_ga102_texture_level(const V9X_DD_SURFACE_LCL *surface,
     *height = (mip->height >> level) != 0ul ? mip->height >> level : 1ul;
     return 1;
 }
-#endif
 
 /*
  * Offscreen targets, Z buffers and textures, each surface in a block of its
@@ -4251,8 +4420,7 @@ static void v9x_d3d_ga102_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
             }
             mip = v9x_d3d_ga102_mip_at(offset);
             if (mip != 0) {
-                mip->used = 0ul;
-                v9x_hal->d3d_diagnostics.nv50_pool_used -= mip->pool_bytes;
+                v9x_d3d_ga102_mip_release(mip);
             }
         }
     }
@@ -4275,8 +4443,53 @@ static void v9x_d3d_ga102_surface_written(const V9X_DD_SURFACE_LCL *surface)
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
-const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
-    &v9x_d3d_ga102_limits,
+/* ---- Queries (d3d_internal.h, query_mark). ---- */
+
+/* A slot's two reports of four words, the end's first as nouveau's. */
+#define V9X_D3D_GA102_REPORT_BYTES   16ul
+typedef char v9x_d3d_ga102_assert_reports[
+    (V9X_D3D_QUERIES * 2ul * V9X_D3D_GA102_REPORT_BYTES <=
+     V9X_GA102_3D_REPORTS_BYTES) ? 1 : -1];
+
+static DWORD v9x_d3d_ga102_query_mark(DWORD slot, int end, int last)
+{
+    v9x_u32 words[16ul + V9X_GA102_3D_RELEASE_WORDS];
+    struct v9x_ga102_push push;
+    DWORD address;
+
+    if (!v9x_d3d_ga102_ready() || !v9x_d3d_ga102_begin()) {
+        return 0ul;
+    }
+    (void)v9x_ga102_3d_reports(&address);
+    address += (slot * 2ul + (end ? 0ul : 1ul)) * V9X_D3D_GA102_REPORT_BYTES;
+    v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
+    if (!end) {
+        v9x_ga102_push_pixel_count(&push, 1ul);
+    }
+    v9x_ga102_push_pixel_report(&push, address, slot);
+    if (last) {
+        v9x_ga102_push_pixel_count(&push, 0ul);
+    }
+    return v9x_d3d_ga102_send(&push, 0) ? v9x_ga102_3d_last() : 0ul;
+}
+
+static int v9x_d3d_ga102_query_read(v9x_u32 slot, v9x_u32 number,
+                                    v9x_u32 *pixels)
+{
+    volatile DWORD *reports;
+    DWORD address;
+
+    if (!v9x_ga102_3d_reached(number)) {
+        return 0;
+    }
+    reports = v9x_ga102_3d_reports(&address) +
+              slot * 2ul * (V9X_D3D_GA102_REPORT_BYTES / 4ul);
+    *pixels = reports[1] - reports[5];
+    return 1;
+}
+
+const V9X_D3D_ENGINE_OPS V9X_D3D_GA102_TABLE = {
+    &V9X_D3D_GA102_TABLE_LIMITS,
     v9x_d3d_ga102_texture_format,
     v9x_d3d_ga102_describe_caps,
     0,                                  /* draw_triangles: draw serves */
@@ -4292,26 +4505,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     v9x_d3d_ga102_unlock_surface,
     v9x_d3d_ga102_draw_shader,
     v9x_d3d_ga102_surface_written,
-#ifdef V9X_GA102_AS_GF108
-    0ul,                                /* ddi9 */
-    0,                                  /* draw_shader9 */
-    0,                                  /* texture_level: DDI 9's */
-    0,                                  /* texture_write_cells */
-    0,                                  /* volume_slice */
-    0,                                  /* cpu_access */
-    0,                                  /* draw_shader9_fetch */
-    0,                                  /* draw_shader9_vs */
-    0,                                  /* buffers */
-    0,                                  /* indexed_available */
-    0,                                  /* surface_access */
-    0,                                  /* draw_indexed_fvf */
-    v9x_d3d_ga102_draw_tnl_fvf,
-    v9x_d3d_ga102_draw_shader_tnl,
-    0,                                  /* vertex_buffer */
-    0,                                  /* vertex_resident */
-    v9x_d3d_ga102_draw_vs11,
-    1ul                                 /* ps11_extended */
-#else
     1ul,                                /* ddi9 */
     v9x_d3d_ga102_draw_shader9,
     v9x_d3d_ga102_texture_level,
@@ -4329,6 +4522,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* vertex_buffer */
     0,                                  /* vertex_resident */
     v9x_d3d_ga102_draw_vs11,
-    1ul                                 /* ps11_extended */
-#endif
+    1ul,                                /* ps11_extended */
+    0,                                  /* draw_vs11_shader9 */
+    v9x_d3d_ga102_query_mark,
+    v9x_d3d_ga102_query_read
 };

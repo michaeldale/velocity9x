@@ -16,4 +16,20 @@ unsigned int v9x_ga102_check_ps20(const char *name,
                                   const V9X_SM_RESULT *result,
                                   const struct v9x_ts_ps20_case *with);
 
+/* And short of registers (test_gf108_tight.c). */
+unsigned int v9x_gf108_tight_check_ps20(const char *name,
+                                        const V9X_SM_PROGRAM *program,
+                                        const V9X_SM_CONSTANTS *constants,
+                                        const V9X_SM_QUAD *quad,
+                                        const V9X_SM_RESULT *result,
+                                        const struct v9x_ts_ps20_case *with);
+
+/* The same for the GT 630 (test_gf108_ps20.c). */
+unsigned int v9x_gf108_check_ps20(const char *name,
+                                  const V9X_SM_PROGRAM *program,
+                                  const V9X_SM_CONSTANTS *constants,
+                                  const V9X_SM_QUAD *quad,
+                                  const V9X_SM_RESULT *result,
+                                  const struct v9x_ts_ps20_case *with);
+
 #endif

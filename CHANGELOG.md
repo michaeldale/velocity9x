@@ -34,6 +34,12 @@ build identifier so exact guest-tested binaries remain traceable.
   not change. Should help other full-screen DirectX 9 games that start in a window with a
   title bar; none tried
   ([record](docs/issues/2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)).
+- **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
+  DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
+  textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200
+  times faster. Measured on an HD 4600 with test programs; no game timed. Other PCs of
+  the kind (Ivy Bridge, Sandy Bridge, GeForce GT 630) should gain too; none has been
+  tried ([record](docs/issues/2027-01-01-hd4600-dx9-dynamic-texture-writes-slow.md)).
 - **Games are offered every resolution the card has.** On cards with more than 32 display
   modes the driver left the rest out of the list DirectDraw games choose from, the large
   32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit
@@ -45,6 +51,12 @@ build identifier so exact guest-tested binaries remain traceable.
   colours, pointers that invert what is under them, such as the text bar, can look
   different from before. With a second monitor on, the pointer is drawn as before
   ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
+- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): a speed-up of 1.14.0
+  is turned off.** One HD 5450 stopped drawing anything 3D until a restart, in
+  3DMark 2001 SE. With each draw sending all its settings to the card again it finished
+  the one run made. It is not a whole cure: 3DMark03's Game Test 1 and CPU Test 1 still
+  stop the same card, and once the whole PC, and the cause is not known. Far Cry is likely to lose about 1 frame a second in 28
+  ([record](docs/issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
   copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. DirectDraw programs get
@@ -89,6 +101,32 @@ build identifier so exact guest-tested binaries remain traceable.
   reflections there as on the RTX 3080 above. The cutting is exact on a Radeon HD 5450
   and an HP t630; no such game has been run on a Radeon
   ([record](docs/issues/2027-01-01-episode-two-water-invisible.md#the-radeons)).
+- **DirectX 9, every card: textures in the signed format `Q8W8V8U8` arrive, and games may
+  make 8,192 vertex shaders.** Such textures read as zero and locking part of one gave a
+  wrong address. Half-Life 2: Episode One drew its bumped models black for it, and lost
+  others past its 2,048th shader. Seen right on an RTX 3080; the format is tested on two
+  Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
+- **DirectX 8 and 9, every card: a draw under a pixel shader is no longer called
+  impossible for what the texture stages were left at.** Programs that ask first
+  (`ValidateDevice`) may leave such things out
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
+  lamps. The driver did not say it accepts dithering, and Direct3D then refused every
+  material the game checked with dithering on. Seen right on an RTX 3080, where the scene
+  after the briefing is still very slow; no other card tried
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
+  Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
+  Counts are exact in every case tested. Other cards have none yet
+  ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: a texture without mipmaps is drawn as fast as one
+  with them.** A 256x256 one was 48 times slower in a speed test, and two at once 100
+  times. No game has been compared yet. The GeForce GT 630 has the same change, not run
+  ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
+- **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
+  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
+  starts now but still ends after about 50 seconds
+  ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

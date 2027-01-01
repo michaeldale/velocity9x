@@ -38,6 +38,8 @@ function Get-V9xHostSourceNames {
         'src\common\atombios.c',
         # The PAT route to write-combining, where every MTRR pair is taken.
         'src\common\pat.c',
+        # DirectDraw's own mapping of the frame buffer, on that route.
+        'src\common\heap_alias.c',
         # The vbe screen shadow's rectangle arithmetic.
         'src\common\shadow.c',
         # 16 bpp modes converted to a 32 bpp screen.
@@ -242,6 +244,9 @@ function Get-V9xHostSourceNames {
         # RS690 3D engine: init, colour-buffer state and draws by register
         # writes, no I/O.
         'src\chipsets\ati\rs690\rs690_3d.c',
+        # RS690 command ring: start, stop and packets, no I/O.
+        'src\chipsets\ati\rs690\rs690_ring.c',
+        'src\chipsets\ati\rs690\rs690_cp_microcode.c',
         # R500 fragment programs: instruction words, no I/O.
         'src\chipsets\ati\rv515\r500_fp.c',
         # RV515 3D: the RS690 lists through the R500 fixup, R500 programs.
@@ -521,6 +526,8 @@ function Get-V9xHostSourceNames {
         # DirectX 9's vertex shader functions as kept for pairing.
         'src\display32\d3d\d3d_vs9_funcs.c',
         'tests\host\test_d3d_vs9_funcs.c',
+        'src\display32\d3d\d3d_query.c',
+        'tests\host\test_d3d_query.c',
         # StretchRect's linear filter.
         'src\display32\d3d\d3d_stretch.c',
         'tests\host\test_d3d_stretch.c',
@@ -611,6 +618,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_image_fit.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
+        'tests\host\test_heap_alias.c',
         'tests\host\test_shadow.c',
         'tests\host\test_convert16.c',
         'tests\host\test_flip_cursor.c',
@@ -756,6 +764,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_r128_3d.c',
         'tests\host\test_rs690_2d.c',
         'tests\host\test_rs690_3d.c',
+        'tests\host\test_rs690_ring.c',
         'tests\host\test_r500_fp.c',
         'tests\host\test_rv515_3d.c',
         'tests\host\test_eg_dma.c',
@@ -769,6 +778,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_ts_ps20.c',
         'tests\host\test_ts_vs.c',
         'tests\host\test_ga102_ps20.c',
+        'tests\host\test_gf108_ps20.c',
+        'tests\host\gf108_tight.c',
+        'tests\host\test_gf108_tight.c',
         'tests\host\test_ga102_vs.c',
         'tests\host\test_gf108_vs.c',
         'tests\host\test_gf108_clk.c',

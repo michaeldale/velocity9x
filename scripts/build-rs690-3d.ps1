@@ -5,7 +5,9 @@ param(
 )
 
 # RS3D.VXD + V9XRS3D.EXE: the ATI Radeon X1200 IGP (RS690) 3D engine draw
-# probe, Phase 5 of docs\plans\ati-rs690-x1200.md. Same shape as
+# probe, Phase 5 of docs\plans\ati-rs690-x1200.md. V9XRING.EXE is the same
+# source built as the command ring's test
+# (docs\plans\ati-rs690-command-ring.md). Same shape as
 # build-rs690-2d.ps1; see tools\diag\rs690_3d.asm for what it may write.
 
 $ErrorActionPreference = 'Stop'
@@ -84,6 +86,17 @@ $build = Invoke-V9xDiagToolBuild -Target Win32 -OutputDir $outputDir `
     -LinkOptions @("option start='_V9xRs6903dProbeEntry@0'", 'option stack=65536') `
     -ToolDescription 'RS690 3D engine probe'
 
+$ringObject = Join-Path $outputDir 'v9xring.obj'
+$ringExecutable = Join-Path $outputDir 'v9xring.exe'
+$ringBuild = Invoke-V9xDiagToolBuild -Target Win32 -OutputDir $outputDir `
+    -Source $source -Executable $ringExecutable -Object $ringObject `
+    -MapFile (Join-Path $outputDir 'v9xring-exe.map') `
+    -LinkFile (Join-Path $outputDir 'v9xring-exe.lnk') -LibraryNames $libraries `
+    -CompileArguments @('-bt=nt', '-zq', '-wx', '-zl', '-s', '-dRS_RING_PROGRAM',
+        "-i=$includeDir", "-dV9X_BUILD_ID=`"$BuildId`"", "-fo=$ringObject", $source) `
+    -LinkOptions @("option start='_V9xRs6903dProbeEntry@0'", 'option stack=65536') `
+    -ToolDescription 'RS690 command ring test'
+
 $vxdBytes = [IO.File]::ReadAllBytes($vxdPath)
 $le = if ($vxdBytes.Length -ge 64) { [BitConverter]::ToInt32($vxdBytes, 0x3c) } else { -1 }
 if ($le -lt 0 -or $le + 1 -ge $vxdBytes.Length -or
@@ -112,7 +125,17 @@ $unexpected = @($dllNames | Where-Object {
 if ($unexpected.Count -ne 0 -or $build.DumpText -match 'GetCommandLineW|__CHK') {
     throw 'v9xrs3d.exe contains an incompatible runtime import.'
 }
+$ringDlls = [regex]::Matches($ringBuild.DumpText, 'DLL name = <([^>]+)>') |
+    ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() }
+$unexpected = @($ringDlls | Where-Object {
+    $_ -notin @('KERNEL32.DLL', 'GDI32.DLL', 'USER32.DLL', 'ADVAPI32.DLL')
+})
+if ($unexpected.Count -ne 0 -or $ringBuild.DumpText -match 'GetCommandLineW|__CHK' -or
+    $ringBuild.DumpText -notmatch '(?m)\sFlushFileBuffers\s*$') {
+    throw 'v9xring.exe has an incompatible or missing import.'
+}
 
 Write-Output "Built RS690 3D probe VxD: $vxdPath"
 Write-Output "Built RS690 3D probe: $executable"
+Write-Output "Built RS690 command ring test: $ringExecutable"
 Write-Output "Verified runtime-free imports: $($dllNames -join ', ')"

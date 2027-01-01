@@ -27,6 +27,8 @@ extern unsigned short __far __pascal V9xEgAudioSelector(
 extern unsigned long __far __pascal V9xEgAudioRmw(
     unsigned long offset, unsigned long keep, unsigned long set);
 
+extern const V9X_HW16_DEVICE v9x_rs690_device;
+
 /* RS690 register reference: the memory the BIOS carved out, and the CPU's
  * window onto it. rs690_2d.h has the first two for the HAL. */
 #define V9X_RS690_REG_MEMSIZE     0x000000f8ul
@@ -78,6 +80,33 @@ void V9X_LEAF_FAR v9x_rs690_size_mapping_leaf(void)
     v9x_rs690_memory[3] = bytes;
     v9x_map_pages_hi = (unsigned short)((bytes - 1ul) >> 16);
     v9x_map_pages_lo = (unsigned short)((bytes - 1ul) & 0xfffful);
+}
+
+/* Where the command ring starts, once the heap has been cut for it; 0
+ * before that, or without room for it, and the HAL then writes registers. */
+static unsigned long v9x_rs690_ring_at;
+
+/* For the row's engine descriptor. */
+unsigned long V9X_LEAF_FAR v9x_rs690_ring_linear(
+    unsigned long framebuffer_linear_base)
+{
+    return v9x_rs690_ring_at != 0ul ?
+        framebuffer_linear_base + v9x_rs690_ring_at : 0ul;
+}
+
+/*
+ * ati_hw16.c's reserve_video_memory hook: the X1200's heap ends where its
+ * ring starts, and every other row's stays whole.
+ */
+unsigned long V9X_LEAF_FAR v9x_rs690_reserve_video_memory(
+    const V9X_HW16_DEVICE *device, unsigned long usable_bytes,
+    unsigned long visible_bytes)
+{
+    if (device != &v9x_rs690_device) {
+        return usable_bytes;
+    }
+    v9x_rs690_ring_at = v9x_rs690_ring_reserve(usable_bytes, visible_bytes);
+    return v9x_rs690_ring_at != 0ul ? v9x_rs690_ring_at : usable_bytes;
 }
 
 /*

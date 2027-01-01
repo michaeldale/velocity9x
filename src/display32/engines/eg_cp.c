@@ -123,7 +123,8 @@ static DWORD v9x_eg_cp_open_surface[V9X_EG_CP_OPEN_SURFACES];
 static DWORD v9x_eg_cp_open_surfaces;
 
 /* What the card's state is after the streams put (eg_3d.h), and whether the
- * one being built counts on it. Forgotten at each drain, some 25 times a
+ * one being built counts on it. Unused since 1.15.0: see
+ * v9x_eg_cp_shadow_attach. Forgotten at each drain, some 25 times a
  * frame of Far Cry's 1,300 draws: whatever else might touch the registers
  * comes after one. */
 static struct v9x_eg_pm4_shadow v9x_eg_cp_shadow;
@@ -1052,14 +1053,13 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
 
 struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void)
 {
-    if (v9x_eg_cp_trinity()) {
-        return 0;
-    }
-    if (v9x_eg_cp_shadow_attached) {
-        v9x_eg_pm4_shadow_forget(&v9x_eg_cp_shadow);
-    }
-    v9x_eg_cp_shadow_attached = 1;
-    return &v9x_eg_cp_shadow;
+    /* No shadow on any chip: every draw clears the state and sends all of it
+     * again. Sending only what changed is worth about 1 frame a second in Far
+     * Cry, and is the main suspect for the CP stalls of one HD 5450 in 3DMark
+     * 2001 SE, which completes without it (docs\issues\2026-12-31-hd5450-cp-
+     * stall-3dmark2001.md). To try it again, return v9x_eg_cp_shadow as vi_cp.c
+     * does its own, but never on Trinity, which always sent whole streams. */
+    return 0;
 }
 
 int v9x_eg_cp_before_read(DWORD low)

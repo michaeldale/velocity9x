@@ -900,6 +900,14 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD srgb;
     /*
+     * The formats of a byte or two without a colour the engine samples,
+     * V9X_D3D_GREY_ bits: published to DDI 8 and 9. Hitman: Blood Money
+     * asks for an L8 texture first thing and ends without a word when there
+     * is none (M-Y594FB, docs\issues\2027-01-01-blood-money-quits-no-
+     * l8.md). Appended 2027-01-01.
+     */
+    DWORD grey_textures;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns
@@ -912,6 +920,13 @@ typedef struct v9x_d3d_engine_limits {
      * went black with every HRESULT still reporting success.
      */
 } V9X_D3D_ENGINE_LIMITS;
+
+/* L8: luminance in red, green and blue, alpha one. A8: alpha, its colours
+ * 0. A8L8: luminance in the low byte and alpha in the high one. */
+#define V9X_D3D_GREY_L8   1ul
+#define V9X_D3D_GREY_A8   2ul
+#define V9X_D3D_GREY_A8L8 4ul
+#define V9X_D3D_GREY_ALL  7ul
 
 /*
  * V9X_D3D_ENGINE_LIMITS.dx9_features. BLEND (5f1): blend_op,
@@ -1475,6 +1490,17 @@ typedef struct v9x_d3d_engine_ops {
                              const V9X_D3D_FVF_SOURCE *source,
                              const struct v9x_d3d_vs11_draw *vs,
                              const V9X_R3D_SHADER9 *shader);
+    /*
+     * Direct3D 9's queries (d3d_query.h), APPENDED 2027-01-01. query_mark
+     * has the engine write its count of pixels that passed every test to
+     * slot's place, for the start of a query or its end, and gives the
+     * number that says when it has, 0 for an engine that has stopped; last:
+     * no other query is being counted after this end. query_read gives the
+     * pixels between the two once number is done. Null for an engine
+     * without, and Direct3D 9 is told there are no queries.
+     */
+    DWORD (*query_mark)(DWORD slot, int end, int last);
+    int (*query_read)(v9x_u32 slot, v9x_u32 number, v9x_u32 *pixels);
 } V9X_D3D_ENGINE_OPS;
 
 /*

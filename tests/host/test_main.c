@@ -93,6 +93,9 @@ unsigned int v9x_run_mtrr_tests(void);
 /* tests\host\test_pat.c: the PAT write-combining decision, same convention. */
 unsigned int v9x_run_pat_tests(void);
 
+/* tests\host\test_heap_alias.c: DirectDraw's own mapping, same convention. */
+unsigned int v9x_run_heap_alias_tests(void);
+
 /* tests\host\test_update_proto.c: V9XUPD.EXE's URL, reply and version
  * handling, same convention. */
 unsigned int v9x_run_update_proto_tests(void);
@@ -427,6 +430,8 @@ unsigned int v9x_run_d3d_cut_tests(void);
 
 /* tests\host\test_d3d_vs9_funcs.c: DirectX 9's vertex shader functions. */
 unsigned int v9x_run_d3d_vs9_funcs_tests(void);
+/* tests\host\test_d3d_query.c: Direct3D 9's queries. */
+unsigned int v9x_run_d3d_query_tests(void);
 
 /* tests\host\test_d3d_stretch.c: StretchRect's linear filter. */
 unsigned int v9x_run_d3d_stretch_tests(void);
@@ -603,6 +608,10 @@ unsigned int v9x_run_rs690_2d_tests(void);
  * register values against xf86-video-ati 6.14.6 and Mesa r300. */
 unsigned int v9x_run_rs690_3d_tests(void);
 
+/* tests\host\test_rs690_ring.c: RS690 CP start and PM4 packets against
+ * Linux r100.c and r300d.h. */
+unsigned int v9x_run_rs690_ring_tests(void);
+
 /* tests\host\test_r500_fp.c: R500 fragment-program words against values
  * generated from Mesa r300_reg.h in xf86-video-ati's R500 shapes. */
 unsigned int v9x_run_r500_fp_tests(void);
@@ -701,6 +710,10 @@ unsigned int v9x_run_ts_vs_tests(void);
 
 /* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
 unsigned int v9x_run_ga102_ps20_tests(void);
+/* tests\host\test_gf108_ps20.c: the same for the GT 630. */
+unsigned int v9x_run_gf108_ps20_tests(void);
+/* tests\host\test_gf108_tight.c: and with few registers. */
+unsigned int v9x_run_gf108_tight_tests(void);
 
 /* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
 unsigned int v9x_run_ga102_vs_tests(void);
@@ -1814,6 +1827,7 @@ int main(int argc, char **argv)
     failures += v9x_run_image_fit_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();
+    failures += v9x_run_heap_alias_tests();
     failures += v9x_run_update_proto_tests();
     failures += v9x_run_crypto_tests();
     failures += v9x_run_update_release_tests();
@@ -1934,6 +1948,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_fetch_tests();
     failures += v9x_run_d3d_cut_tests();
     failures += v9x_run_d3d_vs9_funcs_tests();
+    failures += v9x_run_d3d_query_tests();
     failures += v9x_run_d3d_stretch_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
@@ -1999,6 +2014,7 @@ int main(int argc, char **argv)
     failures += v9x_run_r128_3d_tests();
     failures += v9x_run_rs690_2d_tests();
     failures += v9x_run_rs690_3d_tests();
+    failures += v9x_run_rs690_ring_tests();
     failures += v9x_run_r500_fp_tests();
     failures += v9x_run_rv515_3d_tests();
     failures += v9x_run_eg_dma_tests();
@@ -2021,6 +2037,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_ps20_tests();
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
+    failures += v9x_run_gf108_ps20_tests();
+    failures += v9x_run_gf108_tight_tests();
     failures += v9x_run_ga102_vs_tests();
     failures += v9x_run_gf108_vs_tests();
     failures += v9x_run_gf108_clk_tests();

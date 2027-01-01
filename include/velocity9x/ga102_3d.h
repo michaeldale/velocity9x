@@ -231,6 +231,12 @@ v9x_status v9x_ga102_push_constants(struct v9x_ga102_push *push,
 v9x_status v9x_ga102_push_triangles(struct v9x_ga102_push *push,
                                     v9x_u32 vertices, v9x_u32 count);
 /* Writes payload at address once everything before is in memory. */
+/* The count of pixels that passed the depth, stencil and alpha tests: on or
+ * off; and written at address as four words, payload, the count, and the
+ * time. It is never set back, so a use takes the difference of two. */
+void v9x_ga102_push_pixel_count(struct v9x_ga102_push *push, v9x_u32 on);
+void v9x_ga102_push_pixel_report(struct v9x_ga102_push *push,
+                                 v9x_u32 address, v9x_u32 payload);
 void v9x_ga102_push_3d_release(struct v9x_ga102_push *push, v9x_u32 address,
                                v9x_u32 payload);
 

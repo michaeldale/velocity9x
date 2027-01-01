@@ -13,7 +13,8 @@
 
 #include "velocity9x/types.h"
 
-#define V9X_VS9_FUNC_SLOTS   4096u
+/* Half-Life 2: Episode One makes at least 4,903. */
+#define V9X_VS9_FUNC_SLOTS   8192u
 #define V9X_VS9_FUNC_BLOCKS  64u
 #define V9X_VS9_BLOCK_DWORDS 65536ul    /* 256 KiB */
 /* DWORDs of one function: vs_3_0's 512 slots, its dcls, labels and as many
