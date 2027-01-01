@@ -7239,6 +7239,192 @@ static int d9_validate9(D9_OBJECT *device)
 }
 
 /*
+ * Plain9: offscreen plain surfaces. GetFrontBufferData, the usual way to
+ * take a screenshot, copies into an A8R8G8B8 one in system memory, whose
+ * creation was refused on every card while the driver's format list claimed
+ * no format as a plain surface (docs\issues\2027-01-01-dx9-screenshot-
+ * surface-refused.md). That one has to be made and hold the screen. Each
+ * format's in video memory, where it creates, has to read back a ColorFill
+ * and then what UpdateSurface copied from a system memory one.
+ */
+#define DEV9_GET_DISPLAY_MODE 8
+#define DEV9_UPDATE_SURFACE 30
+#define DEV9_GET_FRONT_BUFFER_DATA 33
+#define DEV9_COLOR_FILL 35
+#define DEV9_CREATE_OFFSCREEN_PLAIN 36
+#define D9_POOL_SYSTEMMEM 2ul
+#define D9_PLAIN_FORMATS 5
+
+typedef HRESULT (WINAPI *d9_create_plain_fn)(D9_OBJECT *, UINT, UINT, DWORD,
+                                             DWORD, D9_OBJECT **, HANDLE *);
+typedef HRESULT (WINAPI *d9_color_fill_fn)(D9_OBJECT *, D9_OBJECT *,
+                                           const RECT *, DWORD);
+typedef HRESULT (WINAPI *d9_update_surface_fn)(D9_OBJECT *, D9_OBJECT *,
+                                               const RECT *, D9_OBJECT *,
+                                               const POINT *);
+typedef HRESULT (WINAPI *d9_front_fn)(D9_OBJECT *, UINT, D9_OBJECT *);
+typedef HRESULT (WINAPI *d9_display_mode_fn)(D9_OBJECT *, UINT, D9_MODE *);
+
+/* Every pixel of a 32 x 32 surface of 2 or 4 bytes a pixel set to value, or
+ * compared with it less its alpha; nonzero when all of them are. */
+static int d9_plain_pixels(D9_OBJECT *surface, DWORD bytes, DWORD value,
+                           int write)
+{
+    D9_LOCKED locked;
+    UINT x;
+    UINT y;
+    int same = 1;
+
+    d9_zero(&locked, sizeof(locked));
+    if (((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                     0ul) != 0) {
+        return 0;
+    }
+    for (y = 0u; y < 32u; ++y) {
+        BYTE *row = (BYTE *)locked.bits + (INT)y * locked.pitch;
+
+        for (x = 0u; x < 32u; ++x) {
+            if (write) {
+                if (bytes == 2ul) {
+                    ((WORD *)row)[x] = (WORD)value;
+                } else {
+                    ((DWORD *)row)[x] = value;
+                }
+            } else if (bytes == 2ul ? ((WORD *)row)[x] != (WORD)value
+                                    : ((((DWORD *)row)[x] ^ value) &
+                                       0x00fffffful) != 0ul) {
+                same = 0;
+            }
+        }
+    }
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    return same;
+}
+
+/* The window cleared and shown, then the screen copied: its middle has to
+ * be the colour, to within a 16-bit desktop's step. */
+static int d9_plain_front(D9_OBJECT *device)
+{
+    D9_OBJECT *copy = 0;
+    D9_LOCKED locked;
+    D9_MODE mode;
+    DWORD pixel = 0ul;
+    DWORD shift;
+    HRESULT hr;
+    int right = 1;
+
+    d9_zero(&mode, sizeof(mode));
+    d9_zero(&locked, sizeof(locked));
+    (void)((d9_display_mode_fn)device->vtbl[DEV9_GET_DISPLAY_MODE])(
+        device, 0u, &mode);
+    hr = ((d9_create_plain_fn)device->vtbl[DEV9_CREATE_OFFSCREEN_PLAIN])(
+        device, mode.width, mode.height, D9_FMT_A8R8G8B8, D9_POOL_SYSTEMMEM,
+        &copy, 0);
+    d9_hx("Plain9FrontCreateHr", (DWORD)hr);
+    if (hr != 0 || copy == 0) {
+        return 0;
+    }
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0xff408020ul, 1.0f, 0ul);
+    ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
+    hr = ((d9_front_fn)device->vtbl[DEV9_GET_FRONT_BUFFER_DATA])(device, 0u,
+                                                                 copy);
+    d9_hx("Plain9FrontHr", (DWORD)hr);
+    if (hr == 0) {
+        hr = ((d9_lock_fn)copy->vtbl[SURF9_LOCK_RECT])(copy, &locked, 0, 0ul);
+    }
+    if (hr == 0) {
+        pixel = ((DWORD *)((BYTE *)locked.bits +
+                           (INT)(D9_SIDE / 2u) * locked.pitch))[D9_SIDE / 2u];
+        ((d9_plain_fn)copy->vtbl[SURF9_UNLOCK_RECT])(copy);
+    }
+    d9_release(copy);
+    d9_hx("Plain9FrontPixel", pixel);
+    for (shift = 0ul; shift < 24ul; shift += 8ul) {
+        DWORD got = (pixel >> shift) & 0xfful;
+        DWORD want = (0x00408020ul >> shift) & 0xfful;
+
+        if (got > want + 8ul || want > got + 8ul) {
+            right = 0;
+        }
+    }
+    return hr == 0 && right;
+}
+
+static int d9_plain9(D9_OBJECT *device)
+{
+    /* FF408020h and FFC02080h as each format packs them. */
+    static const struct {
+        const char *name;
+        DWORD format;
+        DWORD bytes;
+        DWORD fill;
+        DWORD copy;
+    } formats[D9_PLAIN_FORMATS] = {
+        { "Plain9R5G6B5", D9_FMT_R5G6B5, 2ul, 0x4404ul, 0xc110ul },
+        { "Plain9A1R5G5B5", 25ul, 2ul, 0xa204ul, 0xe090ul },
+        { "Plain9A4R4G4B4", 26ul, 2ul, 0xf482ul, 0xfc28ul },
+        { "Plain9X8R8G8B8", D9_FMT_X8R8G8B8, 4ul, 0xff408020ul,
+          0xffc02080ul },
+        { "Plain9A8R8G8B8", D9_FMT_A8R8G8B8, 4ul, 0xff408020ul,
+          0xffc02080ul }
+    };
+    d9_create_plain_fn create =
+        (d9_create_plain_fn)device->vtbl[DEV9_CREATE_OFFSCREEN_PLAIN];
+    char key[40];
+    DWORD i;
+    int pass;
+
+    d9_line("Stage", "plain9");
+    pass = d9_plain_front(device);
+    d9_line("Plain9Front", pass ? "PASS" : "FAIL");
+    for (i = 0ul; i < D9_PLAIN_FORMATS; ++i) {
+        D9_OBJECT *system = 0;
+        D9_OBJECT *video = 0;
+        HRESULT hr;
+        int right;
+
+        hr = create(device, 32u, 32u, formats[i].format, D9_POOL_SYSTEMMEM,
+                    &system, 0);
+        wsprintfA(key, "%sSystemHr", formats[i].name);
+        d9_hx(key, (DWORD)hr);
+        hr = create(device, 32u, 32u, formats[i].format, D9_POOL_DEFAULT,
+                    &video, 0);
+        wsprintfA(key, "%sVideoHr", formats[i].name);
+        d9_hx(key, (DWORD)hr);
+        if (video == 0) {
+            d9_line(formats[i].name, "SKIP-NOT-CREATED");
+            d9_release(system);
+            continue;
+        }
+        hr = ((d9_color_fill_fn)device->vtbl[DEV9_COLOR_FILL])(
+            device, video, 0, 0xff408020ul);
+        wsprintfA(key, "%sFillHr", formats[i].name);
+        d9_hx(key, (DWORD)hr);
+        right = hr == 0 && d9_plain_pixels(video, formats[i].bytes,
+                                           formats[i].fill, 0);
+        wsprintfA(key, "%sFillRight", formats[i].name);
+        d9_hx(key, (DWORD)right);
+        if (system != 0) {
+            (void)d9_plain_pixels(system, formats[i].bytes, formats[i].copy,
+                                  1);
+            hr = ((d9_update_surface_fn)device->vtbl[DEV9_UPDATE_SURFACE])(
+                device, system, 0, video, 0);
+            wsprintfA(key, "%sUpdateHr", formats[i].name);
+            d9_hx(key, (DWORD)hr);
+            right = hr == 0 && d9_plain_pixels(video, formats[i].bytes,
+                                               formats[i].copy, 0) && right;
+        }
+        d9_line(formats[i].name, right ? "PASS" : "FAIL");
+        pass = right && pass;
+        d9_release(video);
+        d9_release(system);
+    }
+    d9_line("Plain9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * FloatWide9: an A16B16G16R16F target of 1920 x 1080, what a game with
  * high dynamic range draws its frame in, 16 MB. Cleared to FF408020h, the
  * constant (2, 0.25, 0.5, 1) drawn over its top left 64 x 64, then a
@@ -12291,6 +12477,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_grey9(device) && pass;
     pass = d9_query9(device) && pass;
     pass = d9_validate9(device) && pass;
+    pass = d9_plain9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

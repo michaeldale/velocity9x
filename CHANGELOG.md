@@ -100,6 +100,10 @@ build identifier so exact guest-tested binaries remain traceable.
   impossible for what the texture stages were left at.** Programs that ask first
   (`ValidateDevice`) may leave such things out
   ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **DirectX 9, every card: a program can take a screenshot the usual way.** The surface
+  `GetFrontBufferData` copies into was refused. `ColorFill` and `UpdateSurface` work too,
+  where they did nothing and could stop a program's drawing. Measured in VMware only
+  ([record](docs/issues/2027-01-01-dx9-screenshot-surface-refused.md)).
 - **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
   lamps. The driver did not say it accepts dithering, and Direct3D then refused every
   material the game checked with dithering on. Seen right on an RTX 3080, where the scene
