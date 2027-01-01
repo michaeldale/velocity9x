@@ -3,7 +3,7 @@
 Date: 2027-01-01. Measured on the i5-4570 (HD 4600, W9QI5A83), Windows 98 SE, boots 729 to 736,
 `VSync=2`, 1024x768x32.
 
-Status: fixed in 1.15 development, at the end; measured on the i5-4570 only.
+Status: fixed in 1.15 development, at the end; measured on the i5-4570 and the t630.
 
 ## Found while checking the upload fix
 
@@ -92,3 +92,24 @@ all of it.
 - DirectX 5 and 6 programs' TextureSwap is covered by the host test alone.
 - Seen in the same profile and left: two copies of texels and buffers go a byte at a time
   (`v9x_d3d_texblt_chain`, `v9x_d3d_ddi8_buffer_blt`), some 4 % and 2 % of terrain before this.
+
+## On the t630, the same night
+
+Carrizo R7E, boots 159 and 160, vertical sync as installed, two runs each
+([every run](../probe/hd4600-aquamark3-2027-01-01/runs-t630.txt)). Before is GitLab's main
+`5d41fa418` with another branch's uncommitted work for the Cezanne; after is the merge of that main
+with this fix, `3b4cc4477`.
+
+| | Before | After |
+|---|---:|---:|
+| Score | 11,652, 11,616 | 11,779, 11,717 |
+| Terrain | 9.24, 9.18 fps | 9.41, 9.38 fps |
+
+1 % on the score and 2 % in terrain. Small, and the two sets do not overlap. There was no one-byte
+control here. V9XD9 (224 rows), `/hwvs` (88) and V9XD32 (39) pass whole on both.
+
+**Something else has cost the t630 more.** It scored 12,445 on 2026-12-26
+([record](../decisions/2026-12-26-gcn-vertex-constant-rows.md)), 6 % over the best of these, and
+every chapter is 4 to 7 % down since. One run then, and another 18 minutes later gave 10,803, for a
+reason not recorded. Looked into the same night:
+[its record](2027-01-01-t630-aquamark3-slower-since-december.md).

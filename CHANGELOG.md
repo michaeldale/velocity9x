@@ -27,8 +27,13 @@ build identifier so exact guest-tested binaries remain traceable.
 - **Every package: programs that make and destroy many textures or buffers run faster.**
   The driver read two large tables through each time one was destroyed, and now looks it
   up. AquaMark 3 on an HD 4600 goes from 26 to 29 frames a second, its terrain scene from
-  12 to 19. No other card or game tried
+  12 to 19; on an HP t630 it gains 1 %. No other card or game tried
   ([record](docs/issues/2027-01-01-aquamark3-terrain-destroy-scans.md)).
+- **Every package: less repeated work on each draw in DirectX 8 and 9.** Shader constants
+  are copied in one go, and the pixel shaders the driver writes for older drawing are kept
+  instead of written again. AquaMark 3 gains 2 % on an HP t630 and 1 % on an HD 4600. No
+  other card or game tried
+  ([record](docs/issues/2027-01-01-t630-aquamark3-slower-since-december.md)).
 - **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
   the picture, and DirectDraw's own view of video memory had nothing there. Every package now
   puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on

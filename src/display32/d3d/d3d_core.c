@@ -14903,6 +14903,16 @@ static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
     }
 }
 
+/* The pixel programs last written for a context's stages. */
+static V9X_D3D_PS_KEPT v9x_d3d_ps_kept[V9X_D3D_CONTEXT_COUNT];
+
+static V9X_D3D_PS_KEPT *v9x_d3d_ps_kept_of(const V9X_D3D_CONTEXT *context)
+{
+    DWORD index = (DWORD)(context - v9x_d3d_contexts);
+
+    return &v9x_d3d_ps_kept[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
+}
+
 /* Whether stage 0 alone is a combine the fixed-function path draws
  * exactly, as ValidateTextureStageState answers it one pass. */
 static int v9x_d3d_stage0_one_unit(const V9X_D3D_ENGINE_OPS *ops,
@@ -14929,6 +14939,7 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
 {
     V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    V9X_D3D_PS_KEPT *kept = v9x_d3d_ps_kept_of(context);
     int specular = context->specular_enable != 0ul;
     int two;
 
@@ -14943,7 +14954,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
 
     /* DOTPRODUCT3 or a bump stage: all four stages, or nothing. */
     if (v9x_d3d_ps_fixed_needs(stages, two ? 4ul : 1ul)) {
-        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 4ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     /* DDI 7 (2026-12-19): a setup the two units do not draw exactly - a
      * third stage, a pair they refuse, a stage-0 combine they lack - is
@@ -14960,7 +14972,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
          context->stage_two == V9X_D3D_STAGES_REFUSE ||
          (context->stage_two != V9X_D3D_STAGES_TWO &&
           !v9x_d3d_stage0_one_unit(ops, context)))) {
-        return v9x_d3d_ps_fixed(stages, 4ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, 4ul, specular, 0ul,
+                                     tokens);
     }
     /* Stage 0 alone with an alpha its DX5 blend does not give, where a
      * blend or the alpha test reads it. Max Payne's hidden health figure
@@ -14974,14 +14987,16 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
         (context->alpha_blend_enable != 0ul ||
          context->alpha_test_enable != 0ul) &&
         v9x_d3d_state_stage0_alpha_lost(&stages[0])) {
-        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 4ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     if (specular && context->fog_enable != 0ul &&
         ops->limits->specular_fog_program != 0ul &&
         context->ddi8_ps_stage[0].texture != 0ul &&
         (!two || stages[1].color_op == V9X_D3DTOP_DISABLE ||
          context->ddi8_ps_stage[1].texture != 0ul)) {
-        return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 3ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     if (!v9x_d3d_stage_is_solid(ops, context,
                                 context->ddi8_ps_stage[0].texture) &&
@@ -14995,7 +15010,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
         stages[2].color_op != V9X_D3DTOP_DISABLE) {
         return 0ul;
     }
-    return v9x_d3d_ps_fixed(stages, two ? 2ul : 1ul, specular, tokens);
+    return v9x_d3d_ps_fixed_kept(kept, stages, two ? 2ul : 1ul,
+                                     specular, 0ul, tokens);
 }
 
 /* The table's program for `tokens`, parsed into the next slot round when
@@ -17770,9 +17786,9 @@ static const V9X_D3D_PS9_SHADER *v9x_d3d_ff9_pixel_shader(
             white |= 1ul << slot;
         }
     }
-    dwords = v9x_d3d_ps_fixed_white(stages, count,
-                                    context->specular_enable != 0ul, white,
-                                    tokens);
+    dwords = v9x_d3d_ps_fixed_kept(v9x_d3d_ps_kept_of(context), stages,
+                                   count, context->specular_enable != 0ul,
+                                   white, tokens);
     if (dwords == 0ul) {
         return 0;
     }
@@ -19778,19 +19794,13 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
 
         for (i = 0ul; i < count; ++i) {
             const DWORD *entry = (const DWORD *)(payload + at);
-            DWORD k;
 
             if (entry[0] + entry[1] > vs->c_high &&
                 entry[0] + entry[1] <= V9X_VS_CONSTANTS_MAX) {
                 vs->c_high = entry[0] + entry[1];
             }
-            for (k = 0ul; k < entry[1] * 4ul; ++k) {
-                DWORD r = entry[0] + k / 4ul;
-
-                if (r < V9X_VS_CONSTANTS_MAX) {
-                    vs->c[r][k % 4ul] = *(const float *)(entry + 2ul + k);
-                }
-            }
+            v9x_vs11_set_constants(vs->c, entry[0], entry[1],
+                                   (const v9x_u32 *)(entry + 2));
             at += 8ul + entry[1] * 16ul;
         }
         ++vs->serial;

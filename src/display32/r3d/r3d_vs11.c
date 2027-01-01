@@ -1133,3 +1133,22 @@ v9x_status v9x_vs11_parse9(const v9x_u8 *elements, v9x_u32 element_count,
 
     return v9x_vs11_bind9(elements, element_count, declared, program);
 }
+
+void v9x_vs11_set_constants(float constants[V9X_VS_CONSTANTS_MAX][4],
+                            v9x_u32 first, v9x_u32 count,
+                            const v9x_u32 *values)
+{
+    v9x_u32 *to;
+    v9x_u32 i;
+
+    if (first >= V9X_VS_CONSTANTS_MAX) {
+        return;
+    }
+    if (count > V9X_VS_CONSTANTS_MAX - first) {
+        count = V9X_VS_CONSTANTS_MAX - first;
+    }
+    to = (v9x_u32 *)constants[first];
+    for (i = 0ul; i < count * 4ul; ++i) {
+        to[i] = values[i];
+    }
+}

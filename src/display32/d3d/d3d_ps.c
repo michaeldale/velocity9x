@@ -1052,3 +1052,88 @@ void v9x_d3d_ps_fixed_env(const V9X_PS11_PROGRAM *program,
         env->luminance[to][1] = stage[from].loffset;
     }
 }
+
+/* The driver has no C library to call. */
+static void v9x_d3d_ps_words(v9x_u32 *to, const v9x_u32 *from,
+                             v9x_u32 count)
+{
+    while (count-- != 0ul) {
+        *to++ = *from++;
+    }
+}
+
+static int v9x_d3d_ps_words_same(const v9x_u32 *a, const v9x_u32 *b,
+                                 v9x_u32 count)
+{
+    while (count-- != 0ul) {
+        if (*a++ != *b++) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A field added to a stage must go into the key below. */
+typedef char v9x_d3d_ps_kept_stage_words[
+    sizeof(V9X_D3D_STATE_STAGE) == 8u * sizeof(v9x_u32) ? 1 : -1];
+
+v9x_u32 v9x_d3d_ps_fixed_kept(V9X_D3D_PS_KEPT *kept,
+                              const V9X_D3D_STATE_STAGE *stages,
+                              v9x_u32 count, int specular, v9x_u32 white,
+                              v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
+{
+    v9x_u32 key[V9X_D3D_PS_KEPT_KEY];
+    V9X_D3D_PS_KEPT_ENTRY *entry;
+    v9x_u32 tried;
+    v9x_u32 i;
+
+    if (count > V9X_D3D_PS_FIXED_STAGES) {
+        count = V9X_D3D_PS_FIXED_STAGES;
+    }
+    /* Stages past count are not read, so they are not in the key. */
+    for (i = 0ul; i < V9X_D3D_PS_FIXED_STAGES; ++i) {
+        v9x_u32 *words = key + i * 8ul;
+
+        if (i < count) {
+            words[0] = stages[i].color_op;
+            words[1] = stages[i].color_arg1;
+            words[2] = stages[i].color_arg2;
+            words[3] = stages[i].alpha_op;
+            words[4] = stages[i].alpha_arg1;
+            words[5] = stages[i].alpha_arg2;
+            words[6] = stages[i].color_arg0;
+            words[7] = stages[i].alpha_arg0;
+        } else {
+            v9x_u32 k;
+
+            for (k = 0ul; k < 8ul; ++k) {
+                words[k] = 0ul;
+            }
+        }
+    }
+    key[V9X_D3D_PS_KEPT_KEY - 2u] = count | (specular != 0 ? 0x100ul : 0ul);
+    key[V9X_D3D_PS_KEPT_KEY - 1u] = white;
+
+    for (tried = 0ul; tried < V9X_D3D_PS_KEPT_COUNT; ++tried) {
+        i = (kept->last + tried) % V9X_D3D_PS_KEPT_COUNT;
+        entry = &kept->entry[i];
+        if (entry->filled != 0ul &&
+            v9x_d3d_ps_words_same(entry->key, key, V9X_D3D_PS_KEPT_KEY)) {
+            kept->last = i;
+            v9x_d3d_ps_words(tokens, entry->tokens, entry->dwords);
+            return entry->dwords;
+        }
+    }
+
+    i = kept->next % V9X_D3D_PS_KEPT_COUNT;
+    entry = &kept->entry[i];
+    entry->filled = 0ul;
+    v9x_d3d_ps_words(entry->key, key, V9X_D3D_PS_KEPT_KEY);
+    entry->dwords = v9x_d3d_ps_fixed_white(stages, count, specular, white,
+                                           tokens);
+    v9x_d3d_ps_words(entry->tokens, tokens, entry->dwords);
+    entry->filled = 1ul;
+    kept->last = i;
+    kept->next = i + 1ul;
+    return entry->dwords;
+}
