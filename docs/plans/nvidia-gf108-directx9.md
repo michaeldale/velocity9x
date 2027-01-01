@@ -1,6 +1,7 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **slice 0 is done, and 1 and 2 on the host**
+Date: 2027-01-01. Status: **slices 0 to 3 are done; pixel shaders 2.0 run on the card**
+([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md)), 1 and 2 on the host
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
 [draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
 M-5F8HGW, the same PC (M-WR8B90) after its
@@ -114,6 +115,9 @@ Gate: run-checks green; the RTX 3080's objects the same as before, by disassembl
 
 ### 3. On the card: pixel shaders 2.0
 
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md)): one fault, four textures a stage.
+
 Set `V9X_D3D_GF108_DX9` to 1 in `d3d_gf108.c`; for this boot, take `draw_shader9_vs`,
 `query_mark` and the float formats out of its table. Claim 2.0 with blends, depth bias, samplers, sizes, stencil, volumes and points
 (`V9X_D3D_DX9_*` less PS30). Vertices on the processor for this boot, so that a fault has
@@ -124,7 +128,8 @@ among it; V9XD32 as in slice 0.
 
 ### 4. On the card: vertices, clip planes, float formats, queries
 
-One at a time within as few boots as the faults allow. V9XD9 `/hwvs`, its Technique9 and
+Set `V9X_D3D_GF108_DX9` to 2. The fetch must read every type `DeclTypes` claims (HwvsTypes
+rows). One at a time within as few boots as the faults allow. V9XD9 `/hwvs`, its Technique9 and
 FloatRt9 rows, its query row.
 
 Gate: V9XD9 and `/hwvs` pass; 3DMark 2001 SE within a few percent of slice 0, or the cause

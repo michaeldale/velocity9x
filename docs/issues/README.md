@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2027-01-01 GeForce GT 630: VSync=2 has no effect, the vsync-off bit does not reach the HAL's capability word; set aside](2027-01-01-gt630-vsync-off-has-no-effect.md)
 - [2027-01-01 Half-Life 2: Episode Two dies while loading (RTX 3080): the driver frees its copy of a render-target texture's record while it is still the target, and the next call reads it; fixed in the code every DirectX 8 and 9 card shares, no other card run; its owner's play owed](2027-01-01-episode-two-dies-while-loading.md)
 - [2027-01-01 Need for Speed Porsche crashes in races: it reads two rows above the back buffer, and DirectDraw's own mapping of video memory has nothing there; the mini-VDD now puts 64 KiB in front of it, and the HD 5450 and the t630 no longer fault; its owner raced twice without a crash](2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)
 - [2027-01-01 GTA San Andreas quits at its start when its resolution is the desktop's: Direct3D 9 on Windows 98 then leaves a framed window with the inside it had before; fixed in the HAL for full screen Direct3D 9 programs, the game runs on the Cezanne, its owner confirms](2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)

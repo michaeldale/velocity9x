@@ -4488,6 +4488,13 @@ static int v9x_d3d_ga102_query_read(v9x_u32 slot, v9x_u32 number,
     return 1;
 }
 
+/* d3d_gf108.c leaves these out of its table until they have run there. */
+#ifndef V9X_D3D_GA102_DRAW_VS9
+#define V9X_D3D_GA102_DRAW_VS9       v9x_d3d_ga102_draw_shader9_vs
+#define V9X_D3D_GA102_QUERY_MARK     v9x_d3d_ga102_query_mark
+#define V9X_D3D_GA102_QUERY_READ     v9x_d3d_ga102_query_read
+#endif
+
 const V9X_D3D_ENGINE_OPS V9X_D3D_GA102_TABLE = {
     &V9X_D3D_GA102_TABLE_LIMITS,
     v9x_d3d_ga102_texture_format,
@@ -4512,7 +4519,7 @@ const V9X_D3D_ENGINE_OPS V9X_D3D_GA102_TABLE = {
     0,                                  /* volume_slice */
     0,                                  /* cpu_access */
     0,                                  /* draw_shader9_fetch */
-    v9x_d3d_ga102_draw_shader9_vs,
+    V9X_D3D_GA102_DRAW_VS9,
     0,                                  /* buffers */
     0,                                  /* indexed_available */
     0,                                  /* surface_access */
@@ -4524,6 +4531,6 @@ const V9X_D3D_ENGINE_OPS V9X_D3D_GA102_TABLE = {
     v9x_d3d_ga102_draw_vs11,
     1ul,                                /* ps11_extended */
     0,                                  /* draw_vs11_shader9 */
-    v9x_d3d_ga102_query_mark,
-    v9x_d3d_ga102_query_read
+    V9X_D3D_GA102_QUERY_MARK,
+    V9X_D3D_GA102_QUERY_READ
 };

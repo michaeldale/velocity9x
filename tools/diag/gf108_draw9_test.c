@@ -18,7 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define V9X_D3D_GF108_DX9 1
+#define V9X_D3D_GF108_DX9 2
 #include "d3d_gf108.c"
 #include "gf108_sh_sim.h"
 
@@ -298,6 +298,10 @@ static v9x_u32 texture_by_number(v9x_u32 number)
     v9x_u32 n;
 
     CHECK(header_of[number & 15ul] <= at_draw[0x157cul / 4ul]);
+    /* A number past what the stage may have reads black on the card (boot 7
+     * of M-5F8HGW, sampler 15). */
+    CHECK(number < (1ul << (at_draw[0x2240ul / 4ul] & 15ul)) &&
+          number < (1ul << ((at_draw[0x2240ul / 4ul] >> 4) & 15ul)));
     for (at = copies; at-- != 0ul;) {
         if (copied_to[at] == address) {
             address = copied_from[at];
@@ -866,6 +870,10 @@ int main(void)
     /* As the engine's own start leaves them (gf108_gr_lists.c, 1160h). */
     for (n = 0ul; n < 32ul; ++n) {
         value[0x1160ul / 4ul + n] = 0x25e00040ul;
+    }
+    /* And each stage's textures: four (2200h). */
+    for (n = 0ul; n < 5ul; ++n) {
+        value[0x2200ul / 4ul + n * 4ul] = 0x22ul;
     }
     make_textures();
 

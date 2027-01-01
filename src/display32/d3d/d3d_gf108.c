@@ -8,14 +8,16 @@
  * DirectX 7's and 8's vertices are transformed on the chip, by gf108_vs.c's
  * programs; a DirectX 6 program does its own.
  *
- * DirectX 9 is here whole but for pixel shaders 3.0 and is not offered: none
- * of it has run on the card. There are two tables for that, and which one
- * the driver finds under the engine's name is V9X_D3D_GF108_DX9's to say.
- * Slice 3 of docs\plans\nvidia-gf108-directx9.md turns it on, and the other
- * table goes.
+ * DirectX 9 comes in steps (docs\plans\nvidia-gf108-directx9.md), so that a
+ * fault on the card has one place to be. V9X_D3D_GF108_DX9 says which:
+ *   0  none; the DirectX 7 and 8 table that boot 65 had
+ *   1  pixel shaders 2.0, the processor transforming DirectX 9's vertices
+ *   2  vertices on the chip, clip planes, float formats and queries too
+ * The table not in use has the name v9x_d3d_engine_gf108_waiting; it and the
+ * steps go when 2 has run.
  */
-#ifndef V9X_D3D_GF108_DX9              /* tools\diag\gf108_draw9_test.c: 1 */
-#define V9X_D3D_GF108_DX9            0
+#ifndef V9X_D3D_GF108_DX9              /* tools\diag\gf108_draw9_test.c: 2 */
+#define V9X_D3D_GF108_DX9            1
 #endif
 
 #include "velocity9x/gf108_d3d.h"
@@ -54,6 +56,19 @@
 #define V9X_D3D_GF108_TABLE8         v9x_d3d_engine_gf108
 #endif
 #define V9X_D3D_GA102_TABLE_LIMITS   v9x_d3d_gf108_limits9
+
+#if V9X_D3D_GF108_DX9 == 1
+/* Step 2's functions are compiled and not yet referred to. */
+#pragma disable_message (202)
+#define V9X_D3D_GA102_DRAW_VS9       0
+#define V9X_D3D_GA102_QUERY_MARK     0
+#define V9X_D3D_GA102_QUERY_READ     0
+#define V9X_D3D_GF108_CLIP_PLANES    0ul
+#define V9X_D3D_GF108_FLOATS         0ul
+#else
+#define V9X_D3D_GF108_CLIP_PLANES    V9X_D3D_DX9_CLIP_PLANES
+#define V9X_D3D_GF108_FLOATS         1ul
+#endif
 
 /* The table that is not offered. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_gf108_waiting;
@@ -129,7 +144,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_gf108_limits9 = {
     0ul,            /* indexed_two_units */
     8ul,            /* stencil_bits */
     /* dx9_features: everything but pixel shaders 3.0. */
-    (V9X_D3D_DX9_PS30_LIST & ~V9X_D3D_DX9_PS30) | V9X_D3D_DX9_CLIP_PLANES,
+    (V9X_D3D_DX9_PS30_LIST & ~V9X_D3D_DX9_PS30) | V9X_D3D_GF108_CLIP_PLANES,
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
@@ -138,8 +153,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_gf108_limits9 = {
     0ul,            /* cube_textures_off */
     0ul,            /* pool_targets */
     1ul,            /* flip_waits_itself: draws go to a tiled copy */
-    1ul,            /* float_textures */
-    1ul,            /* float_targets */
+    V9X_D3D_GF108_FLOATS,       /* float_textures */
+    V9X_D3D_GF108_FLOATS,       /* float_targets */
     0ul,            /* float_four_channel */
     0ul,            /* max_anisotropy */
     0ul,            /* fog_per_pixel */

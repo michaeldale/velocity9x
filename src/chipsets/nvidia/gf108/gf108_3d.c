@@ -40,6 +40,12 @@
 #define V9X_GF108_BIND_GROUP_SAMPLER            0x2400ul
 #define V9X_GF108_BIND_GROUP_HEADER             0x2404ul
 
+/* SET_BINDING_CONTROL_TEXTURE(j) is 2200h + 16 j; pixels are stage 4. The
+ * most headers, as a power of two at bit 4, and the most samplers: 32 and
+ * 16, as nvc0_screen.c's TEX_LIMITS. */
+#define V9X_GF108_SET_BINDING_CONTROL_PIXEL     0x2240ul
+#define V9X_GF108_TEXTURES_32_16                0x54ul
+
 /* Instructions, data, uniforms and constants, as Mesa after an upload. */
 #define V9X_GF108_CACHES_ALL                    0x00001111ul
 /* The most the class names, 256 KiB; Mesa gives it a whole MiB. */
@@ -82,7 +88,11 @@ void v9x_gf108_push_3d_memory(struct v9x_ga102_push *push,
         { V9X_GF108_SET_ZCULL_BOUNDS, 0x11ul },
         /* A cube's edges are filtered across: the mode, bits 2:1, is 2,
          * AUTO_SPAN_SEAM. The class stops at a value with bit 0. */
-        { V9X_GF108_SET_CUBE_INTER_FACE, 4ul }
+        { V9X_GF108_SET_CUBE_INTER_FACE, 4ul },
+        /* The engine starts with four textures a stage; a number past them
+         * reads black (docs\decisions\2027-01-01-gf108-pixel-shaders-2-on-
+         * the-card.md). */
+        { V9X_GF108_SET_BINDING_CONTROL_PIXEL, V9X_GF108_TEXTURES_32_16 }
     };
     v9x_u32 index;
 

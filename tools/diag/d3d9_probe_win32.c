@@ -405,6 +405,17 @@ static const DWORD d9_ps_depth_x[] = {
     0x0000fffful
 };
 
+/* 1.4's depth: texcrd r5.xyz, t0; phase; texdepth r5; mov r0, c7. The depth
+ * is r5's red over its green: the coordinates' u / v. */
+static const DWORD d9_ps_depth_14[] = {
+    0xffff0104ul,
+    0x00000040ul, 0x80070005ul, 0xb0e40000ul,
+    0x0000fffdul,
+    0x00000057ul, 0x800f0005ul,
+    0x00000001ul, 0x800f0000ul, 0xa0e40007ul,
+    0x0000fffful
+};
+
 /* Slice 5f5 (dcl_volume's sampler type D3DSTT_VOLUME, 4, at 30:27):
  *   dcl t0.xyz; dcl_volume s15; texld r0, t0, s15; mov oC0, r0 */
 static const DWORD d9_ps_volume[] = {
@@ -2480,6 +2491,27 @@ static void d9_depth_quad(D9_OBJECT *device, float z, float depth,
         device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
 }
 
+/* The same under d9_ps_depth_14: depth in the coordinates, colour in c7. */
+static void d9_depth_quad_14(D9_OBJECT *device, float z, float depth,
+                             const float *colour)
+{
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 7u, colour, 1u);
+    for (i = 0; i < 6; ++i) {
+        v[i].x = i == 1 || i == 3 || i == 4 ? 64.0f : 0.0f;
+        v[i].y = i == 2 || i == 4 || i == 5 ? 64.0f : 0.0f;
+        v[i].z = z;
+        v[i].rhw = 1.0f;
+        v[i].u = depth;
+        v[i].v = 1.0f;
+    }
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+}
+
 /* The back buffer's centre pixel against expected, logged under key. */
 static int d9_centre_is(D9_OBJECT *device, const char *key, DWORD expected)
 {
@@ -2526,6 +2558,7 @@ static void d9_depth_begin(D9_OBJECT *device)
  *   Alternate green at depth 0.3, then the plain constant shader (no
  *             oDepth) in magenta at vertex z 0.4: green stays (0.4 >
  *             0.3); then at vertex z 0.2: magenta (0.2 < 0.3).
+ *   Ps14      Reverse again, under a 1.4 shader's texdepth.
  *
  * 1 when every row is right, or skipped (no PS 2.0, or no depth surface).
  */
@@ -2537,6 +2570,7 @@ static int d9_depth(D9_OBJECT *device)
     D9_OBJECT *depth = 0;
     D9_OBJECT *shader = 0;
     D9_OBJECT *plain = 0;
+    D9_OBJECT *shader14 = 0;
     HRESULT hr;
     int pass;
 
@@ -2633,6 +2667,21 @@ static int d9_depth(D9_OBJECT *device)
     ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
     pass = d9_centre_is(device, "DepthAlternateFront", D9_MAGENTA) && pass;
 
+    /* Ps14. */
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_depth_14, &shader14);
+    d9_hx("DepthPs14Hr", (DWORD)hr);
+    if (hr == 0 && shader14 != 0) {
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader14);
+        d9_depth_begin(device);
+        d9_depth_quad_14(device, 0.2f, 0.8f, red);
+        d9_depth_quad_14(device, 0.9f, 0.3f, green);
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        pass = d9_centre_is(device, "DepthPs14", D9_GREEN) && pass;
+    } else {
+        pass = 0;
+    }
+
     ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZFUNC,
                                                        D9_CMP_LESSEQUAL);
     ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
@@ -2640,6 +2689,7 @@ static int d9_depth(D9_OBJECT *device)
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
     ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
                                                                     0);
+    d9_release(shader14);
     d9_release(shader);
     d9_release(plain);
     d9_release(depth);
