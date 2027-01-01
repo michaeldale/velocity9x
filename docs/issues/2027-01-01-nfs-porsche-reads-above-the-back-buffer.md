@@ -1,6 +1,6 @@
 # Need for Speed Porsche crashes in a race: it reads above the back buffer
 
-Date: 2027-01-01. Status: fixed in LOCKGD on two PCs; the game itself not run yet.
+Date: 2027-01-01. Status: fixed; the owner raced Auvergne twice without a crash.
 
 ## Reported
 
@@ -66,7 +66,11 @@ LOCKGD, twice on each PC, after all the DirectDraw sessions of the release check
 
 Release checks on both: no verdict changed.
 
+M-VEYK4N runs it since boot 401 (`9cc08aca9`): LOCKGD has no fault there, the 64 KiB end at `83325000`. Its
+owner raced Auvergne twice without a crash: "Before I couldn't drive Auvergne to the end." Two races on one
+map; the crash came at random places.
+
 Nothing promises that order. Where the mapping lands elsewhere, the game crashes as before and nothing is
-worse. Not run: the game itself, Windows 95, any card that is not a Radeon.
+worse. Not run: Windows 95, any card that is not a Radeon.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).

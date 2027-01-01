@@ -24,10 +24,10 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
-- **Need for Speed Porsche should no longer crash during races.** It reads a few pixels just above
+- **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
   the picture, and DirectDraw's own view of video memory had nothing there. Every package now
-  puts memory in front of it. The same read no longer fails on an HD 5450 and an HP t630; the
-  game itself has not been run
+  puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
+  the map that had always crashed. Cards other than Radeons have not been tried
   ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
 - **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
   Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
