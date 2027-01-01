@@ -71,6 +71,15 @@ owner raced Auvergne twice without a crash: "Before I couldn't drive Auvergne to
 map; the crash came at random places.
 
 Nothing promises that order. Where the mapping lands elsewhere, the game crashes as before and nothing is
-worse. Not run: Windows 95, any card that is not a Radeon.
+worse.
+
+**2027-01-02, on an Intel card**: the i5-4570 (HD 4600) with `273843f47`, after four starts with the same change in
+another session's build. LOCKGD: no fault. But the 64 KiB are not what lies in front there: a block of 4 MiB at
+`83116000`, readable, ends where DirectDraw's mapping begins at `83516000`. Whose it is was not looked into;
+something takes that room between the driver's call and the mapping. So that PC is safe by that block, and was not
+measured without the change. Release checks: no verdict changed, there and on the t630, where the 64 KiB are still
+in front.
+
+Not run: Windows 95, NVIDIA, Matrox, S3, SiS, 3dfx and VMware.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).

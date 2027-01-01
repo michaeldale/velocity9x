@@ -37,7 +37,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
   the picture, and DirectDraw's own view of video memory had nothing there. Every package now
   puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
-  the map that had always crashed. Cards other than Radeons have not been tried
+  the map that had always crashed. On an HD 4600 the same read does not fail either; other makes have
+  not been tried
   ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
 - **`ati` package, 3DCIF games: strips of rectangles and quadrangles are drawn, and games that
   ask ATI's way are told the colour layout.** Formula 1's menu is made of such strips and
