@@ -8,15 +8,9 @@
  * DirectX 7's and 8's vertices are transformed on the chip, by gf108_vs.c's
  * programs; a DirectX 6 program does its own.
  *
- * DirectX 9 is here whole but for pixel shaders 3.0 and is not offered: none
- * of it has run on the card. There are two tables for that, and which one
- * the driver finds under the engine's name is V9X_D3D_GF108_DX9's to say.
- * Slice 3 of docs\plans\nvidia-gf108-directx9.md turns it on, and the other
- * table goes.
+ * DirectX 9 is here whole but for pixel shaders 3.0 (docs\plans\nvidia-
+ * gf108-directx9.md): their programs need more registers than this chip has.
  */
-#ifndef V9X_D3D_GF108_DX9              /* tools\diag\gf108_draw9_test.c: 1 */
-#define V9X_D3D_GF108_DX9            0
-#endif
 
 #include "velocity9x/gf108_d3d.h"
 #include "velocity9x/gf108_fb.h"
@@ -46,61 +40,11 @@
 
 #define V9X_D3D_GA102_ENGINE_TYPE    V9X_DD_ENGINE_TYPE_GF100
 
-#if V9X_D3D_GF108_DX9
 #define V9X_D3D_GA102_TABLE          v9x_d3d_engine_gf108
-#define V9X_D3D_GF108_TABLE8         v9x_d3d_engine_gf108_waiting
-#else
-#define V9X_D3D_GA102_TABLE          v9x_d3d_engine_gf108_waiting
-#define V9X_D3D_GF108_TABLE8         v9x_d3d_engine_gf108
-#endif
-#define V9X_D3D_GA102_TABLE_LIMITS   v9x_d3d_gf108_limits9
+#define V9X_D3D_GA102_TABLE_LIMITS   v9x_d3d_ga102_limits
 
-/* The table that is not offered. */
-extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_gf108_waiting;
-
-/* The GeForce 210's (d3d_nv50.c), whose Direct3D is as old, with the
- * shared module's own target and doubled modulation. */
+/* As the RTX 3080 has it (d3d_ga102.c), less pixel shaders 3.0. */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
-    16ul,           /* target_bits_per_pixel */
-    32704ul,        /* target_pitch_max */
-    32ul,           /* target_pitch_align: what the 2D class reads */
-    2048ul,         /* target_dimension_max: what a slot holds */
-    1ul,            /* texture_size_min */
-    4096ul,         /* texture_size_max */
-    8192.0f,        /* coordinate_limit */
-    16ul,           /* depth_bits_per_pixel */
-    256ul,          /* texture_align */
-    0ul,            /* clip_in_core */
-    1ul,            /* depth_pitch_own */
-    0ul,            /* depth_fill_shift */
-    1ul,            /* texture_units */
-    1ul,            /* pixel_centre_half */
-    1ul,            /* depth_tiled */
-    65472ul,        /* target_pitch_max_xrgb8888 */
-    24ul,           /* depth32_bits */
-    1ul,            /* centre_in_engine: the vertex constants add it */
-    2ul,            /* texture_stages */
-    1ul,            /* guard_band_ddi6 */
-    1ul,            /* dxt_textures */
-    V9X_D3D_MODULATE2X_ONE | V9X_D3D_MODULATE2X_TWO, /* modulate2x */
-    0ul,            /* bump_luminance */
-    0ul,            /* batch_triangles */
-    0ul,            /* indexed_pool_vertices */
-    0ul,            /* indexed_two_units */
-    8ul,            /* stencil_bits */
-    0ul,            /* dx9_features */
-    1ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
-    0ul,            /* depth32_shift: the stencil is the top byte */
-    1ul,            /* color_input */
-    0ul,            /* specular_fog_program */
-    0ul,            /* cube_textures_off */
-    0ul,            /* pool_targets */
-    1ul             /* flip_waits_itself: draws go to a tiled copy */
-};
-
-/* With DirectX 9, as the RTX 3080 has it. */
-static const V9X_D3D_ENGINE_LIMITS v9x_d3d_gf108_limits9 = {
     16ul,           /* target_bits_per_pixel */
     32704ul,        /* target_pitch_max */
     32ul,           /* target_pitch_align */
@@ -148,41 +92,3 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_gf108_limits9 = {
 };
 
 #include "d3d_ga102.c"
-
-/* DirectX 7 and 8, as on the card since 2026-12-31. */
-const V9X_D3D_ENGINE_OPS V9X_D3D_GF108_TABLE8 = {
-    &v9x_d3d_ga102_limits,
-    v9x_d3d_ga102_texture_format,
-    v9x_d3d_ga102_describe_caps,
-    0,                                  /* draw_triangles: draw serves */
-    v9x_d3d_ga102_ready,
-    v9x_d3d_ga102_create_surface,
-    v9x_d3d_ga102_destroy_surface,
-    v9x_d3d_ga102_draw,
-    v9x_d3d_ga102_accepts,
-    0,                                  /* draw_indexed */
-    0,                                  /* draw_tnl */
-    v9x_d3d_ga102_ready,                /* tnl_available */
-    v9x_d3d_ga102_lock_surface,         /* lock_surface: DXT levels */
-    v9x_d3d_ga102_unlock_surface,
-    v9x_d3d_ga102_draw_shader,
-    v9x_d3d_ga102_surface_written,
-    0ul,                                /* ddi9 */
-    0,                                  /* draw_shader9 */
-    0,                                  /* texture_level: DDI 9's */
-    0,                                  /* texture_write_cells */
-    0,                                  /* volume_slice */
-    0,                                  /* cpu_access */
-    0,                                  /* draw_shader9_fetch */
-    0,                                  /* draw_shader9_vs */
-    0,                                  /* buffers */
-    0,                                  /* indexed_available */
-    0,                                  /* surface_access */
-    0,                                  /* draw_indexed_fvf */
-    v9x_d3d_ga102_draw_tnl_fvf,
-    v9x_d3d_ga102_draw_shader_tnl,
-    0,                                  /* vertex_buffer */
-    0,                                  /* vertex_resident */
-    v9x_d3d_ga102_draw_vs11,
-    1ul                                 /* ps11_extended */
-};

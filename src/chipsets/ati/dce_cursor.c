@@ -1,8 +1,10 @@
 /*
  * The Radeons' hardware pointer (dce_cursor.h). Pure, and in LEAFCODE in the
- * 16-bit driver (leaf16.h); tests\host\test_dce_cursor.c.
+ * 16-bit driver (leaf16.h); tests\host\test_dce_cursor.c. And DCN 2.1's
+ * (dcn21_cursor.h), which differs in what a pixel is on a 256-colour screen.
  */
 #include "velocity9x/dce_cursor.h"
+#include "velocity9x/dcn21_cursor.h"
 
 #define V9X_DCE_CURSOR_PAGE_MASK 0x00000ffful
 #define V9X_DCE_CURSOR_KEEP      0x80000000ul
@@ -38,8 +40,47 @@ static v9x_u32 v9x_dce_cursor_565(v9x_u16 pixel)
     return ((v9x_u32)red << 16) | (v9x_u32)(v9x_u16)((green << 8) | blue);
 }
 
-void V9X_LEAF_FAR v9x_dce_cursor_row(const struct v9x_flip_cursor *shape,
-                                     v9x_u16 row, v9x_u32 *pixels)
+v9x_u16 V9X_LEAF_FAR v9x_dcn21_cursor_can_show(
+    const struct v9x_flip_cursor *shape)
+{
+    v9x_u16 row;
+    v9x_u16 col;
+    v9x_u16 at;
+    v9x_u16 image;
+
+    if (shape->shown == 0u ||
+        (shape->bits_pixel != 1u && shape->bits_pixel != 8u)) {
+        return 0u;
+    }
+    for (row = 0u; row < shape->height && row < V9X_FLIP_CURSOR_SIDE; ++row) {
+        at = (v9x_u16)(row * V9X_FLIP_CURSOR_ROW_BYTES);
+        image = (v9x_u16)(row * V9X_FLIP_CURSOR_COLOR_ROW_BYTES);
+        for (col = 0u; col < shape->width && col < V9X_FLIP_CURSOR_SIDE;
+             ++col) {
+            if (V9X_DCE_CURSOR_BIT(shape->and_mask, at, col) != 0u &&
+                (shape->bits_pixel == 1u
+                     ? V9X_DCE_CURSOR_BIT(shape->xor_mask, at, col)
+                     : shape->color[image + col]) != 0u) {
+                return 0u;
+            }
+        }
+    }
+    return 1u;
+}
+
+/* The pixel that looks up a palette entry (dcn21_cursor.h). */
+static v9x_u32 v9x_dcn21_cursor_entry(v9x_u16 entry)
+{
+    if (entry >= 0x80u) {
+        --entry;
+    }
+    return ((v9x_u32)entry << 16) | (v9x_u32)(v9x_u16)((entry << 8) | entry);
+}
+
+/* One row; PALETTE: entries for dcn21_cursor.h, not colours. */
+static void v9x_dce_cursor_fill(const struct v9x_flip_cursor *shape,
+                                v9x_u16 row, v9x_u32 *pixels,
+                                v9x_u16 palette)
 {
     const v9x_u8 *image;
     v9x_u16 col;
@@ -58,6 +99,13 @@ void V9X_LEAF_FAR v9x_dce_cursor_row(const struct v9x_flip_cursor *shape,
         if (shape->bits_pixel == 1u) {
             value = V9X_DCE_CURSOR_BIT(shape->xor_mask, at, col) != 0u
                         ? V9X_DCE_CURSOR_WHITE : 0ul;
+            if (palette != 0u) {
+                /* Entries 0 and FFh, as the DIB Engine draws it. */
+                value = v9x_dcn21_cursor_entry((v9x_u16)(value & 0xfful));
+            }
+        } else if (shape->bits_pixel == 8u) {
+            value = v9x_dcn21_cursor_entry((v9x_u16)image[0]);
+            ++image;
         } else if (shape->bits_pixel == 16u) {
             value = v9x_dce_cursor_565(
                 (v9x_u16)(image[0] | ((v9x_u16)image[1] << 8)));
@@ -72,6 +120,18 @@ void V9X_LEAF_FAR v9x_dce_cursor_row(const struct v9x_flip_cursor *shape,
         }
         pixels[col] = value;
     }
+}
+
+void V9X_LEAF_FAR v9x_dce_cursor_row(const struct v9x_flip_cursor *shape,
+                                     v9x_u16 row, v9x_u32 *pixels)
+{
+    v9x_dce_cursor_fill(shape, row, pixels, 0u);
+}
+
+void V9X_LEAF_FAR v9x_dcn21_cursor_row(const struct v9x_flip_cursor *shape,
+                                       v9x_u16 row, v9x_u32 *pixels)
+{
+    v9x_dce_cursor_fill(shape, row, pixels, 1u);
 }
 
 /* One axis: where the image starts on the screen, and how much of it is cut

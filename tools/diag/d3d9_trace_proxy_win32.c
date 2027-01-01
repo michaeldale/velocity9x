@@ -31,7 +31,7 @@
 #endif
 
 #define T_LOG_PATH      V9X_DIAG_PATH("V9XD9TR.LOG")
-#define T_LINES_MAX     40000ul
+#define T_LINES_MAX     160000ul
 /* The first device calls, every one with its arguments: what a game draws
  * its first frames with (3DMark03's loading screen under the GPU vertex
  * path, docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md). */
@@ -69,6 +69,43 @@ static HANDLE t_file = INVALID_HANDLE_VALUE;
 static DWORD t_lines;
 static DWORD t_presents;
 static DWORD t_traced;
+/* Set by a dynamic texture in video memory, what a film is played through:
+ * from there every call of every class is written, T_FILM_CALLS of them
+ * (Hitman: Blood Money ends at its first film, long after the first
+ * T_TRACE_CALLS). */
+#define T_FILM_CALLS    8000ul
+#define T_USAGE_DYNAMIC 0x200ul
+static int t_film;
+static DWORD t_filmed;
+/*
+ * The last T_RING_ENTRIES calls, eight words each - a serial from 1, the
+ * thread, class and method, the answer, four arguments - in a mapped file,
+ * which Windows writes out even when the program is ended without a word
+ * (tools\diag\d3d9_ring.py prints it).
+ * The call it died in is not there: an entry is made as a call returns.
+ */
+#define T_RING_PATH     V9X_DIAG_PATH("V9XD9TR.RNG")
+#define T_RING_ENTRIES  16384ul
+static DWORD *t_ring;
+static DWORD t_ring_next;
+
+static void t_ring_open(void)
+{
+    HANDLE file = CreateFileA(T_RING_PATH, GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ, 0, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE map;
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    map = CreateFileMappingA(file, 0, PAGE_READWRITE, 0ul,
+                             T_RING_ENTRIES * 32ul, 0);
+    if (map != 0) {
+        t_ring = (DWORD *)MapViewOfFile(map, FILE_MAP_WRITE, 0ul, 0ul, 0ul);
+    }
+}
+
 /* The live device, whose table the runtime writes again at each state block
  * it records (F.E.A.R.), and how often it was hooked. */
 static void *t_device;
@@ -176,6 +213,18 @@ static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
      * it (2027-01-01), for a reason not known. */
     t_fpu(cls, index);
 #endif
+    if (t_ring != 0) {
+        DWORD *entry = t_ring + 8ul * (t_ring_next++ % T_RING_ENTRIES);
+
+        entry[0] = t_ring_next;
+        entry[1] = GetCurrentThreadId();
+        entry[2] = ((DWORD)cls << 16) | index;
+        entry[3] = (DWORD)hr;
+        entry[4] = a;
+        entry[5] = b;
+        entry[6] = c;
+        entry[7] = d;
+    }
     ++t_calls[cls][index];
     if (FAILED(hr)) {
         ++t_fails[cls][index];
@@ -183,9 +232,17 @@ static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
     if (cls != T_DEV && t_device != 0) {
         t_patch(T_DEV, t_device);
     }
+    /* What is made after the film is for the scene behind it: the record
+     * starts again, so that the first draws from it are in it. */
+    if (t_film != 0 && cls == T_DEV &&
+        ((index >= 25u && index <= 29u) || index == 86u || index == 91u ||
+         index == 106u)) {
+        t_filmed = 0ul;
+    }
     /* TestCooperativeLevel answers lost devices: every one that is not OK. */
     if ((cls == T_DEV && index == 3u && hr != 0) || t_always(cls, index) ||
         (FAILED(hr) && t_fails[cls][index] <= T_FAILS_LOGGED) ||
+        (t_film != 0 && t_filmed++ < T_FILM_CALLS) ||
         (cls == T_DEV && t_traced++ < T_TRACE_CALLS)) {
         wsprintfA(what, "%s.%u", t_class_name[cls], index);
         t_line5(what, (DWORD)hr, a, b, c, d);
@@ -754,10 +811,19 @@ static HRESULT __stdcall dev_h23(void *s, DWORD w, DWORD h, DWORD levels,
     if (FAILED(r)) {
         ++t_fails[T_DEV][23];
     }
+    if (t_film != 0) {
+        t_filmed = 0ul;
+    }
     wsprintfA(line, "%lu dev.23 CreateTexture hr=%08lX %lux%lu levels=%lu "
               "usage=%08lX fmt=%08lX pool=%lu\r\n", GetTickCount(), (DWORD)r,
               w, h, levels, usage, format, pool);
     t_write(line);
+    if (SUCCEEDED(r) && (usage & T_USAGE_DYNAMIC) != 0ul && pool == 0ul) {
+        t_film = 1;
+        t_filmed = 0ul;
+        t_line5("film texture by thread", 0ul, GetCurrentThreadId(), 0ul,
+                0ul, 0ul);
+    }
     if (SUCCEEDED(r) && texture != 0) {
         t_patch(T_TEX, *texture);
     }
@@ -1168,7 +1234,8 @@ BOOL __stdcall V9xTraceEntry(HINSTANCE instance, DWORD reason, LPVOID unused)
     if (reason == DLL_PROCESS_ATTACH) {
         InitializeCriticalSection(&t_lock);
         CreateDirectoryA(V9X_DIAG_DIR, 0);
-        t_file = CreateFileA(T_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
+        t_ring_open();
+        t_file =CreateFileA(T_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
                              OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
         if (t_file != INVALID_HANDLE_VALUE) {
             (void)SetFilePointer(t_file, 0l, 0, FILE_END);

@@ -83,6 +83,9 @@
 /* The GeForce GT 630's Fermi 3D class on its graphics engine (d3d_gf108.c,
  * Phase 5 of docs\plans\nvidia-gf108-gt630.md). */
 #define V9X_D3D_SELECT_GF108     30ul
+/* The X1300 on the RS690's engine: its limits keep Z16 and one texture
+ * stage, which is what has been measured on it (d3d_rs690.c). */
+#define V9X_D3D_SELECT_RS690_X1300 31ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The

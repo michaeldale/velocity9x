@@ -83,6 +83,8 @@ static unsigned long v9x_cezanne_saved[V9X_CEZANNE_SAVED];
 
 /* The plane is bytes and its palette is in use. */
 static unsigned short v9x_cezanne_on = 0u;
+/* The mode's own part of the plane while a small 16 bpp row is shown. */
+static unsigned long v9x_cezanne_part = 0ul;
 
 static unsigned long v9x_cezanne_read(unsigned long offset)
 {
@@ -268,14 +270,49 @@ unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
     return 1u;
 }
 
+/*
+ * After a mode set, for a 16 bpp row smaller than the 640x480 it is shown
+ * in: the scaler is given the row's part of the plane, as for a small
+ * 256-colour row, and the path is otherwise the mode's own. Nothing when it
+ * is not in the state that was measured.
+ */
+void V9X_LEAF_FAR v9x_cezanne_small16(unsigned short width,
+                                      unsigned short height)
+{
+    unsigned short index;
+
+    if (v9x_cezanne_window() == 0u) {
+        return;
+    }
+    for (index = 0u; index < V9X_CEZANNE_EXPECTED; ++index) {
+        if ((v9x_cezanne_read(v9x_cezanne_expected[index].offset) &
+             v9x_cezanne_expected[index].mask) !=
+            v9x_cezanne_expected[index].value) {
+            return;
+        }
+    }
+    v9x_cezanne_part = v9x_cezanne_read(V9X_DCN21_HUBP0_VIEWPORT);
+    v9x_cezanne_lock();
+    V9xDcnWrite(V9X_DCN21_HUBP0_VIEWPORT,
+                ((unsigned long)height << 16) | width);
+    v9x_cezanne_unlock();
+}
+
 /* After every mode set by the BIOS (cezanne_audio16.c). */
 void V9X_LEAF_FAR v9x_cezanne_palette_mode_set(void)
 {
+    v9x_cezanne_part = 0ul;
     v9x_cezanne_put_back(V9X_CEZANNE_SAVED - V9X_CEZANNE_OF_THE_MODE);
 }
 
 /* The ati family's leave_mode hook (hw16.h). */
 void V9X_LEAF_FAR v9x_cezanne_palette_leave(void)
 {
+    if (v9x_cezanne_part != 0ul && v9x_cezanne_window() != 0u) {
+        v9x_cezanne_lock();
+        V9xDcnWrite(V9X_DCN21_HUBP0_VIEWPORT, v9x_cezanne_part);
+        v9x_cezanne_unlock();
+    }
+    v9x_cezanne_part = 0ul;
     v9x_cezanne_put_back(V9X_CEZANNE_SAVED);
 }

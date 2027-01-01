@@ -1,9 +1,9 @@
 # Hitman: Blood Money quits at launch: no L8 textures
 
 Date: 2027-01-01. Machine: M-Y594FB, GeForce RTX 3080 (`10DE:2216`), Windows 98
-SE, `nvidia` package. **Status: the cause of the quit at launch is fixed on this card,
-boot 159. The game then runs about 50 seconds on a black screen and ends without a
-word; why is not known. No other engine offers the format yet.**
+SE, `nvidia` package. **Status: fixed on this card, boot 176 (`decltypes-1`): the films
+show, they can be skipped, and the game reaches its menu and its first scene. It runs at
+about 2 frames a second. No other engine offers the L8 format yet.**
 
 The owner: "a window comes up for a split second and then the game quits".
 
@@ -23,9 +23,42 @@ written past it; it has room for them now.
 
 ## Left
 
-- **The second end.** The game now makes its device, its textures and about fifty
-  vertex and pixel shaders each, then a 768 x 576 texture of the kind a film is played
-  through, and is gone at 48 to 55 s with no error box. The card's log has no stop. Occlusion
-  and event queries (boot 160) made no difference.
-- **The other engines.** GCN, TeraScale, Haswell and the rest offer none of the three,
+- **About 2 frames a second in its menu and first scene.** The driver places 7,000 to 8,500
+  textures in 20 to 23 s there, about 150 a frame, with the pool of tiled copies 9 of 64 MiB full.
+  F.E.A.R.'s count of placed textures climbs in its slow scene too (439 to 1,862 to 11,790 on boot
+  167). That looks like managed textures thrown out and loaded again each frame; why is not
+  looked into.
+- **The other engines.** GCN, TeraScale, Haswell and the rest offer none of the three formats,
   by reading. The game would end there too.
+
+## The black screen: ColorFill
+
+The game clears its first full-screen target with `ColorFill`. The driver handed that record
+(DDI 9 op 82) back to the runtime, which then sent nothing more: `Dp2Unparsed=1`,
+`Dp2UnparsedOpLast=82`, and two DrawPrimitives2 calls in a 50 second run. The film played all the
+same, as far as the game could tell. Carried out since `b6109d73c`, written for
+[screenshots](2027-01-01-dx9-screenshot-surface-refused.md); with it the films show (boot 175).
+
+## The second end: UBYTE4
+
+Still gone at 48 to 55 s. Under a debugger (`V9XODS`, which now notes each exception) the first
+fault is C0000005 in `d3d9.dll` 4.09.00.0904 at offset 6D0B2h, which reads through the device's vertex
+declaration, null. The game's own handler then faults in writing its dump, and ends the process
+with code -1, so nothing was ever reported.
+
+The last calls before it (`V9XD9TR`'s new ring, `tools/diag/d3d9_ring.py`): the menu's scene draws,
+then `SetVertexDeclaration(NULL)`, a vertex shader, and a draw. It has none because making it failed at
+the start: `CreateVertexDeclaration` answers 80004005h for the one declaration with a `UBYTE4`
+element. The runtime makes those on a hardware vertex processing device only if the driver names the
+type in `DeclTypes`, and only the vertex shader 3.0 caps did. The RTX 3080, GCN and TeraScale offer
+2.0. All three could read the types already, by their tables.
+
+`DeclTypes` is 33Fh for them now: UBYTE4, UBYTE4N, SHORT2N, SHORT4N, USHORT2N, USHORT4N, FLOAT16_2 and
+FLOAT16_4. V9XD9 `/hwvs` has a row for each and for SHORT2 and SHORT4 (`HwvsTypes`): before, the eight
+were refused with the same error; after, all ten are right on the RTX 3080. **The Radeons have not
+run it.**
+
+## On boot 176
+
+Left alone, the films play to the menu. With Escape, Escape and Enter they are skipped and the
+menu comes. Left longer, the scene at the funeral draws and looks right. No level was played.

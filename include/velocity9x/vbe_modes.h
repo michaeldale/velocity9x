@@ -424,6 +424,8 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
  * With it: a carried row smaller than its carrier, which is the 640x480
  * mode of 16 bpp and 1280 bytes a line. The family shows the row's pixels
  * over the whole of that mode's picture by the display engine's scaler.
+ * Without the bit above: a 16 bpp row, smaller than the same carrier and on
+ * its line, so that only the part shown changes.
  */
 #define V9X_MODE_CARRIED_SMALL ((v9x_u16)0x2000u)
 
@@ -449,6 +451,22 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_small_rows(V9X_HW16_MODE *table,
                                         struct v9x_mode_masks *masks,
                                         v9x_u8 *publication, v9x_u16 count,
                                         v9x_u16 capacity);
+
+/*
+ * The same sizes at 16 bpp, and 512x384 and 400x300, which games ask for
+ * too: Assault Rigs' menus are 400x300 and it ends without it. Beside a
+ * published 640x480 row of 16 bpp, never a size the table publishes at 16 bpp
+ * already, each on the carrier's line. After the 8 bpp rows are made, which
+ * would carry these otherwise. Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small16_rows(V9X_HW16_MODE *table,
+                                          struct v9x_mode_masks *masks,
+                                          v9x_u8 *publication, v9x_u16 count,
+                                          v9x_u16 capacity);
+
+/* v9x_vbe_small_height for one of those. */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_small16_height(v9x_u16 width, v9x_u16 pitch,
+                                            v9x_u32 visible_bytes);
 
 /*
  * The geometry of the mode the BIOS sets for a row: the row's own, or its

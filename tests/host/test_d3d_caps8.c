@@ -98,20 +98,26 @@ static void format_tests(void)
                               16ul, 24ul, 0ul, list, 16ul);
     CHECK(n == 7ul);
     CHECK(find(list, n, V9X_D3DFMT_D24S8) == 0);
+    /* A plain surface of every RGB format: GetFrontBufferData needs the
+     * A8R8G8B8 one. */
     f = find(list, n, V9X_D3DFMT_R5G6B5);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_TEXTURE | V9X_D3DFORMAT_OP_DISPLAYMODE |
            V9X_D3DFORMAT_OP_3DACCELERATION |
-           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET));
+           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET |
+           V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
     f = find(list, n, V9X_D3DFMT_X8R8G8B8);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_TEXTURE | V9X_D3DFORMAT_OP_DISPLAYMODE |
            V9X_D3DFORMAT_OP_3DACCELERATION |
-           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET));
+           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET |
+           V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
     f = find(list, n, V9X_D3DFMT_A8R8G8B8);
-    CHECK(f != 0 && f->operations == V9X_D3DFORMAT_OP_TEXTURE);
+    CHECK(f != 0 && f->operations == (V9X_D3DFORMAT_OP_TEXTURE |
+                                      V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
     f = find(list, n, V9X_D3DFMT_A4R4G4B4);
-    CHECK(f != 0 && f->operations == V9X_D3DFORMAT_OP_TEXTURE);
+    CHECK(f != 0 && f->operations == (V9X_D3DFORMAT_OP_TEXTURE |
+                                      V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
     f = find(list, n, V9X_D3DFMT_D16);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_ZSTENCIL |
@@ -150,6 +156,9 @@ static void format_tests(void)
             CHECK(after[k].format == before[k].format &&
                   (after[k].operations ^ before[k].operations) == want);
         }
+        /* A compressed texture is no plain surface. */
+        f = find(before, n, V9X_D3DFMT_DXT1);
+        CHECK(f != 0 && f->operations == V9X_D3DFORMAT_OP_TEXTURE);
     }
     n = v9x_d3d_caps8_formats(textures, 3ul, V9X_D3D_RENDERS_16, 16ul, 0ul,
                               0ul, list, 16ul);
@@ -185,18 +194,21 @@ static void format_tests(void)
     f = find(list, n, V9X_D3DFMT_A8R8G8B8);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_TEXTURE |
-           V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET));
-    CHECK(f != 0 && f->operations == 0x00000101ul);
+           V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET |
+           V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
+    CHECK(f != 0 && f->operations == 0x00004101ul);
     f = find(list, n, V9X_D3DFMT_X8R8G8B8);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_TEXTURE | V9X_D3DFORMAT_OP_DISPLAYMODE |
            V9X_D3DFORMAT_OP_3DACCELERATION |
-           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET));
+           V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET |
+           V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
     n = v9x_d3d_caps8_formats(textures, 6ul,
                               V9X_D3D_RENDERS_16 | V9X_D3D_RENDERS_32_ALPHA,
                               16ul, 24ul, 8ul, list, 16ul);
     f = find(list, n, V9X_D3DFMT_A8R8G8B8);
-    CHECK(f != 0 && f->operations == V9X_D3DFORMAT_OP_TEXTURE);
+    CHECK(f != 0 && f->operations == (V9X_D3DFORMAT_OP_TEXTURE |
+                                      V9X_D3DFORMAT_OP_OFFSCREENPLAIN));
 
     /* The count is whole even when the room is not. */
     memset(list, 0, sizeof(list));

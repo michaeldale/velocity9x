@@ -1,6 +1,7 @@
 /*
- * GDI's pointer on the display engine of the Radeons with DCE 4 to 11, in
- * LEAFCODE (leaf16.h). velocity9x\dce_cursor.h says what was measured.
+ * GDI's pointer on the display engine of the Radeons with DCE 4 to 11 and
+ * of the Cezanne (DCN 2.1), in LEAFCODE (leaf16.h). velocity9x\dce_cursor.h
+ * and dcn21_cursor.h say what was measured.
  *
  * The DIB Engine draws the pointer into the screen shadow and the frame
  * buffer, where it is part of the picture: a DirectDraw program that copies
@@ -12,7 +13,8 @@
  * shadow16.c asks here first with every shape. One that can be shown is, and
  * GDI's DIB Engine and the HAL are told there is no pointer; any other goes on
  * to them as before. Every position comes here too, from the mouse
- * interrupt: two registers under the pointer's own update lock.
+ * interrupt: two registers under the pointer's own update lock, and on
+ * the Cezanne, whose pointer has none, the same two without.
  *
  * The software pointer stays where a second controller is on: this one shows
  * its pointer on the first only, and a cloned monitor would have none.
@@ -23,6 +25,8 @@
  */
 #include "velocity9x/dce_cursor.h"
 #include "velocity9x/dce_lut.h"
+#include "velocity9x/dcn21_cursor.h"
+#include "velocity9x/dcn21_palette.h"
 #include "velocity9x/hw16.h"
 #include "velocity9x/leaf16.h"
 #include "../../display16/cursor16.h"
@@ -36,8 +40,17 @@ extern void __far __pascal V9xShadowRow(v9x_u32 offset, v9x_u16 bytes,
                                          void __far *row, v9x_u16 way);
 #define V9X_POINTER_ROW_WAY 6u
 
-/* ddi.c. */
+/* runtime.asm, for the Cezanne: its register window as cezanne_palette16.c
+ * has it. V9xDcnWrite keeps every register too. */
+extern v9x_u32 __far __pascal V9xDcnAudioMap(void);
+extern v9x_u16 __far __pascal V9xEgAudioSelector(v9x_u32 linear_base);
+extern v9x_u32 __far __pascal V9xEgAudioRmw(v9x_u32 offset, v9x_u32 keep,
+                                            v9x_u32 set);
+extern void __far __pascal V9xDcnWrite(v9x_u32 offset, v9x_u32 value);
+
+/* ddi.c: the mode's bytes, and whether it has 256 colours. */
 extern v9x_u32 v9x_active_visible_bytes;
+extern v9x_u16 v9x_palettized;
 /* shadow16.c: whose the screen is. */
 extern v9x_u16 V9X_LEAF_FAR v9x_pointer_screen(void);
 
@@ -46,6 +59,8 @@ extern v9x_u16 V9X_LEAF_FAR v9x_pointer_screen(void);
  * the image's lines are 128 pixels long. */
 extern const V9X_HW16_DEVICE * V9X_LEAF_FAR v9x_ati_dce_display(
     v9x_u16 *second, v9x_u16 *wide);
+/* ati_gamma16.c: whether the active chip is the Cezanne. */
+extern v9x_u16 V9X_LEAF_FAR v9x_ati_dcn_display(void);
 /* dce_window16.c: V9xEngineSel over the register window; task time only. */
 extern v9x_u16 V9X_LEAF_FAR v9x_dce_register_window(
     const V9X_HW16_DEVICE *device);
@@ -78,6 +93,8 @@ static volatile v9x_s16 v9x_pointer_x;
 static volatile v9x_s16 v9x_pointer_y;
 static v9x_u32 v9x_pointer_row[V9X_DCE_CURSOR_SIDE];
 static v9x_u16 v9x_pointer_wide;
+/* The registers are DCN 2.1's. */
+static v9x_u16 v9x_pointer_dcn;
 static const char *v9x_pointer_state = "none";
 
 const char __far * V9X_LEAF_FAR v9x_cursor_state_text(void)
@@ -95,6 +112,11 @@ static void v9x_pointer_write_place(void)
         (v9x_s16)(v9x_pointer_x - (v9x_s16)v9x_pointer_shape.hot_x),
         (v9x_s16)(v9x_pointer_y - (v9x_s16)v9x_pointer_shape.hot_y),
         &position, &hot_spot);
+    if (v9x_pointer_dcn != 0u) {
+        V9xDcnWrite(V9X_DCN21_CUR0_POSITION, position);
+        V9xDcnWrite(V9X_DCN21_CUR0_HOT_SPOT, hot_spot);
+        return;
+    }
     V9xPointerWrite(V9X_DCE_CUR_UPDATE, V9X_DCE_CUR_UPDATE_LOCK);
     V9xPointerWrite(V9X_DCE_CUR_POSITION, position);
     V9xPointerWrite(V9X_DCE_CUR_HOT_SPOT, hot_spot);
@@ -105,10 +127,49 @@ static void v9x_pointer_off(void)
 {
     if (v9x_pointer_shown != 0u) {
         v9x_pointer_shown = 0u;
+        if (v9x_pointer_dcn != 0u) {
+            V9xDcnWrite(V9X_DCN21_CUR0_CONTROL, V9X_DCN21_CUR_OFF);
+            (void)V9xEgAudioRmw(V9X_DCN21_CNVC0_CUR_CONTROL,
+                                ~V9X_DCN21_CNVC_CUR_ENABLE, 0ul);
+            return;
+        }
         V9xPointerWrite(V9X_DCE_CUR_CONTROL,
                         V9xEngineRead(V9X_DCE_CUR_CONTROL) &
                             ~V9X_DCE_CUR_ENABLE);
     }
+}
+
+static v9x_u32 v9x_pointer_dcn_read(v9x_u32 offset)
+{
+    return V9xEgAudioRmw(offset, 0xfffffffful, 0ul);
+}
+
+/* v9x_pointer_ready on the Cezanne: the first controller on and its plane
+ * shown, the other three off. */
+static v9x_u16 v9x_pointer_dcn_ready(void)
+{
+    v9x_u32 linear = V9xDcnAudioMap();
+    v9x_u32 offset = V9X_DCN21_OTG0_CONTROL;
+    v9x_u16 index;
+
+    if (linear == 0ul || V9xEgAudioSelector(linear) == 0u) {
+        v9x_pointer_state = "no-engine";
+        return 0u;
+    }
+    if ((v9x_pointer_dcn_read(offset) & V9X_DCN21_OTG_MASTER_EN) == 0ul ||
+        (v9x_pointer_dcn_read(V9X_DCN21_HUBP0_DCHUBP_CNTL) &
+         (V9X_DCN21_HUBP_BLANK_EN | V9X_DCN21_HUBP_DISABLE)) != 0ul) {
+        v9x_pointer_state = "no-controller";
+        return 0u;
+    }
+    for (index = 1u; index < V9X_DCN21_OTG_COUNT; ++index) {
+        offset += V9X_DCN21_OTG_STEP;
+        if ((v9x_pointer_dcn_read(offset) & V9X_DCN21_OTG_MASTER_EN) != 0ul) {
+            v9x_pointer_state = "second-output";
+            return 0u;
+        }
+    }
+    return 1u;
 }
 
 /*
@@ -121,6 +182,10 @@ static v9x_u16 v9x_pointer_ready(void)
     const V9X_HW16_DEVICE *device = v9x_ati_dce_display(&second,
                                                         &v9x_pointer_wide);
 
+    v9x_pointer_dcn = v9x_ati_dcn_display();
+    if (v9x_pointer_dcn != 0u) {
+        return v9x_pointer_dcn_ready();
+    }
     if (device == 0 || v9x_dce_register_window(device) == 0u) {
         v9x_pointer_state = "no-engine";
         return 0u;
@@ -137,6 +202,35 @@ static v9x_u16 v9x_pointer_ready(void)
     return 1u;
 }
 
+/* The image's place, line and size, the pointer still off. */
+static void v9x_pointer_dcn_image(v9x_u32 image)
+{
+    V9xDcnWrite(V9X_DCN21_CUR0_HIGH,
+                v9x_pointer_dcn_read(V9X_DCN21_HUBPREQ0_PRIMARY_HIGH));
+    V9xDcnWrite(V9X_DCN21_CUR0_ADDRESS,
+                (v9x_pointer_dcn_read(V9X_DCN21_HUBPREQ0_PRIMARY_ADDRESS) &
+                 V9X_DCE_FRAME_BUFFER_MASK) + image);
+    V9xDcnWrite(V9X_DCN21_CUR0_SIZE, V9X_DCN21_CUR_SIZE_64);
+    (void)V9xEgAudioRmw(V9X_DCN21_CUR0_SETTINGS, ~V9X_DCN21_CUR_SETTINGS_MASK,
+                        V9X_DCN21_CUR_SETTINGS_VALUE);
+    V9xDcnWrite(V9X_DCN21_CNVC0_CUR_SCALE, V9X_DCN21_CUR_SCALE_ONE);
+    V9xDcnWrite(V9X_DCN21_CUR0_DST_OFFSET, 0ul);
+}
+
+static void v9x_pointer_dce_image(v9x_u32 image)
+{
+    V9xPointerWrite(V9X_DCE_CUR_UPDATE, V9X_DCE_CUR_UPDATE_LOCK);
+    V9xPointerWrite(V9X_DCE_CUR_SURFACE_HIGH,
+                    V9xEngineRead(V9X_DCE_GRPH_PRIMARY_HIGH));
+    V9xPointerWrite(V9X_DCE_CUR_SURFACE_ADDRESS,
+                    (V9xEngineRead(V9X_DCE_GRPH_PRIMARY) &
+                     V9X_DCE_FRAME_BUFFER_MASK) + image);
+    V9xPointerWrite(V9X_DCE_CUR_SIZE,
+                    v9x_pointer_wide != 0u ? V9X_DCE_CURSOR_SIZE_WIDE
+                                           : V9X_DCE_CURSOR_SIZE_VALUE);
+    V9xPointerWrite(V9X_DCE_CUR_UPDATE, 0ul);
+}
+
 /* The kept shape onto the screen: image, then registers. */
 static void v9x_pointer_on(void)
 {
@@ -148,7 +242,11 @@ static void v9x_pointer_on(void)
 
     v9x_pointer_off();
     for (row = 0u; row < V9X_DCE_CURSOR_SIDE; ++row) {
-        v9x_dce_cursor_row(&v9x_pointer_shape, row, v9x_pointer_row);
+        if (v9x_pointer_dcn != 0u && v9x_palettized != 0u) {
+            v9x_dcn21_cursor_row(&v9x_pointer_shape, row, v9x_pointer_row);
+        } else {
+            v9x_dce_cursor_row(&v9x_pointer_shape, row, v9x_pointer_row);
+        }
         V9xShadowRow(line, V9X_DCE_CURSOR_ROW_BYTES,
                      (void __far *)v9x_pointer_row, V9X_POINTER_ROW_WAY);
         line += V9X_DCE_CURSOR_ROW_BYTES;
@@ -163,16 +261,11 @@ static void v9x_pointer_on(void)
     }
 
     v9x_pointer_busy = 1u;
-    V9xPointerWrite(V9X_DCE_CUR_UPDATE, V9X_DCE_CUR_UPDATE_LOCK);
-    V9xPointerWrite(V9X_DCE_CUR_SURFACE_HIGH,
-                    V9xEngineRead(V9X_DCE_GRPH_PRIMARY_HIGH));
-    V9xPointerWrite(V9X_DCE_CUR_SURFACE_ADDRESS,
-                    (V9xEngineRead(V9X_DCE_GRPH_PRIMARY) &
-                     V9X_DCE_FRAME_BUFFER_MASK) + image);
-    V9xPointerWrite(V9X_DCE_CUR_SIZE,
-                    v9x_pointer_wide != 0u ? V9X_DCE_CURSOR_SIZE_WIDE
-                                           : V9X_DCE_CURSOR_SIZE_VALUE);
-    V9xPointerWrite(V9X_DCE_CUR_UPDATE, 0ul);
+    if (v9x_pointer_dcn != 0u) {
+        v9x_pointer_dcn_image(image);
+    } else {
+        v9x_pointer_dce_image(image);
+    }
     /* The mouse interrupt leaves the registers alone meanwhile, so again
      * when it moved. */
     do {
@@ -180,12 +273,27 @@ static void v9x_pointer_on(void)
         y = v9x_pointer_y;
         v9x_pointer_write_place();
     } while (x != v9x_pointer_x || y != v9x_pointer_y);
-    V9xPointerWrite(V9X_DCE_CUR_CONTROL,
-                    (V9xEngineRead(V9X_DCE_CUR_CONTROL) &
-                     ~V9X_DCE_CUR_MODE_BITS) | V9X_DCE_CUR_ON);
+    if (v9x_pointer_dcn != 0u) {
+        (void)V9xEgAudioRmw(V9X_DCN21_CNVC0_CUR_CONTROL,
+                            ~V9X_DCN21_CNVC_CUR_MODE_MASK,
+                            V9X_DCN21_CNVC_CUR_ON);
+        V9xDcnWrite(V9X_DCN21_CUR0_CONTROL, V9X_DCN21_CUR_ON);
+    } else {
+        V9xPointerWrite(V9X_DCE_CUR_CONTROL,
+                        (V9xEngineRead(V9X_DCE_CUR_CONTROL) &
+                         ~V9X_DCE_CUR_MODE_BITS) | V9X_DCE_CUR_ON);
+    }
     v9x_pointer_shown = 1u;
     v9x_pointer_busy = 0u;
     v9x_pointer_state = "on";
+}
+
+/* Whether the chip shows this shape in this mode. */
+static v9x_u16 v9x_pointer_can_show(void)
+{
+    return v9x_ati_dcn_display() != 0u && v9x_palettized != 0u
+               ? v9x_dcn21_cursor_can_show(&v9x_pointer_shape)
+               : v9x_dce_cursor_can_show(&v9x_pointer_shape);
 }
 
 /*
@@ -218,7 +326,7 @@ v9x_u16 V9X_LEAF_FAR v9x_pointer_set(const void __far *shape)
                              header->bits_pixel,
                              (const v9x_u8 __far *)(header + 1)) !=
             V9X_STATUS_OK ||
-        v9x_dce_cursor_can_show(&v9x_pointer_shape) == 0u) {
+        v9x_pointer_can_show() == 0u) {
         v9x_pointer_off();
         v9x_pointer_state = "shape";
         return 0u;
@@ -257,7 +365,7 @@ void __far __pascal V9xCursorRestore(void)
     v9x_pointer_away = 0u;
     if (v9x_pointer_ours != 0u &&
         v9x_pointer_screen() != V9X_POINTER_SCREEN_NONE &&
-        v9x_pointer_ready() != 0u) {
+        v9x_pointer_can_show() != 0u && v9x_pointer_ready() != 0u) {
         v9x_pointer_on();
     }
 }
@@ -269,7 +377,8 @@ v9x_u32 V9X_LEAF_FAR v9x_pointer_heap_start(v9x_u32 visible)
     v9x_u16 second;
     v9x_u16 wide;
 
-    if (v9x_ati_dce_display(&second, &wide) == 0) {
+    if (v9x_ati_dce_display(&second, &wide) == 0 &&
+        v9x_ati_dcn_display() == 0u) {
         return visible;
     }
     return v9x_dce_cursor_offset(visible) + V9X_DCE_CURSOR_BYTES;

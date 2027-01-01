@@ -73,12 +73,12 @@ v9x_u16 v9x_cif_vertices_opaque(const V9X_R3D_ABI_VERTEX *vertices,
 
 /*
  * Triangles a call of `count` vertices of primitive `prim` produces, 0 for
- * a primitive this module does not expand (lines, points, rectangles: no
- * demo in the census draws them). Triangles: a list takes three vertices
+ * a primitive this module does not expand (points, and rectangles in a
+ * list: no title is known to draw them). Triangles: a list takes three vertices
  * each, a strip shares two between neighbours. Quadrangles: a list takes
- * four vertices each, drawn as the fan 0-1-2, 0-2-3; a quadrangle strip
- * is not expanded, because the guide does not give its vertex order and
- * no demo draws one.
+ * four vertices each, drawn as the fan 0-1-2, 0-2-3. A strip of
+ * quadrangles or rectangles is drawn as the triangle strip of its vertices,
+ * the order Formula 1 gives them in; the guide names none.
  */
 v9x_u32 v9x_cif_prim_triangles(v9x_u32 prim, v9x_u32 form, v9x_u32 count);
 

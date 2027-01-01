@@ -1,10 +1,12 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **slices 1 and 2 are done, on the host**
+Date: 2027-01-01. Status: **slices 0 to 4 are done: DirectX 9 with shaders 2.0 runs on the card**
+([pixels](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md),
+[vertices and the rest](../decisions/2027-01-01-gf108-directx9-vertices-queries-and-floats.md)); slices 1 and 2 on the host
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
-[draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest needs
-M-WR8B90 back: it has been offline since 2026-12-31
-while its owner reinstalls Windows, and may return under another ID.
+[draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
+M-5F8HGW, the same PC (M-WR8B90) after its
+owner's reinstall, online since 2027-01-01 with DirectX 9.0c.
 
 Follows [nvidia-gf108-gt630.md](nvidia-gf108-gt630.md), which is done and left DirectX 9
 out because the PC had the 8.1 runtime.
@@ -65,6 +67,9 @@ Each ends in a gate. A gate that fails stops the plan there and is written up in
 
 ### 0. The card as it comes back
 
+**Done 2027-01-01, gate met: 3DMark 2001 SE 5588**
+([record](../decisions/2027-01-01-gf108-baseline-under-directx-90c.md)): the PC is M-5F8HGW now.
+
 No driver change of ours in it. Needs the owner's word that DirectX 9.0c is installed;
 they install it, not we. `V9XD9` cannot run without it.
 
@@ -111,6 +116,9 @@ Gate: run-checks green; the RTX 3080's objects the same as before, by disassembl
 
 ### 3. On the card: pixel shaders 2.0
 
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md)): one fault, four textures a stage.
+
 Set `V9X_D3D_GF108_DX9` to 1 in `d3d_gf108.c`; for this boot, take `draw_shader9_vs`,
 `query_mark` and the float formats out of its table. Claim 2.0 with blends, depth bias, samplers, sizes, stencil, volumes and points
 (`V9X_D3D_DX9_*` less PS30). Vertices on the processor for this boot, so that a fault has
@@ -121,7 +129,11 @@ among it; V9XD32 as in slice 0.
 
 ### 4. On the card: vertices, clip planes, float formats, queries
 
-One at a time within as few boots as the faults allow. V9XD9 `/hwvs`, its Technique9 and
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-directx9-vertices-queries-and-floats.md)): no fault found.
+
+Set `V9X_D3D_GF108_DX9` to 2. The fetch must read every type `DeclTypes` claims (HwvsTypes
+rows). One at a time within as few boots as the faults allow. V9XD9 `/hwvs`, its Technique9 and
 FloatRt9 rows, its query row.
 
 Gate: V9XD9 and `/hwvs` pass; 3DMark 2001 SE within a few percent of slice 0, or the cause

@@ -672,14 +672,16 @@ volatile DWORD *v9x_ga102_3d_code(DWORD *address);
  * block of system memory of a copied or converted mode, up to
  * V9X_GA102_VM_BLOCK_BYTES, which is what its tables of small pages reach.
  * Beside a block its end shows the card's own first 16 MiB, where such a
- * mode's screen is. */
-#define V9X_GA102_VM_WINDOW        0x01000000ul
-#define V9X_GA102_VM_WINDOW_BYTES  0x07000000ul
-#define V9X_GA102_VM_BLOCK_BYTES   0x04000000ul
-#define V9X_GA102_VM_SCREEN        0x07000000ul
+ * mode's screen is. The window and the pool have a directory of 512 MiB each
+ * (eng_ga102_3d.c); the pool is video memory at its own address, so the card
+ * has to have 1.25 GiB, which every one has eight times over. */
+#define V9X_GA102_VM_WINDOW        0x20000000ul
+#define V9X_GA102_VM_WINDOW_BYTES  0x11000000ul
+#define V9X_GA102_VM_BLOCK_BYTES   0x10000000ul
+#define V9X_GA102_VM_SCREEN        0x30000000ul
 #define V9X_GA102_VM_SCREEN_BYTES  0x01000000ul
-#define V9X_GA102_VM_POOL          0x09000000ul
-#define V9X_GA102_VM_POOL_BYTES    0x04000000ul
+#define V9X_GA102_VM_POOL          0x40000000ul
+#define V9X_GA102_VM_POOL_BYTES    0x10000000ul
 /* A slot of 16-bit Z, mapped with that format's own page kind: 2048x1536
  * fills one. */
 #define V9X_GA102_VM_ZETA16        0x0d000000ul

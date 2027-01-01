@@ -1,6 +1,6 @@
 # The software pointer is wiped out, or copied along, by DirectDraw on the page shown
 
-Date: 2026-12-31. Status: open; both faults reproduced on the HP t630 at 8 and 16 bpp, no fix.
+Date: 2026-12-31. Status: fixed on Radeons with DCE 4 to 11 and on the Cezanne (DCN 2.1); open on every other card.
 Split off from [the pointer over flipped pages](2026-12-30-pointer-over-flipped-pages-square-and-missing.md),
 which is about programs that flip.
 
@@ -75,4 +75,26 @@ keeps both faults.
 - **Inverting is wrong in both depths**, and that may be the test's doing: it cleared
   `CUR0_PIX_INV_MODE` (`CNVC_CUR0_CONTROL` bit 2), which the BIOS has set and Linux leaves alone.
 
-Not in the driver. Needed first: one more run with that bit kept and the values corrected.
+The run with that bit kept and the values corrected (`DCNCUR3`, `DCNCUR4`, same day): **256 colours equal GDI's
+drawing** at 640x480 and 320x240, three places each, by either correction. Inverting at 32 bpp is
+right: greys 00h, 40h, C0h, FFh show FFh, BFh, 3Fh, 00h. **In 256 colours it is not**: the palette entry
+is inverted, one too far. Over entry 0 the pointer is black, over entry 7 it is F9h, red.
+
+**In the driver since later that day.** `dce_cursor16.c` has DCN 2.1's registers
+beside DCE's; in 256 colours the image holds palette entries, one less from 80h on. The bit is kept. A
+shape that inverts, as the text pointer does, stays with the DIB Engine in 256 colours. The t630, which shares the file, is as
+before: `PTRSUM` 77 of 77 at 32 and 16 bpp, 58 at 800x600x8, no release check verdict changed.
+
+**On M-VEYK4N since boot 407** (`c3f73f3c4`):
+
+| Test | Result |
+|---|---|
+| `PTRSUMC`, 640x480x8 | 77 of 77 places equal GDI's drawing |
+| `PTRSUMC`, 1024x768x32 | 63 of 77; the other 14 are shapes that invert, over a pattern with 80h in it, which the chip inverts to a neighbouring shade |
+| `PTRCC`, 640x480x8, flips of 2 and 3 pages, copies from video and system memory, writes through Lock | 42,230 samples, each with the pointer as it stands still |
+
+Its owner, the same day: "Yeesssssssss fixed. Anno works perfectly", and of Lucky Luke and other Infogrames
+games "The menu bug in 256colors is also fixed". Other windows, the Explorer's for one, still flicker while
+such a game runs in a window; the owner needs no fix. Probably Windows' one palette for all; not looked into.
+
+Still open for every card where the DIB Engine draws the pointer.

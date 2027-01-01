@@ -796,14 +796,15 @@ static int v9x_d3d_ga102_copy(const struct v9x_ga102_d3d_surface *source,
  * Each time halves what spares may hold, or a game that keeps the pool full
  * would have them all copied again after every texture it makes.
  */
-/* As many as fill 94 MiB at 94 KiB each. */
-#define V9X_D3D_GA102_MIPS           1024ul
+/* As many as fill the pool at 128 KiB each. */
+#define V9X_D3D_GA102_MIPS           2048ul
 #define V9X_D3D_GA102_POOL_ALIGN     0x2000ul   /* a block 16 tiles tall */
 #define V9X_D3D_GA102_COPY_CELL      4ul
 #define V9X_D3D_GA102_TILE_PITCH     64ul
 
 typedef struct v9x_d3d_ga102_mip {
     DWORD used;
+    struct v9x_d3d_ga102_mip *next;     /* of its chain in mip_heads */
     DWORD base;
     DWORD levels;
     DWORD width;
@@ -825,6 +826,14 @@ typedef struct v9x_d3d_ga102_mip {
 
 static V9X_D3D_GA102_MIP v9x_d3d_ga102_mips[V9X_D3D_GA102_MIPS];
 
+/* The records in use by their base, which every draw looks up for each of
+ * its textures: a walk of the whole table read a cache line a record.
+ * Surfaces are placed on V9X_D3D_GA102_SURFACE_ALIGN. */
+#define V9X_D3D_GA102_MIP_HEADS      1024ul
+#define V9X_D3D_GA102_MIP_HEAD(base) \
+    (((base) / V9X_D3D_GA102_SURFACE_ALIGN) & (V9X_D3D_GA102_MIP_HEADS - 1ul))
+static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_heads[V9X_D3D_GA102_MIP_HEADS];
+
 /* The records in use; the pool bytes spares hold and the most they may; and
  * the bytes of the smallest texture that found no place for one since a
  * record last went, or 0, so that not every draw of it looks again. */
@@ -836,6 +845,15 @@ static DWORD v9x_d3d_ga102_spare_refused;
 /* A record and its place given back. */
 static void v9x_d3d_ga102_mip_release(V9X_D3D_GA102_MIP *mip)
 {
+    V9X_D3D_GA102_MIP **link =
+        &v9x_d3d_ga102_mip_heads[V9X_D3D_GA102_MIP_HEAD(mip->base)];
+
+    while (*link != 0 && *link != mip) {
+        link = &(*link)->next;
+    }
+    if (*link != 0) {
+        *link = mip->next;
+    }
     mip->used = 0ul;
     v9x_hal->d3d_diagnostics.nv50_pool_used -= mip->pool_bytes;
     if (mip->spare != 0ul) {
@@ -902,15 +920,13 @@ static DWORD v9x_d3d_ga102_pool_take(DWORD bytes)
 
 static V9X_D3D_GA102_MIP *v9x_d3d_ga102_mip_at(DWORD offset)
 {
-    DWORD index;
+    V9X_D3D_GA102_MIP *mip =
+        v9x_d3d_ga102_mip_heads[V9X_D3D_GA102_MIP_HEAD(offset)];
 
-    for (index = 0ul; index < V9X_D3D_GA102_MIPS; ++index) {
-        if (v9x_d3d_ga102_mips[index].used != 0ul &&
-            v9x_d3d_ga102_mips[index].base == offset) {
-            return &v9x_d3d_ga102_mips[index];
-        }
+    while (mip != 0 && mip->base != offset) {
+        mip = mip->next;
     }
-    return 0;
+    return mip;
 }
 
 static void v9x_d3d_ga102_mip_written(DWORD offset)
@@ -1032,6 +1048,8 @@ static void v9x_d3d_ga102_mip_keep(V9X_D3D_GA102_MIP *slot,
     slot->dirty = 1ul;
     slot->spare = 0ul;
     slot->used = 1ul;
+    slot->next = v9x_d3d_ga102_mip_heads[V9X_D3D_GA102_MIP_HEAD(slot->base)];
+    v9x_d3d_ga102_mip_heads[V9X_D3D_GA102_MIP_HEAD(slot->base)] = slot;
     ++v9x_d3d_ga102_mips_used;
     diagnostics->nv50_pool_used += slot->pool_bytes;
     if (diagnostics->nv50_pool_used > diagnostics->nv50_pool_peak) {

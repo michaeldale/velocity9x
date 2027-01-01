@@ -16,6 +16,8 @@ unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
     unsigned short pitch);
 void V9X_LEAF_FAR v9x_cezanne_palette_mode_set(void);
 void V9X_LEAF_FAR v9x_cezanne_palette_leave(void);
+void V9X_LEAF_FAR v9x_cezanne_small16(unsigned short width,
+                                      unsigned short height);
 
 static unsigned int czpal_failures = 0u;
 
@@ -311,6 +313,38 @@ static void test_small_picture(void)
     CZCHECK(cz_registers[0x0eaa8ul / 4ul] == 0x03000400ul);
 }
 
+/* 400x300 at 16 bpp: only the part shown changes, and on leaving comes back. */
+static void test_small_16bpp_picture(void)
+{
+    v9x_cezanne_palette_mode_set();
+    cz_reset();
+    cz_registers[0x0eaa8ul / 4ul] = 0x01e00280ul;
+    cz_registers[0x0eb1cul / 4ul] = 640ul;
+    v9x_cezanne_small16(400u, 300u);
+    CZCHECK(cz_registers[0x0eaa8ul / 4ul] == 0x012c0190ul);
+    CZCHECK(cz_registers[0x0eb1cul / 4ul] == 640ul);
+    CZCHECK(cz_registers[0x0ea94ul / 4ul] == 3ul);
+    CZCHECK(cz_as_before() && cz_unlocked == 0u);
+    v9x_cezanne_palette_leave();
+    CZCHECK(cz_registers[0x0eaa8ul / 4ul] == 0x01e00280ul);
+    cz_writes = 0u;
+    v9x_cezanne_palette_leave();
+    CZCHECK(cz_writes == 0u);
+
+    /* The next mode's own part stays. */
+    v9x_cezanne_small16(400u, 300u);
+    cz_mode_set();
+    cz_registers[0x0eaa8ul / 4ul] = 0x03000400ul;
+    v9x_cezanne_palette_mode_set();
+    v9x_cezanne_palette_leave();
+    CZCHECK(cz_registers[0x0eaa8ul / 4ul] == 0x03000400ul);
+
+    cz_reset();
+    cz_registers[0x0ea94ul / 4ul] = 8ul;
+    v9x_cezanne_small16(400u, 300u);
+    CZCHECK(cz_writes == 0u);
+}
+
 /* Anything not as measured is left alone. */
 static void test_refusals_write_nothing(void)
 {
@@ -352,6 +386,7 @@ unsigned int v9x_run_cezanne_palette_tests(void)
     v9x_cezanne_palette_leave();
     test_leaving_puts_all_back();
     test_small_picture();
+    test_small_16bpp_picture();
     v9x_cezanne_palette_leave();
     if (czpal_failures == 0u) {
         printf("cezanne_palette: ok\n");
