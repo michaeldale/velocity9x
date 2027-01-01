@@ -57,3 +57,6 @@ report before, both after, the first on top. The other three cases are as in the
 changed on the HD 5450 and the t630. The owner is to make the game crash once more with it.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).
+
+Added later that day: Need for Speed Porsche's own first fault is known. A small debugger caught it, as the
+game handles it itself ([record](2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).

@@ -71,6 +71,7 @@ void __stdcall LockGdMain(void)
     zero(d, 31); d[0] = 124; d[1] = 0x1007; d[2] = 768; d[3] = 1024; d[18] = 32; d[19] = 0x400; d[21] = 24; d[23] = 0xffffff; d[26] = 0x24000;
     hr = ((F3)VT(dd, 6))(dd, (DWORD)d, (DWORD)&z, 0); if (hr) { d[21] = 16; d[23] = 0xffff; hr = ((F3)VT(dd, 6))(dd, (DWORD)d, (DWORD)&z, 0); }
     wsprintfA(l, "frame buffer %08lX, %lu bytes; heap %08lX-%08lX; depth buffer %08lX", g_s->fb.linear_base, g_s->fb.vram_bytes, (DWORD)g_s->heaps[0].fpStart, (DWORD)g_s->heaps[0].fpEnd, hr); put(l);
+
     for (round = 0; round < 3; ++round) {
         wsprintfA(l, "-- after %d flips", round); put(l);
         for (i = 0; i < 3; ++i) { static const char *const n[3] = { "front", "back 1", "back 2" }; look(n[i], page[i], 0x811); if (!round) look(n[i], page[i], 0x11); }
@@ -78,21 +79,17 @@ void __stdcall LockGdMain(void)
         ((F2)VT(page[0], 11))(page[0], 0, 1); pump();
     }
     wsprintfA(l, "%d locks fault above the picture", g_bad); put(l);
+
     ((F2)VT(page[0], 11))(page[0], 0, 1); while (((F1)VT(page[0], 18))(page[0], 2)) { }
     /* Pages in front of DirectDraw's view of the first page? */
     for (i = 1; i < 3; ++i) {
-        DWORD fb = g_s->fb.linear_base, at, size, k; static const DWORD flag[3] = { 0x08003000ul, 0x3000ul, 0x0C003000ul }; MEMORY_BASIC_INFORMATION m;
+        DWORD fb = g_s->fb.linear_base, at, k; MEMORY_BASIC_INFORMATION m;
         zero(d, 31); d[0] = 124; if (((F4)VT(page[i], 25))(page[i], 0, (DWORD)d, 0x811, 0)) continue;
         at = d[9]; if (at >= fb && at < fb + g_s->fb.vram_bytes) { ((F1)VT(page[i], 32))(page[i], 0); continue; }
-        if (!IsBadReadPtr((void *)(at - 0x10000), 4)) { ((F1)VT(page[i], 32))(page[i], 0); continue; }
+        VirtualQuery((void *)at, &m, sizeof(m)); if ((DWORD)m.AllocationBase != at) { ((F1)VT(page[i], 32))(page[i], 0); continue; }
         VirtualQuery((void *)(at - 1), &m, sizeof(m)); wsprintfA(l, "view of the first page at %08lX; before it: %08lX+%lX state %lX protect %lX allocation %08lX", at, (DWORD)m.BaseAddress, m.RegionSize, m.State, m.Protect, (DWORD)m.AllocationBase); put(l);
         VirtualQuery((void *)at, &m, sizeof(m)); wsprintfA(l, "  the view itself: allocation %08lX protect %lX", (DWORD)m.AllocationBase, m.Protect); put(l);
         for (k = 1; k < 8; ++k) { VirtualQuery((void *)(at - k * 0x1000), &m, sizeof(m)); wsprintfA(l, "  -%lX: base %08lX+%lX state %lX protect %lX allocation %08lX, %s", k * 0x1000, (DWORD)m.BaseAddress, m.RegionSize, m.State, m.Protect, (DWORD)m.AllocationBase, IsBadReadPtr((void *)(at - k * 0x1000), 4) ? "FAULTS" : "readable"); put(l); }
-        for (k = 0; k < 3; ++k) for (size = 0x10000; size >= 0x4000; size >>= 2) {
-            static const DWORD only[3] = { 0x1000ul, 0x08001000ul, 0x1000ul }; void *p = VirtualAlloc((void *)(at - size), k == 2 ? size - 0x1000 : size, only[k], PAGE_READWRITE);
-            wsprintfA(l, "  commit %lX bytes in front, flags %08lX: %08lX error %lu, row -2 %s", size, only[k], (DWORD)p, p ? 0 : GetLastError(), IsBadReadPtr((void *)(at - 2 * d[4]), 16) ? "FAULTS" : "ok"); put(l);
-            if (p) { DWORD had = *(DWORD *)(at - 2 * d[4]); wsprintfA(l, "    row -2 reads %08lX, now given back", had); put(l); VirtualFree(p, k == 2 ? size - 0x1000 : size, MEM_DECOMMIT); }
-        }
         /* DDRAWI_DIRECTDRAW_GBL's phaiHeapAliases, by looking for the address. */
         { DWORD *lcl = *(DWORD **)((DWORD)page[i] + 4), *gbl = lcl ? (DWORD *)lcl[1] : 0, *ddg = gbl ? (DWORD *)gbl[1] : 0, n; (void)ddg;
           wsprintfA(l, "  surface object %08lX lcl %08lX gbl %08lX", (DWORD)page[i], (DWORD)lcl, (DWORD)gbl); put(l);

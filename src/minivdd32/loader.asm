@@ -203,6 +203,24 @@ V9xAtiVtIds     dw 5654h, 5655h, 5656h
 V9xAtiCrtcGenCntlPort dd 0
 ENDIF
 
+; V9XMINI_FN_HEADROOM: the memory in front of DirectDraw's mapping. 16 pages
+; are four rows of a 4096-pixel, 32 bpp picture. The mapping was 256 MiB on
+; both Radeons measured, and a range for it is looked for from that size
+; down. One of 16 MiB or more right behind is taken to be the mapping:
+; DirectDraw's own heap, which can also land there, reserves 1 MiB.
+V9X_HEADROOM_PAGES      equ 10h
+V9X_HEADROOM_BYTES      equ V9X_HEADROOM_PAGES * 1000h
+V9X_HEADROOM_FIND_MAX   equ 10000h      ; pages, 256 MiB
+V9X_HEADROOM_FIND_MIN   equ 1000h       ; pages, 16 MiB
+V9X_HEADROOM_MAPPING    equ 01000000h   ; bytes
+V9xHeadroomLinear       dd 0
+; _PageQuery's answer, a MEMORY_BASIC_INFORMATION; two of its fields.
+V9xHeadroomQuery        dd 7 dup (0)
+V9X_HEADROOM_Q_BYTES    equ 1ch
+V9X_HEADROOM_Q_SIZE     equ 0ch         ; mbi_RegionSize
+V9X_HEADROOM_Q_STATE    equ 10h         ; mbi_State
+V9X_HEADROOM_COMMITTED  equ 1000h       ; MEM_COMMIT
+
 IFDEF V9X_R128_MMIO
 ; ATI Rage 128: the 16 KiB register BAR (BAR2, two copies of the 8 KiB
 ; register file), mapped once for the 2D engine. 0F00h is the register
@@ -3987,6 +4005,8 @@ BeginProc MiniVDD_PM_API
     je      V9xMini_Api_VmPool
     cmp     ax, V9XMINI_FN_RS690_MMIO_MAP
     je      V9xMini_Api_Rs690MmioMap
+    cmp     ax, V9XMINI_FN_HEADROOM
+    je      V9xMini_Api_Headroom
     cmp     ax, V9XMINI_FN_I9XX_POOL_INFO
     je      V9xMini_Api_I9xxPoolInfo
     cmp     ax, V9XMINI_FN_I9XX_POOL_ALLOC
@@ -5610,6 +5630,68 @@ V9xMini_Api_Rs690MmioMap_Refused:
     mov     [ebp.Client_EBX], 0
 ENDIF
     mov     [ebp.Client_AX], 0
+    ret
+
+; See V9XMINI_FN_HEADROOM in V9XMAPI.INC.
+V9xMini_Api_Headroom:
+    push    ebx
+    push    esi
+    mov     ebx, V9xHeadroomLinear
+    test    ebx, ebx
+    jz      short V9xMini_Api_Headroom_Find
+
+    ; A mapping that stands right behind it: a program may hold addresses.
+    lea     eax, [ebx+V9X_HEADROOM_BYTES]
+    mov     esi, OFFSET32 V9xHeadroomQuery
+    VMMcall _PageQuery,<eax,esi,V9X_HEADROOM_Q_BYTES>
+    cmp     dword ptr [esi+V9X_HEADROOM_Q_STATE], V9X_HEADROOM_COMMITTED
+    jne     short V9xMini_Api_Headroom_Move
+    cmp     dword ptr [esi+V9X_HEADROOM_Q_SIZE], V9X_HEADROOM_MAPPING
+    jae     V9xMini_Api_Headroom_Give
+V9xMini_Api_Headroom_Move:
+    mov     V9xHeadroomLinear, 0
+    VMMcall _PageFree,<ebx,0>
+
+    ; The range DirectDraw will find is the one a reservation of that size
+    ; gets now. It is given back and only its start taken.
+V9xMini_Api_Headroom_Find:
+    mov     esi, V9X_HEADROOM_FIND_MAX
+V9xMini_Api_Headroom_FindNext:
+    lea     eax, [esi+V9X_HEADROOM_PAGES]
+    VMMcall _PageReserve,<PR_SHARED,eax,0>
+    cmp     eax, 0ffffffffh
+    jne     short V9xMini_Api_Headroom_Found
+    shr     esi, 1
+    cmp     esi, V9X_HEADROOM_FIND_MIN
+    jae     short V9xMini_Api_Headroom_FindNext
+    jmp     short V9xMini_Api_Headroom_None
+V9xMini_Api_Headroom_Found:
+    mov     ebx, eax
+    VMMcall _PageFree,<ebx,0>
+    mov     esi, ebx
+    shr     esi, 12
+    VMMcall _PageReserve,<esi,V9X_HEADROOM_PAGES,0>
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Api_Headroom_None
+    mov     ebx, eax
+    shr     eax, 12
+    VMMcall _PageCommit,<eax,V9X_HEADROOM_PAGES,PD_FIXEDZERO,0,PC_FIXED+PC_USER+PC_WRITEABLE>
+    test    eax, eax
+    jnz     short V9xMini_Api_Headroom_Keep
+    VMMcall _PageFree,<ebx,0>
+V9xMini_Api_Headroom_None:
+    pop     esi
+    pop     ebx
+    mov     [ebp.Client_EBX], 0
+    mov     [ebp.Client_AX], 0
+    ret
+V9xMini_Api_Headroom_Keep:
+    mov     V9xHeadroomLinear, ebx
+V9xMini_Api_Headroom_Give:
+    mov     [ebp.Client_EBX], ebx
+    mov     [ebp.Client_AX], 1
+    pop     esi
+    pop     ebx
     ret
 
 ; The Gen3 texture pool. See V9XMINI_FN_I9XX_POOL_* in V9XMAPI.INC; the

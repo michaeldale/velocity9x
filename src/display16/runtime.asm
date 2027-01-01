@@ -2445,6 +2445,22 @@ V9xMiniMtrrWriteDone:
     retf    10
 V9XMINIMTRRWRITE ENDP
 
+; void FAR PASCAL V9xMiniHeadroom(void)
+; V9XMINI_FN_HEADROOM: the mini-VDD puts readable memory where DirectDraw's
+; mapping of video memory will follow it. Nothing here depends on the answer.
+PUBLIC V9XMINIHEADROOM
+V9XMINIHEADROOM PROC FAR
+    push    bx
+    call    V9xMiniApiInitialize
+    or      ax, ax
+    jz      short V9xMiniHeadroomDone
+    mov     eax, V9XMINI_FN_HEADROOM
+    call    dword ptr V9xMiniApiEntry
+V9xMiniHeadroomDone:
+    pop     bx
+    retf
+V9XMINIHEADROOM ENDP
+
 IFDEF V9X_INTEL_GMA_FAMILY
 ; WORD FAR PASCAL V9xMiniI9xxCapture(DWORD bar0)
 ; Captures through the Intel-only mini-VDD body, then copies the fixed result

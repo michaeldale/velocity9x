@@ -1,6 +1,6 @@
 # Need for Speed Porsche crashes in a race: it reads above the back buffer
 
-Date: 2027-01-01. Status: open; cause measured, reproduced without the game on two PCs, not fixed.
+Date: 2027-01-01. Status: fixed in LOCKGD on two PCs; the game itself not run yet.
 
 ## Reported
 
@@ -44,13 +44,29 @@ The mapping is DirectDraw's for every driver. Whether the game crashes with anot
   memory after the HAL's answer.
 - **Pages in front of DirectDraw's mapping from ring 3**: `VirtualAlloc` refuses, reserving or only committing.
 
-## What is left
+- **The HAL answering with an address outside video memory**: the mini-VDD mapped the first 32 MiB again with
+  64 KiB in front, and the HAL answered with that. A marker shows it did; the program still got DirectDraw's. This
+  record had said that such an address is left alone, from the lock of the screen, which has no second mapping.
+- **Writing the address into the surface** (`fpAliasedVidMem`): the lock works it out afresh.
 
-1. **A mapping of the driver's own with room in front, by the mini-VDD**: reserve, a few zero pages, then the
-   first pages of video memory. The HAL answers a READONLY lock of such a page with it. DirectDraw leaves an
-   address outside its video memory alone: the HAL's copy for Direct3D's screen lock is one, and arrives. Ring 0, in
-   the one mini-VDD of every family.
-2. The mini-VDD commits the reserved pages at the end of DirectDraw's heap. Less work, but they are
-   DirectDraw's.
+## The cure
+
+DirectDraw makes its mapping in shared address space, in the first free range that holds it: with the 32 MiB
+there, it began where they ended, and the fault was gone by that alone. So the mini-VDD now looks for that range
+(reserve 256 MiB, note the address, give it back) and puts 64 KiB of zeroed memory at its start
+(`V9XMINI_FN_HEADROOM`). The 16-bit driver asks for it when it describes its video memory, which is before
+DirectDraw maps it. Asked again, the memory moves, unless a mapping stands right behind it.
+
+LOCKGD, twice on each PC, after all the DirectDraw sessions of the release checks:
+
+| | Before | With the cure |
+|---|---|---|
+| HD 5450 | 2 locks fault | 0; the 64 KiB end at `8B199000`, where the mapping begins |
+| t630 | 2 locks fault | 0; the same at `8F4FE000` |
+
+Release checks on both: no verdict changed.
+
+Nothing promises that order. Where the mapping lands elsewhere, the game crashes as before and nothing is
+worse. Not run: the game itself, Windows 95, any card that is not a Radeon.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).

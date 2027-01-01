@@ -1,0 +1,27 @@
+== Exited 0
+frame buffer 827D9000, 134217728 bytes; heap 82AE1000-8A7D8FFF; depth buffer 00000000
+headroom mapping at 8F4FD000, 33554432 bytes; before it ok, at it ok, first pixel 00008080
+-- after 0 flips
+front                  flags 811: at 827D9000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 827D9000+C01F000
+front                  flags 011: at 827D9000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 827D9000+C01F000
+back 1                 flags 811: at 91805000, NOT the frame buffer, first pixel 00202020; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 91805000+FCF8000
+back 1                 flags 011: at 82AE1000, frame buffer +00308000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82AE1000+BD17000
+back 2                 flags 811: at 91B05000, NOT the frame buffer, first pixel 00E7EFF7; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 91B05000+F9F8000
+back 2                 flags 011: at 82DE1000, frame buffer +00608000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82DE1000+BA17000
+depth                  flags 811: at 91E05000, NOT the frame buffer, first pixel 00FFFFFF; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 91E05000+F6F8000
+depth                  flags 011: at 830E1000, frame buffer +00908000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 830E1000+B717000
+-- after 1 flips
+front                  flags 811: at 82AE1000, frame buffer +00308000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82AE1000+BD17000
+back 1                 flags 811: at 91B05000, NOT the frame buffer, first pixel 00E7EFF7; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 91B05000+F9F8000
+back 2                 flags 811: at 914FD000, NOT the frame buffer, first pixel 00008080; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 914FD000+10000000
+-- after 2 flips
+front                  flags 811: at 82DE1000, frame buffer +00608000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82DE1000+BA17000
+back 1                 flags 811: at 914FD000, NOT the frame buffer, first pixel 00008080; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 914FD000+10000000
+back 2                 flags 811: at 91805000, NOT the frame buffer, first pixel 00202020; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 91805000+FCF8000
+headroom_bytes now 02000001 (odd: the HAL answered)
+0 locks fault above the picture
+page 1: gbl[15] 91B05000 before the lock, 91B05000 after; lock gave 91B05000
+page 2: gbl[15] 914FD000 before the lock, 914FD000 after; lock gave 914FD000
+  swapped to 8F4FD000: lock 00000000 gave 914FD000, gbl[15] now 8F4FD000
+  unlock 00000000, gbl[15] now 8F4FD000
+RESULT DONE
