@@ -1,7 +1,6 @@
 /*
  * DirectX 9's draws on the GT 630, end to end on the build machine: the
- * driver's own d3d_gf108.c with DirectX 9 turned on, in front of a channel
- * that is only memory. What it submits is read back as the chip would read
+ * driver's own d3d_gf108.c in front of a channel that is only memory. What it submits is read back as the chip would read
  * it: the programs where the methods say they are, the constants bound to
  * each stage, each texture by the number the program fetches, the streams by
  * the attributes. Both programs then run in the model of the instructions
@@ -18,7 +17,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define V9X_D3D_GF108_DX9 2
 #include "d3d_gf108.c"
 #include "gf108_sh_sim.h"
 
@@ -880,9 +878,6 @@ int main(void)
     CHECK(ops->ddi9 == 1ul && ops->draw_shader9 != 0 &&
           ops->draw_shader9_vs != 0 && ops->query_mark != 0);
     CHECK((ops->limits->dx9_features & V9X_D3D_DX9_PS30) == 0ul);
-    CHECK(v9x_d3d_engine_gf108_waiting.ddi9 == 0ul &&
-          v9x_d3d_engine_gf108_waiting.draw_shader9 == 0 &&
-          v9x_d3d_engine_gf108_waiting.limits->dx9_features == 0ul);
 
     test_wide(ops, 0x0001ul, 1ul);
     test_wide(ops, 0xfffful, 2ul);

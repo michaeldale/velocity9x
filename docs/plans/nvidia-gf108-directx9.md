@@ -1,7 +1,8 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **slices 0 to 3 are done; pixel shaders 2.0 run on the card**
-([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md)), 1 and 2 on the host
+Date: 2027-01-01. Status: **slices 0 to 4 are done: DirectX 9 with shaders 2.0 runs on the card**
+([pixels](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-card.md),
+[vertices and the rest](../decisions/2027-01-01-gf108-directx9-vertices-queries-and-floats.md)); slices 1 and 2 on the host
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
 [draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
 M-5F8HGW, the same PC (M-WR8B90) after its
@@ -127,6 +128,9 @@ Gate: V9XD9 passes but for what is not claimed, a depth written by a 1.x and a 2
 among it; V9XD32 as in slice 0.
 
 ### 4. On the card: vertices, clip planes, float formats, queries
+
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-directx9-vertices-queries-and-floats.md)): no fault found.
 
 Set `V9X_D3D_GF108_DX9` to 2. The fetch must read every type `DeclTypes` claims (HwvsTypes
 rows). One at a time within as few boots as the faults allow. V9XD9 `/hwvs`, its Technique9 and

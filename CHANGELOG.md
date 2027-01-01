@@ -77,6 +77,10 @@ build identifier so exact guest-tested binaries remain traceable.
   The Quake 3 demo draws right too, at 44 fps in 800x600
   ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
   [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): DirectX 9 with pixel and vertex shaders 2.0
+  runs on the card**, with float textures, clip planes and occlusion queries. Shaders 3.0
+  are not offered. Our tests pass on the card; no DirectX 9 game has been tried yet.
+  DirectX 8 shaders that use five or six textures no longer get black for the last two.
 - **`nvidia` package, GeForce GT 630 (GF108): the 3D core runs at its rated clock.** The
   card starts at half of it, and the driver now takes the level its own BIOS lists for
   full 3D work, 810 MHz core and 1,620 MHz shader at 1.08 V. 3DMark 2001 SE goes from 5002
