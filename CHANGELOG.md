@@ -24,6 +24,11 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **Every package: programs that make and destroy many textures or buffers run faster.**
+  The driver read two large tables through each time one was destroyed, and now looks it
+  up. AquaMark 3 on an HD 4600 goes from 26 to 29 frames a second, its terrain scene from
+  12 to 19. No other card or game tried
+  ([record](docs/issues/2027-01-01-aquamark3-terrain-destroy-scans.md)).
 - **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
   DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
   textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200

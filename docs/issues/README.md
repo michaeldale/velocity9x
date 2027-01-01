@@ -285,6 +285,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2027-01-01 AquaMark 3 on the HD 4600: 414,132 surfaces destroyed a run, each reading two whole tables, at speeds that turned on the build; looked up by surface instead, AquaMark 3 is 22 % faster than a one-byte control and its terrain chapter twice as fast; in every card's driver, measured on this one only](2027-01-01-aquamark3-terrain-destroy-scans.md)
 - [2027-01-01 HD 4600: textures written through DirectX 9 locks and every DirectX 8 upload ran at the speed of uncached writes, 33 to 66 MB/s; DirectDraw maps the frame buffer a second time and our write combining was not on that mapping; fixed and measured on the i5-4570, 40 to 200 times faster; no game run, other PCs on the page route not tried; found by dispbench](2027-01-01-hd4600-dx9-dynamic-texture-writes-slow.md)
 - [2027-01-01 RTX 3080 (M-Y594FB): Episode Two's water was not to be seen and reflected nothing; the driver claimed no user clip planes, and the engine's way round that spoils its own water; planes cut on the card since boot 145, confirmed by its owner; GCN and TeraScale lacked them too and cut to them since, no Source game run there](2027-01-01-episode-two-water-invisible.md)
 - [2027-01-01 RTX 3080 (M-Y594FB): Hitman: Blood Money quit at launch for want of an L8 texture; L8, A8 and A8L8 offered on this card since boot 159, no other yet; the game then ends after about 50 seconds, cause not known](2027-01-01-blood-money-quits-no-l8.md)

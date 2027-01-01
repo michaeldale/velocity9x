@@ -58,6 +58,67 @@ static void short_probes(void)
     HCHECK(most < 32ul);
 }
 
+/*
+ * DropSurface goes by chains and must free what reading the table would:
+ * handles announced, re-announced with another surface, retired singly and
+ * by local object, over few enough surfaces that many entries share one.
+ */
+static void surface_chains(void)
+{
+    static int locals[3];
+    static int surfaces[700];
+    unsigned long seed = 99ul;
+    unsigned long freed = 0ul;
+    unsigned int step;
+
+    v9x_d3d_handles_init(&table);
+    for (step = 0u; step < 30000u; ++step) {
+        void *surface;
+        void *local;
+        v9x_u32 handle;
+        unsigned int what;
+
+        seed = (seed * 1103515245ul + 12345ul) & 0x7ffffffful;
+        surface = &surfaces[(seed >> 8) % 700ul];
+        local = &locals[(seed >> 5) % 3ul];
+        handle = (seed >> 12) % 3000ul + 1ul;
+        what = (unsigned int)((seed >> 20) % 16ul);
+        if (what < 11u) {
+            HCHECK(v9x_d3d_handles_set(&table, local, handle, surface) != 0);
+        } else if (what < 13u) {
+            (void)v9x_d3d_handles_drop(&table, local, handle);
+        } else {
+            v9x_u32 named = 0ul;
+            unsigned int i;
+
+            for (i = 0u; i < V9X_D3D_SURFACE_HANDLES; ++i) {
+                named += table.entry[i].handle != 0ul &&
+                         table.entry[i].surface == surface ? 1ul : 0ul;
+            }
+            HCHECK(v9x_d3d_handles_drop_surface(&table, surface) == named);
+            freed += named;
+            for (i = 0u; i < V9X_D3D_SURFACE_HANDLES; ++i) {
+                HCHECK(table.entry[i].surface != surface);
+            }
+        }
+        if (step == 15000u) {
+            (void)v9x_d3d_handles_drop_local(&table, &locals[1]);
+        }
+    }
+    HCHECK(freed > 1000ul);
+    /* Nothing left behind once every surface has gone. */
+    for (step = 0u; step < 700u; ++step) {
+        (void)v9x_d3d_handles_drop_surface(&table, &surfaces[step]);
+    }
+    for (step = 0u; step < V9X_D3D_SURFACE_HANDLES; ++step) {
+        HCHECK(table.entry[step].handle == 0ul);
+        HCHECK(table.next[step] == 0u && table.previous[step] == 0u);
+    }
+    for (step = 0u; step < V9X_D3D_HANDLE_CHAINS; ++step) {
+        HCHECK(table.chain[step] == 0u);
+    }
+}
+
 unsigned int v9x_run_d3d_handles_tests(void)
 {
     int local_a;
@@ -133,6 +194,8 @@ unsigned int v9x_run_d3d_handles_tests(void)
     HCHECK(v9x_d3d_handles_drop_local(&table, &local_a) == 1ul);
     HCHECK(v9x_d3d_handles_find(&table, &local_a, 1ul) == 0);
     HCHECK(v9x_d3d_handles_find(&table, &local_b, 5ul) != 0);
+
+    surface_chains();
 
     if (handle_failures == 0u) {
         printf("PASS: CreateSurfaceEx handle table\n");

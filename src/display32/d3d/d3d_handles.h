@@ -72,8 +72,19 @@ typedef struct v9x_d3d_surface_handle {
     v9x_u32 pool;
 } V9X_D3D_SURFACE_HANDLE;
 
+/* Chains of entries by surface, for v9x_d3d_handles_drop_surface: every
+ * DestroySurface asks it, and reading the whole table, 640 KB, took a third
+ * of AquaMark 3's terrain chapter on the HD 4600
+ * (docs\issues\2027-01-01-aquamark3-terrain-destroy-scans.md). */
+#define V9X_D3D_HANDLE_CHAINS 4096u
+
+/* A table is one process's, so its chains are too. A link is an entry's
+ * index plus one, and 0 none. */
 typedef struct v9x_d3d_handles {
     V9X_D3D_SURFACE_HANDLE entry[V9X_D3D_SURFACE_HANDLES];
+    v9x_u16 chain[V9X_D3D_HANDLE_CHAINS];
+    v9x_u16 next[V9X_D3D_SURFACE_HANDLES];
+    v9x_u16 previous[V9X_D3D_SURFACE_HANDLES];
 } V9X_D3D_HANDLES;
 
 void v9x_d3d_handles_init(V9X_D3D_HANDLES *table);
@@ -89,6 +100,9 @@ V9X_D3D_SURFACE_HANDLE *v9x_d3d_handles_set(V9X_D3D_HANDLES *table,
 V9X_D3D_SURFACE_HANDLE *v9x_d3d_handles_find(V9X_D3D_HANDLES *table,
                                              const void *local,
                                              v9x_u32 handle);
+
+/* An entry's surface is only ever changed by these functions, which keep
+ * the chains. */
 
 /* Frees one entry, every entry of a local object, or every entry naming a
  * surface; each answers how many it freed. */
