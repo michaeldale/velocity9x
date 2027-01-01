@@ -3,8 +3,8 @@
 Date: 2027-01-01. Status: **slices 1 and 2 are done, on the host**
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
 [draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
-M-5F8HGW, the same PC after a reinstall: it has been offline since 2026-12-31
-while its owner reinstalls Windows, and may return under another ID.
+M-5F8HGW, the same PC (M-WR8B90) after its
+owner's reinstall, online since 2027-01-01 with DirectX 9.0c.
 
 Follows [nvidia-gf108-gt630.md](nvidia-gf108-gt630.md), which is done and left DirectX 9
 out because the PC had the 8.1 runtime.
