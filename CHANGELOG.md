@@ -24,6 +24,12 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
+  DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
+  textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200
+  times faster. Measured on an HD 4600 with test programs; no game timed. Other PCs of
+  the kind (Ivy Bridge, Sandy Bridge, GeForce GT 630) should gain too; none has been
+  tried ([record](docs/issues/2027-01-01-hd4600-dx9-dynamic-texture-writes-slow.md)).
 - **Games are offered every resolution the card has.** On cards with more than 32 display
   modes the driver left the rest out of the list DirectDraw games choose from, the large
   32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit

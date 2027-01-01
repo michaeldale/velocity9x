@@ -895,7 +895,7 @@ foreach ($name in $mtrrShared) {
 $patHeader = Join-Path $repoRoot "include\velocity9x\pat.h"
 $patValues = @{}
 foreach ($line in (Get-Content -LiteralPath $patHeader)) {
-    if ($line -match '^\s*#define\s+(V9X_PAT_CPU_[A-Z0-9_]+)\s+\(\(v9x_u16\)(0[xX][0-9A-Fa-f]+|[0-9]+)u\)') {
+    if ($line -match '^\s*#define\s+(V9X_PAT_(?:CPU|DIOC)_[A-Z0-9_]+)\s+\(\(v9x_u16\)(0[xX][0-9A-Fa-f]+|[0-9]+)u\)') {
         $constantName = $Matches[1]
         $text = $Matches[2]
         $patValues[$constantName] = if ($text -match '^0[xX]') {
@@ -903,7 +903,8 @@ foreach ($line in (Get-Content -LiteralPath $patHeader)) {
         } else { [int]$text }
     }
 }
-foreach ($name in @('V9X_PAT_CPU_CPUID', 'V9X_PAT_CPU_MSR', 'V9X_PAT_CPU_PAT')) {
+foreach ($name in @('V9X_PAT_CPU_CPUID', 'V9X_PAT_CPU_MSR', 'V9X_PAT_CPU_PAT',
+                    'V9X_PAT_DIOC_ALIAS', 'V9X_PAT_DIOC_NO_COVER')) {
     if (-not $patValues.ContainsKey($name)) {
         throw "include\velocity9x\pat.h no longer defines $name."
     }

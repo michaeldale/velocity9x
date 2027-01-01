@@ -1,0 +1,132 @@
+V9XALIAS 7
+Lock dd-plain         linear=e5d73000 pitch=512 entry=e018cae7 pat=4 write16=0.81 write32=0.39
+Map dd-plain         linear=94400000 pages=0e000 physical=e0c7e000 type=007 pat=0 written=0
+Map dd-plain         linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dd-plain         linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dd-plain         linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dd-plain         linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map dd-plain         linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dd-plain         end failed=97
+Lock dd-nosyslock     linear=9390e000 pitch=512 entry=e018ca67 pat=0 write16=98.42 write32=48.71
+Map dd-nosyslock     linear=94400000 pages=0e000 physical=e0c7e000 type=007 pat=0 written=0
+Map dd-nosyslock     linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dd-nosyslock     linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dd-nosyslock     linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dd-nosyslock     linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map dd-nosyslock     linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dd-nosyslock     end failed=97
+Done 7
+
+V9XALIAS 7
+Lock dd-plain         linear=e5d73000 pitch=512 entry=e018cae7 pat=4 write16=0.78 write32=0.38
+Map dd-plain         linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=0
+Map dd-plain         linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dd-plain         linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dd-plain         linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dd-plain         linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map dd-plain         linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dd-plain         end, page tables missing=751
+Lock dd-nosyslock     linear=9390e000 pitch=512 entry=e018ca67 pat=0 write16=98.30 write32=48.37
+Map dd-nosyslock     linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=32
+Map dd-nosyslock     linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dd-nosyslock     linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dd-nosyslock     linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dd-nosyslock     linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map dd-nosyslock     linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dd-nosyslock     end, page tables missing=751
+Done 7
+
+V9XALIAS 9
+Lock dd-plain         linear=e5d73000 pitch=512 entry=e018cae7 pat=4 write16=0.79 write32=0.38
+Map before-d3d       linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map before-d3d       linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map before-d3d       linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map before-d3d       linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map before-d3d       linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map before-d3d       end, page tables missing=816
+Device version=9 format=23 hr=00000000
+Map device           linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=0
+Map device           linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map device           linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map device           linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map device           linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2316
+Map device           linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map device           end, page tables missing=747
+Time update-texture   hr=00000000 cycles-a-byte=0.00
+Map update-texture   linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=0
+Map update-texture   linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map update-texture   linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map update-texture   linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map update-texture   linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map update-texture   linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map update-texture   end, page tables missing=747
+Time managed-preload  hr=00000000 cycles-a-byte=0.01
+Map managed-preload  linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=0
+Map managed-preload  linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map managed-preload  linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map managed-preload  linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map managed-preload  linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map managed-preload  linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map managed-preload  end, page tables missing=747
+Lock dynamic-565      linear=93933800 pitch=512 entry=e01b1a67 pat=0 write16=99.52 write32=60.45
+Same dynamic-565      physical=e01b1800 driver=e5d98800 entry=e01b1ae7 pat=4 same memory
+Map dynamic-565      linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=33
+Map dynamic-565      linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dynamic-565      linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dynamic-565      linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dynamic-565      linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map dynamic-565      linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dynamic-565      end, page tables missing=747
+Lock dynamic-l16      linear=95782000 pitch=512 entry=e2000a67 pat=0 write16=98.98 write32=48.64
+Same dynamic-l16      physical=e2000000 driver=e7be7000 entry=e2000ae7 pat=4 same memory
+Map dynamic-l16      linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=65
+Map dynamic-l16      linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dynamic-l16      linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dynamic-l16      linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dynamic-l16      linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map dynamic-l16      linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dynamic-l16      end, page tables missing=747
+Done 9
+
+V9XALIAS 8
+Lock dd-plain         linear=e5d73000 pitch=512 entry=e018cae7 pat=4 write16=0.78 write32=0.41
+Map before-d3d       linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map before-d3d       linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map before-d3d       linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map before-d3d       linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map before-d3d       linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map before-d3d       end, page tables missing=816
+Device version=8 format=23 hr=00000000
+Map device           linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=0
+Map device           linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map device           linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map device           linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map device           linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map device           linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map device           end, page tables missing=748
+Time update-texture   hr=00000000 cycles-a-byte=49.16
+Map update-texture   linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=33
+Map update-texture   linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map update-texture   linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map update-texture   linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map update-texture   linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map update-texture   linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map update-texture   end, page tables missing=748
+Time managed-preload  hr=00000000 cycles-a-byte=49.42
+Map managed-preload  linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=33
+Map managed-preload  linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map managed-preload  linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map managed-preload  linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map managed-preload  linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map managed-preload  linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map managed-preload  end, page tables missing=748
+Lock dynamic-565      hr=8876086c
+Map dynamic-565      linear=93782000 pages=10000 physical=e0000000 type=007 pat=0 written=33
+Map dynamic-565      linear=e5937000 pages=00020 physical=e1c80000 type=007 pat=0 written=0
+Map dynamic-565      linear=e5957000 pages=00250 physical=e1ca0000 type=087 pat=4 written=592
+Map dynamic-565      linear=e5ba7000 pages=00020 physical=e1ef0000 type=007 pat=0 written=0
+Map dynamic-565      linear=e5be7000 pages=04000 physical=e0000000 type=087 pat=4 written=2334
+Map dynamic-565      linear=e9be7000 pages=0001f physical=e4000000 type=007 pat=0 written=0
+Map dynamic-565      end, page tables missing=748
+Done 8
+

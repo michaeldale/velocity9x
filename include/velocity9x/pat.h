@@ -40,6 +40,14 @@
 #define V9X_PAT_CPU_MSR   ((v9x_u16)0x0002u)
 #define V9X_PAT_CPU_PAT   ((v9x_u16)0x0004u)
 
+/*
+ * The mini-VDD's Win32 call for DirectDraw's own mapping of the aperture
+ * (velocity9x\heap_alias.h), and its answer where no range was ever covered
+ * by PAT_COVER. Shared with V9XMAPI.INC, as above.
+ */
+#define V9X_PAT_DIOC_ALIAS    ((v9x_u16)0x0003u)
+#define V9X_PAT_DIOC_NO_COVER ((v9x_u16)0x000Au)
+
 /* PAT memory-type encodings (SDM vol. 3, table 11-10). */
 #define V9X_PAT_TYPE_WC ((v9x_u32)0x01ul)
 #define V9X_PAT_TYPE_WB ((v9x_u32)0x06ul)

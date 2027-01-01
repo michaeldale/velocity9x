@@ -53,6 +53,10 @@ $sources = @(
     # keep spinning for a 3D-done bit the part may not have. Pure, and
     # host-tested in tests\host\test_donewait.c.
     "src\common\donewait.c",
+    # Which part of DirectDraw's own mapping of the frame buffer to
+    # write-combine, and when to ask. Pure, and host-tested in
+    # tests\host\test_heap_alias.c.
+    "src\common\heap_alias.c",
     # When a wait for the GPU has stalled rather than run long. Pure, and
     # host-tested in tests\host\test_stallwait.c.
     "src\common\stallwait.c",
@@ -120,6 +124,8 @@ $sources = @(
     "src\display32\win16lock.c",
     # How each program using the HAL ends: exit, message box, fault filter.
     "src\display32\ddhal_watch.c",
+    # DirectDraw's own mapping of the frame buffer, write-combined.
+    "src\display32\ddhal_alias.c",
     # DirectDraw overlays, on the Cezanne's DCN 2.1 pipe 1 alone.
     "src\display32\ddhal_overlay.c",
     "src\display32\blt_cpu.c",

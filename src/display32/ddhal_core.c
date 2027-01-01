@@ -2309,6 +2309,7 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_DP2_RING_EVENT(V9X_DP2R_CREATE_SURFACE, 0ul, data != 0 ? data->dwSCnt : 0ul);
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
+        v9x_alias_cover(data->lpDD);
     }
     /* The engine places the surfaces itself only where DirectDraw's heap
      * cannot place them usably - a Gen3 mip chain. Otherwise the heap does,
@@ -2751,6 +2752,8 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
     DWORD address;
 
     v9x_trace_enter(V9X_TRACE_LOCK, data->dwFlags);
+    /* Before DirectDraw hands out an address in its own mapping. */
+    v9x_alias_cover(data->lpDD);
     if (v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.lock_kind[
             v9x_lock_kind((const V9X_DD_SURFACE_LCL *)data->lpDDSurface)];
@@ -4321,6 +4324,7 @@ DWORD __stdcall DriverInit(DWORD context)
      * heap their blocks came from (d3d_place.c). */
     v9x_d3d_place_flip_forget();
     v9x_logo_forget();
+    v9x_alias_new_session();
     /* And the scanout readings, whose PIPESTAT boundary is per session: a
      * baseline taken once per DLL lifetime would let the next run's mode
      * change contaminate the underrun measurement. */

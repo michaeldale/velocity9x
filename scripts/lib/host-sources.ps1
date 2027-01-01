@@ -38,6 +38,8 @@ function Get-V9xHostSourceNames {
         'src\common\atombios.c',
         # The PAT route to write-combining, where every MTRR pair is taken.
         'src\common\pat.c',
+        # DirectDraw's own mapping of the frame buffer, on that route.
+        'src\common\heap_alias.c',
         # The vbe screen shadow's rectangle arithmetic.
         'src\common\shadow.c',
         # 16 bpp modes converted to a 32 bpp screen.
@@ -615,6 +617,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_image_fit.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
+        'tests\host\test_heap_alias.c',
         'tests\host\test_shadow.c',
         'tests\host\test_convert16.c',
         'tests\host\test_flip_cursor.c',
