@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2027-01-01 RTX 3080 (M-Y594FB): games load their textures again every frame, Blood Money at 2 frames a second and F.E.A.R. at 3; 256 MiB for surfaces where there were 64 gives 8.6 and 46; the desktop's own mode still has 94 MiB](2027-01-01-rtx3080-games-reload-textures-every-frame.md)
 - [2027-01-01 GeForce GT 630: DirectX 8's point sprites at half the speed since DirectX 9 is offered, 0.5 from 0.9 MSprites/s; made on the processor now](2027-01-01-gt630-dx8-point-sprites-slower.md)
 - [2027-01-01 GeForce GT 630: VSync=2 has no effect, the vsync-off bit does not reach the HAL's capability word; set aside](2027-01-01-gt630-vsync-off-has-no-effect.md)
 - [2027-01-01 Half-Life 2: Episode Two dies while loading (RTX 3080): the driver frees its copy of a render-target texture's record while it is still the target, and the next call reads it; fixed in the code every DirectX 8 and 9 card shares, no other card run; its owner's play owed](2027-01-01-episode-two-dies-while-loading.md)

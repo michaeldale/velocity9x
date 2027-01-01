@@ -25,6 +25,10 @@
  * (docs\decisions\2026-12-27-ga102-graphics-processors-run.md). */
 #define V9X_GA102_3D_MEMORY          0x08000000ul
 #define V9X_GA102_3D_MEMORY_BYTES    0x01000000ul
+/* The CPU's mapping goes on past it, for what eng_ga102_3d.c keeps there:
+ * the page directories and tables of its surfaces. The mini-VDD's
+ * V9X_GA102_3D_BYTES. */
+#define V9X_GA102_3D_MAPPED_BYTES    0x01100000ul
 /* The image, then the protected region it is copied to. */
 #define V9X_GA102_3D_IMAGE           V9X_GA102_3D_MEMORY
 #define V9X_GA102_3D_REGION          (V9X_GA102_3D_IMAGE + V9X_WPR_BYTES)
