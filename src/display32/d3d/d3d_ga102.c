@@ -31,6 +31,7 @@
  * has no DirectX 9 and no vertices on the chip.
  */
 #include "d3d_internal.h"
+#include "d3d_query.h"
 #include "d3d_caps8.h"
 #include "d3d_caps9.h"
 #include "d3d_ffvs.h"
@@ -4306,6 +4307,53 @@ static void v9x_d3d_ga102_surface_written(const V9X_DD_SURFACE_LCL *surface)
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
+#ifndef V9X_GA102_AS_GF108
+/* ---- Queries (d3d_internal.h, query_mark). ---- */
+
+/* A slot's two reports of four words, the end's first as nouveau's. */
+#define V9X_D3D_GA102_REPORT_BYTES   16ul
+typedef char v9x_d3d_ga102_assert_reports[
+    (V9X_D3D_QUERIES * 2ul * V9X_D3D_GA102_REPORT_BYTES <=
+     V9X_GA102_3D_REPORTS_BYTES) ? 1 : -1];
+
+static DWORD v9x_d3d_ga102_query_mark(DWORD slot, int end, int last)
+{
+    v9x_u32 words[16ul + V9X_GA102_3D_RELEASE_WORDS];
+    struct v9x_ga102_push push;
+    DWORD address;
+
+    if (!v9x_d3d_ga102_ready() || !v9x_d3d_ga102_begin()) {
+        return 0ul;
+    }
+    (void)v9x_ga102_3d_reports(&address);
+    address += (slot * 2ul + (end ? 0ul : 1ul)) * V9X_D3D_GA102_REPORT_BYTES;
+    v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
+    if (!end) {
+        v9x_ga102_push_pixel_count(&push, 1ul);
+    }
+    v9x_ga102_push_pixel_report(&push, address, slot);
+    if (last) {
+        v9x_ga102_push_pixel_count(&push, 0ul);
+    }
+    return v9x_d3d_ga102_send(&push, 0) ? v9x_ga102_3d_last() : 0ul;
+}
+
+static int v9x_d3d_ga102_query_read(v9x_u32 slot, v9x_u32 number,
+                                    v9x_u32 *pixels)
+{
+    volatile DWORD *reports;
+    DWORD address;
+
+    if (!v9x_ga102_3d_reached(number)) {
+        return 0;
+    }
+    reports = v9x_ga102_3d_reports(&address) +
+              slot * 2ul * (V9X_D3D_GA102_REPORT_BYTES / 4ul);
+    *pixels = reports[1] - reports[5];
+    return 1;
+}
+#endif
+
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     &v9x_d3d_ga102_limits,
     v9x_d3d_ga102_texture_format,
@@ -4360,6 +4408,9 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* vertex_buffer */
     0,                                  /* vertex_resident */
     v9x_d3d_ga102_draw_vs11,
-    1ul                                 /* ps11_extended */
+    1ul,                                /* ps11_extended */
+    0,                                  /* draw_vs11_shader9 */
+    v9x_d3d_ga102_query_mark,
+    v9x_d3d_ga102_query_read
 #endif
 };

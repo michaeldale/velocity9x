@@ -520,6 +520,8 @@ function Get-V9xHostSourceNames {
         # DirectX 9's vertex shader functions as kept for pairing.
         'src\display32\d3d\d3d_vs9_funcs.c',
         'tests\host\test_d3d_vs9_funcs.c',
+        'src\display32\d3d\d3d_query.c',
+        'tests\host\test_d3d_query.c',
         # StretchRect's linear filter.
         'src\display32\d3d\d3d_stretch.c',
         'tests\host\test_d3d_stretch.c',

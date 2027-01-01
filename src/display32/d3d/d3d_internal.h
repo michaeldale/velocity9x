@@ -1490,6 +1490,17 @@ typedef struct v9x_d3d_engine_ops {
                              const V9X_D3D_FVF_SOURCE *source,
                              const struct v9x_d3d_vs11_draw *vs,
                              const V9X_R3D_SHADER9 *shader);
+    /*
+     * Direct3D 9's queries (d3d_query.h), APPENDED 2027-01-01. query_mark
+     * has the engine write its count of pixels that passed every test to
+     * slot's place, for the start of a query or its end, and gives the
+     * number that says when it has, 0 for an engine that has stopped; last:
+     * no other query is being counted after this end. query_read gives the
+     * pixels between the two once number is done. Null for an engine
+     * without, and Direct3D 9 is told there are no queries.
+     */
+    DWORD (*query_mark)(DWORD slot, int end, int last);
+    int (*query_read)(v9x_u32 slot, v9x_u32 number, v9x_u32 *pixels);
 } V9X_D3D_ENGINE_OPS;
 
 /*

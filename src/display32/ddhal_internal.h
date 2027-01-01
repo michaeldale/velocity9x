@@ -641,6 +641,13 @@ int v9x_ga102_3d_idle(void);
 /* Once a frame, behind its drawing: waits until the frame before is drawn,
  * so the CPU is never more than one ahead. */
 int v9x_ga102_3d_pace(void);
+/* The number of what was submitted last, and whether one is done, without
+ * waiting; a stopped engine has done them all. */
+DWORD v9x_ga102_3d_last(void);
+int v9x_ga102_3d_reached(DWORD number);
+/* Where pixel counts are written, V9X_GA102_3D_REPORTS_BYTES. */
+#define V9X_GA102_3D_REPORTS_BYTES   0x00008000ul
+volatile DWORD *v9x_ga102_3d_reports(DWORD *address);
 /* The memory shader programs are kept in, V9X_GA102_3D_CODE_BYTES. */
 volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled

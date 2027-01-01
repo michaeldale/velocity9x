@@ -25,6 +25,7 @@ written past it; it has room for them now.
 
 - **The second end.** The game now makes its device, its textures and about fifty
   vertex and pixel shaders each, then a 768 x 576 texture of the kind a film is played
-  through, and is gone at 48 to 55 s with no error box. The card's log has no stop.
+  through, and is gone at 48 to 55 s with no error box. The card's log has no stop. Occlusion
+  and event queries (boot 160) made no difference.
 - **The other engines.** GCN, TeraScale, Haswell and the rest offer none of the three,
   by reading. The game would end there too.

@@ -1,9 +1,10 @@
 # Half-Life 2: Episode One: black and missing models, and a black screen with HDR
 
 Date: 2027-01-01. Machine: M-Y594FB, GeForce RTX 3080 (`10DE:2216`), Windows 98
-SE, `nvidia` package. **Status: the models are fixed, in the core, for every card with
-DirectX 9; seen right in the game on this one. With HDR on the screen is still black:
-the driver claims no Direct3D 9 queries, and the game's exposure falls to nothing.**
+SE, `nvidia` package. **Status: fixed on this card, both seen right in the game, by
+us and not yet by the owner. The models' fix is the core's, for every card with
+DirectX 9. HDR needs Direct3D 9's queries, which only the RTX 3080 has: on every other
+card the screen is still black with it, by reading.**
 
 The owner's status sheet of this day: in Episode One (DirectX 9) some models are
 black with HDR off, and the whole screen is with HDR on. `map ep1_c17_00a`, a shotgun
@@ -53,6 +54,40 @@ that out from a histogram, drawing over the frame with stencil and alpha test an
 counting pixels by occlusion queries. The driver answers that it has no query of any
 kind. `mat_force_tonemap_scale 1` in the console brings the whole picture back, so
 nothing else is wrong with it.
+
+### The fix: queries
+
+The driver claims two kinds, `EVENT` and `OCCLUSION`, where an engine counts pixels
+(`query_mark` and `query_read`). The runtime makes and issues them by commands in a
+DP2 call. The answers are written over that call's own commands, or a later call's,
+from `dwCommandOffset` to `dwErrorOffset`, as the earlier measurement had it
+(`docs/specifications/ddi9-on-win9x.md`, question 7): the runtime took the first one
+written so. Nothing waits; a call answers what the card has finished
+(`d3d_query.c`, host tested).
+
+The RTX 3080 keeps a count of the pixels that pass every test, which a query switches
+on (1514h). The count is written to memory at the start and at the end (1B00h, report
+2), and the difference is the answer. Both are from NVIDIA's `clc797.h` and nouveau's
+`nvc0_query_hw.c`.
+
+V9XD9's `Query9` is new ([report](../probe/episode-one-2027-01-01/rtx3080-boot160-V9XD9.txt)),
+boot 160:
+
+| | Wanted | Counted |
+|---|---|---|
+| A square of 32 | 1,024 | 1,024 |
+| The same, half behind a nearer one | 512 | 512 |
+| Every pixel killed by the alpha test | 0 | 0 |
+| Nothing drawn | 0 | 0 |
+| One query inside another | 1,024 and 3,072 | 1,024 and 3,072 |
+| One issued again before its answer was fetched | the second's 2,048 | 2,048 |
+| An event | 1 | 1 |
+
+An answer takes 3 to 4 ms, asked for at once. In its first run the half-hidden square
+counted 1,024: the test had no depth buffer.
+
+With `mat_hdr_level 2` Episode One draws the whole scene, and its exposure lifts the
+dark wall ([picture](../probe/episode-one-2027-01-01/hdr-with-queries.png)).
 
 ## A stop of the card on the way
 

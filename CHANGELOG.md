@@ -89,8 +89,11 @@ build identifier so exact guest-tested binaries remain traceable.
   make 8,192 vertex shaders.** Such textures read as zero and locking part of one gave a
   wrong address. Half-Life 2: Episode One drew its bumped models black for it, and lost
   others past its 2,048th shader. Seen right on an RTX 3080; the format is tested on two
-  Radeons as well. With HDR on that game is still black
-  ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
+  Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
+- **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
+  Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
+  Counts are exact in every case tested. Other cards have none yet
+  ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
   `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
   starts now but still ends after about 50 seconds

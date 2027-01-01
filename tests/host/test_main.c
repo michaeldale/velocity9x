@@ -424,6 +424,8 @@ unsigned int v9x_run_d3d_cut_tests(void);
 
 /* tests\host\test_d3d_vs9_funcs.c: DirectX 9's vertex shader functions. */
 unsigned int v9x_run_d3d_vs9_funcs_tests(void);
+/* tests\host\test_d3d_query.c: Direct3D 9's queries. */
+unsigned int v9x_run_d3d_query_tests(void);
 
 /* tests\host\test_d3d_stretch.c: StretchRect's linear filter. */
 unsigned int v9x_run_d3d_stretch_tests(void);
@@ -1930,6 +1932,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_fetch_tests();
     failures += v9x_run_d3d_cut_tests();
     failures += v9x_run_d3d_vs9_funcs_tests();
+    failures += v9x_run_d3d_query_tests();
     failures += v9x_run_d3d_stretch_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
