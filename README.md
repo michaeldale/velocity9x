@@ -42,12 +42,50 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.14.0
+## Current version: 1.15.0
 
-[Download](releases/1.14.0/README.md) ·
+[Download](releases/1.15.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.15.0:
+- **GeForce GT 630: 3D on the card**, in Direct3D 7 to 9, OpenGL and Glide, with
+  pixel and vertex shaders 2.0, at the card's rated clock. 3DMark 2001 SE gives 5651
+  on the one owner's card; no DirectX 9 game has been tried
+  ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
+- **GeForce RTX 3080: OpenGL and Glide on the card, and more DirectX 9 games right**:
+  Half-Life 2's episodes, F.E.A.R. and Hitman: Blood Money, the last still slow. Games
+  get up to 256 MiB for textures. It still needs
+  [NVIDIA's firmware files](#geforce-rtx-3080-nvidias-firmware-files)
+  ([record](docs/decisions/2026-12-31-ga102-opengl-and-glide.md)).
+- **Radeon HD 5000 to HD 8000, the HP t630 and Ryzen 5000 graphics: the chip draws the
+  mouse pointer**, so games no longer wipe it out or leave copies of it, and brightness
+  sliders work, but not on the Ryzen
+  ([pointer](docs/decisions/2027-01-01-dce-hardware-cursor.md),
+  [brightness](docs/issues/2026-12-31-no-gamma-ramp-on-most-cards.md)).
+- **Old games in 256 colours on the HP t630 and Ryzen 5000 graphics**, whose BIOS has no
+  such modes, and small 16-bit sizes such as 400x300 on those and the HD 5000 to HD 8000.
+  Anno 1602 plays on a Ryzen, by its owner
+  ([256 colours](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md),
+  [small sizes](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
+- **Games that crashed or quit:** GTA San Andreas at the desktop's resolution, Need for
+  Speed Porsche in races, both confirmed by the owner of a Ryzen; Formula 1 and Assault
+  Rigs for ATI's 3DCIF, the second with wrong colours in its logo and its Escape menu.
+- **HD 4600 and other PCs of its kind: DirectX 8 and 9 textures load 40 to 200 times
+  faster** in test programs, and AquaMark 3 goes from 26 to 29 frames a second
+  ([textures](docs/issues/2027-01-01-hd4600-dx9-dynamic-texture-writes-slow.md),
+  [AquaMark 3](docs/issues/2027-01-01-aquamark3-terrain-destroy-scans.md)).
+- **HD 2000 to HD 4600: brightness sliders work**, but not on the laptop HD 4600, and
+  800x600 no longer flashes with vsync on, by one HD 4000's owner.
+- **Radeon X1200: 3DMark 2001 SE from 543 to 740**, with two textures in a pass and a
+  24-bit depth buffer ([record](docs/decisions/2027-01-01-x1200-two-stages-z24.md)).
+- **GeForce 210, 9500 GT, 9800 GT and GTS 250:** no black strip at the bottom of
+  full-screen games, and on the last three no stripes in Quake III, by a GTS 250's owner.
+- **Radeon HD 5000 to HD 7000 on a 4K monitor:** 1920x1080 fills the screen, and the
+  larger sizes reach PCs with AMD processors up to the FX.
+- **Not yet run on the card it is for:** the laptop HD Graphics of the Ivy Bridge GT1
+  (`8086:0156`).
 
 New in 1.14.0:
 - **Radeon HD 5000 to HD 7000 (not GCN or Trinity): DirectX 9 with pixel shader
@@ -471,12 +509,23 @@ New in 1.0.0:
   screen stays dark after the second start, `RECOVER.TXT` in the package has the way
   back
   ([record](docs/decisions/2026-12-30-route-m-hd7570-phase0.md)).
-- **Cezanne, Settlers IV:** the mouse pointer still flickers at times and shows
-  black squares, less than before 1.14.0
-  ([issue](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
-- **GCN Radeons (R7E):** a full-screen game that flips its pages and leaves the
-  pointer to Windows has no pointer on most of them
-  ([issue](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
+- **Cezanne, Settlers II in DOS:** sound but no picture; not looked into
+  ([issue](docs/issues/2027-01-01-cezanne-settlers-2-dos-no-picture.md)).
+- **Assault Rigs for 3D Rage (3DCIF) on a 5:6:5 screen:** its logo is greenish and the
+  menu the Escape key opens during play cannot be read
+  ([issue](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
+- **HD 5450: 400x300 and 640x400 in 16-bit colour** show with a black border
+  ([issue](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
+- **HD 5450, 3DMark03:** on one owner's card its Game Test 1 and CPU Test 1 stop all 3D
+  until a restart, and once stopped the PC; another HD 5450 completes it
+  ([issue](docs/issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)).
+- **Radeon X1200, 3DMark 2001 SE:** the PC stopped twice while our own frame capture tool
+  was on, and in none of five runs without it
+  ([issue](docs/issues/2027-01-01-x1200-offline-in-3dmark2001-z24.md)).
+- **GeForce RTX 3080, games at the desktop's own resolution:** 94 MiB for textures there,
+  and a game that needs more, such as F.E.A.R., can be very slow; a smaller size gives it
+  up to 256 MiB
+  ([issue](docs/issues/2027-01-01-rtx3080-games-reload-textures-every-frame.md)).
 - **DirectX 9 volume textures without a pixel shader** are not drawn on the Radeon
   HD 5000 and later, the HD 2500 to HD 4600 and VMware; no game is known to do that
   ([issue](docs/issues/2026-12-30-volume-textures-without-a-shader-not-drawn.md)).
@@ -902,7 +951,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | ATI Radeon 9250 (RV280, `1002:5960`), from 0.53.0 | `ati` | Supported; last run 2026-11-16 | R200, by register writes, command processor off | Direct3D at 16 and 32 bpp with 16-bit Z; OpenGL; the Glide 2 probe; DirectDraw fills and copies on the 2D engine and page flips; GDI by the CPU into a copy of the desktop. 3DMark 2000 and Quake 2. One tester's card through remote help; modes from the VBE; the second head is not claimed. 3DCIF not run |
 | ATI Radeon 9200 (RV280, `1002:5961`, `1002:5962`), from 0.60.0 | `ati` | Recognised | R200, by register writes, command processor off | The Radeon 9250 path unchanged. Claimed from the Linux tables without a survey; not run on one ([record](docs/decisions/2026-11-20-bus-siblings-claimed-unrun.md)) |
 | ATI Radeon X600 (RV380, `1002:5B62`), from 1.5.0 | `ati` | Supported (last run 2026-12-09) | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, stencil, two texture stages in one pass, fog and colour keys; DirectDraw fills, copies and page flips on the engine; the whole 64 MiB in use. 3DMark 2000 2153 and the Quake 3 demo 34.4 fps; the 1.5.0 release checks pass. One tester's card through remote help ([plan](docs/plans/ati-rv380-x600.md), [3DMark and Quake 3](docs/decisions/2026-12-08-rv380-x600-3dmark2000-quake3.md), [release checks](docs/decisions/2026-12-10-1.5.0-release-checks.md)) |
-| ATI Radeon X1200 IGP (RS690, `1002:791F`), from 0.37.0 | `ati` | Supported (last run 2026-12-28, by an owner) | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys and mipmaps; DirectDraw on the 2D engine and page flips. Rollcage and 3DMark 2000. From 0.38.0 OpenGL and Glide draw on the 3D engine: the OpenGL and Glide 2 probes pass; 3DCIF not run. One tester's Sempron machine through remote help, last on 0.51.0. From 1.13.0 an HP t5730 runs 3DMark 2001 SE (543), Age of Empires and Hard Truck 2 on the chip, by its owner's account and files, and the driver uses as much of the carve-out as the BIOS opens to the CPU, up to 64 MiB ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)); modes from the VBE |
+| ATI Radeon X1200 IGP (RS690, `1002:791F`), from 0.37.0 | `ati` | Supported (last run 2027-01-01, by an owner) | R300-class, from 1.15.0 through a command ring | Direct3D at 16 and 32 bpp with 16-bit Z, from 1.15.0 24-bit Z with stencil and two texture stages (3DMark 2001 SE 740, [record](docs/decisions/2027-01-01-x1200-two-stages-z24.md)), specular, fog, colour keys and mipmaps; DirectDraw on the 2D engine and page flips. Rollcage and 3DMark 2000. From 0.38.0 OpenGL and Glide draw on the 3D engine: the OpenGL and Glide 2 probes pass; 3DCIF not run. One tester's Sempron machine through remote help, last on 0.51.0. From 1.13.0 an HP t5730 runs 3DMark 2001 SE (543), Age of Empires and Hard Truck 2 on the chip, by its owner's account and files, and the driver uses as much of the carve-out as the BIOS opens to the CPU, up to 64 MiB ([record](docs/issues/2026-12-28-github-94-t5730-x1200-no-engine.md)); modes from the VBE |
 | ATI Radeon X1300 (RV515, `1002:7146`), from 0.60.0 | `ati` | Supported (last run 2026-12-27, by the owner) | R500, by register writes: the X1200's state through an R500 fixup, R500 fragment programs | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys (alpha formats too) and mipmaps; DirectDraw on the 2D engine and page flips. V9XD32 passes at both depths; 3DMark 2000 completes. The owner reports Forsaken, GTA2, Half-Life, Quake 3, Incoming and 3dfx's Glide 3 demo running. One tester's card through remote help; modes from the VBE. From 1.6.0, a monitor's own size the BIOS lacks is written into the BIOS's timing table (1920x1080, confirmed by the owner) ([record](docs/decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)). 3DCIF not run ([record](docs/decisions/2026-11-21-rv515-d3d-hal.md)) |
 | ATI Mobility Radeon X1300 (RV515, `1002:7149`), from 1.5.0 | `ati` | Recognised | R500, by register writes | The X1300 (`7146`) path unchanged. Surveyed from DOS on a ThinkPad T60: the same BAR layout, and a VBE listing the family's modes; not run. The panel is driven by the BIOS through VBE modes ([record](docs/decisions/2026-12-08-rv515-mobility-7149-survey.md)) |
 | AMD Radeon HD 2600 XT (RV630, `1002:9588`), from 0.49.0 | `ati` | Supported; last run 2026-11-14, card gone | R600, through AMD's RV630 CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, fog and colour keys; OpenGL; DirectDraw on the DMA engine and page flips; GDI by the CPU into a copy of the desktop. 3DMark 2000, 3DMark 2001 SE and Quake 3. One tester's Gigabyte card through remote help; 128 MiB of its 256 MiB used; modes from the VBE. Glide and 3DCIF not run; the screen is not write-combined |
@@ -923,8 +972,8 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | AMD FirePro W7000 (Pitcairn, `1002:6808`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Pitcairn's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD FirePro W9000 (Tahiti, `1002:6780`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Tahiti's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD Radeon R3E (Mullins, GCN 2, `1002:9854`), from 0.41.0 | `ati` | Supported (last run 2026-12-26) | GCN 2, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp, on the R7E's path with its shaders rewritten for GCN 2; from 1.12.0 DirectX 9 with pixel shader 3.0 and vertex shader 2.0 on the GPU ([record](docs/decisions/2026-12-26-mullins-hardware-vertices.md)): two texture stages, stencil, DXT, cube and volume textures and a 128 MiB heap, 3DMark 2001 SE and 3DMark03 (1742) complete ([record](docs/decisions/2026-12-26-mullins-directx9.md)); DirectDraw on the SDMA engine and page flips; GDI by the CPU, from 0.47.0 into a copy of the desktop, with the screen write-combined (scrolling 30 to 1,170 MB/s). OpenGL and the Glide 2 probe on the engine. 3DMark 2000 (0.42.0); no game yet. One tester's machine (AMD GX-412HC) through remote help; modes from the VBE. |
-| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run 2026-12-29) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; from 1.10.0 DirectX 9 with pixel shader 3.0: two texture stages, D24S8 stencil, frame-buffer alpha, DXT, cube and volume textures, indexed draws on the engine and a 128 MiB heap, 3DMark03 287 and 3DMark 2001 SE 2083 at 1024x768 on an HP t630 ([3DMark03](docs/decisions/2026-12-20-carrizo-3dmark03.md)); from 1.11.0 hardware vertex processing with vertex shader 2.0 for DirectX 9, 3DMark03 2691 ([record](docs/decisions/2026-12-22-gcn-resident-vb-drawn-in-place.md)); from 1.12.0 AquaMark 3 drawn right, 12445 ([record](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)); OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp only. From 1.8.0 the engine clock is held at its level 4, 480 MHz (DB3D's per-pixel rows 9 % faster at the median, run on that machine) ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)) |
-| AMD Ryzen 5000 Radeon graphics (Cezanne, GFX 9.3, `1002:1638`), from 1.4.0 | `ati` | Supported, by one owner (last run 2026-12-30) | GFX9, through AMD's CP and SDMA microcode loaded by the security processor | Modes from the VBE BIOS, as with `vbe`; from 1.10.0 every row a multiple of 256 bytes, so 800x600 and 1600x1200 at 16 bpp no longer shear ([record](docs/decisions/2026-12-18-cezanne-scanout-pitch-256.md)). DirectDraw fills and copies on the SDMA engine, page flips through the display hardware, and from 1.10.0 an overlay on the display's second pipe (Media Player 6.4). DisplayPort audio is turned on after every mode set. From 1.10.0 Direct3D up to DirectX 9 with pixel shader 3.0: textures in AMD's tiled layouts, mipmaps, two stages, 16- and 24-bit depth, stencil, cube and volume textures, DXT and anisotropic filtering, a 236 MiB heap; V9XD32 passes at 32 and 16 bpp and V9XD9 all 158 rows. GTA San Andreas plays; from 1.11.0 with its sky, characters and shadows right, hardware vertex processing for DirectX 9, and textured Glide draws ([Glide](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)); from 1.12.0 the Unreal Tournament demo in 3dfx mode ([record](docs/decisions/2026-12-23-unreal-tournament-glide.md)). One owner's Ryzen 9 5900HX through remote help ([Direct3D](docs/decisions/2026-12-19-cezanne-direct3d-first-light.md), [DirectX 9](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md), [engines](docs/decisions/2026-12-06-cezanne-psp-ring.md)) |
+| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run 2027-01-02) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; from 1.10.0 DirectX 9 with pixel shader 3.0: two texture stages, D24S8 stencil, frame-buffer alpha, DXT, cube and volume textures, indexed draws on the engine and a 128 MiB heap, 3DMark03 287 and 3DMark 2001 SE 2083 at 1024x768 on an HP t630 ([3DMark03](docs/decisions/2026-12-20-carrizo-3dmark03.md)); from 1.11.0 hardware vertex processing with vertex shader 2.0 for DirectX 9, 3DMark03 2691 ([record](docs/decisions/2026-12-22-gcn-resident-vb-drawn-in-place.md)); from 1.12.0 AquaMark 3 drawn right, 12445 ([record](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)); OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp, and from 1.15.0 256 colours at six sizes and small 16-bit sizes, with the chip's own mouse pointer. From 1.8.0 the engine clock is held at its level 4, 480 MHz (DB3D's per-pixel rows 9 % faster at the median, run on that machine) ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)) |
+| AMD Ryzen 5000 Radeon graphics (Cezanne, GFX 9.3, `1002:1638`), from 1.4.0 | `ati` | Supported, by one owner (last run 2027-01-01) | GFX9, through AMD's CP and SDMA microcode loaded by the security processor | Modes from the VBE BIOS, as with `vbe`; from 1.10.0 every row a multiple of 256 bytes, so 800x600 and 1600x1200 at 16 bpp no longer shear ([record](docs/decisions/2026-12-18-cezanne-scanout-pitch-256.md)). DirectDraw fills and copies on the SDMA engine, page flips through the display hardware, and from 1.10.0 an overlay on the display's second pipe (Media Player 6.4). DisplayPort audio is turned on after every mode set. From 1.10.0 Direct3D up to DirectX 9 with pixel shader 3.0: textures in AMD's tiled layouts, mipmaps, two stages, 16- and 24-bit depth, stencil, cube and volume textures, DXT and anisotropic filtering, a 236 MiB heap; V9XD32 passes at 32 and 16 bpp and V9XD9 all 158 rows. GTA San Andreas plays; from 1.11.0 with its sky, characters and shadows right, hardware vertex processing for DirectX 9, and textured Glide draws ([Glide](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)); from 1.12.0 the Unreal Tournament demo in 3dfx mode ([record](docs/decisions/2026-12-23-unreal-tournament-glide.md)); from 1.15.0 256 colours at six sizes, small 16-bit sizes and the chip's own mouse pointer, and Anno 1602, Need for Speed Porsche and Formula 1 (3DCIF) play by its owner's account ([256 colours](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md), [pointer](docs/issues/2026-12-31-software-pointer-lost-or-copied-by-directdraw.md)). One owner's Ryzen 9 5900HX through remote help ([Direct3D](docs/decisions/2026-12-19-cezanne-direct3d-first-light.md), [DirectX 9](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md), [engines](docs/decisions/2026-12-06-cezanne-psp-ring.md)) |
 
 #### S3
 
@@ -951,7 +1000,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | NVIDIA GeForce 210 (GT218, `10DE:0A65`; `10DE:0A60` recognised from 1.4.0), from 0.52.0 | `nvidia` | Supported (last run 2026-11-26) | Tesla (NV50 class) | Direct3D at 16 and 32 bpp with 16-bit Z, drawn into tiled copies of the render targets and copied back; DirectDraw and GDI fills and copies on the 2D engine (GDI's pixels compared at 16 bpp only), GDI copies on the engine from logon from 0.53.0; page flips from 0.53.1 (before, frames were presented by DirectDraw's fallback). 3DMark 2000. From 0.53.0, pixel shader 1.1 through the DirectX 8 interface and two texture stages in one pass (3DMark 2001 SE completes with parts of its frames not drawn), and OpenGL games (Quake 3). One tester's card through remote help; modes from the VBE. The Glide 2 probe's texture checks fail; 3DCIF not run |
 | NVIDIA GeForce 9500 GT (G96, `10DE:0640`), from 1.1.0 | `nvidia` | Experimental (last run 2026-12-30) | Tesla (NV50 class) | The GeForce 210's channel and 2D engine on a G9x chip: DirectDraw and GDI fills and copies, measured on the owner's card through remote help ([GitHub issue 30](https://github.com/michaeldale/velocity9x/issues/30)). Page flips through the same VGA start-address path as the GeForce 210, read from this card's video BIOS; paced at the retrace, the picture not yet seen. Direct3D on its own 3D class with the Z buffer kept at 24 bits (the chip has no 16-bit Z): V9XD32 passes at 16 and 32 bpp, pixel shader 1.1 included, but for its 16-bit precision check; DXT colours follow NVIDIA's own decode, up to 4 levels from the GeForce 210's. From 1.2.0 D24X8 and D24S8 with the stencil test in Direct3D and OpenGL (Tux Racer 1.1 starts), and Age of Mythology's sea drawn ([stencil](docs/decisions/2026-12-01-g96-stencil-tux-racer.md), [AoM](docs/issues/2026-11-29-g96-age-of-mythology-4-fps.md)). 3DMark 2001 SE runs every test to its score (frames not inspected). OpenGL on the GeForce 210's path: V9XGLP passes, and the Quake 3 demo draws correctly on the card; no Direct3D game run; modes from the VBE. The driver raises core and shader from the BIOS's 400/800 MHz to the card's 550/1400 at start-up; from 1.4.0 only when the card's own BIOS performance table asks for 550/1400, and from 1.14.0 to the board's own speed where its BIOS gives one and the voltage allows it: a second owner's card runs at 550/1350, no game run at that speed yet ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)). From 1.14.0 window copies at 32 bpp are the card's, and programs can set the brightness. It write-combines the card's memory through the page attribute table: the Quake 3 demo then ran at 62.9 fps windowed, 44.1 before ([clocks](docs/decisions/2026-11-28-g96-clocks-measured.md), [write-combining](docs/decisions/2026-11-28-g96-pushbuffer-write-combined.md)) ([record](docs/decisions/2026-11-28-g96-2d-engine-first-run.md), [flips](docs/decisions/2026-11-28-g96-flips-from-the-vbios.md), [Direct3D](docs/decisions/2026-11-28-g96-direct3d.md), [DXT](docs/decisions/2026-11-28-g96-dxt-decode.md), [3DMark 2001 SE](docs/decisions/2026-11-28-g96-3dmark2001se.md), [OpenGL](docs/decisions/2026-11-28-g96-opengl.md)) |
 | NVIDIA GeForce 9800 GT (G92, `10DE:0605`, `0601`, `0614`, `0414`), from 1.12.0, and GeForce GTS 250 (`10DE:0615`), from 1.14.0 | `nvidia` | Recognised | Tesla (NV50 class) | The GeForce 9500 GT's path. A GTS 250 owner's survey fits it; neither card has run ([record](docs/decisions/2026-12-30-gts250-g92-from-a-survey.md)) |
-| NVIDIA GeForce GT 630 (GF108, `10DE:0F00` only), from 1.13.0 | `nvidia` | Early, our tests only | graphics engine (Fermi), with the nouveau project's own microcode, from 1.15.0 | Page flips paced by the monitor, 58 MiB of video memory for DirectDraw, and from 1.15.0 its fills and copies and Direct3D 7 and 8, OpenGL and Glide on the card, with pixel shaders 1.0 to 1.3 and hardware transform and lighting in DirectX 7 and 8; the CPU draws the desktop. The 3D core runs at its rated clock, and a 1440x900 monitor gets that size. On one owner's card: 3DMark 2001 SE 5651, the Rollcage demo right in Direct3D and Glide, the Quake 3 demo right at 44 fps in 800x600, before the higher clock ([clock and 1440x900](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md), [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md), [Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md), [fills and copies](docs/decisions/2026-12-31-gf108-driver-2d.md), [flips](docs/decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md), [plan](docs/plans/nvidia-gf108-gt630.md)) |
+| NVIDIA GeForce GT 630 (GF108, `10DE:0F00` only), from 1.13.0 | `nvidia` | Early, our tests only | graphics engine (Fermi), with the nouveau project's own microcode, from 1.15.0 | Page flips paced by the monitor, 58 MiB of video memory for DirectDraw, and from 1.15.0 its fills and copies and Direct3D 7 to 9, OpenGL and Glide on the card, with pixel and vertex shaders 2.0 and hardware transform and lighting; no DirectX 9 game tried; the CPU draws the desktop. The 3D core runs at its rated clock, and a 1440x900 monitor gets that size. On one owner's card: 3DMark 2001 SE 5651, the Rollcage demo right in Direct3D and Glide, the Quake 3 demo right at 44 fps in 800x600, before the higher clock ([clock and 1440x900](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md), [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md), [Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md), [fills and copies](docs/decisions/2026-12-31-gf108-driver-2d.md), [flips](docs/decisions/2026-12-28-gf108-flips-and-cpu-direct3d.md), [plan](docs/plans/nvidia-gf108-gt630.md)) |
 | NVIDIA GeForce RTX 3080 (GA102, `10DE:2216` only), from 1.13.0 | `nvidia` | Early, our tests only | copy engine, no firmware; 3D engine with [NVIDIA's firmware files](#geforce-rtx-3080-nvidias-firmware-files) | DirectDraw fills and copies at 8 and 32 bpp; 16 bpp modes converted to a 32 bpp screen and drawn by the CPU; from 1.14.0 DirectX 8 and 9 with pixel shaders up to 3.0, vertex shaders to 2.0 and hardware transform and lighting on the 3D engine, stencil, cube, volume, float and sRGB textures: 3DMark 2001 SE 13108, and Half-Life 2 and Portal run by its owner's account ([vertices](docs/decisions/2026-12-30-ga102-directx-7-and-8-vertices-on-the-chip.md), [pixel shaders](docs/decisions/2026-12-30-ga102-pixel-shaders-3.md)); page flips in hardware in the desktop's own mode, by copying in the others. Direct3D 7 on the 3D engine where the owner has fetched NVIDIA's firmware files, which we do not ship: V9XD32 passes at 16 and 32 bpp and 3DMark 99 completes; by its owner's account FIFA 2000 plays and Half-Life no longer shows whitish glitches at the place that had them, and Mortal Kombat 4 and Tarzan draw in Direct3D (Tarzan only without a dgVoodoo `GLIDE2X.DLL` in its folder), and Hitman: Codename 47 plays ([record](docs/decisions/2026-12-28-ga102-hitman-memory.md)); from 1.15.0 OpenGL and Glide on the 3D engine too, with the same files: the Quake 3 demo 98.9 fps in 800x600x32, Half-Life in OpenGL and Mortal Kombat 4 in Glide right in our tests, and without the files Glide reports no board ([OpenGL and Glide](docs/decisions/2026-12-31-ga102-opengl-and-glide.md), [Direct3D](docs/decisions/2026-12-28-ga102-direct3d-7.md)). Every byte right in our blit tests on one owner's card, where a copy inside video memory is up to 4,900 times faster than under `vbe`. Road Rash plays smoothly by its owner's account ([hardware flips](docs/decisions/2026-12-27-ga102-hardware-flips.md), [copied ones](docs/decisions/2026-12-27-copied-modes-for-cards-without-flips.md), [record](docs/decisions/2026-12-27-ga102-driver-copy-engine.md), [plan](docs/plans/nvidia-ga102-rtx3080.md)) |
 | SiS 6326 | `sis` | Supported (run 2026-11-27) | SiS 3D | Direct3D, OpenGL; DirectDraw on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but one V9XD32 texture check, and 3DMark 2000 runs at 640x480 ([record](docs/decisions/2026-11-27-1.0-sis6326-a8u4i5.md)) |
 | 3dfx Voodoo4 4500 (VSA-100) | `3dfx` | Supported (run 2026-11-27) | VSA-100 | Direct3D, OpenGL, and 3dfx's own Glide; GDI on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but V9XD32's 32-bit texture test, and 3DMark 2000 runs ([record](docs/decisions/2026-11-27-1.0-voodoo4-a8u4i5.md)) |
@@ -1108,7 +1157,7 @@ from the records the [changelog](CHANGELOG.md) links.
 | ATI Rage 128 Pro | DirectDraw, flips | Yes | Not run | Yes | No | Yes | Not run |
 | ATI Radeon 9250 (0.53.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | ATI Radeon X600 (1.5.0) | DirectDraw, flips | Yes | Not run | Yes (Quake 3) | Yes | Glide 2 probe only | Not run |
-| ATI Radeon X1200 (0.37.0) | DirectDraw, flips | Yes | Yes, no pixel shaders (3DMark 2001 SE, 1.13.0) | Probe (0.38.0) | No | Glide 2 probe only (0.38.0) | Not run |
+| ATI Radeon X1200 (0.37.0) | DirectDraw, flips | Yes | Yes, no pixel shaders (3DMark 2001 SE, 1.13.0) | Probe (0.38.0) | Yes, Direct3D (1.15.0) | Glide 2 probe only (0.38.0) | Not run |
 | ATI Radeon X1300 (0.60.0) | DirectDraw, flips | Yes | No | Reported (Quake 3) | No | Glide 3 (3dfx demo, reported) | Not run |
 | AMD Radeon HD 2600 XT (0.49.0) | DirectDraw, flips | Yes | Not run | Yes | No | Not run | Not run |
 | ATI Radeon HD 2400 Pro (0.52.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
@@ -1123,9 +1172,9 @@ from the records the [changelog](CHANGELOG.md) links.
 | AMD Radeon HD 7570 (1.1.0) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0, GPU vertices (1.14.0, probe only) | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 7660D (0.35.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon Oland XT (0.54.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1; Direct3D 9 with pixel shader 3.0 (1.4.0, 3DMark03), GPU vertices (1.12.0) | Yes | Yes | Probes only, no game | Not run |
-| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips, overlay | Yes (1.10.0) | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, V9XD9 and GTA San Andreas) | Probe (1.10.0) | Yes (1.10.0) | Glide 2: Unreal Tournament demo (1.12.0) | Probe (1.10.0) |
+| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips, overlay | Yes (1.10.0) | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, V9XD9 and GTA San Andreas) | Probe (1.10.0) | Yes (1.10.0) | Glide 2: Unreal Tournament demo (1.12.0) | Formula 1, Assault Rigs (1.15.0) |
 | AMD Radeon R3E (Mullins, 0.41.0) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0 (1.12.0, 3DMark03) | Probe | Yes (1.12.0) | Glide 2 probe only | Not run |
-| AMD Radeon R7E (Carrizo) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, 3DMark03; 1.12.0, AquaMark 3) | Yes | Yes (1.10.0) | Glide 2 probe only | Not run |
+| AMD Radeon R7E (Carrizo) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, 3DMark03; 1.12.0, AquaMark 3) | Yes | Yes (1.10.0) | Glide 2 probe only | Assault Rigs (1.15.0) |
 | S3 Trio32/64 | GDI, DirectDraw | No | No | No | No | No | No |
 | S3 ViRGE/DX | GDI | Yes (0.36.0) | Not run | Probe | No | Probe fails | Not run |
 | S3 Trio3D/2X, Trio3D | No | Yes, narrow | Not run | Not run | No | Not run | Not run |
@@ -1136,7 +1185,7 @@ from the records the [changelog](CHANGELOG.md) links.
 | NVIDIA GeForce FX 5200 (1.4.0) | DirectDraw, GDI, flips | Yes | Yes, no pixel shaders | CPU only | Yes | CPU only | Not run |
 | NVIDIA GeForce 210 (0.52.0) | DirectDraw, GDI, flips (0.53.1) | Yes | Yes, with pixel shader 1.1 (0.53.0) | Yes (0.53.0) | No | Glide 2 probe fails textured draws | Not run |
 | NVIDIA GeForce 9500 GT (1.1.0) | DirectDraw, GDI, flips | Probe only | Yes, with pixel shader 1.1 (3DMark 2001 SE) | Yes (Quake 3) | No | Not run | Not run |
-| NVIDIA GeForce GT 630 (1.15.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1 and GPU vertices (3DMark 2001 SE) | Yes (Quake 3) | No | Yes (Rollcage) | Not run |
+| NVIDIA GeForce GT 630 (1.15.0) | DirectDraw, flips | Yes | Yes, with GPU vertices (3DMark 2001 SE); Direct3D 9 with pixel shader 2.0 (probe only) | Yes (Quake 3) | No | Yes (Rollcage) | Not run |
 | NVIDIA GeForce RTX 3080 (1.13.0, with NVIDIA's firmware files) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0, GPU vertices (1.14.0, Half-Life 2) | Yes (1.15.0, Quake 3, Half-Life) | Not recorded | Yes (1.15.0, Mortal Kombat 4) | Not run |
 | SiS 6326 | DirectDraw | Yes | Not run | Yes | No | Not run | Not run |
 | 3dfx Voodoo4 4500 | GDI | Yes | Not run | Yes | Not run | 3dfx's own | Not run |
@@ -1453,15 +1502,17 @@ All eight of ATI's SDK 4.1 demos draw on the Rage IIC, the Rage XL and the
 GMA 950, VQ-compressed textures included. The HD 4600 is not supported in
 0.19.0: it refuses every 3DCIF draw that uses a depth buffer, so most
 demos draw only partly, and Laputa hangs. The HD 4000 takes the same path
-and has not been run. A tester has tried Formula 1
-and Tomb Raider on 0.18.0; both need more work. Not yet done:
+and has not been run. Formula 1 (from 1.15.0, its menu and pictures too) and
+Assault Rigs play on Ryzen 5000 graphics, by one owner's account. A tester tried
+Tomb Raider on 0.18.0; it needs more work. Not yet done:
 - mipmaps;
 - the Rage Pro's tiled texture layout;
 - meshes and TLVERTEX vertices.
 
 On the ATI cards a few blended sprites that need two kinds of
 transparency at once are not drawn. Titles written for ATI cards assume
-a 5:5:5 desktop and show wrong colours on 5:6:5 (see below): ATI's Cubes
+a 5:5:5 desktop and show wrong colours on 5:6:5 (see below), unless they look for
+ATI's own setting, which our DLL gives them from 1.15.0, as Formula 1 does: ATI's Cubes
 demo clears blue instead of grey. The log is `C:\V9XDIAG\V9XCIF.LOG`,
 and **Send report** includes it from 0.18.5.
 

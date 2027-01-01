@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.15.0 - not yet released
+## 1.15.0 - 2027-01-02
 
 - **`ati` package, HD 5000 to HD 7000 cards on a 4K monitor: 1.14.0's 1600x1200 and
   1920x1080 reach PCs with an AMD processor**, Athlon 64 to the FX and Jaguar
@@ -22,7 +22,7 @@ build identifier so exact guest-tested binaries remain traceable.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
-  six sizes in another way, measured on a 5900HX; no game tried on it yet
+  six sizes in another way; Anno 1602 and Infogrames' games play on a 5900HX, by its owner
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
 - **Every package: programs that make and destroy many textures or buffers run faster.**
   The driver read two large tables through each time one was destroyed, and now looks it
