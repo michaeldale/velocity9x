@@ -1,7 +1,7 @@
 # Assault Rigs (3DCIF) ends in a black screen: its menus need 400x300 at 16 bpp
 
-Date: 2027-01-01. Status: fixed on the t630, where the game now runs; installed on the PC it was reported
-from, no answer yet.
+Date: 2027-01-01. Status: the black screen is fixed, by the owner of the PC it was reported from; the colours are
+open, below.
 
 ## Reported
 
@@ -33,6 +33,19 @@ Why white differs at the two 320 sizes was not looked into.
 **Assault Rigs on the t630**: the window is 400x300, and 774,116 triangles were drawn in the first 939 frames, none
 refused. Nobody has looked at the monitor; the agent's picture is black, as it was in October, because the game
 flips.
+
+## Open: the colours
+
+The owner of M-VEYK4N, with `f2d7dd315`: "this game is now playable", but "The logo from the beginning is still
+greened", and when pressing Escape during the game "the letters of the menu has the same color as the background
+which make it imposible to read".
+
+Probably 5:5:5 pixels on a 5:6:5 screen, as with Formula 1. Not tested. The game's code has the 5:5:5 masks (03E0h,
+7C00h) and none of 5:6:5, and it does not name `Five6Five`, so unlike Formula 1 it cannot be told. What is left is
+to show a 5:5:5 plane while it runs. What that needs, by reading: the plane's format on DCE and DCN 2.1, a
+5:5:5 render target on GCN, where `d3d_vi_map.c` has none, and a way to know the program. Not started.
+
+Not answered: whether the picture has a border on M-VEYK4N.
 
 ## Limits
 

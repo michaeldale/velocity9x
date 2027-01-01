@@ -37,7 +37,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, Radeon HD 5000 to HD 8000, the HP t630 and Ryzen with Radeon Vega (Cezanne):
   small 16-bit sizes.** 320x200, 320x240, 400x300, 512x384 and 640x400 are offered where the card's
   BIOS has none. Assault Rigs for 3D Rage needs 400x300 for its menus and ended in a black
-  screen; it runs on a t630 now. On an HD 5450 such a picture has a black border
+  screen; it is playable on a Ryzen with Radeon Vega now, though its logo and its Escape menu
+  have wrong colours. On an HD 5450 such a picture has a black border
   ([record](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
 - **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
   Direct3D 9 leaves the game's window with the wrong inner size when the resolution does

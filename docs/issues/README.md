@@ -4,7 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2027-01-01 Assault Rigs (3DCIF) ends in a black screen on the Cezanne: its menus need 400x300 at 16 bpp, which newer Radeons' BIOSes lack; five small 16 bpp sizes offered over 640x480 by the scaler, the game runs on the t630, not yet on the Cezanne; not enlarged on the HD 5450](2027-01-01-assault-rigs-needs-400x300.md)
+- [2027-01-01 Settlers II in DOS has sound but no picture on the Cezanne; not looked into](2027-01-01-cezanne-settlers-2-dos-no-picture.md)
+- [2027-01-01 Assault Rigs (3DCIF) ends in a black screen on the Cezanne: its menus need 400x300 at 16 bpp, which newer Radeons' BIOSes lack; five small 16 bpp sizes offered over 640x480 by the scaler, the game is playable on the t630 and the Cezanne; its own pictures have wrong colours, 5:5:5 on a 5:6:5 screen; not enlarged on the HD 5450](2027-01-01-assault-rigs-needs-400x300.md)
 - [2027-01-01 GeForce GT 630: DirectX 8's point sprites at half the speed since DirectX 9 is offered, 0.5 from 0.9 MSprites/s; made on the processor now](2027-01-01-gt630-dx8-point-sprites-slower.md)
 - [2027-01-01 GeForce GT 630: VSync=2 has no effect, the vsync-off bit does not reach the HAL's capability word; set aside](2027-01-01-gt630-vsync-off-has-no-effect.md)
 - [2027-01-01 Half-Life 2: Episode Two dies while loading (RTX 3080): the driver frees its copy of a render-target texture's record while it is still the target, and the next call reads it; fixed in the code every DirectX 8 and 9 card shares, no other card run; its owner's play owed](2027-01-01-episode-two-dies-while-loading.md)
