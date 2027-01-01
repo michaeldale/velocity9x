@@ -730,6 +730,25 @@ const V9X_HW16_DEVICE v9x_hsw_ult_gt1_device = {
     v9x_hsw_write_combine
 };
 
+/* Desktop GT1 (Celeron G1850) uses the same path as ULT GT1. */
+const V9X_HW16_DEVICE v9x_hsw_desktop_gt1_device = {
+    0x8086u, 0x0402u,
+    "Intel HD Graphics (Haswell Desktop GT1)",
+    "8086", "0402",
+    "haswell-rps-ddr3",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen75",
+    0,
+    v9x_hsw_fill_engine,
+    2u,
+    1u,
+    V9X_HSW_MAP_BYTES,
+    v9x_hsw_reserve_offset,
+    1u,
+    v9x_hsw_write_combine
+};
+
 /*
  * Ivy Bridge GT2 desktop on the same path. The heap layout is Haswell's:
  * i915 decodes 1082C0h the same way on Gen7 and Gen7.5

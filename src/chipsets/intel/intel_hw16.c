@@ -33,6 +33,7 @@ extern const V9X_HW16_DEVICE v9x_hsw_hd4600_device;
 extern const V9X_HW16_DEVICE v9x_hsw_hd4400_device;
 extern const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device;
 extern const V9X_HW16_DEVICE v9x_hsw_ult_gt1_device;
+extern const V9X_HW16_DEVICE v9x_hsw_desktop_gt1_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_mobile_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd2500_device;
@@ -67,6 +68,7 @@ static int v9x_intel_is_gen7(void)
            device == &v9x_hsw_hd4400_device ||
            device == &v9x_hsw_hd4600_mobile_device ||
            device == &v9x_hsw_ult_gt1_device ||
+           device == &v9x_hsw_desktop_gt1_device ||
            device == &v9x_ivb_hd4000_device ||
            device == &v9x_ivb_hd4000_mobile_device ||
            device == &v9x_ivb_hd2500_device ||
@@ -116,6 +118,7 @@ static const V9X_HW16_DEVICE * const v9x_intel_devices[] = {
     &v9x_hsw_hd4400_device,
     &v9x_hsw_hd4600_mobile_device,
     &v9x_hsw_ult_gt1_device,
+    &v9x_hsw_desktop_gt1_device,
     &v9x_ivb_hd4000_device,
     &v9x_ivb_hd4000_mobile_device,
     &v9x_ivb_hd2500_device,

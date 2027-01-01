@@ -24,6 +24,7 @@
 #define V9X_INTEL_HSW_HD4400_DEVICE 0x041eu
 #define V9X_INTEL_HSW_MOBILE_DEVICE 0x0416u
 #define V9X_INTEL_HSW_ULT_GT1_DEVICE 0x0a0eu
+#define V9X_INTEL_HSW_DESKTOP_GT1_DEVICE 0x0402u
 
 /* VBE 4F07h, BL=00h (set during vertical retrace not requested), CX=DX=0. */
 static void v9x_intel_vbe_display_origin(void);
@@ -43,7 +44,8 @@ void V9X_LEAF_FAR v9x_intel_after_mode_set(const V9X_HW16_DEVICE *device)
     if (device->device_id != V9X_INTEL_HSW_DESKTOP_DEVICE &&
         device->device_id != V9X_INTEL_HSW_HD4400_DEVICE &&
         device->device_id != V9X_INTEL_HSW_MOBILE_DEVICE &&
-        device->device_id != V9X_INTEL_HSW_ULT_GT1_DEVICE) {
+        device->device_id != V9X_INTEL_HSW_ULT_GT1_DEVICE &&
+        device->device_id != V9X_INTEL_HSW_DESKTOP_GT1_DEVICE) {
         return;
     }
     v9x_intel_vbe_display_origin();

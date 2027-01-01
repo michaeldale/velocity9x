@@ -4449,8 +4449,10 @@ BeginProc V9xMini_Hsw_Hdmi_Audio
     cli
     call    V9xMini_I9xx_Pool_Igd_Id
     ; The family's Haswell rows, one display engine: 0A0E (GitHub PR 90),
-    ; 0412, 0416, 041E.
+    ; 0402, 0412, 0416, 041E.
     cmp     eax, 00a0e8086h
+    je      short V9xMini_Hsw_Audio_Chip
+    cmp     eax, 004028086h
     je      short V9xMini_Hsw_Audio_Chip
     cmp     eax, 004128086h
     je      short V9xMini_Hsw_Audio_Chip
@@ -9266,7 +9268,7 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
     cmp     eax, 02e328086h
 Gm45RingKnownDevice:
     sete    V9xGm45RingTarget
-    ; The Haswell graphics rows: 0412 desktop, 0416 mobile, 041E, 0A0E. The
+    ; The Haswell graphics rows: 0402 and 0412 desktop, 0416 mobile, 041E, 0A0E. The
     ; desktop HD 4600's BIOS advertises pages its plane cannot reach just as
     ; the mobile one does (800x600x8: 62 extra pages, row 4200 shows row 104,
     ; docs\decisions\2026-12-16-dos-prs-57-58.md).
@@ -9275,6 +9277,8 @@ Gm45RingKnownDevice:
     cmp     eax, 04168086h
     je      short HswDosKnownDevice
     cmp     eax, 0a0e8086h
+    je      short HswDosKnownDevice
+    cmp     eax, 04028086h
     je      short HswDosKnownDevice
     cmp     eax, 041e8086h
 HswDosKnownDevice:

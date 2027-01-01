@@ -388,6 +388,9 @@
                 @{ DeviceId = '0A0E'
                    Name = 'Intel HD Graphics (Haswell ULT GT1)'
                    DeviceDesc = 'Velocity9x Intel HD Graphics (Haswell ULT GT1)' }
+                @{ DeviceId = '0402'
+                   Name = 'Intel HD Graphics (Haswell Desktop GT1)'
+                   DeviceDesc = 'Velocity9x Intel HD Graphics (Haswell Desktop GT1)' }
             )
         }
         @{
@@ -672,7 +675,7 @@
         Include = $false
         Folder = 'INTELGMA'
         Order = 4
-        HardwareIdHint = 'PCI 8086:27AE, 8086:27A2, 8086:2772, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0A0E, 8086:0162, 8086:0166, 8086:0152, 8086:0112, 8086:0122 or 8086:0126 exactly'
+        HardwareIdHint = 'PCI 8086:27AE, 8086:27A2, 8086:2772, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0A0E, 8086:0402, 8086:0162, 8086:0166, 8086:0152, 8086:0112, 8086:0122 or 8086:0126 exactly'
     }
 
     Vm = @{
