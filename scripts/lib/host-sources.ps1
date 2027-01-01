@@ -260,6 +260,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\soc15\gfx9_clear_state.c',
         # Cezanne DCN 2.1 flips: the address arithmetic, no I/O.
         'src\chipsets\ati\soc15\dcn21_scanout.c',
+        # The DCE Radeons' hardware pointer: image and position, no I/O.
+        'src\chipsets\ati\dce_cursor.c',
         # Cezanne 256 colours: the palette's number formats and layout, no I/O.
         'src\chipsets\ati\soc15\dcn21_palette.c',
         'src\chipsets\ati\soc15\cezanne_palette16.c',
@@ -597,6 +599,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_gfx9_cp.c',
         'tests\host\test_dcn21_scanout.c',
         'tests\host\test_dcn21_palette.c',
+        'tests\host\test_dce_cursor.c',
         'tests\host\test_cezanne_palette.c',
         'tests\host\test_dcn21_overlay.c',
         'tests\host\test_gfx9_zorder.c',

@@ -1,0 +1,111 @@
+desktop 1024 x 768 x 32, pointer control 04000111 address 000000F400300000 size 003F003F, second controllers 80400310 00003FFF
+B.......................................
+BB......................................
+BWB.....................................
+BWWB....................................
+BWWWB...................................
+BWWWWB..................................
+BWWWWWB.................................
+BWWWWWWB................................
+BWWWWWWWB...............................
+BWWWWWWWWB..............................
+BWWWWWBBBBB.............................
+BWWBWWB.................................
+BWB.BWWB................................
+BB..BWWB................................
+B....BWWB...............................
+.....BWWB...............................
+......BWWB..............................
+......BWWB..............................
+.......BB...............................
+........................................
+........................................
+........................................
+grey 00: a see-through pointer 00000000, none 00000000 equal; a white block by the pointer E902E902, drawn 16E916E9 DIFFERENT
+grey FF: a see-through pointer 53845384, none A2CDA2CD DIFFERENT; a white block by the pointer 53845384, drawn A2CDA2CD DIFFERENT
+grey 80: a see-through pointer 2A972A97, none 5B6D5B6D DIFFERENT; a white block by the pointer A191A191, drawn 51E351E3 DIFFERENT
+grey FC: a see-through pointer D1FAD1FA, none 9F2B9F2B DIFFERENT; a white block by the pointer FA1DFA1D, drawn 1A641A64 DIFFERENT
+grey C0: a see-through pointer FFDEFFDE, none B6D9B6D9 DIFFERENT; a white block by the pointer 45DA45DA, drawn 72667266 DIFFERENT
+one black dot at (0,0) of the pointer: 82478247, none D24ED24E, matches (0,0)
+one white dot at (0,0) of the pointer: F826F826, none D24ED24E, matches (0,0)
+one black dot at (8,10) of the pointer: 8B6C8B6C, none D24ED24E, matches
+one white dot at (8,10) of the pointer: 41604160, none D24ED24E, matches
+one white dot at (8,10) of the pointer: 41604160, none D24ED24E, matches
+arrow at (512,384): pointer 6AC3868A drawn 697E530A without F34B2C04 DIFFERENT
+arrow at (2,100): pointer 1EAC0D15 drawn 80BFBE82 without F34B2C04 DIFFERENT
+arrow at (100,1): pointer AC4445AB drawn 5E682F5D without F34B2C04 DIFFERENT
+arrow at (0,0): pointer 7FA8B923 drawn 56635E57 without F34B2C04 DIFFERENT
+arrow at (1019,120): pointer 6E6D3ACA drawn D97C29DF without F34B2C04 DIFFERENT
+arrow at (130,762): pointer 3F7EE031 drawn 0AA9D5E6 without F34B2C04 DIFFERENT
+text at (512,384): pointer 6AB10A21 drawn 86D6E646 without F34B2C04 DIFFERENT
+text at (2,100): pointer 942CBA70 drawn 38B516E9 without F34B2C04 DIFFERENT
+text at (100,1): pointer 057DF656 drawn DB21280A without F34B2C04 DIFFERENT
+text at (0,0): pointer 6DF76FE2 drawn 965C9449 without F34B2C04 DIFFERENT
+text at (1019,120): pointer 9350594E drawn 94DC5EC2 without F34B2C04 DIFFERENT
+text at (130,762): pointer C4731B3C drawn 7B5CA413 without F34B2C04 DIFFERENT
+text at (1023,767): pointer BE24616B drawn C09C1FD3 without F34B2C04 DIFFERENT
+wait at (512,384): pointer 3BB98C26 drawn A83B2976 without F34B2C04 DIFFERENT
+wait at (2,100): pointer CFF52007 drawn 30DD672F without F34B2C04 DIFFERENT
+wait at (100,1): pointer 68FEE1F6 drawn A78C1FD6 without F34B2C04 DIFFERENT
+wait at (0,0): pointer 3A053810 drawn 0F539170 without F34B2C04 DIFFERENT
+wait at (1019,120): pointer B80FB549 drawn 593656A0 without F34B2C04 DIFFERENT
+wait at (130,762): pointer 78472290 drawn E8F01E44 without F34B2C04 DIFFERENT
+wait at (1023,767): pointer 414DA7EC drawn 3AD8C4F7 without F34B2C04 DIFFERENT
+cross at (512,384): pointer B04FD0DF drawn D196B106 without F34B2C04 DIFFERENT
+cross at (2,100): pointer 270C0950 drawn 678F49D3 without F34B2C04 DIFFERENT
+cross at (100,1): pointer 057DF656 drawn 3A60C94B without F34B2C04 DIFFERENT
+cross at (0,0): pointer 6DF76FE2 drawn E320E135 without F34B2C04 DIFFERENT
+cross at (1019,120): pointer F84F3251 drawn E40C2E12 without F34B2C04 DIFFERENT
+cross at (130,762): pointer B5296A66 drawn 4E44910B without F34B2C04 DIFFERENT
+cross at (1023,767): pointer D3800CCF drawn 8CFD53B2 without F34B2C04 DIFFERENT
+size all at (512,384): pointer 94E658DC drawn F816A473 without F34B2C04 DIFFERENT
+size all at (2,100): pointer 07379EC4 drawn E3D39956 without F34B2C04 DIFFERENT
+size all at (100,1): pointer 057DF656 drawn FA7B8C70 without F34B2C04 DIFFERENT
+size all at (0,0): pointer 6DF76FE2 drawn 6289972F without F34B2C04 DIFFERENT
+size all at (1019,120): pointer F6CC0CFA drawn 4D1D8703 without F34B2C04 DIFFERENT
+size all at (130,762): pointer EE413363 drawn EE56B634 without F34B2C04 DIFFERENT
+size all at (1023,767): pointer 2E770EDC drawn 36AF940B without F34B2C04 DIFFERENT
+size nwse at (512,384): pointer E54A6407 drawn AB452A08 without F34B2C04 DIFFERENT
+size nwse at (2,100): pointer 0BC4008B drawn 8C9D7602 without F34B2C04 DIFFERENT
+size nwse at (100,1): pointer 68FEE1F6 drawn 9B34D4F9 without F34B2C04 DIFFERENT
+size nwse at (0,0): pointer 3A053810 drawn 88FCDE53 without F34B2C04 DIFFERENT
+size nwse at (1019,120): pointer B759B8CF drawn C2E3CD75 without F34B2C04 DIFFERENT
+size nwse at (130,762): pointer 4AABEA2A drawn AE647B36 without F34B2C04 DIFFERENT
+size nwse at (1023,767): pointer 12D4E0FE drawn 0C662AA4 without F34B2C04 DIFFERENT
+up arrow at (512,384): pointer 7AECABCB drawn A1F270D5 without F34B2C04 DIFFERENT
+up arrow at (2,100): pointer A55F1ED1 drawn 80E3665F without F34B2C04 DIFFERENT
+up arrow at (100,1): pointer 9AC6DF45 drawn B784924F without F34B2C04 DIFFERENT
+up arrow at (0,0): pointer 052E3042 drawn 0B5D44C9 without F34B2C04 DIFFERENT
+up arrow at (1019,120): pointer 2E28580B drawn FB6E5317 without F34B2C04 DIFFERENT
+up arrow at (130,762): pointer 5C22836D drawn FDC82287 without F34B2C04 DIFFERENT
+up arrow at (1023,767): pointer 755DA0F9 drawn 70CEAC8B without F34B2C04 DIFFERENT
+no at (512,384): pointer E9FE79C4 drawn 6A7E7FF2 without F34B2C04 DIFFERENT
+no at (2,100): pointer 8D66DF68 drawn 23CD00A9 without F34B2C04 DIFFERENT
+no at (100,1): pointer 4B115635 drawn 6D0B1144 without F34B2C04 DIFFERENT
+no at (0,0): pointer E026A366 drawn 68A17951 without F34B2C04 DIFFERENT
+no at (1019,120): pointer 9E57E7E4 drawn 4AAD331E without F34B2C04 DIFFERENT
+no at (130,762): pointer 85D5B6FB drawn 4EEE56C6 without F34B2C04 DIFFERENT
+no at (1023,767): pointer 25D3074C drawn 0CDDDB00 without F34B2C04 DIFFERENT
+black at (512,384): pointer 0506BD0F drawn CAE44FC8 without F34B2C04 DIFFERENT
+black at (2,100): pointer A041A1A1 drawn F039077C without F34B2C04 DIFFERENT
+black at (100,1): pointer F46E58F8 drawn E7998463 without F34B2C04 DIFFERENT
+black at (0,0): pointer 8C45273F drawn DFC70A9C without F34B2C04 DIFFERENT
+black at (1019,120): pointer 2F157602 drawn DA3798C8 without F34B2C04 DIFFERENT
+black at (130,762): pointer 9AEB4D81 drawn 50531AAB without F34B2C04 DIFFERENT
+black at (1023,767): pointer 051E2C04 drawn D72E2C04 without F34B2C04 DIFFERENT
+white at (512,384): pointer C28C7A85 drawn EBD46EF8 without F34B2C04 DIFFERENT
+white at (2,100): pointer 77C07620 drawn 98FB6FBE without F34B2C04 DIFFERENT
+white at (100,1): pointer 4188ED1E drawn 8C67EF9D without F34B2C04 DIFFERENT
+white at (0,0): pointer 34AD9FD7 drawn 45799022 without F34B2C04 DIFFERENT
+white at (1019,120): pointer B32FEA38 drawn B7B4F54B without F34B2C04 DIFFERENT
+white at (130,762): pointer 2495F3FF drawn FDEAB712 without F34B2C04 DIFFERENT
+white at (1023,767): pointer 9C88B592 drawn 39CAC2E0 without F34B2C04 DIFFERENT
+inverting at (512,384): pointer 3F24E106 drawn D99E07BC without F34B2C04 DIFFERENT
+inverting at (2,100): pointer 769D049B drawn C9DEBBD8 without F34B2C04 DIFFERENT
+inverting at (100,1): pointer E93BB602 drawn 3723681A without F34B2C04 DIFFERENT
+inverting at (0,0): pointer 82B4F294 drawn A0E2D0C2 without F34B2C04 DIFFERENT
+inverting at (1019,120): pointer 151C4C0B drawn E4A5BDB2 without F34B2C04 DIFFERENT
+inverting at (130,762): pointer 4D35927A drawn 5EF281BD without F34B2C04 DIFFERENT
+inverting at (1023,767): pointer 6ADDB592 drawn 1DAFC2E0 without F34B2C04 DIFFERENT
+1 of 77 places right, 0 without a pointer, control now 04000110
+RESULT DONE

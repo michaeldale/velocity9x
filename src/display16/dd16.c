@@ -328,7 +328,6 @@ static DWORD v9x_dd_fourcc16[3] = {
 #endif
 static V9X_DDHAL_DDPALETTECALLBACKS v9x_dd_palette_callbacks16;
 static V9X_VIDMEM v9x_dd_heap16[2];
-static V9X_DDHALMODEINFO v9x_dd_modes16[V9X_DD_MODE_COUNT];
 
 static void v9x_dd_copy(void FAR *destination, const void FAR *source,
                         WORD bytes)
@@ -434,13 +433,7 @@ extern WORD v9x_modes16_is_published(WORD index);
  * baseline one - so DirectDraw describes exactly the surface the DIB engine
  * draws. 8 bpp is palettized and carries none.
  *
- * Capacity is bounded: when more rows are published than the shared block
- * holds (QEMU publishes 46 against 32 slots), v9x_vbe_dd_subset chooses -
- * 640x480, 800x600 and 1024x768 at every depth, then the other 8/16-bpp
- * rows in table order, then the other 32 bpp rows by ascending area. The
- * active desktop row is then guaranteed a slot: if the subset cut it, it
- * replaces the last (lowest-priority) selection, because a DirectDraw list
- * without the mode the primary surface is in is useless to every caller.
+ * Every published row is offered: the shared block has room for the whole table.
  *
  * Every row's refresh is 0, "the default", as in the Win98 DDK's S3 sample
  * (src\display\mini\s3v\DDDRV.C), not the 60 Hz the inventory records. At
@@ -452,69 +445,24 @@ extern WORD v9x_modes16_is_published(WORD index);
  * inferred, not measured: with an explicit rate DirectDraw appears to judge
  * the mode's implied line rate against the monitor.
  */
+typedef char v9x_dd_every_mode_fits[
+    V9X_DD_MODE_COUNT >= V9X_MODE_TABLE_MAX ? 1 : -1];
+
 static void v9x_dd_fill_modes(V9X_DD_SHARED FAR *shared)
 {
-    /* Static, not stack: 64 words is more than the Win16 stack owes us. */
-    static v9x_u16 chosen_rows[V9X_MODE_TABLE_MAX];
     WORD chosen;
     WORD index;
-    WORD active_width;
-    WORD active_height;
-    WORD active_bpp;
-    WORD active_pitch;
-    WORD have_active;
 
     chosen = 0u;
-    for (index = 0u; index < v9x_runtime_count &&
-                     chosen < (WORD)V9X_MODE_TABLE_MAX; ++index) {
-        if (v9x_modes16_is_published(index) != 0u) {
-            chosen_rows[chosen++] = index;
+    for (index = 0u; index < v9x_runtime_count; ++index) {
+        const V9X_HW16_MODE *source = &v9x_runtime_modes[index];
+        const struct v9x_mode_masks *layout = &v9x_runtime_masks[index];
+        V9X_DDHALMODEINFO FAR *mode = &shared->modes[chosen];
+
+        if (v9x_modes16_is_published(index) == 0u) {
+            continue;
         }
-    }
-    if (chosen > (WORD)V9X_DD_MODE_COUNT) {
-        chosen = v9x_vbe_dd_subset(v9x_runtime_modes, v9x_runtime_count,
-                                   v9x_runtime_publication, chosen_rows,
-                                   (v9x_u16)V9X_DD_MODE_COUNT);
-    }
-
-    /* The active desktop row must be present. v9x_dd_active_mode is gated on
-     * an enabled PDEVICE; before the first Enable there is no desktop row to
-     * guarantee and the ordinary selection stands. */
-    have_active = v9x_dd_active_mode(&active_width, &active_height,
-                                     &active_bpp, &active_pitch);
-    if (have_active != 0u && chosen != 0u) {
-        WORD present = 0u;
-
-        for (index = 0u; index < chosen; ++index) {
-            const V9X_HW16_MODE *row = &v9x_runtime_modes[chosen_rows[index]];
-
-            if (row->width == active_width && row->height == active_height &&
-                row->bits_per_pixel == active_bpp) {
-                present = 1u;
-                break;
-            }
-        }
-        if (present == 0u) {
-            for (index = 0u; index < v9x_runtime_count; ++index) {
-                const V9X_HW16_MODE *row = &v9x_runtime_modes[index];
-
-                if (v9x_modes16_is_published(index) != 0u &&
-                    row->width == active_width &&
-                    row->height == active_height &&
-                    row->bits_per_pixel == active_bpp) {
-                    chosen_rows[chosen - 1u] = index;
-                    break;
-                }
-            }
-        }
-    }
-
-    for (index = 0u; index < chosen; ++index) {
-        const V9X_HW16_MODE *source = &v9x_runtime_modes[chosen_rows[index]];
-        const struct v9x_mode_masks *layout =
-            &v9x_runtime_masks[chosen_rows[index]];
-        V9X_DDHALMODEINFO FAR *mode = &shared->modes[index];
-
+        ++chosen;
         mode->dwWidth = (DWORD)source->width;
         mode->dwHeight = (DWORD)source->height;
         mode->lPitch = (LONG)(DWORD)source->pitch;
@@ -616,6 +564,11 @@ static void v9x_dd_publish_engine_stamp(DWORD engine_type, DWORD engine_caps,
 #ifdef V9X_CONVERT_16BPP
 DWORD v9x_dd_heap_start = 0ul;
 #define V9X_DD_HEAP_START v9x_dd_heap_start
+#elif defined(V9X_DCE_CURSOR)
+/* Behind the hardware pointer's image (dce_cursor16.c). */
+extern DWORD V9X_LEAF_FAR v9x_pointer_heap_start(DWORD visible);
+static DWORD v9x_dd_heap_behind;
+#define V9X_DD_HEAP_START v9x_dd_heap_behind
 #else
 #define V9X_DD_HEAP_START shared->fb.visible_bytes
 #endif
@@ -879,6 +832,9 @@ static void v9x_dd_refresh_framebuffer(void)
     shared->fb.visible_bytes = (DWORD)pitch * (DWORD)height;
 #ifdef V9X_CONVERT_16BPP
     v9x_dd_heap_start = shared->fb.visible_bytes;
+#endif
+#ifdef V9X_DCE_CURSOR
+    v9x_dd_heap_behind = v9x_pointer_heap_start(shared->fb.visible_bytes);
 #endif
     if (v9x_hw16.reserve_video_memory != 0) {
         shared->fb.vram_bytes = v9x_hw16.reserve_video_memory(
@@ -1197,7 +1153,6 @@ static void v9x_dd_refresh_info(void)
 WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
 {
     WORD result;
-    WORD index;
 
     if (v9x_dd_set_info == 0) {
         v9x_dd_trace("setinfo-callback-missing");
@@ -1207,9 +1162,8 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         return 0u;
     }
     v9x_dd_trace_event(V9X_TRACE_DD16_CREATEOBJECT, (DWORD)reset);
-    /* Refill on every driver-object refresh, not just at allocation: a live
-     * mode switch can move the desktop onto a row the previous subset cut,
-     * and the fill is what guarantees the active row a slot. */
+    /* Refill on every driver-object refresh, not just at allocation, so the
+     * list is what the display driver publishes now. */
     v9x_dd_fill_modes(v9x_dd_shared);
     v9x_dd_refresh_framebuffer();
     v9x_dd_refresh_info();
@@ -1220,8 +1174,9 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         return 0u;
     }
     /* DDRAW16 retains these 16:16 tables after SetInfo. Keep them in the
-     * display driver's DGROUP exactly like the Windows 98 S3 sample; the
-     * separately allocated shared selector remains only 16/32-bit state. */
+     * display driver's DGROUP like the Windows 98 S3 sample, but for the
+     * execute-buffer table and the mode list: the shared block's selector
+     * lives as long as the driver. */
     v9x_dd_copy(&v9x_dd_info16, &v9x_dd_shared->info,
                 sizeof(v9x_dd_info16));
     v9x_dd_copy(&v9x_dd_callbacks16, &v9x_dd_shared->dd_callbacks,
@@ -1234,10 +1189,6 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
                 sizeof(v9x_dd_palette_callbacks16));
     v9x_dd_copy(&v9x_dd_heap16[0], &v9x_dd_shared->heaps[0],
                 sizeof(v9x_dd_heap16));
-    for (index = 0u; index < (WORD)v9x_dd_shared->mode_count; ++index) {
-        v9x_dd_copy(&v9x_dd_modes16[index], &v9x_dd_shared->modes[index],
-                    sizeof(v9x_dd_modes16[index]));
-    }
     v9x_dd_info16.lpDDCallbacks = &v9x_dd_callbacks16;
     v9x_dd_info16.lpDDSurfaceCallbacks = &v9x_dd_surface_callbacks16;
     v9x_dd_info16.lpDDPaletteCallbacks = &v9x_dd_palette_callbacks16;
@@ -1258,7 +1209,9 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
     }
 #endif
     v9x_dd_info16.vmiData.pvmList = &v9x_dd_heap16[0];
-    v9x_dd_info16.lpModeInfo = &v9x_dd_modes16[0];
+    /* The mode list in place, as the execute-buffer table above: a copy of
+     * all 64 rows put intel-gma's DGROUP over its budget. */
+    v9x_dd_info16.lpModeInfo = &v9x_dd_shared->modes[0];
     v9x_dd_info16.hInstance =
         (DWORD)SELECTOROF((LPVOID)&v9x_dd_info16);
 

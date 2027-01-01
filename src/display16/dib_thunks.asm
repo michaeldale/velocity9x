@@ -242,9 +242,17 @@ SetCursor PROC FAR
     mov bp,sp
     push dword ptr [bp+6]
     call V9XSHADOWBEFORESETCURSOR
+IFDEF V9X_DCE_CURSOR
+    ; What it leaves for the DIB Engine to draw, in DX:AX (shadow16.h).
+    push dx
+    push ax
+    mov ax,DGROUP
+    mov es,ax
+ELSE
     mov ax,DGROUP
     mov es,ax
     push dword ptr [bp+6]
+ENDIF
     push dword ptr es:_v9x_driver_pdevice
     call DIB_SetCursorExt
     push dword ptr [bp+6]

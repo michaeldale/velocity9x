@@ -999,24 +999,14 @@ static const struct qemu_row qemu_stdvga[] = {
 #define QEMU_STDVGA_COUNT \
     ((v9x_u16)(sizeof(qemu_stdvga) / sizeof(qemu_stdvga[0])))
 
-/* V9X_DD_MODE_COUNT, mirrored rather than included: it lives in
- * include\velocity9x\win9x_ddraw_abi.h, which is a Windows-facing header the
- * host suite deliberately stays out of. The build checks assert the ABI's own
- * value; what this pins is the arithmetic that value forces on this list. */
-#define QEMU_DD_SLOTS ((v9x_u16)32u)
-
 static void test_qemu_stdvga_list(void)
 {
     struct v9x_vbe_scan_entry scanned[QEMU_STDVGA_COUNT];
     V9X_HW16_MODE table[V9X_MODE_TABLE_MAX];
     struct v9x_mode_masks masks[V9X_MODE_TABLE_MAX];
-    v9x_u16 indices[QEMU_DD_SLOTS];
     v9x_u16 count;
-    v9x_u16 chosen;
     v9x_u16 dropped = 0xffffu;
     v9x_u16 index;
-    v9x_u16 low_depth;
-    v9x_u16 desktop_1024x768x32;
 
     for (index = 0u; index < QEMU_STDVGA_COUNT; ++index) {
         make_entry(&scanned[index], qemu_stdvga[index].mode,
@@ -1063,36 +1053,6 @@ static void test_qemu_stdvga_list(void)
         MODECHECK(table[index].bits_per_pixel != 24u);
         MODECHECK(table[index].bits_per_pixel != 15u);
     }
-
-    /*
-     * DirectDraw now has to choose, which on this target it has never had to
-     * do in a test before: 48 rows into 32 slots.
-     */
-    chosen = v9x_vbe_dd_subset(table, count, 0, indices, QEMU_DD_SLOTS);
-    MODECHECK(chosen == QEMU_DD_SLOTS);
-
-    low_depth = 0u;
-    desktop_1024x768x32 = 0u;
-    for (index = 0u; index < chosen; ++index) {
-        const V9X_HW16_MODE *row = &table[indices[index]];
-        if (row->bits_per_pixel == 8u || row->bits_per_pixel == 16u) {
-            ++low_depth;
-        }
-        if (row->width == 1024u && row->height == 768u &&
-            row->bits_per_pixel == 32u) {
-            desktop_1024x768x32 = 1u;
-        }
-    }
-    /* Twenty-eight 8- and 16-bpp rows take priority, leaving four slots. */
-    MODECHECK(low_depth == 28u);
-    /*
-     * Smallest-first alone cut an ordinary 1024x768x32 desktop here, because
-     * four smaller high-colour modes came first. The standard resolutions
-     * now come first at every depth (test_dd_subset_standard_modes_first),
-     * so it is kept. dd16.c still substitutes the active row for a desktop
-     * outside them, such as 1280x1024x32.
-     */
-    MODECHECK(desktop_1024x768x32 == 1u);
 }
 
 /* More accepted modes than the table can hold: keep what fits, count the rest,
@@ -1135,100 +1095,6 @@ static void test_overflow_is_bounded(void)
                                        V9X_MODE_TABLE_MAX, 0) == 0u);
     MODECHECK(v9x_vbe_build_mode_table(baseline_seven, BASELINE_SEVEN_COUNT,
                                        0, 0u, 0ul, table, masks, 0u, 0) == 0u);
-}
-
-/*
- * The DirectDraw subset. The shared block holds fewer rows than the table can,
- * so the choice of which to publish is policy and gets asserted.
- */
-static void test_dd_subset(void)
-{
-    V9X_HW16_MODE table[10];
-    v9x_u16 indices[10];
-    v9x_u16 chosen;
-    v9x_u16 index;
-
-    memset(table, 0, sizeof(table));
-    /* Three 8/16-bpp rows and four high-colour ones in deliberately
-     * non-ascending area order. */
-    table[0].width =  640u; table[0].height = 480u; table[0].bits_per_pixel =  8u;
-    table[1].width = 1024u; table[1].height = 768u; table[1].bits_per_pixel = 16u;
-    table[2].width =  800u; table[2].height = 600u; table[2].bits_per_pixel = 16u;
-    table[3].width = 1280u; table[3].height = 1024u; table[3].bits_per_pixel = 32u;
-    table[4].width =  640u; table[4].height = 480u; table[4].bits_per_pixel = 32u;
-    table[5].width = 1024u; table[5].height = 768u; table[5].bits_per_pixel = 24u;
-    table[6].width =  800u; table[6].height = 600u; table[6].bits_per_pixel = 32u;
-
-    chosen = v9x_vbe_dd_subset(table, 7u, 0, indices, 10u);
-    MODECHECK(chosen == 7u);
-    /* 640x480, 800x600 and 1024x768 at every depth first, in table order. */
-    MODECHECK(indices[0] == 0u);
-    MODECHECK(indices[1] == 1u);
-    MODECHECK(indices[2] == 2u);
-    MODECHECK(indices[3] == 4u);
-    MODECHECK(indices[4] == 5u);
-    MODECHECK(indices[5] == 6u);
-    /* Then the rest of high colour by ascending area: 1280x1024. */
-    MODECHECK(indices[6] == 3u);
-
-    /* Truncation keeps the standard resolutions. */
-    chosen = v9x_vbe_dd_subset(table, 7u, 0, indices, 5u);
-    MODECHECK(chosen == 5u);
-    MODECHECK(indices[3] == 4u);
-    MODECHECK(indices[4] == 5u);
-    for (index = 0u; index < chosen; ++index) {
-        MODECHECK(indices[index] != 3u); /* the largest was cut */
-    }
-
-    MODECHECK(v9x_vbe_dd_subset(table, 7u, 0, indices, 0u) == 0u);
-    MODECHECK(v9x_vbe_dd_subset(0, 7u, 0, indices, 10u) == 0u);
-}
-
-/*
- * M-BXMFA8's HD 5450 BIOS publishes 40 rows against 32 slots. Smallest-first
- * high colour kept 320x200 to 720x400 at 32 bpp and cut 640x480x32, and on a
- * 1024x768x32 desktop dd16.c's active-row rule then took the last slot -
- * 640x480x32 - so V9XD32's SetDisplayMode(640, 480, 32) failed (boot 43,
- * docs\decisions\2026-10-29-cedar-dd-mode-subset.md). The resolutions
- * programs ask for come first, at every depth.
- */
-static void test_dd_subset_standard_modes_first(void)
-{
-    V9X_HW16_MODE table[11];
-    v9x_u16 indices[11];
-    v9x_u16 chosen;
-    v9x_u16 index;
-    v9x_u16 found;
-
-    memset(table, 0, sizeof(table));
-    table[0].width =  640u; table[0].height = 480u; table[0].bits_per_pixel =  8u;
-    table[1].width =  800u; table[1].height = 600u; table[1].bits_per_pixel =  8u;
-    table[2].width = 1024u; table[2].height = 768u; table[2].bits_per_pixel =  8u;
-    table[3].width =  640u; table[3].height = 480u; table[3].bits_per_pixel = 16u;
-    table[4].width = 1600u; table[4].height = 1200u; table[4].bits_per_pixel = 16u;
-    table[5].width =  320u; table[5].height = 200u; table[5].bits_per_pixel = 32u;
-    table[6].width =  320u; table[6].height = 240u; table[6].bits_per_pixel = 32u;
-    table[7].width =  512u; table[7].height = 384u; table[7].bits_per_pixel = 32u;
-    table[8].width =  640u; table[8].height = 480u; table[8].bits_per_pixel = 32u;
-    table[9].width =  800u; table[9].height = 600u; table[9].bits_per_pixel = 32u;
-    table[10].width = 1024u; table[10].height = 768u; table[10].bits_per_pixel = 32u;
-
-    chosen = v9x_vbe_dd_subset(table, 11u, 0, indices, 8u);
-    MODECHECK(chosen == 8u);
-    /* The three standard resolutions at 32 bpp, and the 1600x1200x16 row
-     * after them; the small high-colour rows are what the cut takes. */
-    for (found = 0u, index = 0u; index < chosen; ++index) {
-        if (indices[index] == 8u || indices[index] == 9u ||
-            indices[index] == 10u || indices[index] == 4u) {
-            ++found;
-        }
-        MODECHECK(indices[index] != 5u && indices[index] != 6u &&
-                  indices[index] != 7u);
-    }
-    MODECHECK(found == 4u);
-    /* The last pick, which dd16.c's active row replaces, is never a
-     * standard resolution while anything else was chosen. */
-    MODECHECK(indices[chosen - 1u] == 4u);
 }
 
 static void test_masks_to_bits(void)
@@ -1812,44 +1678,6 @@ static void test_publish_fallback_rules(void)
     MODECHECK(publication[0] == V9X_MODE_PUB_PUBLISHED);
 }
 
-/* The DirectDraw subset never selects a hidden row: its list is a subset of
- * GDI's *published* list by construction. */
-static void test_dd_subset_publication(void)
-{
-    struct v9x_vbe_scan_entry scanned[2];
-    V9X_HW16_MODE table[V9X_MODE_TABLE_MAX];
-    struct v9x_mode_masks masks[V9X_MODE_TABLE_MAX];
-    v9x_u8 publication[V9X_MODE_TABLE_MAX];
-    v9x_u16 indices[V9X_MODE_TABLE_MAX];
-    v9x_u16 first = 0u;
-    v9x_u16 count;
-    v9x_u16 chosen;
-    v9x_u16 index;
-
-    /* Only two baseline geometries survive the scan. */
-    make_entry(&scanned[0], 0x0101u, 640u, 480u, 8u, 640u);
-    make_entry(&scanned[1], 0x0111u, 640u, 480u, 16u, 1280u);
-    count = v9x_vbe_build_mode_table(baseline_seven, BASELINE_SEVEN_COUNT,
-                                     scanned, 2u, 0ul,
-                                     table, masks, V9X_MODE_TABLE_MAX, 0);
-    (void)v9x_vbe_publish_rows(table, count, BASELINE_SEVEN_COUNT,
-                               scanned, 2u, 0ul, 0u, V9X_TRUE,
-                               publication, &first);
-
-    chosen = v9x_vbe_dd_subset(table, count, publication, indices,
-                               V9X_MODE_TABLE_MAX);
-    MODECHECK(chosen == 2u);
-    for (index = 0u; index < chosen; ++index) {
-        MODECHECK((publication[indices[index]] &
-                   V9X_MODE_PUB_PUBLISHED) != 0u);
-    }
-
-    /* Null publication keeps the pre-publication behaviour: every row. */
-    chosen = v9x_vbe_dd_subset(table, count, 0, indices,
-                               V9X_MODE_TABLE_MAX);
-    MODECHECK(chosen == count);
-}
-
 unsigned int v9x_run_vbe_modes_tests(void)
 {
     modes_failures = 0u;
@@ -1863,7 +1691,6 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_gma950_survey();
     test_qemu_stdvga_list();
     test_overflow_is_bounded();
-    test_dd_subset();
     test_masks_to_bits();
     test_admit_reasons();
     test_build_ex_reasons_and_distrust();
@@ -1873,8 +1700,6 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_scan_may_append();
     test_publish_hides_contradicted_baseline();
     test_publish_fallback_rules();
-    test_dd_subset_publication();
-    test_dd_subset_standard_modes_first();
     test_555_mode_pairs();
     test_555_sibling_from_scan();
     test_555_masks();

@@ -289,11 +289,11 @@ draws the pointer, not only on the new ones.
 
 **No flips.** A program that puts its picture over the page on screen, unclipped, wipes the pointer
 out, and nothing draws it again until the mouse moves. That is so at both depths and
-is no part of the fix. Which of the two Anno 1602 does is not known; nor has it run on the fix.
+is no part of the fix. On M-VEYK4N, `07b61abbe`, every fault column for flips is 0 at both depths, and
+Anno 1602 still flickers: so it does not flip. That fault has
+[its own record](2026-12-31-software-pointer-lost-or-copied-by-directdraw.md).
 
 ## Next
 
-- Whether Anno 1602 flips, and its pointer on the fix.
-- The pointer over a program that copies onto the page shown.
 
 - FS98 on the fixes.

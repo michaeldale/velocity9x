@@ -666,41 +666,6 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     return published;
 }
 
-/*
- * A row's sort key for DirectDraw's list, lowest first. The top byte is the
- * rank:
- * - 0: 640x480, 800x600 and 1024x768, the resolutions programs ask for, at
- *   any depth. Ranked by area alone, the HD 5450's 40 rows kept 320x200x32
- *   and cut 640x480x32 (M-BXMFA8, boot 43).
- * - 1: the other 8 and 16 bpp rows.
- * - 2: the other 24 and 32 bpp rows.
- * Ranks 0 and 1 then keep table order, rank 2 ascending pixel area (under
- * 2^24 for any VBE mode). Another depth, or a row not published, is never
- * chosen.
- */
-#define V9X_VBE_DD_KEY_NEVER 0xfffffffful
-
-static v9x_u32 v9x_vbe_dd_key(const V9X_HW16_MODE *row,
-                              const v9x_u8 *publication, v9x_u16 index)
-{
-    v9x_u16 bpp = row->bits_per_pixel;
-
-    if ((publication != 0 &&
-         (publication[index] & V9X_MODE_PUB_PUBLISHED) == 0u) ||
-        (bpp != 8u && bpp != 16u && bpp != 24u && bpp != 32u)) {
-        return V9X_VBE_DD_KEY_NEVER;
-    }
-    if ((row->width == 640u && row->height == 480u) ||
-        (row->width == 800u && row->height == 600u) ||
-        (row->width == 1024u && row->height == 768u)) {
-        return (v9x_u32)index;
-    }
-    if (bpp <= 16u) {
-        return 0x01000000ul | index;
-    }
-    return 0x02000000ul | V9X_LEAF_MUL16(row->width, row->height);
-}
-
 v9x_u16 V9X_LEAF_FAR v9x_vbe_display_pick(v9x_u16 edid_width,
                                           v9x_u16 edid_height,
                                           v9x_u16 panel_width,
@@ -949,48 +914,3 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_panel_rows(V9X_HW16_MODE *table,
     return count;
 }
 #endif /* panel rows */
-
-v9x_u16 V9X_LEAF_FAR v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
-                          const v9x_u8 *publication,
-                          v9x_u16 *indices, v9x_u16 capacity)
-{
-    v9x_u16 chosen = 0u;
-    v9x_u16 index;
-
-    if (table == 0 || indices == 0 || capacity == 0u) {
-        return 0u;
-    }
-
-    /*
-     * Each pass takes the lowest key not yet chosen. One selection loop
-     * rather than a loop per rank: the intel-gma driver's _TEXT had 27 bytes
-     * spare. Rank 0 comes first so that dd16.c's active-row rule, which
-     * replaces the last pick, can never evict a standard resolution while
-     * anything else was chosen.
-     */
-    while (chosen < capacity) {
-        v9x_u16 best = count;
-        v9x_u32 best_key = V9X_VBE_DD_KEY_NEVER;
-
-        for (index = 0u; index < count; ++index) {
-            v9x_u32 key = v9x_vbe_dd_key(&table[index], publication, index);
-            v9x_u16 seen;
-
-            if (key >= best_key) {
-                continue;
-            }
-            for (seen = 0u; seen < chosen && indices[seen] != index; ++seen) {
-            }
-            if (seen < chosen) {
-                continue;
-            }
-            best = index;
-            best_key = key;
-        }
-        if (best == count) {
-            break;
-        }
-        indices[chosen++] = best;
-    }
-    return chosen;
-}
