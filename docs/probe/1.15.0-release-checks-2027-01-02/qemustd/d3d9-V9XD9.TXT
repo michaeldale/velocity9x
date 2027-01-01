@@ -1,0 +1,3 @@
+[V9xD3d9]Build=d26b741fe
+Stage=direct3dcreate9
+Result=NO-D3D9

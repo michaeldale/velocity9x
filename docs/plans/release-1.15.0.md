@@ -1,5 +1,7 @@
 # Release 1.15.0: what is in, what waits, what is owed
 
+**2027-01-02:** frozen at `d26b741fe`, gate passed, [checks](../decisions/2027-01-02-1.15.0-release-checks.md) done. `m92-shaders` stays out.
+
 Started 2027-01-01, as GitLab's main stood at `dce4eb70b`. Rolling: strike a
 line when it is done. What users read is `CHANGELOG.md`; this page is for
 whoever makes the release. The steps are `docs/RELEASING.md`.
