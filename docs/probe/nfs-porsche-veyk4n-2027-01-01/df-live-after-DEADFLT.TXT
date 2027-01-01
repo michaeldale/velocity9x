@@ -1,0 +1,4 @@
+/live: DirectDrawCreate 00000000
+surface 00000000, the HAL is at B0400000
+filter 00401053, the fault will be near 00401098
+the program's filter was called, time 1, for C0000005 at 00401098

@@ -1,6 +1,6 @@
 # The HAL's crash recorder calls a program's dead exception filter, and loops
 
-Date: 2027-01-01. Status: open; read from one crash, no fix written.
+Date: 2027-01-01. Status: fixed in `4982c4a13`, measured on the HP t630; the game not run with it.
 
 ## Reported
 
@@ -30,5 +30,18 @@ crashes is unknown, and so is whether the driver has a part in it.
 
 Ask `IsBadCodePtr` before the call, and when a fault comes while the filter is already at work in that
 thread, record nothing and pass it on. Then have the owner reproduce it.
+
+## Fixed (2027-01-01)
+
+`DEADFLT` (`deadflt.c`) loads the HAL, sets a filter and reads address 10h. On the t630:
+
+| The program's filter | Before | `4982c4a13` |
+|---|---|---|
+| none | right fault, one context | the same |
+| there | called once, right fault | the same |
+| its memory freed | never ended; the report named the filter's address | ends; right fault, one context |
+
+The release checks change no verdict there. The owner has not reproduced the game's crash with it yet, so
+that one stays unexplained.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).
