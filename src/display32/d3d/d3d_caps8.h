@@ -70,6 +70,14 @@
  * Texture caps: DX8's MIPMAP where the filters name any mip filter.
  * Raster: DX8 has no ROP2, XOR, SUBPIXEL, SUBPIXELX, STIPPLE, the
  * antialias sort bits or TRANSLUCENTSORTINDEPENDENT.
+ * DITHER is claimed for every engine, dithering or not. The DirectX 9
+ * runtime refuses ValidateDevice with E_FAIL, before the driver is asked,
+ * while D3DRS_DITHERENABLE is on and the bit is missing (the code of
+ * d3d9.dll 4.09.00.0904). D3DX validates each technique of an effect that
+ * way, and F.E.A.R., which leaves the state on, then has nothing to draw
+ * its walls with. The state asks for a better picture on a 16-bit target
+ * and changes nothing on a 32-bit one, so what an engine that ignores it
+ * draws is the undithered picture it drew before.
  * Misc: DX8 has no MASKPLANES or CONFORMANT.
  */
 v9x_u32 v9x_d3d_caps8_filter(v9x_u32 dx7);

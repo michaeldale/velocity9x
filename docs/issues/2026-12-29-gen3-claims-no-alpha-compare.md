@@ -4,7 +4,11 @@ Date: 2026-12-29. Measured on the GMA 950 netbook (W9QI2BE2), Windows 98 SE,
 driver 1.14.0 unreleased (`V9XHAL.DLL` CRC32 `ECDF87D4`), dispbench 9d72711.
 
 Status: open. The missing claim is certain. That it is what makes
-`ValidateDevice` fail is inferred; setting the field would settle it.
+`ValidateDevice` fail was inferred; the code of `d3d9.dll` confirms it (2027-01-01):
+with the alpha test on, the runtime looks `D3DRS_ALPHAFUNC` up in `AlphaCmpCaps` and
+returns E_FAIL itself when it is not there
+([the same rule for dithering](2027-01-01-fear-black-rooms.md)). Setting the field has not
+been tried.
 
 ## Measured
 

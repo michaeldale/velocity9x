@@ -98,8 +98,12 @@ build identifier so exact guest-tested binaries remain traceable.
   Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
 - **DirectX 8 and 9, every card: a draw under a pixel shader is no longer called
   impossible for what the texture stages were left at.** Programs that ask first
-  (`ValidateDevice`) may leave such things out. It is likely what made F.E.A.R.'s rooms
-  black, which has not been checked in the game yet
+  (`ValidateDevice`) may leave such things out
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
+  lamps. The driver did not say it accepts dithering, and Direct3D then refused every
+  material the game checked with dithering on. Seen right on an RTX 3080, where the scene
+  after the briefing is still very slow; no other card tried
   ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
 - **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.

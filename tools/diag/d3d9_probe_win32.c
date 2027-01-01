@@ -11354,6 +11354,175 @@ static DWORD d9_hw9_scenes(D9_OBJECT *device,
 }
 
 /*
+ * Technique9: ID3DXEffect::ValidateTechnique's calls in their order, as
+ * d3dx9_27.dll makes them (read from its code, 2027-01-01): a layout of a
+ * position and eight coordinate sets; a state block of that layout with no
+ * shaders; the block captured; then each pass's own shaders and
+ * ValidateDevice. A vertex shader that reads a normal or a tangent meets a
+ * layout without one, and the answer must be one pass all the same:
+ * F.E.A.R. gives a material whose technique is refused nothing to draw
+ * with. On a software, a hardware and a mixed device, which is the game's.
+ */
+#define D9_TECHNIQUE_ROWS 6u
+#define DEV9_BEGIN_STATE_BLOCK 60
+#define DEV9_END_STATE_BLOCK 61
+#define D9_BLOCK_CAPTURE 4
+#define D9_BLOCK_APPLY 5
+#define D9_CREATE_MIXED_VP 0x00000080ul
+
+static int d9_technique9(D9_OBJECT *d3d, HWND window,
+                         const D9_PRESENT *present)
+{
+    /* Each shader's inputs after the position, D3DDECLUSAGE | index << 16. */
+    static const DWORD inputs[D9_TECHNIQUE_ROWS][5] = {
+        { 1ul, 5ul, 0ul, 0ul, 0ul },                   /* a coordinate set */
+        { 1ul, 3ul, 0ul, 0ul, 0ul },                   /* normal */
+        { 4ul, 5ul, 3ul, 6ul, 7ul },                   /* and tangent, binormal */
+        { 2ul, 1ul, 2ul, 0ul, 0ul },                   /* weights, indices */
+        { 1ul, 10ul, 0ul, 0ul, 0ul },                  /* colour */
+        { 4ul, 5ul, 0x10005ul, 0x20005ul, 0x70005ul }  /* four sets */
+    };
+    static const DWORD kinds[3] = {
+        D9_CREATE_SOFTWARE_VP, D9_CREATE_HARDWARE_VP, D9_CREATE_MIXED_VP
+    };
+    static const char *const names[3] = { "Sw", "Hw", "Mixed" };
+    DWORD kind;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Technique9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "technique9");
+    for (kind = 0ul; kind < 3ul; ++kind) {
+        D9_PRESENT own = *present;
+        D9_OBJECT *device = 0;
+        D9_OBJECT *layout = 0;
+        D9_OBJECT *ps = 0;
+        WORD elements[40];
+        DWORD version;
+        DWORD row;
+        char key[48];
+        HRESULT hr;
+        UINT i;
+
+        hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+            d3d, 0u, D9_DEVTYPE_HAL, window, kinds[kind], &own, &device);
+        if (hr != 0 || device == 0) {
+            wsprintfA(key, "Technique9%sDeviceHr", names[kind]);
+            d9_hx(key, (DWORD)hr);
+            continue;
+        }
+        for (i = 0u; i < 9u; ++i) {
+            elements[i * 4u] = 0u;
+            elements[i * 4u + 1u] =
+                (WORD)(i == 0u ? 0u : 12u + (i - 1u) * 16u);
+            elements[i * 4u + 2u] = (WORD)(i == 0u ? 2u : 3u);
+            elements[i * 4u + 3u] =
+                (WORD)(i == 0u ? 0u : 5u | ((i - 1u) << 8));
+        }
+        elements[36] = 0xffu;
+        elements[37] = 0u;
+        elements[38] = 17u;
+        elements[39] = 0u;
+        (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+            device, (const DWORD *)elements, &layout);
+        (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_constant, &ps);
+        /* D3DRS_DITHERENABLE, as F.E.A.R. leaves it: the runtime refuses
+         * every technique under it, E_FAIL, for a card that does not claim
+         * D3DPRASTERCAPS_DITHER, and the driver is not asked. */
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, 26ul, 1ul);
+        for (version = 0ul; version < 2ul; ++version) {
+            for (row = 0ul; row < D9_TECHNIQUE_ROWS; ++row) {
+                DWORD code[40];
+                D9_OBJECT *vs = 0;
+                D9_OBJECT *block = 0;
+                DWORD passes = 0ul;
+                DWORD n = 0ul;
+                DWORD r;
+                HRESULT block_hr;
+
+                /* vs_1_1 or vs_2_0: dcl the position and the inputs; mov
+                 * oPos, v0; mov oT0, v1 and so on. A 2.0 instruction says
+                 * its length. */
+                code[n++] = version == 0ul ? 0xfffe0101ul : 0xfffe0200ul;
+                for (r = 0ul; r <= inputs[row][0]; ++r) {
+                    code[n++] = version == 0ul ? 0x0000001ful : 0x0200001ful;
+                    code[n++] = 0x80000000ul |
+                                (r == 0ul ? 0ul : inputs[row][r]);
+                    code[n++] = 0x900f0000ul | r;
+                }
+                for (r = 0ul; r <= inputs[row][0]; ++r) {
+                    code[n++] = version == 0ul ? 0x00000001ul : 0x02000001ul;
+                    code[n++] = r == 0ul ? 0xc00f0000ul
+                                         : 0xe00f0000ul | (r - 1ul);
+                    code[n++] = 0x90e40000ul | r;
+                }
+                code[n++] = 0x0000fffful;
+                hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+                    device, code, &vs);
+                if (hr != 0 || vs == 0) {
+                    wsprintfA(key, "Technique9%sVs%lu%luHr", names[kind],
+                              version + 1ul, row);
+                    d9_hx(key, (DWORD)hr);
+                    pass = 0;
+                    continue;
+                }
+                (void)((d9_plain_fn)device->vtbl[DEV9_BEGIN_STATE_BLOCK])(
+                    device);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+                    device, layout);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+                block_hr = ((HRESULT (WINAPI *)(D9_OBJECT *, D9_OBJECT **))
+                            device->vtbl[DEV9_END_STATE_BLOCK])(device,
+                                                                &block);
+                if (block != 0) {
+                    block_hr |= ((d9_plain_fn)block->vtbl[D9_BLOCK_CAPTURE])(
+                        block);
+                }
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+                    device, layout);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device,
+                                                                     vs);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                                    ps);
+                hr = ((d9_validate_fn)device->vtbl[DEV9_VALIDATE_DEVICE])(
+                    device, &passes);
+                if (hr != 0 || passes != 1ul || block_hr != 0) {
+                    wsprintfA(key, "Technique9%sV%lu%lu", names[kind],
+                              version + 1ul, row);
+                    d9_hx(key, (DWORD)hr);
+                    if (block_hr != 0) {
+                        d9_hx("Technique9BlockHr", (DWORD)block_hr);
+                    }
+                    /* Software vertices: Direct3D refuses a vs_1_1 whose
+                     * input the layout has not (D3DERR_INVALIDCALL), by a
+                     * rule of its own. Noted, not judged. */
+                    if (kind != 0ul) {
+                        pass = 0;
+                    }
+                }
+                if (block != 0) {
+                    (void)((d9_plain_fn)block->vtbl[D9_BLOCK_APPLY])(block);
+                }
+                d9_release(block);
+                d9_release(vs);
+            }
+        }
+        d9_release(ps);
+        d9_release(layout);
+        wsprintfA(key, "Technique9%sLeft", names[kind]);
+        d9_hx(key, (DWORD)((d9_release_fn)device->vtbl[COM_RELEASE])(device));
+    }
+    d9_line("Technique9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * Dyn9 (2026-12-27): one dynamic write-only vertex buffer, filled and
  * drawn sixteen times a frame, a quad of its own colour in each cell of a
  * 4 x 4 grid - as 3DMark03 fills its buffers. The driver keeps such a
@@ -12130,6 +12299,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
 
     d9_line("Stage", "release");
     d9_release(device);
+    pass = d9_technique9(d3d, window, &present) && pass;
     pass = d9_hw9(d3d, window, &present) && pass;
     pass = d9_alpha9(d3d, window, mode.width, mode.height) && pass;
     pass = d9_poolz9(d3d, window, mode.width, mode.height, 0) && pass;
