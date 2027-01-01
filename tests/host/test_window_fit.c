@@ -19,28 +19,26 @@ unsigned int v9x_run_window_fit_tests(void)
     window_fit_failures = 0u;
 
     /* A 1024x768 game on a 1024x768 desktop, and the same at 800x600. */
-    FITCHECK(v9x_window_inside_stale(0x94000000ul, 0l, 0l, 1024l, 768l,
+    FITCHECK(v9x_window_inside_stale(1ul, 0l, 0l, 1024l, 768l,
                                      1016l, 741l, 1024l, 768l) == 1ul);
-    FITCHECK(v9x_window_inside_stale(0x94000000ul, 0l, 0l, 800l, 600l,
+    FITCHECK(v9x_window_inside_stale(1ul, 0l, 0l, 800l, 600l,
                                      792l, 573l, 800l, 600l) == 1ul);
 
     /* The inside is the window: any other size, or a window without a frame
      * from the start. */
-    FITCHECK(v9x_window_inside_stale(0x90000000ul, 0l, 0l, 1024l, 768l,
+    FITCHECK(v9x_window_inside_stale(1ul, 0l, 0l, 1024l, 768l,
                                      1024l, 768l, 1024l, 768l) == 0ul);
 
-    /* A window that has its frame by its style keeps the smaller inside. */
-    FITCHECK(v9x_window_inside_stale(0x14cf0000ul, 0l, 0l, 1024l, 768l,
+    /* A framed window of a program that draws in a window keeps its frame. */
+    FITCHECK(v9x_window_inside_stale(0ul, 0l, 0l, 1024l, 768l,
                                      1016l, 741l, 1024l, 768l) == 0ul);
-    FITCHECK(v9x_window_inside_stale(0x14c00000ul, 0l, 0l, 1024l, 768l,
-                                     1018l, 743l, 1024l, 768l) == 0ul);
 
     /* One that is not the whole screen is the program's own affair. */
-    FITCHECK(v9x_window_inside_stale(0x94000000ul, 0l, 0l, 640l, 448l,
+    FITCHECK(v9x_window_inside_stale(1ul, 0l, 0l, 640l, 448l,
                                      632l, 421l, 1024l, 768l) == 0ul);
-    FITCHECK(v9x_window_inside_stale(0x94000000ul, 20l, 20l, 1024l, 768l,
+    FITCHECK(v9x_window_inside_stale(1ul, 20l, 20l, 1024l, 768l,
                                      1016l, 741l, 1024l, 768l) == 0ul);
-    FITCHECK(v9x_window_inside_stale(0x94000000ul, 0l, 0l, 0l, 0l,
+    FITCHECK(v9x_window_inside_stale(1ul, 0l, 0l, 0l, 0l,
                                      0l, 0l, 0l, 0l) == 0ul);
 
     printf("window_fit: %s\n", window_fit_failures == 0u ? "ok" : "FAILED");

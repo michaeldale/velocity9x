@@ -2533,6 +2533,11 @@ typedef struct v9x_ddhal_setexclusivemodedata {
     DWORD SetExclusiveMode;
 } V9X_DDHAL_SETEXCLUSIVEMODEDATA;
 
+int v9x_present_is_exclusive(void)
+{
+    return v9x_present_exclusive;
+}
+
 DWORD __stdcall V9xHalSetExclusiveMode(
     V9X_DDHAL_SETEXCLUSIVEMODEDATA *data)
 {
