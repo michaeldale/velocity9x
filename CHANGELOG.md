@@ -29,6 +29,10 @@ build identifier so exact guest-tested binaries remain traceable.
   puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
   the map that had always crashed. Cards other than Radeons have not been tried
   ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
+- **`ati` package, 3DCIF games: strips of rectangles and quadrangles are drawn.** Formula 1's
+  menu is made of them and stayed empty. Right in a test program on an HD 5450; the game has not
+  been run with it
+  ([record](docs/issues/2026-10-16-3dcif-games-on-a-testers-rage-pro.md)).
 - **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
   Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
   not change. Should help other full-screen DirectX 9 games that start in a window with a

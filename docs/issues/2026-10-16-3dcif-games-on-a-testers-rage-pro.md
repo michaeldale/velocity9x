@@ -1,7 +1,8 @@
 # 3DCIF games on a tester's Rage Pro class card: Tomb Raider and Formula 1
 
-Date: 2026-10-16. Status: open. One cause fixed in source (keyed and
-masked draws, below); untested on hardware.
+Date: 2026-10-16. Status: open. Keyed and masked draws fixed 2026-10-16,
+quadrangle and rectangle strips 2027-01-01 (not run in the game); the
+5:5:5 layout open.
 
 Source: a tester's messages, passed on by Michael on 2026-10-15 and
 2026-10-16.
@@ -171,3 +172,28 @@ in the 1.0 plan.
 A Rage XL owner on 1.10.0 sees constant polygon flicker and under 20 FPS
 in Tomb Raider
 ([report](2026-12-22-vogons-rage-xl-k6-2-field-report.md)). Cause unknown.
+
+## 2027-01-01: F1's quadrangle and rectangle strips are drawn
+
+Reported again by the owner of M-VEYK4N (Cezanne), with a video: the menu shows its green grid and nothing
+on it; the races look right. `V9XCIF.LOG` there: 97,653 `RenderPrimStrip` calls in the first 865 frames, 96,740
+skipped as `primitive`.
+
+**The vertex order, from the game's own code** (`f1ati.exe` of 3 October 1997, disassembled), not under ATI's
+driver as planned above. It sets the rectangle type in one routine with two callers. The first draws the
+whole screen: (0, 0), (width, 0), (0, height), (width, height). The second goes the same way, and so do the full-screen
+fade and the routine that draws a picture from x0, y0, x1, y1. Top left, top right, bottom left, bottom
+right, four vertices each. Where the quadrangle type is set was not found; every strip of four that was read
+has this order.
+
+So both are drawn as the triangle strip of their vertices (`cif_vertex.c`; `test_cif_vertex.c` failed six checks first).
+`CIFSTRP` on the HD 5450, four corners of red, green, blue and white: with the file before, the
+quadrangle and rectangle strips leave every pixel as it was; now each pixel equals the triangle strip's. A strip of
+more than four vertices is by reasoning; no title with one is known.
+
+Not run: the game with it.
+
+**The colours are another fault.** In the video the full-screen pictures (logo, loading) are banded in green and
+white: the game writes 5:5:5 pixels, as ATI's driver had them, and the Cezanne shows 5:6:5. Open.
+
+Files: [`../probe/cezanne-f1-3dcif-2027-01-01/`](../probe/cezanne-f1-3dcif-2027-01-01/).
