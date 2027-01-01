@@ -50,8 +50,10 @@ static void word_tests(void)
 
     /* ROP2, XOR, SUBPIXEL, SUBPIXELX, STIPPLE, the antialias sorts and
      * TRANSLUCENTSORTINDEPENDENT go; DITHER, ZTEST and FOGVERTEX stay. */
-    CHECK(v9x_d3d_caps8_raster(0x00080e66ul) == 0ul);
+    /* DITHER is always claimed: see v9x_d3d_caps8_raster. */
+    CHECK(v9x_d3d_caps8_raster(0x00080e66ul) == 0x01ul);
     CHECK(v9x_d3d_caps8_raster(0x00080e66ul | 0x91ul) == 0x91ul);
+    CHECK(v9x_d3d_caps8_raster(0x00080e66ul | 0x90ul) == 0x91ul);
 
     /* MASKPLANES and CONFORMANT go; MASKZ and the culls stay. */
     CHECK(v9x_d3d_caps8_misc(0x0000007ful) == 0x00000076ul);

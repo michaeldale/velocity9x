@@ -1,0 +1,10 @@
+Validate9=PASS
+Technique9SwV11=0x8876086C
+Technique9SwV12=0x8876086C
+Technique9SwV13=0x8876086C
+Technique9SwV14=0x8876086C
+Technique9SwLeft=0x00000000
+Technique9HwLeft=0x00000000
+Technique9MixedLeft=0x00000000
+Technique9=PASS
+Result=PASS

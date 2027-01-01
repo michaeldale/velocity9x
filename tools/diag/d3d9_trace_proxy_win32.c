@@ -146,6 +146,7 @@ extern DWORD t_mxcsr(void);
     "pop eax"                       \
     __value [__eax];
 
+#ifdef V9X_TRACE_FPU
 static void t_fpu(unsigned cls, unsigned index)
 {
     static DWORD last = 0xfffffffful;
@@ -163,13 +164,18 @@ static void t_fpu(unsigned cls, unsigned index)
     }
 }
 
+#endif
+
 static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
                    DWORD b, DWORD c, DWORD d)
 {
     char what[24];
 
+#ifdef V9X_TRACE_FPU
+    /* Off unless built in: F.E.A.R.'s PC stopped in the one run that had
+     * it (2027-01-01), for a reason not known. */
     t_fpu(cls, index);
-
+#endif
     ++t_calls[cls][index];
     if (FAILED(hr)) {
         ++t_fails[cls][index];
@@ -369,6 +375,185 @@ static void t_present_params(const char *what, HRESULT hr, const DWORD *p)
     t_write(line);
 }
 
+/*
+ * ValidateDevice, caught in the runtime's own code. D3DX asks it between two
+ * rewrites of the device's table (ID3DXEffect::ValidateTechnique records a
+ * state block first), where a hook in the table is gone. Each answer is a
+ * line: the result, the passes, and the version of the vertex and the pixel
+ * shader it was asked under; a refusal is followed by the code of both, for
+ * the first few.
+ */
+static HRESULT (__stdcall *t_validate_real)(void *, DWORD *);
+static DWORD t_validates;
+static DWORD t_validates_refused;
+
+static void t_shader_code(const char *what, void *shader, DWORD *version,
+                          int whole)
+{
+    static DWORD code[2048];
+    UINT bytes = sizeof(code);
+    DWORD n;
+
+    *version = 0ul;
+    if (shader == 0) {
+        return;
+    }
+    if (FAILED(((HRESULT (__stdcall *)(void *, void *, UINT *))
+                (*(void ***)shader)[4])(shader, code, &bytes))) {
+        *version = 1ul;
+        return;
+    }
+    *version = code[0];
+    if (whole) {
+        for (n = 0ul; n < bytes / 4ul && n < 2040ul; n += 4ul) {
+            t_line5(what, n, code[n], code[n + 1ul], code[n + 2ul],
+                    code[n + 3ul]);
+        }
+    }
+}
+
+/*
+ * Every state the runtime checks itself before it asks the driver: it
+ * compares each render and sampler state with the caps and answers E_FAIL
+ * for one the card does not claim (the code of d3d9.dll 4.09.00.0904).
+ */
+static void t_states(void *s)
+{
+    void **vtable = *(void ***)s;
+    static DWORD caps[80];
+    DWORD fog[3];
+    DWORD stage;
+
+    fog[0] = fog[1] = fog[2] = 0ul;
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 36ul, &fog[0]);
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 37ul, &fog[1]);
+    (void)((HRESULT (__stdcall *)(void *, void *))vtable[7])(s, caps);
+    t_line5("  fog-caps", caps[19], fog[0], fog[1], caps[16], caps[37]);
+    for (stage = 0ul; stage < 76ul; stage += 4ul) {
+        t_line5("  caps", stage, caps[stage], caps[stage + 1ul],
+                caps[stage + 2ul], caps[stage + 3ul]);
+    }
+    for (stage = 0ul; stage < 212ul; stage += 4ul) {
+        DWORD v[4];
+        DWORD i;
+
+        for (i = 0ul; i < 4ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+                s, stage + i, &v[i]);
+        }
+        t_line5("  rs", stage, v[0], v[1], v[2], v[3]);
+    }
+    for (stage = 0ul; stage < 16ul; ++stage) {
+        DWORD v[16];
+        void *texture = 0;
+        DWORD i;
+
+        for (i = 0ul; i < 16ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            if (i != 0ul && i < 14ul) {
+                (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD, DWORD *))
+                       vtable[68])(s, stage, i, &v[i]);
+            }
+        }
+        (void)((HRESULT (__stdcall *)(void *, DWORD, void **))vtable[64])(
+            s, stage, &texture);
+        v[15] = (DWORD)texture;
+        if (texture != 0) {
+            (void)((ULONG (__stdcall *)(void *))(*(void ***)texture)[2])(
+                texture);
+        }
+        for (i = 0ul; i < 16ul; i += 4ul) {
+            t_line5("  ss", (stage << 8) | i, v[i], v[i + 1ul], v[i + 2ul],
+                    v[i + 3ul]);
+        }
+    }
+}
+
+static HRESULT __stdcall t_validate(void *s, DWORD *passes)
+{
+    HRESULT r = t_validate_real(s, passes);
+    void **vtable = *(void ***)s;
+    void *vs = 0;
+    void *ps = 0;
+    DWORD vs_version;
+    DWORD ps_version;
+    int refused = FAILED(r);
+    int whole = refused && t_validates_refused < 6ul;
+
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[93])(s, &vs);
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[108])(s, &ps);
+    t_shader_code("  vs", vs, &vs_version, whole);
+    t_shader_code("  ps", ps, &ps_version, whole);
+    ++t_validates;
+    if (refused) {
+        ++t_validates_refused;
+    }
+    if (t_validates <= 4000ul) {
+        t_line5("ValidateDevice", (DWORD)r, passes != 0 ? *passes : 0ul,
+                vs_version, ps_version, t_validates_refused);
+    }
+    /* Every state at some refusals and some answers given. */
+    if (refused ? (t_validates_refused <= 3ul ||
+                   (t_validates_refused >= 12ul &&
+                    (t_validates_refused % 24ul) == 12ul))
+                : (t_validates - t_validates_refused) % 8ul == 1ul) {
+        t_states(s);
+    }
+    if (vs != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)vs)[2])(vs);
+    }
+    if (ps != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)ps)[2])(ps);
+    }
+    return r;
+}
+
+/* As t_detour_create, for a device's ValidateDevice, once. */
+static void t_detour_validate(void *device)
+{
+    static const BYTE prologue[5] = { 0x8b, 0xff, 0x55, 0x8b, 0xec };
+    BYTE *target = (BYTE *)(*(void ***)device)[70];
+    BYTE *trampoline;
+    DWORD old;
+    DWORD i;
+
+    if (t_validate_real != 0) {
+        if (target[0] != 0xe9) {
+            t_line5("validate-other-target", 0ul, (DWORD)target, 0ul, 0ul,
+                    0ul);
+        }
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        if (target[i] != prologue[i]) {
+            t_line5("validate-prologue-differs", target[0], target[1],
+                    target[2], target[3], target[4]);
+            return;
+        }
+    }
+    trampoline = (BYTE *)VirtualAlloc(0, 16ul, MEM_COMMIT | MEM_RESERVE,
+                                      PAGE_EXECUTE_READWRITE);
+    if (trampoline == 0 ||
+        !VirtualProtect(target, 5ul, PAGE_EXECUTE_READWRITE, &old)) {
+        t_line5("validate-not-detoured", GetLastError(), 0ul, 0ul, 0ul, 0ul);
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        trampoline[i] = prologue[i];
+    }
+    trampoline[5] = 0xe9;
+    *(DWORD *)(trampoline + 6) = (DWORD)((target + 5) - (trampoline + 10));
+    t_validate_real = (HRESULT (__stdcall *)(void *, DWORD *))trampoline;
+    target[0] = 0xe9;
+    *(DWORD *)(target + 1) = (DWORD)((BYTE *)t_validate - (target + 5));
+    (void)VirtualProtect(target, 5ul, old, &old);
+    t_line5("validate-detoured", 0ul, (DWORD)target, (DWORD)trampoline, 0ul,
+            0ul);
+}
+
 /* The written-out hooks. */
 static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
                                  DWORD window, DWORD behavior, DWORD *params,
@@ -384,6 +569,7 @@ static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
     t_present_params("  params", r, params);
     if (SUCCEEDED(r) && device != 0) {
         t_device = *device;
+        t_detour_validate(t_device);
         t_patch(T_DEV, t_device);
     }
     ++t_calls[T_D3D][16];
@@ -498,7 +684,10 @@ static UINT __stdcall dev_h4(void *s)
 {
     UINT r = ((UINT (__stdcall *)(void *))T_ORIG(T_DEV, 4))(s);
 
-    t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    /* F.E.A.R. asks every frame, and filled the log with it. */
+    if (++t_calls[T_DEV][4] <= 50ul) {
+        t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    }
     return r;
 }
 

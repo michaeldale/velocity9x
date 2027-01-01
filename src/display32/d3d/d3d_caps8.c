@@ -35,6 +35,9 @@
 /* D3DLINECAPS_TEXTURE, ZTEST, BLEND, ALPHACMP and FOG. */
 #define V9X_CAPS8_LINECAPS_ALL     0x0000001ful
 
+/* D3DPRASTERCAPS_DITHER. */
+#define V9X_CAPS8_RASTER_DITHER    0x00000001ul
+
 /* DDPF_ALPHAPIXELS and DDPF_RGB. */
 #define V9X_CAPS8_DDPF_ALPHA       0x00000001ul
 #define V9X_CAPS8_DDPF_RGB         0x00000040ul
@@ -69,7 +72,7 @@ v9x_u32 v9x_d3d_caps8_texture(v9x_u32 dx7, v9x_u32 filter_dx7)
 
 v9x_u32 v9x_d3d_caps8_raster(v9x_u32 dx7)
 {
-    return dx7 & ~V9X_CAPS8_RASTER_DROPPED;
+    return (dx7 & ~V9X_CAPS8_RASTER_DROPPED) | V9X_CAPS8_RASTER_DITHER;
 }
 
 v9x_u32 v9x_d3d_caps8_misc(v9x_u32 dx7)
