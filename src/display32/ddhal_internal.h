@@ -410,6 +410,8 @@ void v9x_trace_enter(WORD id, DWORD detail);
 void v9x_trace_exit(WORD id, DWORD result);
 void v9x_trace_flush_fault(DWORD code, DWORD address);
 /* Registers, stack words and EBP frames of a fault, after the dump above. */
+/* A program's second and later faults, added below its first. */
+void v9x_trace_flush_later(DWORD code, DWORD address);
 void v9x_trace_flush_context(const CONTEXT *context);
 /* One key of an engine's own section appended to that dump: `name`, then
  * `index` in hex when `indexed`, then the value. */

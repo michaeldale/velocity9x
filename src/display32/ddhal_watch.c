@@ -83,6 +83,7 @@ typedef struct v9x_watch_local {
     DWORD image;
     LPTOP_LEVEL_EXCEPTION_FILTER chained;
     DWORD faulting;          /* the thread v9x_watch_filter is at work in */
+    DWORD reported;          /* its first fault is in V9XTRACE.INI */
     DWORD slot_count;
     DWORD slot_address[V9X_WATCH_SLOT_COUNT];
     DWORD slot_original[V9X_WATCH_SLOT_COUNT];
@@ -264,7 +265,12 @@ static int WINAPI v9x_watch_message_box(HWND owner, LPCSTR text,
  * then faults in here, Windows comes back with that fault, and so on until
  * the stack is full, each round writing over the report of the first. So it
  * is asked for before it is called, and a fault of the filter itself is not
- * recorded: the first one is what the report is for. */
+ * recorded: the first one is what the report is for.
+ *
+ * A program's later fault goes below that report and not over it. A C
+ * program's own start-up code ends it after a crash, and the same game then
+ * faults again in a library that is being taken down; the second run's
+ * report held only that. */
 static LONG WINAPI v9x_watch_filter(struct _EXCEPTION_POINTERS *exception)
 {
     V9X_WATCH *watch = v9x_watch_shared();
@@ -290,9 +296,14 @@ static LONG WINAPI v9x_watch_filter(struct _EXCEPTION_POINTERS *exception)
     if (local != 0) {
         local->faulting = GetCurrentThreadId();
     }
-    v9x_trace_flush_fault(code, address);
+    if (local != 0 && local->reported != 0ul) {
+        v9x_trace_flush_later(code, address);
+    } else {
+        v9x_trace_flush_fault(code, address);
+    }
     v9x_trace_flush_context(exception != 0 ? exception->ContextRecord : 0);
     if (local != 0) {
+        local->reported = 1ul;
         if (local->chained != 0 &&
             !IsBadCodePtr((FARPROC)local->chained)) {
             answer = local->chained(exception);
@@ -460,6 +471,7 @@ void v9x_watch_attach(HINSTANCE instance)
     local->attach_tick = GetTickCount();
     local->chained = 0;
     local->faulting = 0ul;
+    local->reported = 0ul;
     local->slot_count = 0ul;
     local->memory.dwLength = sizeof(local->memory);
     GlobalMemoryStatus(&local->memory);
