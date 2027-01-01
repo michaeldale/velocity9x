@@ -50,7 +50,9 @@ void __stdcall CifStrpMain(void)
     zero(d, 27); d[0] = 108; d[1] = 0x21; d[5] = 1; d[26] = 0x2218; if (!hr) hr = ((F3)VT(dd, 6))(dd, (DWORD)d, (DWORD)&front, 0);
     one = 4; if (!hr) hr = ((F2)VT(front, 12))(front, (DWORD)&one, (DWORD)&back);
     wsprintfA(l, "mode and pages %08lX", hr); put(l); if (hr) ExitProcess(3);
+    { char v[32]; GetPrivateProfileStringA("display", "Five6Five", "(none)", v, 32, "system.ini"); wsprintfA(l, "Five6Five %s", v); put(l); }
     wsprintfA(l, "Init %lu", ((C0)fn("ATI3DCIF_Init_lib"))()); put(l);
+    { char v[32]; GetPrivateProfileStringA("display", "Five6Five", "(none)", v, 32, "system.ini"); wsprintfA(l, "Five6Five %s", v); put(l); }
     ctx = ((C0)fn("ATI3DCIF_ContextCreate_lib"))(); wsprintfA(l, "context %08lX", ctx); put(l);
     zero(d, 27); d[0] = 108; hr = ((F4)VT(back, 25))(back, 0, (DWORD)d, 1, 0); ptr = d[9]; pitch = d[4];
     wsprintfA(l, "lock %08lX at %08lX, pitch %lu, green mask %04lX", hr, ptr, pitch, d[23]); put(l); if (hr) ExitProcess(3);

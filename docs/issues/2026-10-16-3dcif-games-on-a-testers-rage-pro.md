@@ -1,8 +1,8 @@
 # 3DCIF games on a tester's Rage Pro class card: Tomb Raider and Formula 1
 
 Date: 2026-10-16. Status: open. Keyed and masked draws fixed 2026-10-16,
-quadrangle and rectangle strips 2027-01-01 (not run in the game); the
-5:5:5 layout open.
+quadrangle and rectangle strips and F1's picture colours 2027-01-01
+(not run in the game); Tomb Raider's layout open.
 
 Source: a tester's messages, passed on by Michael on 2026-10-15 and
 2026-10-16.
@@ -193,7 +193,13 @@ more than four vertices is by reasoning; no title with one is known.
 
 Not run: the game with it.
 
-**The colours are another fault.** In the video the full-screen pictures (logo, loading) are banded in green and
-white: the game writes 5:5:5 pixels, as ATI's driver had them, and the Cezanne shows 5:6:5. Open.
+**The colours are another fault, and have another cause.** In the video the full-screen pictures (logo, loading)
+are banded in green and white: 5:5:5 pixels on a 5:6:5 screen. The game can do both. Its picture loader
+converts to 5:6:5 or to 5:5:5 by a flag, and the flag is `SYSTEM.INI` `[display] Five6Five`, "1" for 5:6:5,
+read after `ATI3DCIF_Init`. That is ATI's own driver's setting, which Velocity9x never wrote. So at 5:6:5
+`ATI3DCIF.DLL` now sets it at `Init` and puts back what was there when the program ends
+(`cif_dll.c`). `CIFSTRP` on the HD 5450, twice: no entry before, 1 after `Init`, no entry at the next start. A
+program that is killed or crashes can leave it at 1. The game itself has not been run with it. Of the titles we
+hold, only Formula 1 and ATI's `ATi-3D.exe` name the setting; Assault Rigs does not.
 
 Files: [`../probe/cezanne-f1-3dcif-2027-01-01/`](../probe/cezanne-f1-3dcif-2027-01-01/).
