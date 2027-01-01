@@ -448,6 +448,8 @@ void v9x_hsw_trace_hang(void);
 void v9x_watch_attach(HINSTANCE instance);
 void v9x_watch_detach(int terminating);
 void v9x_watch_note(void);
+/* ddhal_window.c: the inside of a full screen Direct3D 9 window. */
+void v9x_window_frame_refresh(void);
 /* d3d_core.c: whether the HAL has been seen loaded in the calling process;
  * seen records that it is. */
 int v9x_d3d_program_hal_loaded(int seen);

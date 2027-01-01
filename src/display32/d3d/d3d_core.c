@@ -5077,6 +5077,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             data->ddrval = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.context_creates;
             v9x_trace_exit(V9X_TRACE_D3D_CTXCREATE, data->ddrval);
+            v9x_window_frame_refresh();
             return V9X_DDHAL_DRIVER_HANDLED;
         }
     }

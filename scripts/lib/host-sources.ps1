@@ -44,6 +44,7 @@ function Get-V9xHostSourceNames {
         'src\common\convert16.c',
         # The Windows cursor drawn into flipped pages.
         'src\common\flip_cursor.c',
+        'src\common\window_fit.c',
         'src\common\vram_probe.c',
         # V9XUPD.EXE's protocol text handling; the network half is Win32.
         'src\common\update_proto.c',
@@ -613,6 +614,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_shadow.c',
         'tests\host\test_convert16.c',
         'tests\host\test_flip_cursor.c',
+        'tests\host\test_window_fit.c',
         'tests\host\test_vram_probe.c',
         'tests\host\test_update_proto.c',
         'tests\host\test_crypto.c',
