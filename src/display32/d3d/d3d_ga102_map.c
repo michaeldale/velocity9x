@@ -452,11 +452,10 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
 
     /* The table has levels, DXT and cubes for tiled textures only. A chain
      * without a copy is drawn from level 0; the others without, not at
-     * all. */
+     * all. A copy is read whatever the filter: it is in the card's memory,
+     * where the surface may be across the bus. */
     dxt = V9X_GA102_D3D_TEX_IS_DXT(texture->format);
-    tiled = texture->tiled_address != 0ul && texture->tiled_levels != 0ul &&
-            (dxt || texture->cube != 0ul || texture->depth != 0ul ||
-             state.mip != V9X_GA102_D3D_MIP_NONE);
+    tiled = texture->tiled_address != 0ul && texture->tiled_levels != 0ul;
     view.cube = texture->cube;
     view.depth = texture->depth;
     view.format = texture->format;
@@ -486,6 +485,8 @@ v9x_u32 v9x_d3d_ga102_map_texture(const V9X_R3D_TEXTURE *sampler,
         view.tiled = 0ul;
         view.block = 0ul;
         view.levels = 1ul;
+    }
+    if (view.levels == 1ul) {
         state.mip = V9X_GA102_D3D_MIP_NONE;
     }
     state.levels = view.levels;
