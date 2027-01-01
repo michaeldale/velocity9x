@@ -376,14 +376,14 @@ V9xNv3MmioLinear dd 0
 ; The GA102's 3D memory and the buffer its processors read files from
 ; (V9XMINI_FN_GA102_3D_MAP). The numbers are velocity9x\ga102_start.h's.
 V9X_GA102_3D_OFFSET     equ 08000000h
-V9X_GA102_3D_BYTES      equ 01000000h
+V9X_GA102_3D_BYTES      equ 01100000h    ; V9X_GA102_3D_MAPPED_BYTES
 V9X_GA102_BAR1_ALIGN    equ 0fffffffh    ; 256 MiB on M-Y594FB
-V9X_GA102_BUFFER_PAGES  equ 20h
+V9X_GA102_BUFFER_PAGES  equ 50h          ; V9X_GA102_BUFFER_BYTES
 V9X_GA102_PAGE_MAX      equ 0fffffh      ; page numbers below 4 GiB
 V9X_GA102_RECORD        equ 0f000h
 V9X_GA102_RECORD_MAGIC  equ 44334147h
 V9X_GA102_PAGES         equ 10000h       ; the page list, and its most entries
-V9X_GA102_PAGES_MAX     equ 4000h
+V9X_GA102_PAGES_MAX     equ 10000h       ; 256 MiB
 V9xGa102Bar1     dd 0
 V9xGa102Video    dd 0
 V9xGa102Buffer   dd 0

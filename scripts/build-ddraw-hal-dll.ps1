@@ -466,6 +466,9 @@ $sources = @(
     # DDI 7's CreateSurfaceEx handle table; pure and host-tested in
     # tests\host\test_d3d_handles.c.
     "src\display32\d3d\d3d_handles.c",
+    # Where a texture record goes, so DestroySurface finds it at once; pure
+    # and host-tested in tests\host\test_d3d_texslot.c.
+    "src\display32\d3d\d3d_texslot.c",
     # DDI 7's state blocks; pure and host-tested in
     # tests\host\test_d3d_sblock.c.
     "src\display32\d3d\d3d_sblock.c",

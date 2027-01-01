@@ -223,6 +223,35 @@ v9x_u32 v9x_d3d_ps_fixed_white(const V9X_D3D_STATE_STAGE *stages,
                                v9x_u32 count, int specular, v9x_u32 white,
                                v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
 
+/*
+ * v9x_d3d_ps_fixed_white's answer, from the last few when it has been asked
+ * the same: a program draws batch after batch with one setup, and writing
+ * the same shader again took 12 s of AquaMark 3's 443 on the t630
+ * (docs\issues\2027-01-01-t630-aquamark3-slower-since-december.md). One
+ * `kept` a context, zeroed once; an answer depends on nothing but the
+ * arguments, so it stays true whoever has the context next.
+ */
+#define V9X_D3D_PS_KEPT_COUNT 8u
+#define V9X_D3D_PS_KEPT_KEY   (V9X_D3D_PS_FIXED_STAGES * 8u + 2u)
+
+typedef struct v9x_d3d_ps_kept_entry {
+    v9x_u32 filled;
+    v9x_u32 key[V9X_D3D_PS_KEPT_KEY];
+    v9x_u32 dwords;
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+} V9X_D3D_PS_KEPT_ENTRY;
+
+typedef struct v9x_d3d_ps_kept {
+    V9X_D3D_PS_KEPT_ENTRY entry[V9X_D3D_PS_KEPT_COUNT];
+    v9x_u32 last;                   /* the entry that answered last */
+    v9x_u32 next;                   /* the entry to fill next */
+} V9X_D3D_PS_KEPT;
+
+v9x_u32 v9x_d3d_ps_fixed_kept(V9X_D3D_PS_KEPT *kept,
+                              const V9X_D3D_STATE_STAGE *stages,
+                              v9x_u32 count, int specular, v9x_u32 white,
+                              v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
+
 /* 1 when the stages that are drawn want what only the program above
  * draws: DOTPRODUCT3, BLENDFACTORALPHA or a bump op as a colour op,
  * MULTIPLYADD as either op, or the texture factor read by any op. */

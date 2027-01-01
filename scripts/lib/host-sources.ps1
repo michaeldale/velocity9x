@@ -499,6 +499,9 @@ function Get-V9xHostSourceNames {
         # DDI 7's CreateSurfaceEx handle table.
         'src\display32\d3d\d3d_handles.c',
         'tests\host\test_d3d_handles.c',
+        # The HAL's texture records, placed by surface.
+        'src\display32\d3d\d3d_texslot.c',
+        'tests\host\test_d3d_texslot.c',
         # DDI 7's state blocks (D3DDP2OP_STATESET).
         'src\display32\d3d\d3d_sblock.c',
         'tests\host\test_d3d_sblock.c',

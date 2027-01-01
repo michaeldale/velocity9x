@@ -156,3 +156,10 @@ dispbench [before](../probe/hd4600-lock-alias-2027-01-01/before-dx9.TXT)
 ([DirectX 8](../probe/hd4600-lock-alias-2027-01-01/before-dx8.TXT)) and
 [after](../probe/hd4600-lock-alias-2027-01-01/after-dx9.TXT)
 ([DirectX 8](../probe/hd4600-lock-alias-2027-01-01/after-dx8.TXT)).
+
+## Benchmarks, the same evening
+
+Vsync off, this fix against the driver before it: 3DMark 2001 SE 27,375 and 27,340, 3DMark03 2,915
+and 2,916. No gain in either. AquaMark 3 is 7 % slower on the newer driver, and as slow with this
+fix switched off in the same file, so not by it:
+[its own record](2027-01-01-aquamark3-terrain-destroy-scans.md).

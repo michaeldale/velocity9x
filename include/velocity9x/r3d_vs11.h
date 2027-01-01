@@ -31,6 +31,14 @@
 /* What a program may read at the most: vs_2_0's c0-c255. A run's array
  * of constants has program->constants of them, 96 or 256. */
 #define V9X_VS_CONSTANTS_MAX   256u
+
+/* `count` constants of four values from c`first` on, as the words they come
+ * in; those past the last constant are left out. A program sets them by the
+ * hundred for each draw: one value at a time took 4 s of AquaMark 3's 443
+ * on the t630. */
+void v9x_vs11_set_constants(float constants[V9X_VS_CONSTANTS_MAX][4],
+                            v9x_u32 first, v9x_u32 count,
+                            const v9x_u32 *values);
 #define V9X_VS11_INPUTS        16u
 #define V9X_VS11_TEMPS         12u
 /* vs_3_0 (2026-12-22): r0-r31, and after them the registers its flow

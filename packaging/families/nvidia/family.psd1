@@ -541,16 +541,18 @@
         # The boot-time scan offers them only where the BIOS has no 16 bpp
         # mode of its own, so no other row changes. It also builds the
         # copied modes, for a row whose screen_shadow asks for them.
-        # V9X_CONVERT_BLOCK_BYTES: up to 64 MiB for those modes' surfaces, as
-        # much as eng_ga102_3d.c shows the RTX 3080's engine. In 16 MiB a
-        # 1280x1024x32 game had no room for its textures.
+        # V9X_CONVERT_BLOCK_BYTES: up to 256 MiB for those modes' surfaces, as
+        # much as eng_ga102_3d.c shows the RTX 3080's engine, and a quarter of
+        # the PC's memory at most. In 16 MiB a 1280x1024x32 game had no room
+        # for its textures, in 64 Hitman: Blood Money loaded its own again
+        # every frame.
         # The chip's Direct3D where a row claims one, the CPU's where none does
         # (the GT 630), as in the vm family (V9X_D3D_PREFER_CHIP, dd16.c).
         Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_D3D_PREFER_CHIP',
                     'V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
                     'V9X_SCREEN_SHADOW', 'V9X_VBE16_LEAF',
                     'V9X_CONVERT_16BPP',
-                    'V9X_CONVERT_BLOCK_BYTES=0x04000000ul')
+                    'V9X_CONVERT_BLOCK_BYTES=0x10000000ul')
         # runtime.asm's BAR0 read and mini-VDD map for the 2D engine;
         # V9X_PAT_ROUTE, its PAT verbs, for gt218_hw16.c's write-combining
         # fallback (the 9500 GT's BIOS leaves no MTRR free).

@@ -56,7 +56,8 @@ unsigned short V9X_LEAF_FAR v9x_ga102_surface_fits(unsigned long offset,
 
 /* The mini-VDD's block of system memory for the 3D start-up (ga102_start.h),
  * here because the 16-bit side publishes its size and cannot take a header
- * with structures past 64 KiB. */
-#define V9X_GA102_BUFFER_BYTES       0x00020000ul
+ * with structures past 64 KiB. 64 KiB, then the page list of a block of
+ * system memory, a dword a page for 256 MiB. */
+#define V9X_GA102_BUFFER_BYTES       0x00050000ul
 
 #endif

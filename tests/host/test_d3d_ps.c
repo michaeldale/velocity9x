@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../src/display32/d3d/d3d_ps.h"
+#include "velocity9x/r3d_vs11.h"
 
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
@@ -1147,6 +1148,88 @@ static void fixed_texture_factor_tests(void)
     CHECK(!needs2(&s0, &s1, 1));
 }
 
+/* A vertex shader's constants: where they are put, every bit kept, none
+ * past the last. */
+static void vs_constant_tests(void)
+{
+    static v9x_u32 all[V9X_VS_CONSTANTS_MAX + 1u][4];
+    v9x_u32 values[12];
+    v9x_u32 i;
+
+    for (i = 0ul; i < 12ul; ++i) {
+        /* Signalling NaNs: a float copy would change them. */
+        values[i] = 0x7fa00000ul + i;
+    }
+    memset(all, 0, sizeof(all));
+    v9x_vs11_set_constants((float (*)[4])all, 5ul, 2ul, values);
+    CHECK(memcmp(all[5], values, 8u * sizeof(values[0])) == 0);
+    CHECK(all[4][3] == 0ul && all[7][0] == 0ul);
+    /* Three from the last but one: two fit. */
+    v9x_vs11_set_constants((float (*)[4])all, V9X_VS_CONSTANTS_MAX - 2ul,
+                           3ul, values);
+    CHECK(all[V9X_VS_CONSTANTS_MAX - 1u][3] == values[7]);
+    CHECK(all[V9X_VS_CONSTANTS_MAX][0] == 0ul);
+    v9x_vs11_set_constants((float (*)[4])all, V9X_VS_CONSTANTS_MAX, 1ul,
+                           values);
+    v9x_vs11_set_constants((float (*)[4])all, 0xfffffffful, 2ul, values);
+    CHECK(all[V9X_VS_CONSTANTS_MAX][0] == 0ul && all[0][0] == 0ul);
+}
+
+/* The kept answers are the writer's own, whatever was asked in between:
+ * more setups than are kept, stages past the count differing, and setups
+ * that do not translate. */
+static void fixed_kept_tests(void)
+{
+    static V9X_D3D_PS_KEPT kept;
+    /* 17 is PREMODULATE, which the writer does not translate. */
+    static const v9x_u32 ops[8] = { 1ul, 2ul, 3ul, 4ul, 5ul, 17ul, 13ul,
+                                    25ul };
+    unsigned long seed = 4242ul;
+    unsigned long refused = 0ul;
+    unsigned long hits = 0ul;
+    unsigned int step;
+
+    for (step = 0u; step < 20000u; ++step) {
+        V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+        v9x_u32 want[V9X_D3D_PS_FIXED_DWORDS];
+        v9x_u32 got[V9X_D3D_PS_FIXED_DWORDS];
+        v9x_u32 filled = kept.next;
+        v9x_u32 count;
+        v9x_u32 dwords;
+        v9x_u32 i;
+        int specular;
+        v9x_u32 white;
+
+        seed = (seed * 1103515245ul + 12345ul) & 0x7ffffffful;
+        for (i = 0ul; i < V9X_D3D_PS_FIXED_STAGES; ++i) {
+            ff_stage(&stages[i], ops[(seed >> (8ul + i)) % 8ul], TA_TEXTURE,
+                     (seed >> (12ul + i)) % 3ul, ops[(seed >> (9ul + i)) % 4ul],
+                     TA_TEXTURE, TA_DIFFUSE);
+        }
+        count = (seed >> 16) % 4ul + 1ul;
+        specular = (int)((seed >> 18) & 1ul);
+        white = (seed >> 19) & 1ul;
+        /* Not read, and not to matter. */
+        for (i = count; i < V9X_D3D_PS_FIXED_STAGES; ++i) {
+            stages[i].color_arg1 = step;
+        }
+        dwords = v9x_d3d_ps_fixed_white(stages, count, specular, white,
+                                        want);
+        /* Twice: the second from what was kept. */
+        for (i = 0ul; i < 2ul; ++i) {
+            memset(got, 0xff, sizeof(got));
+            CHECK(v9x_d3d_ps_fixed_kept(&kept, stages, count, specular,
+                                        white, got) == dwords);
+            CHECK(memcmp(got, want, (size_t)dwords * sizeof(want[0])) == 0);
+        }
+        refused += dwords == 0ul ? 1ul : 0ul;
+        hits += kept.next == filled ? 1ul : 0ul;
+    }
+    /* Both kinds were met, and some setups were found kept at once. */
+    CHECK(refused > 100ul && refused < 19900ul);
+    CHECK(hits > 20ul);
+}
+
 unsigned int v9x_run_d3d_ps_tests(void)
 {
     failures = 0u;
@@ -1158,6 +1241,8 @@ unsigned int v9x_run_d3d_ps_tests(void)
     table_tests();
     fixed_tests();
     fixed_white_tests();
+    fixed_kept_tests();
+    vs_constant_tests();
     fixed_bump_tests();
     fixed_blend_factor_tests();
     fixed_blend_texture_tests();

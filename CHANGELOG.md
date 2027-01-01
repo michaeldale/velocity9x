@@ -24,6 +24,16 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **Every package: programs that make and destroy many textures or buffers run faster.**
+  The driver read two large tables through each time one was destroyed, and now looks it
+  up. AquaMark 3 on an HD 4600 goes from 26 to 29 frames a second, its terrain scene from
+  12 to 19; on an HP t630 it gains 1 %. No other card or game tried
+  ([record](docs/issues/2027-01-01-aquamark3-terrain-destroy-scans.md)).
+- **Every package: less repeated work on each draw in DirectX 8 and 9.** Shader constants
+  are copied in one go, and the pixel shaders the driver writes for older drawing are kept
+  instead of written again. AquaMark 3 gains 2 % on an HP t630 and 1 % on an HD 4600. No
+  other card or game tried
+  ([record](docs/issues/2027-01-01-t630-aquamark3-slower-since-december.md)).
 - **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
   the picture, and DirectDraw's own view of video memory had nothing there. Every package now
   puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
@@ -140,9 +150,14 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2027-01-01-dx9-screenshot-surface-refused.md)).
 - **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
   lamps. The driver did not say it accepts dithering, and Direct3D then refused every
-  material the game checked with dithering on. Seen right on an RTX 3080, where the scene
-  after the briefing is still very slow; no other card tried
+  material the game checked with dithering on. Seen right on an RTX 3080; no other card tried
   ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **`nvidia` package, GeForce RTX 3080: full-screen games get up to 256 MiB for textures
+  and pictures, from 64**, at most a quarter of the PC's memory. Games that needed more
+  loaded their textures again in every frame. A F.E.A.R. scene at 1024x768 goes from 3 to
+  46 frames a second and Hitman: Blood Money's menu at 1280x1024 from 2 to 8.6. At the
+  desktop's own resolution the limit is still 94 MiB, and F.E.A.R. can still be very slow
+  there ([record](docs/issues/2027-01-01-rtx3080-games-reload-textures-every-frame.md)).
 - **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
   Counts are exact in every case tested. Other cards have none yet
@@ -159,6 +174,22 @@ build identifier so exact guest-tested binaries remain traceable.
   crashed after its films for want of them, and its films were black for want of `ColorFill`.
   It reaches its menu and first scene now, slowly. Run on the RTX 3080 only
   ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md#the-second-end-ubyte4)).
+- **`ati` package, Radeon X1200 (RS690): Direct3D goes to the chip through a command
+  ring**, for a quarter of the processor time a triangle took. 3DMark 2001 SE gives 687
+  on an HP t5730, from 543, one run each by its owner; part of the gain is from other
+  changes since. No game has been run
+  ([record](docs/plans/ati-rs690-command-ring.md)).
+- **`ati` package, Radeon X1200 (RS690): two textures in one pass, and a 24-bit depth
+  buffer with stencil.** 3DMark 2001 SE gives 740 on the HP t5730 at 1024x768 in 16-bit
+  colour. A triangle with one texture costs the processor about 8 % more. No game has
+  been run ([record](docs/decisions/2027-01-01-x1200-two-stages-z24.md)). Known fault:
+  the PC stopped twice in 3DMark while our own frame capture tool was on, and in none of
+  five runs without it; the cause is not known
+  ([record](docs/issues/2027-01-01-x1200-offline-in-3dmark2001-z24.md)).
+- **Every package: a crash report names a program's first fault.** The driver's recorder
+  could call an exception handler of the program's that was gone, and then recorded its
+  own faults over the real one
+  ([record](docs/issues/2027-01-01-crash-recorder-calls-a-dead-filter.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

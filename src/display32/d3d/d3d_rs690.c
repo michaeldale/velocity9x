@@ -83,11 +83,12 @@ static struct v9x_rv515_3d_list v9x_d3d_rv515_list;
 static DWORD v9x_d3d_rs690_fb_base;
 static DWORD v9x_d3d_rs690_desktop;
 
-/* 16 and 32 bpp targets; Z16; textures to 2048; the core clips, and moves
+/* The X1300's: 16 and 32 bpp targets; Z16; one texture stage, all that has
+ * been measured on it; textures to 2048; the core clips, and moves
  * Direct3D's vertices half a pixel onto this rasterizer's centres, which
  * the probes found at x + 0.5 (Gouraud within 0.66 of a step against the
  * centre model, a texture drawn texel for texel from whole-pixel edges). */
-static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x1300_limits = {
     16ul,           /* target_bits_per_pixel */
     16368ul,        /* target_pitch_max: COLORPITCH's 8-pixel units */
     16ul,           /* target_pitch_align: 8 pixels at 16 bpp */
@@ -98,7 +99,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
     16ul,           /* depth_bits_per_pixel */
     V9X_D3D_RS690_IGP_ALIGN, /* texture_align: what DirectDraw keeps for a
                        texture create_surface leaves to it; the X1300
-                       shares this table and needs only 32 */
+                       needs only 32 and had the X1200's table */
     1ul,            /* clip_in_core: no guard band measured */
     1ul,            /* depth_pitch_own: ZB_DEPTHPITCH takes the pitch */
     0ul,            /* depth_fill_shift: Z16 FFFFh is far */
@@ -111,50 +112,66 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
     1ul             /* texture_stages */
 };
 
-/* The X600's: the same, plus Z24S8 - 24 bits of depth in bits 31..8 and
- * the stencil in 7..0, as V9XRS3D's Z24Test and StencilTest read the
- * cells on M-NZHWBR (docs\decisions\2026-12-09-rv380-x600-z24-stencil.md)
- * - and two texture stages. The X1200 and X1300 keep Z16 and one stage
- * until measured. */
-static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x600_limits = {
-    16ul,           /* target_bits_per_pixel */
-    16368ul,        /* target_pitch_max: COLORPITCH's 8-pixel units */
-    16ul,           /* target_pitch_align: 8 pixels at 16 bpp */
-    2048ul,         /* target_dimension_max */
-    1ul,            /* texture_size_min */
-    2048ul,         /* texture_size_max */
-    2048.0f,        /* coordinate_limit */
-    16ul,           /* depth_bits_per_pixel */
-    V9X_D3D_RS690_SURFACE_ALIGN, /* texture_align */
-    1ul,            /* clip_in_core: no guard band measured */
-    1ul,            /* depth_pitch_own: ZB_DEPTHPITCH takes the pitch */
-    0ul,            /* depth_fill_shift: Z16 FFFFh is far */
-    1ul,            /* texture_units */
-    1ul,            /* pixel_centre_half */
-    0ul,            /* depth_tiled: linear */
-    32752ul,        /* target_pitch_max_xrgb8888 */
-    24ul,           /* depth32_bits: Z24S8's, in the top 24 bits
-                       (depth32_shift below) */
-    0ul,            /* centre_in_engine: the core moves, as it clips */
-    /* Two stages in one pass: unit 1 and the ten-dword vertex (V9XRS3D
-     * TwoStage, docs\decisions\2026-12-09-rv380-x600-two-stage.md). The
-     * core clips a two-unit run for this engine too. It also gives every
-     * program DDI 6 (v9x_d3d_dp2_for_process), so DX7 programs get the
-     * stencil Z surface DDI 5 has none of. */
-    2ul,            /* texture_stages */
-    0ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
-    0ul,            /* modulate2x */
-    0ul,            /* bump_luminance */
-    0ul,            /* batch_triangles */
-    0ul,            /* indexed_pool_vertices */
-    0ul,            /* indexed_two_units */
-    8ul,            /* stencil_bits: Z24S8's low byte */
-    0ul,            /* dx9_features */
-    0ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
-    8ul             /* depth32_shift: Z24S8, depth in bits 31..8 */
+/*
+ * The X1200's and X600's: the same, plus Z24S8 - 24 bits of depth in bits
+ * 31..8 and the stencil in 7..0 - and two texture stages in one pass, unit 1
+ * and the ten-dword vertex. V9XRS3D's Z24Test, StencilTest and TwoStage
+ * tests read the same cells and pixels on both: M-NZHWBR's X600 (docs\
+ * decisions\2026-12-09-rv380-x600-z24-stencil.md, -two-stage.md) and the
+ * t5730's X1200, by registers and through the ring (docs\probe\github-94-
+ * x1200-ring-2026-12-28\V9XRING.TXT). The two differ in where a surface may
+ * start.
+ *
+ * Two stages also give every program DDI 6 (v9x_d3d_dp2_for_process), so DX7
+ * programs get the stencil Z surface DDI 5 has none of. The core clips a
+ * two-unit run for this engine too.
+ */
+#define V9X_D3D_RS690_TWO_STAGE_LIMITS(align)                               \
+    16ul,           /* target_bits_per_pixel */                             \
+    16368ul,        /* target_pitch_max: COLORPITCH's 8-pixel units */      \
+    16ul,           /* target_pitch_align: 8 pixels at 16 bpp */            \
+    2048ul,         /* target_dimension_max */                              \
+    1ul,            /* texture_size_min */                                  \
+    2048ul,         /* texture_size_max */                                  \
+    2048.0f,        /* coordinate_limit */                                  \
+    16ul,           /* depth_bits_per_pixel */                              \
+    (align),        /* texture_align */                                     \
+    1ul,            /* clip_in_core: no guard band measured */              \
+    1ul,            /* depth_pitch_own: ZB_DEPTHPITCH takes the pitch */    \
+    0ul,            /* depth_fill_shift: Z16 FFFFh is far */                \
+    1ul,            /* texture_units */                                     \
+    1ul,            /* pixel_centre_half */                                 \
+    0ul,            /* depth_tiled: linear */                               \
+    32752ul,        /* target_pitch_max_xrgb8888 */                         \
+    24ul,           /* depth32_bits: Z24S8's, in the top 24 bits */         \
+    0ul,            /* centre_in_engine: the core moves, as it clips */     \
+    2ul,            /* texture_stages */                                    \
+    0ul,            /* guard_band_ddi6 */                                   \
+    0ul,            /* dxt_textures */                                      \
+    0ul,            /* modulate2x */                                        \
+    0ul,            /* bump_luminance */                                    \
+    0ul,            /* batch_triangles */                                   \
+    0ul,            /* indexed_pool_vertices */                             \
+    0ul,            /* indexed_two_units */                                 \
+    8ul,            /* stencil_bits: Z24S8's low byte */                    \
+    0ul,            /* dx9_features */                                      \
+    0ul,            /* alpha_targets */                                     \
+    0ul,            /* luminance16 */                                       \
+    8ul             /* depth32_shift: depth in bits 31..8 */
+
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
+    V9X_D3D_RS690_TWO_STAGE_LIMITS(V9X_D3D_RS690_IGP_ALIGN)
 };
+
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x600_limits = {
+    V9X_D3D_RS690_TWO_STAGE_LIMITS(V9X_D3D_RS690_SURFACE_ALIGN)
+};
+
+/* Whether the chip has the two stages and Z24S8 of the limits above. */
+static int v9x_d3d_rs690_two_stage(void)
+{
+    return v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_RV515;
+}
 
 static DWORD v9x_d3d_rs690_read(DWORD offset)
 {
@@ -383,12 +400,10 @@ static void v9x_d3d_rs690_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    /* Z16; on the X600 Z24S8 too, as a 32-bit cell of 24 bits of depth,
+    /* Z16; but for the X1300 Z24S8 too, a 32-bit cell of 24 bits of depth,
      * which the core also publishes as D24S8 (its limits' stencil_bits). */
     shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
-        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380
-            ? V9X_DDBD_16 | V9X_DDBD_32
-            : V9X_DDBD_16;
+        v9x_d3d_rs690_two_stage() ? V9X_DDBD_16 | V9X_DDBD_32 : V9X_DDBD_16;
 
     /* RGB565, ARGB1555, ARGB4444, ARGB8888, then XRGB8888 below. */
     for (index = 0ul; index < 4ul; ++index) {
@@ -707,10 +722,9 @@ static v9x_u32 v9x_d3d_rs690_map(const V9X_R3D_DRAW *draw)
     if (v9x_d3d_rs690_omitted(draw, &resolved)) {
         return V9X_D3D_RS690_REFUSE_OMITTED;
     }
-    /* A second unit on the X600, whose limits give two stages; the other
-     * chips leave it unresolved, which the map refuses. */
-    if (draw->texcoords1 != 0 &&
-        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) {
+    /* A second unit where the limits give two stages; the X1300 leaves it
+     * unresolved, which the map refuses. */
+    if (draw->texcoords1 != 0 && v9x_d3d_rs690_two_stage()) {
         v9x_d3d_rs690_resolve_texture(&draw->texture1, &resolved1);
         second = &resolved1;
     }
@@ -1188,12 +1202,10 @@ static DWORD v9x_d3d_rs690_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         DWORD cell = v9x_d3d_depth_bytes_per_pixel(surface);
 
-        /* Z16 everywhere; Z24S8 on the X600 alone, its rows a whole 32
+        /* Z16 everywhere; Z24S8 but on the X1300, its rows a whole 32
          * pixels as ZB_DEPTHPITCH takes them (128 bytes). */
         if (data->dwSCnt != 1ul || width == 0ul || height == 0ul ||
-            (cell != 2ul &&
-             (cell != 4ul || v9x_hal->engine.engine_type !=
-                                 V9X_DD_ENGINE_TYPE_ATI_RV380))) {
+            (cell != 2ul && (cell != 4ul || !v9x_d3d_rs690_two_stage()))) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
         if (cell == 4ul) {
@@ -1294,7 +1306,20 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690 = {
     v9x_d3d_rs690_accepts
 };
 
-/* The X600's: the same functions under its Z24S8 limits. */
+/* The X1300's: the same functions under its Z16, one-stage limits. */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690_x1300 = {
+    &v9x_d3d_rs690_x1300_limits,
+    v9x_d3d_rs690_texture_format,
+    v9x_d3d_rs690_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_rs690_ready,
+    v9x_d3d_rs690_create_surface,
+    v9x_d3d_rs690_destroy_surface,
+    v9x_d3d_rs690_draw,
+    v9x_d3d_rs690_accepts
+};
+
+/* The X600's: the same functions under its own surface alignment. */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690_x600 = {
     &v9x_d3d_rs690_x600_limits,
     v9x_d3d_rs690_texture_format,

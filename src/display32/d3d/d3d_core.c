@@ -53,6 +53,7 @@ typedef char v9x_d3d_assert_caps9_tail[
         V9X_D3D_CAPS9_BYTES - V9X_D3D_CAPS9_TAIL_OFFSET ? 1 : -1];
 #include "d3d_dp2_ring.h"
 #include "d3d_handles.h"
+#include "d3d_texslot.h"
 #include "d3d_sblock.h"
 #include "d3d_soft_rows.h"
 #include "d3d_soft_census.h"
@@ -473,8 +474,29 @@ static V9X_D3D_DDI9_LAYOUTS *v9x_d3d_ddi9_layouts_of(
 }
 
 static V9X_D3D_TEXTURE v9x_d3d_textures[V9X_D3D_TEXTURE_COUNT];
-/* Where TextureCreate looks for a free slot first. */
-static DWORD v9x_d3d_texture_next;
+/* How far from its surface's home a record was put (d3d_texslot.h). */
+static v9x_u16 v9x_d3d_texture_reach[V9X_D3D_TEXTURE_COUNT];
+
+typedef char v9x_d3d_texslots_are_the_table[
+    V9X_D3D_TEXTURE_COUNT == V9X_D3D_TEXSLOTS ? 1 : -1];
+
+/* A free record for a surface, which it does not name yet; null when the
+ * table is full. */
+static V9X_D3D_TEXTURE *v9x_d3d_texture_take(const V9X_DD_SURFACE_LCL *lcl)
+{
+    unsigned int home = v9x_d3d_texslot_home(lcl);
+    unsigned int distance;
+
+    for (distance = 0u; distance < V9X_D3D_TEXTURE_COUNT; ++distance) {
+        unsigned int slot = v9x_d3d_texslot_at(home, distance);
+
+        if (v9x_d3d_textures[slot].active == 0ul) {
+            v9x_d3d_texslot_note(v9x_d3d_texture_reach, lcl, slot);
+            return &v9x_d3d_textures[slot];
+        }
+    }
+    return 0;
+}
 /*
  * The CreateSurfaceEx handles every DDI 7 local object has announced
  * (d3d_handles.h; the DDI 7 block below), one table per process: a local
@@ -1198,6 +1220,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_rs690;
     case V9X_D3D_SELECT_RS690_X600:
         return &v9x_d3d_engine_rs690_x600;
+    case V9X_D3D_SELECT_RS690_X1300:
+        return &v9x_d3d_engine_rs690_x1300;
     case V9X_D3D_SELECT_R600:
         return &v9x_d3d_engine_r6;
     case V9X_D3D_SELECT_NV50:
@@ -3264,7 +3288,9 @@ void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface)
  */
 void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface)
 {
-    DWORD index;
+    unsigned int home;
+    unsigned int distance;
+    unsigned int reach;
 
     if (surface == 0) {
         return;
@@ -3277,13 +3303,17 @@ void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface)
      * is what intel55 measured (site 1, twice in one boot): a wrapper freed
      * earlier answers "no surface", compares unequal, and the entry is never
      * cleared. */
-    for (index = 0ul; index < V9X_D3D_TEXTURE_COUNT; ++index) {
-        if (v9x_d3d_textures[index].active != 0ul &&
-            v9x_d3d_textures[index].lcl == surface) {
-            v9x_d3d_textures[index].active = 0ul;
-            v9x_d3d_textures[index].context = 0ul;
-            v9x_d3d_textures[index].surface = 0;
-            v9x_d3d_textures[index].lcl = 0;
+    home = v9x_d3d_texslot_home(surface);
+    reach = v9x_d3d_texture_reach[home];
+    for (distance = 0u; distance <= reach; ++distance) {
+        V9X_D3D_TEXTURE *texture =
+            &v9x_d3d_textures[v9x_d3d_texslot_at(home, distance)];
+
+        if (texture->active != 0ul && texture->lcl == surface) {
+            texture->active = 0ul;
+            texture->context = 0ul;
+            texture->surface = 0;
+            texture->lcl = 0;
         }
     }
 }
@@ -5388,8 +5418,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
 
 DWORD __stdcall V9xD3dTextureCreate(V9X_D3DHAL_TEXTURECREATEDATA *data)
 {
-    DWORD index;
-    DWORD tried;
+    V9X_D3D_TEXTURE *texture;
     V9X_DD_SURFACE_LCL *lcl;
 
     V9X_DP2_RING_EVENT(V9X_DP2R_TEXTURE_CREATE, data != 0 ? (DWORD)data->lpDDS : 0ul, 0ul);
@@ -5418,22 +5447,17 @@ DWORD __stdcall V9xD3dTextureCreate(V9X_D3DHAL_TEXTURECREATEDATA *data)
             ++v9x_hal->d3d_diagnostics.texture_create_sysmem;
         }
     }
-    /* From after the last slot taken: the table is large, and the slots
-     * before it are usually still live. */
-    for (tried = 0ul; tried < V9X_D3D_TEXTURE_COUNT; ++tried) {
-        index = (v9x_d3d_texture_next + tried) % V9X_D3D_TEXTURE_COUNT;
-        if (v9x_d3d_textures[index].active == 0ul) {
-            v9x_d3d_textures[index].active = 1ul;
-            v9x_d3d_textures[index].context = data->dwhContext;
-            v9x_d3d_textures[index].surface = data->lpDDS;
-            v9x_d3d_textures[index].lcl = lcl;
-            v9x_d3d_texture_next = (index + 1ul) % V9X_D3D_TEXTURE_COUNT;
-            data->dwHandle = (DWORD)&v9x_d3d_textures[index];
-            data->ddrval = V9X_DD_OK;
-            ++v9x_hal->d3d_diagnostics.texture_creates;
-            v9x_trace_exit(V9X_TRACE_D3D_TEXTURECREATE, data->ddrval);
-            return V9X_DDHAL_DRIVER_HANDLED;
-        }
+    texture = v9x_d3d_texture_take(lcl);
+    if (texture != 0) {
+        texture->active = 1ul;
+        texture->context = data->dwhContext;
+        texture->surface = data->lpDDS;
+        texture->lcl = lcl;
+        data->dwHandle = (DWORD)texture;
+        data->ddrval = V9X_DD_OK;
+        ++v9x_hal->d3d_diagnostics.texture_creates;
+        v9x_trace_exit(V9X_TRACE_D3D_TEXTURECREATE, data->ddrval);
+        return V9X_DDHAL_DRIVER_HANDLED;
     }
     /* Full. The runtime then binds handle 0 for this texture and the
      * application's draws go untextured, so it is counted. */
@@ -5502,6 +5526,10 @@ DWORD __stdcall V9xD3dTextureSwap(V9X_D3DHAL_TEXTURESWAPDATA *data)
     {
         V9X_DD_SURFACE_LCL *lcl = first->lcl;
 
+        v9x_d3d_texslot_note(v9x_d3d_texture_reach, second->lcl,
+                             (unsigned int)(first - v9x_d3d_textures));
+        v9x_d3d_texslot_note(v9x_d3d_texture_reach, lcl,
+                             (unsigned int)(second - v9x_d3d_textures));
         first->lcl = second->lcl;
         second->lcl = lcl;
     }
@@ -12144,7 +12172,6 @@ static DWORD v9x_d3d_ddi7_texture(V9X_D3D_CONTEXT *context, DWORD handle)
 {
     V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, handle);
     V9X_D3D_TEXTURE *texture;
-    DWORD tried;
 
     if (entry == 0) {
         return 0ul;
@@ -12155,19 +12182,14 @@ static DWORD v9x_d3d_ddi7_texture(V9X_D3D_CONTEXT *context, DWORD handle)
         texture->lcl == (V9X_DD_SURFACE_LCL *)entry->surface) {
         return entry->user;
     }
-    for (tried = 0ul; tried < V9X_D3D_TEXTURE_COUNT; ++tried) {
-        DWORD index = (v9x_d3d_texture_next + tried) % V9X_D3D_TEXTURE_COUNT;
-
-        if (v9x_d3d_textures[index].active == 0ul) {
-            v9x_d3d_textures[index].active = 1ul;
-            v9x_d3d_textures[index].context = (DWORD)context;
-            v9x_d3d_textures[index].surface = 0;
-            v9x_d3d_textures[index].lcl =
-                (V9X_DD_SURFACE_LCL *)entry->surface;
-            v9x_d3d_texture_next = (index + 1ul) % V9X_D3D_TEXTURE_COUNT;
-            entry->user = (v9x_u32)&v9x_d3d_textures[index];
-            return entry->user;
-        }
+    texture = v9x_d3d_texture_take((V9X_DD_SURFACE_LCL *)entry->surface);
+    if (texture != 0) {
+        texture->active = 1ul;
+        texture->context = (DWORD)context;
+        texture->surface = 0;
+        texture->lcl = (V9X_DD_SURFACE_LCL *)entry->surface;
+        entry->user = (v9x_u32)texture;
+        return entry->user;
     }
     if (v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.texture_table_full;
@@ -14888,6 +14910,16 @@ static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
     }
 }
 
+/* The pixel programs last written for a context's stages. */
+static V9X_D3D_PS_KEPT v9x_d3d_ps_kept[V9X_D3D_CONTEXT_COUNT];
+
+static V9X_D3D_PS_KEPT *v9x_d3d_ps_kept_of(const V9X_D3D_CONTEXT *context)
+{
+    DWORD index = (DWORD)(context - v9x_d3d_contexts);
+
+    return &v9x_d3d_ps_kept[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
+}
+
 /* Whether stage 0 alone is a combine the fixed-function path draws
  * exactly, as ValidateTextureStageState answers it one pass. */
 static int v9x_d3d_stage0_one_unit(const V9X_D3D_ENGINE_OPS *ops,
@@ -14914,6 +14946,7 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
 {
     V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    V9X_D3D_PS_KEPT *kept = v9x_d3d_ps_kept_of(context);
     int specular = context->specular_enable != 0ul;
     int two;
 
@@ -14928,7 +14961,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
 
     /* DOTPRODUCT3 or a bump stage: all four stages, or nothing. */
     if (v9x_d3d_ps_fixed_needs(stages, two ? 4ul : 1ul)) {
-        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 4ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     /* DDI 7 (2026-12-19): a setup the two units do not draw exactly - a
      * third stage, a pair they refuse, a stage-0 combine they lack - is
@@ -14945,7 +14979,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
          context->stage_two == V9X_D3D_STAGES_REFUSE ||
          (context->stage_two != V9X_D3D_STAGES_TWO &&
           !v9x_d3d_stage0_one_unit(ops, context)))) {
-        return v9x_d3d_ps_fixed(stages, 4ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, 4ul, specular, 0ul,
+                                     tokens);
     }
     /* Stage 0 alone with an alpha its DX5 blend does not give, where a
      * blend or the alpha test reads it. Max Payne's hidden health figure
@@ -14959,14 +14994,16 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
         (context->alpha_blend_enable != 0ul ||
          context->alpha_test_enable != 0ul) &&
         v9x_d3d_state_stage0_alpha_lost(&stages[0])) {
-        return v9x_d3d_ps_fixed(stages, two ? 4ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 4ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     if (specular && context->fog_enable != 0ul &&
         ops->limits->specular_fog_program != 0ul &&
         context->ddi8_ps_stage[0].texture != 0ul &&
         (!two || stages[1].color_op == V9X_D3DTOP_DISABLE ||
          context->ddi8_ps_stage[1].texture != 0ul)) {
-        return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
+        return v9x_d3d_ps_fixed_kept(kept, stages, two ? 3ul : 1ul,
+                                     specular, 0ul, tokens);
     }
     if (!v9x_d3d_stage_is_solid(ops, context,
                                 context->ddi8_ps_stage[0].texture) &&
@@ -14980,7 +15017,8 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
         stages[2].color_op != V9X_D3DTOP_DISABLE) {
         return 0ul;
     }
-    return v9x_d3d_ps_fixed(stages, two ? 2ul : 1ul, specular, tokens);
+    return v9x_d3d_ps_fixed_kept(kept, stages, two ? 2ul : 1ul,
+                                     specular, 0ul, tokens);
 }
 
 /* The table's program for `tokens`, parsed into the next slot round when
@@ -17755,9 +17793,9 @@ static const V9X_D3D_PS9_SHADER *v9x_d3d_ff9_pixel_shader(
             white |= 1ul << slot;
         }
     }
-    dwords = v9x_d3d_ps_fixed_white(stages, count,
-                                    context->specular_enable != 0ul, white,
-                                    tokens);
+    dwords = v9x_d3d_ps_fixed_kept(v9x_d3d_ps_kept_of(context), stages,
+                                   count, context->specular_enable != 0ul,
+                                   white, tokens);
     if (dwords == 0ul) {
         return 0;
     }
@@ -19763,19 +19801,13 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
 
         for (i = 0ul; i < count; ++i) {
             const DWORD *entry = (const DWORD *)(payload + at);
-            DWORD k;
 
             if (entry[0] + entry[1] > vs->c_high &&
                 entry[0] + entry[1] <= V9X_VS_CONSTANTS_MAX) {
                 vs->c_high = entry[0] + entry[1];
             }
-            for (k = 0ul; k < entry[1] * 4ul; ++k) {
-                DWORD r = entry[0] + k / 4ul;
-
-                if (r < V9X_VS_CONSTANTS_MAX) {
-                    vs->c[r][k % 4ul] = *(const float *)(entry + 2ul + k);
-                }
-            }
+            v9x_vs11_set_constants(vs->c, entry[0], entry[1],
+                                   (const v9x_u32 *)(entry + 2));
             at += 8ul + entry[1] * 16ul;
         }
         ++vs->serial;
@@ -24593,7 +24625,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->engine = V9X_R3D_ABI_ENGINE_VI;
         name = "Velocity9x Radeon Cezanne";
     } else if (ops == &v9x_d3d_engine_rs690 ||
-               ops == &v9x_d3d_engine_rs690_x600) {
+               ops == &v9x_d3d_engine_rs690_x600 ||
+               ops == &v9x_d3d_engine_rs690_x1300) {
         out->engine = V9X_R3D_ABI_ENGINE_RS690;
         /* The same engine on the X1300 (ATI_RV515, its state built by
          * rv515_3d.c), named by its engine type. */
@@ -24804,7 +24837,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
     } else if (ops == &v9x_d3d_engine_rs690 ||
-               ops == &v9x_d3d_engine_rs690_x600) {
+               ops == &v9x_d3d_engine_rs690_x600 ||
+               ops == &v9x_d3d_engine_rs690_x1300) {
         /* The X1200's: power-of-two edges, 1 to 2048, all three formats,
          * placed by v9x_d3d_rs690_create_surface with 64-byte rows (the
          * V9XRS3D texture probes, docs\decisions\2026-11-05-rs690-texture-
