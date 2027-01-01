@@ -213,6 +213,24 @@ v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
             count = v9x_d3d_caps8_add(all, count, V9X_D3DFMT_D24S8, depth);
         }
     }
+    /* DirectX 9's GetFrontBufferData copies into an A8R8G8B8 plain surface,
+     * and without the operation the runtime makes none of any format. The
+     * RGB formats alone: the others come to DirectDraw as a code with no
+     * bit count, which its own blits and fills do not take. */
+    for (i = 0ul; i < count; ++i) {
+        switch (all[i].format) {
+        case V9X_D3DFMT_R5G6B5:
+        case V9X_D3DFMT_X1R5G5B5:
+        case V9X_D3DFMT_A1R5G5B5:
+        case V9X_D3DFMT_A4R4G4B4:
+        case V9X_D3DFMT_X8R8G8B8:
+        case V9X_D3DFMT_A8R8G8B8:
+            all[i].operations |= V9X_D3DFORMAT_OP_OFFSCREENPLAIN;
+            break;
+        default:
+            break;
+        }
+    }
     for (i = 0ul; i < count && i < room; ++i) {
         out[i] = all[i];
     }
