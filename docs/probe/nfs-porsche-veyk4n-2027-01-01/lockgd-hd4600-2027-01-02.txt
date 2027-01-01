@@ -29,4 +29,8 @@ view of the first page at 83516000; before it: 83515000+1000 state 1000 protect 
   -7000: base 8350F000+7000 state 1000 protect 4 allocation 83116000, readable
   surface object 8300B300 lcl 8300CF34 gbl 8300D00C
     gbl[15] is the view's address
+  DirectDraw maps 000A0000 at 830F6000, 10000 bytes, ends at 83106000
+  DirectDraw maps 000B0000 at 83106000, 10000 bytes, ends at 83116000
+  DirectDraw maps F7800000 at 83116000, 400000 bytes, ends at 83516000 (RIGHT BEFORE THE VIEW)
+  DirectDraw maps E0000000 at 83516000, 10000000 bytes, ends at 93516000 (the view)
 RESULT DONE

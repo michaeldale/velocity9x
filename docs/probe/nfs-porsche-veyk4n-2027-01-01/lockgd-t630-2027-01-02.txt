@@ -3,7 +3,7 @@ frame buffer 827D9000, 134217728 bytes; heap 82AE1000-8A7D8FFF; depth buffer 000
 -- after 0 flips
 front                  flags 811: at 827D9000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 827D9000+C01F000
 front                  flags 011: at 827D9000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 827D9000+C01F000
-back 1                 flags 811: at 8F806000, NOT the frame buffer, first pixel 00202020; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8F806000+FCF8000
+back 1                 flags 811: at 8F806000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8F806000+FCF8000
 back 1                 flags 011: at 82AE1000, frame buffer +00308000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82AE1000+BD17000
 back 2                 flags 811: at 8FB06000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8FB06000+F9F8000
 back 2                 flags 011: at 82DE1000, frame buffer +00608000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82DE1000+BA17000
@@ -16,7 +16,7 @@ back 2                 flags 811: at 8F4FE000, NOT the frame buffer, first pixel
 -- after 2 flips
 front                  flags 811: at 82DE1000, frame buffer +00608000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 82DE1000+BA17000
 back 1                 flags 811: at 8F4FE000, NOT the frame buffer, first pixel 00008080; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8F4FE000+10000000
-back 2                 flags 811: at 8F806000, NOT the frame buffer, first pixel 00202020; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8F806000+FCF8000
+back 2                 flags 811: at 8F806000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 8F806000+FCF8000
 0 locks fault above the picture
 view of the first page at 8F4FE000; before it: 8F4FD000+1000 state 1000 protect 4 allocation 8F4EE000
   the view itself: allocation 8F4FE000 protect 4
@@ -29,4 +29,11 @@ view of the first page at 8F4FE000; before it: 8F4FD000+1000 state 1000 protect 
   -7000: base 8F4F7000+7000 state 1000 protect 4 allocation 8F4EE000, readable
   surface object 8F410594 lcl 8F3EC338 gbl 8F3EC410
     gbl[15] is the view's address
+  DirectDraw maps 000A0000 at 8E7FF000, 10000 bytes, ends at 8E80F000
+  DirectDraw maps 000B0000 at 8E822000, 10000 bytes, ends at 8E832000
+  DirectDraw maps E0000000 at 8F4FE000, 10000000 bytes, ends at 9F4FE000 (the view)
+  DirectDraw maps F0000000 at 9F4FE000, 800000 bytes, ends at 9FCFE000
+  DirectDraw maps FEB00000 at 8E832000, 40000 bytes, ends at 8E872000
+  DirectDraw maps 00000000 at 00000000, 0 bytes, ends at 00000000
+  DirectDraw maps 00000000 at 00000000, 0 bytes, ends at 00000000
 RESULT DONE

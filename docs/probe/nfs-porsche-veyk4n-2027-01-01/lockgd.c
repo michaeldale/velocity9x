@@ -95,6 +95,12 @@ void __stdcall LockGdMain(void)
           wsprintfA(l, "  surface object %08lX lcl %08lX gbl %08lX", (DWORD)page[i], (DWORD)lcl, (DWORD)gbl); put(l);
           for (n = 0; lcl && n < 64 && !IsBadReadPtr(lcl + n, 4); ++n) if (lcl[n] == at || lcl[n] == at + 1) { wsprintfA(l, "    lcl[%lu] is the view's address", n); put(l); }
           for (n = 0; gbl && n < 64 && !IsBadReadPtr(gbl + n, 4); ++n) if (gbl[n] == at) { wsprintfA(l, "    gbl[%lu] is the view's address", n); put(l); } }
+        /* DirectDraw's list of its mappings: DDRAWI_DIRECTDRAW_GBL + 5E4h. */
+        { DWORD *sg = (DWORD *)(*(DWORD **)((DWORD)page[i] + 4))[1], dg = sg[4], *info, n;
+          info = !IsBadReadPtr((void *)(dg + 0x5e4), 4) ? *(DWORD **)(dg + 0x5e4) : 0;
+          if (info && !IsBadReadPtr(info, 16) && info[2] < 9 && !IsBadReadPtr((void *)info[3], info[2] * 12))
+            for (n = 0; n < info[2]; ++n) { DWORD *row = (DWORD *)info[3] + n * 3; wsprintfA(l, "  DirectDraw maps %08lX at %08lX, %lX bytes, ends at %08lX%s", row[0], row[1], row[2], row[1] + row[2], row[1] == at ? " (the view)" : row[1] + row[2] == at ? " (RIGHT BEFORE THE VIEW)" : ""); put(l); }
+          else put("  no list of mappings found"); }
         ((F1)VT(page[i], 32))(page[i], 0); break;
     }
 

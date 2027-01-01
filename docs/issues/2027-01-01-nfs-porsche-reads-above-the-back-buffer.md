@@ -74,11 +74,23 @@ Nothing promises that order. Where the mapping lands elsewhere, the game crashes
 worse.
 
 **2027-01-02, on an Intel card**: the i5-4570 (HD 4600) with `273843f47`, after four starts with the same change in
-another session's build. LOCKGD: no fault. But the 64 KiB are not what lies in front there: a block of 4 MiB at
-`83116000`, readable, ends where DirectDraw's mapping begins at `83516000`. Whose it is was not looked into;
-something takes that room between the driver's call and the mapping. So that PC is safe by that block, and was not
-measured without the change. Release checks: no verdict changed, there and on the t630, where the 64 KiB are still
-in front.
+another session's build. LOCKGD: no fault. But what lies in front there is not the 64 KiB. DirectDraw maps every memory
+range of a card, and LOCKGD now prints its list (`DDRAWI_DIRECTDRAW_GBL` + 5E4h):
+
+| PC | Right before the view of the frame buffer |
+|---|---|
+| i5-4570, this start | the register BAR, `F7800000`, 4 MiB at `83116000`, which DirectDraw maps just before |
+| t630 | the 64 KiB; the registers are mapped after the frame buffer, elsewhere |
+| HD 5450 | the 64 KiB; the same |
+
+So **on that PC the change does not do what it does on the Radeons**: the read lands in the last rows of the
+register BAR, and did before the change whenever the two lie so. On Haswell the BAR's upper half should be
+the GTT's page table, plain to read; neither that nor a side effect was measured. The place also varies: in
+`V9XALIAS`'s runs on the same PC the view began at `940C1000`, `94C56000` and elsewhere, away from the registers, and
+what was in front of it then was not looked at. Any card whose registers DirectDraw lists before its frame buffer can
+be like this one.
+
+Release checks: no verdict changed, there and on the t630.
 
 Not run: Windows 95, NVIDIA, Matrox, S3, SiS, 3dfx and VMware.
 
