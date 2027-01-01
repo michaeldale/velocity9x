@@ -265,6 +265,35 @@ packages, which share the 16-bit half. Intel's has none of this and is worse off
 
 Files: [`../probe/pointer-over-flips-2026-12-30/`](../probe/pointer-over-flips-2026-12-30/).
 
+## 6. No pointer in 256 colours (fixed), and none over a program that does not flip (open)
+
+M-VEYK4N's owner, Anno 1602 on `9c6a3187a`, 2026-12-31: "Working!!!! But I have the same mouse
+flickering like in settler IV before". 256 colours are new on that card
+([record](2026-12-31-no-256-colours-on-newer-radeons.md)).
+
+`ptrd.c` is `flipblk.c` at either depth, with programs that do not flip added. The t630:
+
+| 640x480 | 8 bpp before | 8 bpp after | 16 bpp, both |
+|---|---|---|---|
+| Flips, five cases: pages without the pointer | all of 237 each | 0 | 0 |
+| Painted once, pauses: pages without / with more than one arrow, of 53 | 37 / 14 | 0 / 0 | 0 / 0 |
+| A new picture copied or written onto the page shown, six cases: reads without the pointer | all | all | all |
+
+**Flips.** The HAL's pointer took 16 and 32 bits a pixel only, and so did the 16-bit side's keeping of
+what it covers, while the pointer calls leave a flipping program's pages alone (5). So only a
+program that paused had a pointer. Both take 8 bits now, black 0 and white FFh as the DIB Engine
+has them; a palette that gives those entries other colours changes the pointer's.
+On the HD 5450 every fault column is 0 at both depths too, and no release test verdict changed on
+either PC. By reading this was so on every card with 256 colours and a flip chain where the HAL
+draws the pointer, not only on the new ones.
+
+**No flips.** A program that puts its picture over the page on screen, unclipped, wipes the pointer
+out, and nothing draws it again until the mouse moves. That is so at both depths and
+is no part of the fix. On M-VEYK4N, `07b61abbe`, every fault column for flips is 0 at both depths, and
+Anno 1602 still flickers: so it does not flip. That fault has
+[its own record](2026-12-31-software-pointer-lost-or-copied-by-directdraw.md).
+
 ## Next
+
 
 - FS98 on the fixes.

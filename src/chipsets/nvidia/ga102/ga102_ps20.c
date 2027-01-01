@@ -98,8 +98,11 @@
 #define V9X_GA102_PS20_PRED_IN       1ul
 #define V9X_GA102_PS20_PRED_P0       2ul
 #define V9X_GA102_PS20_PRED_INDEX    6ul
-/* As ga102_ps11.c: two registers over those named. */
+/* As ga102_ps11.c: two registers over those named. The GF108's build has its
+ * own (gf108_vs.c). */
+#ifndef V9X_GA102_PS20_REGS_KEPT
 #define V9X_GA102_PS20_REGS_KEPT     2ul
+#endif
 
 /* The version's registers (um\d3dhal.h). 1.4 has six temporaries, 1.1 to
  * 1.3 two and four texture registers, 2.0 twelve and 3.0 thirty-two. */
@@ -3350,6 +3353,34 @@ static void v9x_ga102_vs_corner(V9X_GA102_PS20_GEN *gen, v9x_u32 *header,
     }
 }
 
+/*
+ * The distance to each user clip plane: the position in clip space times the
+ * plane, as Direct3D has it under a vertex shader. The chip cuts where one is
+ * below zero. Before a point's corner moves the position.
+ */
+static void v9x_ga102_vs_planes(V9X_GA102_PS20_GEN *gen, v9x_u32 *header,
+                                const struct v9x_ga102_vs_info *info,
+                                v9x_u32 planes)
+{
+    struct v9x_ga102_sh *sh = &gen->sh;
+    v9x_u32 pos = gen->vs_out[V9X_GA102_VS_OUT_POS];
+    v9x_u32 sum = R(V9X_GA102_PS20_R_WORK);
+    v9x_u32 word;
+    v9x_u32 n;
+    v9x_u32 c;
+
+    for (n = 0ul; n < planes; ++n) {
+        word = (info->planes + n) * 4ul;
+        v9x_ga102_sh_fmul(sh, sum, R(pos), C(word));
+        for (c = 1ul; c < 4ul; ++c) {
+            v9x_ga102_sh_fmad(sh, sum, R(pos + c), C(word + c), sum);
+        }
+        v9x_ga102_sph_vertex_out(header, V9X_GA102_VS_ATTR_DISTANCE + n * 4ul,
+                                 1ul);
+        v9x_ga102_sh_ast(sh, V9X_GA102_VS_ATTR_DISTANCE + n * 4ul, sum, 1ul);
+    }
+}
+
 /* Table fog's factor from the position, in place of oFog. */
 static void v9x_ga102_vs_fog(V9X_GA102_PS20_GEN *gen,
                              const struct v9x_ga102_vs_info *info,
@@ -3480,7 +3511,10 @@ static void v9x_ga102_vs_survey(V9X_GA102_PS20_GEN *gen,
     info->figures = info->rows;
     if (desc->points != 0ul || desc->fog != 0ul) {
         info->rows += V9X_GA102_VS_FIGURES;
-    } else if (info->rows == 0ul) {
+    }
+    info->planes = info->rows;
+    info->rows += desc->planes;
+    if (info->rows == 0ul) {
         info->rows = 1ul;
         info->figures = 1ul;
     }
@@ -3545,7 +3579,8 @@ v9x_status v9x_ga102_vs_build(v9x_u32 *words, v9x_u32 max,
     v9x_u32 n;
 
     if (program->pixel != 0ul ||
-        (program->major != 1ul && program->major != 2ul)) {
+        (program->major != 1ul && program->major != 2ul) ||
+        desc->planes > V9X_GA102_VS_PLANES) {
         return V9X_STATUS_UNSUPPORTED;
     }
     for (n = 0ul; n < program->count; ++n) {
@@ -3590,6 +3625,7 @@ v9x_status v9x_ga102_vs_build(v9x_u32 *words, v9x_u32 max,
         v9x_ga102_ps20_inst(&gen, inst);
     }
 
+    v9x_ga102_vs_planes(&gen, words, info, desc->planes);
     if (desc->points != 0ul) {
         v9x_ga102_vs_corner(&gen, words, info, desc->points);
     }

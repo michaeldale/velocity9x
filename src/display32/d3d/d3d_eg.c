@@ -55,8 +55,8 @@
 /* A batch's stream: set_default_state (262), the state (under 200), what a
  * translated pixel shader adds with sixteen textures, each with a border
  * colour of its own (under 490), what a vertex shader adds with seventeen
- * buffers (under 230), the draw (12), padding to 16; the cache flush goes
- * out per group (eg_cp.c). */
+ * buffers and six clip planes (under 260), the draw (12), padding to 16;
+ * the cache flush goes out per group (eg_cp.c). */
 #define V9X_D3D_EG_STREAM_DWORDS 1280ul
 
 static v9x_u32 v9x_d3d_eg_stream[V9X_D3D_EG_STREAM_DWORDS];
@@ -104,7 +104,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_eg_limits = {
      * plans\ati-terascale-dx9.md). POINT is also the core's cut of
      * pre-transformed triangles to 0 <= z <= 1, which the runtime leaves to
      * the driver at DDI 9: without it, V9XD9 Clip9TlZFf drew past it. */
-    V9X_D3D_DX9_PS30_LIST,
+    V9X_D3D_DX9_PS30_LIST | V9X_D3D_DX9_CLIP_PLANES,
     1ul,            /* alpha_targets: an A8R8G8B8 target keeps its alpha */
     1ul,            /* luminance16: FMT_16, its one channel in all three */
     0ul,            /* depth32_shift */
@@ -2123,6 +2123,11 @@ static int v9x_d3d_eg_draw_shader9_vs(const V9X_R3D_DRAW *draw,
                              vs->index_count * 2ul);
     }
     vertex.z_clip = vs->z_clip;
+    vertex.planes = vs->planes;
+    for (n = 0ul; n < vs->planes * 4ul; ++n) {
+        vertex.plane[n / 4ul][n % 4ul] =
+            v9x_d3d_eg_bits(vs->plane[n / 4ul][n % 4ul]);
+    }
     vertex.cull = vs->cull;
     vertex.flat = draw->shade_mode == V9X_R3D_SHADE_FLAT ? 1ul : 0ul;
     run.state.own_vertices = 1ul;

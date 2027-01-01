@@ -641,6 +641,13 @@ int v9x_ga102_3d_idle(void);
 /* Once a frame, behind its drawing: waits until the frame before is drawn,
  * so the CPU is never more than one ahead. */
 int v9x_ga102_3d_pace(void);
+/* The number of what was submitted last, and whether one is done, without
+ * waiting; a stopped engine has done them all. */
+DWORD v9x_ga102_3d_last(void);
+int v9x_ga102_3d_reached(DWORD number);
+/* Where pixel counts are written, V9X_GA102_3D_REPORTS_BYTES. */
+#define V9X_GA102_3D_REPORTS_BYTES   0x00008000ul
+volatile DWORD *v9x_ga102_3d_reports(DWORD *address);
 /* The memory shader programs are kept in, V9X_GA102_3D_CODE_BYTES. */
 volatile DWORD *v9x_ga102_3d_code(DWORD *address);
 /* Where the channel sees DirectDraw's surfaces, the pool for tiled
@@ -1115,7 +1122,8 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
 /* For the shadow of a stream about to be built for submit_open (eg_3d.h):
- * what the card holds, or null on Trinity, whose state is its own. One
+ * null on every chip since 1.15.0, so each draw sends all its state, as
+ * Trinity always did (the stall on one HD 5450, in eg_cp.c). One
  * attached and not submitted makes the next start from nothing, and so do
  * a submission without it and every drain. */
 struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);
@@ -1549,9 +1557,9 @@ void v9x_d3d_lock_surface(const V9X_DD_SURFACE_LCL *surface);
 void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
 /* A locked rectangle's address (rect as DirectDraw has it, left, top, right,
  * bottom; null for the whole surface) in a format that has a code and no bit
- * count, from which DirectDraw would work it out: L16, the float ones, and a
- * rectangle of a DXT one. 0 for any other surface, whose address is
- * DirectDraw's to give. */
+ * count, from which DirectDraw would work it out: L16, the signed and the
+ * float ones, and a rectangle of a DXT one. 0 for any other surface, whose
+ * address is DirectDraw's to give. */
 DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
                            const LONG *rect);
 /* The engine's surface_access op (d3d_internal.h): a surface, or with 0

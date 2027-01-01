@@ -6,7 +6,7 @@
 /*
  * The cursor drawn into flipped pages (src\common\flip_cursor.c): taking
  * GDI's CURSORSHAPE masks, and drawing them with AND/XOR, the hot spot and
- * clipping, at 16 and 32 bits a pixel.
+ * clipping, at 8, 16 and 32 bits a pixel.
  */
 
 static unsigned int failures = 0u;
@@ -37,6 +37,14 @@ static const v9x_u8 color16[2 * 2 + 2 * 4] = {
     0x7f, 0xff, 0xff, 0xff,
     0x00, 0xf8, 0x1f, 0x00,
     0x00, 0x00, 0xe0, 0x07
+};
+
+/* The same 2x2 shape at 8 bits, its image rows of 2: palette entries 20h
+ * opaque, 0Fh XORed; kept, 41h XORed. */
+static const v9x_u8 color8[2 * 2 + 2 * 2] = {
+    0x7f, 0xff, 0xff, 0xff,
+    0x20, 0x0f,
+    0x00, 0x41
 };
 
 /* A 1x1 colour shape at 32 bits: one AND row of 2 bytes, one XOR pixel. */
@@ -110,13 +118,18 @@ static void test_take(void)
           cursor.color[31u * V9X_FLIP_CURSOR_COLOR_ROW_BYTES + 62u] == 0xe0u &&
           cursor.color[31u * V9X_FLIP_CURSOR_COLOR_ROW_BYTES + 63u] == 0x07u);
 
-    /* Refused: 8 or 24 bits, too big, rows too short, nothing. shown
+    CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 2, 2, 2, 1u, 8u, color8) ==
+          V9X_STATUS_OK);
+    CHECK(cursor.shown == 1u && cursor.bits_pixel == 8u &&
+          cursor.color[0] == 0x20u && cursor.color[1] == 0x0fu &&
+          cursor.color[2] == 0x00u &&
+          cursor.color[V9X_FLIP_CURSOR_COLOR_ROW_BYTES + 1u] == 0x41u);
+
+    /* Refused: 24 bits, too big, rows too short, nothing. shown
      * clears. */
-    CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 4, 3, 4, 1u, 8u, mono) ==
-          V9X_STATUS_UNSUPPORTED);
-    CHECK(cursor.shown == 0u);
     CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 4, 3, 12, 1u, 24u, mono) ==
           V9X_STATUS_UNSUPPORTED);
+    CHECK(cursor.shown == 0u);
     CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 17, 2, 2, 1u, 16u, color16) ==
           V9X_STATUS_UNSUPPORTED);
     CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 33, 3, 6, 1u, 1u, mono) ==
@@ -168,6 +181,43 @@ static void test_draw_color(void)
     CHECK(v9x_flip_cursor_draw(&cursor, (v9x_u8 *)page32, 8u, 4u, 2u, 2u) ==
           1u);
     CHECK(page32[0][0] == 0x0000ff00ul);
+}
+
+/* 256 colours: the page's bytes are palette entries, black 0 and white FFh,
+ * as the DIB Engine draws the pointer there. */
+static void test_draw_8bpp(void)
+{
+    static struct v9x_flip_cursor_under under8;
+    v9x_u8 page[4][8];
+    v9x_u8 before[4][8];
+
+    memset(page, 0x35, sizeof(page));
+    memcpy(before, page, sizeof(page));
+    make_masks();
+    CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 4, 3, 4, 1u, 1u, mono) ==
+          V9X_STATUS_OK);
+    cursor.x = 3;
+    cursor.y = 0;
+    memset(&under8, 0, sizeof(under8));
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under8, &page[0][0], 8u, 1u,
+                                      8u, 4u) == 5u);
+    CHECK(page[0][2] == 0x35u && page[0][3] == 0x00u && page[0][4] == 0xffu);
+    CHECK(page[0][5] == 0x35u && page[0][6] == 0xcau && page[0][7] == 0x35u);
+    CHECK(page[1][3] == 0x00u && page[2][3] == 0x00u && page[3][3] == 0x35u);
+    CHECK(v9x_flip_cursor_restore(&under8, &page[0][0], 8u, 1u, 8u, 4u) !=
+          0u);
+    CHECK(memcmp(page, before, sizeof(page)) == 0);
+
+    CHECK(v9x_flip_cursor_take(&cursor, 0, 0, 2, 2, 2, 1u, 8u, color8) ==
+          V9X_STATUS_OK);
+    cursor.x = 1;
+    cursor.y = 1;
+    CHECK(v9x_flip_cursor_draw(&cursor, &page[0][0], 8u, 1u, 8u, 4u) == 3u);
+    CHECK(page[1][1] == 0x20u && page[1][2] == (0x35u ^ 0x0fu));
+    CHECK(page[2][1] == 0x35u && page[2][2] == (0x35u ^ 0x41u));
+    CHECK(page[1][3] == 0x35u && page[1][0] == 0x35u);
+    /* Its image is not drawn on a page of another pixel size. */
+    CHECK(v9x_flip_cursor_draw(&cursor, &page[0][0], 8u, 2u, 4u, 4u) == 0u);
 }
 
 #define PAGE_W 8u
@@ -252,7 +302,7 @@ static void test_draw(void)
                                PAGE_W * 2u, 2u, PAGE_W, PAGE_H) == 0u);
     cursor.shown = 1u;
     CHECK(v9x_flip_cursor_draw(&cursor, (v9x_u8 *)page16,
-                               PAGE_W, 1u, PAGE_W, PAGE_H) == 0u);
+                               PAGE_W, 3u, PAGE_W, PAGE_H) == 0u);
     cursor.x = 400;
     CHECK(v9x_flip_cursor_draw(&cursor, (v9x_u8 *)page16,
                                PAGE_W * 2u, 2u, PAGE_W, PAGE_H) == 0u);
@@ -354,7 +404,7 @@ static void test_draw_saving(void)
     CHECK(under.saved == 0u);
     cursor.shown = 1u;
     CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
-                                      PAGE_W, 1u, PAGE_W, PAGE_H) == 0u);
+                                      PAGE_W, 3u, PAGE_W, PAGE_H) == 0u);
     CHECK(under.saved == 0u);
     CHECK(memcmp(page16, before16, sizeof(page16)) == 0);
 
@@ -496,6 +546,7 @@ unsigned int v9x_run_flip_cursor_tests(void)
     test_take();
     test_draw();
     test_draw_color();
+    test_draw_8bpp();
     test_draw_saving();
     test_pointer_stays_until_the_flip_is_done(2ul, 1);
     test_pointer_stays_until_the_flip_is_done(2ul, 0);

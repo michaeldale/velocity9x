@@ -1,0 +1,16 @@
+DirectDraw: 00000000, 48 modes: 16 at 8 bpp, 16 at 16, 16 at 32
+Windows: 48 modes, DirectDraw lacks 0
+set 320 x 200 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 320 x 240 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 512 x 384 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 640 x 350 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 640 x 480 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 720 x 400 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 800 x 600 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1024 x 768 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1152 x 864 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1280 x 960 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1280 x 1024 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1400 x 1050 x 32: 00000000, chain 00000000, last pixel 336699 right
+set 1600 x 1200 x 32: 00000000, chain 00000000, last pixel 336699 right
+RESULT DONE

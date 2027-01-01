@@ -132,6 +132,7 @@ if ($EngineTest) {
                           'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
                           'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
                           'src\chipsets\nvidia\gf108\gf108_2d.c',
+                          'src\chipsets\nvidia\gf108\gf108_clk.c',
                           'src\chipsets\nvidia\gf108\gf108_shader.c',
                           'src\chipsets\nvidia\gf108\gf108_3d.c',
                           'src\chipsets\nvidia\gf108\gf108_d3d.c',

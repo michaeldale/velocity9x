@@ -1,0 +1,6 @@
+V9XFRNT 1920x1080 device hr=00000000
+Front 0 ms=2423 wrong=230 FAIL
+Front 1 ms=2420 wrong=230 FAIL
+Front 2 ms=2420 wrong=230 FAIL
+Draw hr=00000000 wrong=0 PASS
+Result FAIL

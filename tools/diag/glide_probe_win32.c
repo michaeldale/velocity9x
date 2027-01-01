@@ -12,7 +12,9 @@
  *     must be in the front buffer, and a second clear only in the back;
  *   - an untextured white triangle, inside and outside it;
  *   - the W-buffer: a farther triangle rejected, a nearer one accepted;
- *   - the clip window, a line, and the snap bias of 3 << 18.
+ *   - the clip window, a line, and the snap bias of 3 << 18;
+ *   - the utility library's clipped triangle, its anti-aliased form and its
+ *     polygon, each running off the screen, inside the window and outside.
  *
  * The pixels are 565 (white FFFF, red F800, green 07E0, blue 001F). Every
  * check is written with what it read to C:\V9XDIAG\V9XGLIDP.INI, and
@@ -54,6 +56,8 @@
 /* A GrVertex built for three TMUs: x y z r g b ooz a oow, then three of
  * sow tow oow. */
 #define GLIDP_VERTEX_FLOATS 18
+/* One of a polygon's, end to end: the retail DLL's, for two TMUs. */
+#define GLIDP_POLYGON_FLOATS 15
 
 typedef void (__stdcall *GLIDP_V0)(void);
 typedef void (__stdcall *GLIDP_V1)(DWORD);
@@ -70,6 +74,7 @@ typedef DWORD (__stdcall *GLIDP_LOCK)(DWORD, DWORD, DWORD, DWORD, DWORD,
 typedef void (__stdcall *GLIDP_TRI)(const float *, const float *,
                                     const float *);
 typedef void (__stdcall *GLIDP_LINE)(const float *, const float *);
+typedef void (__stdcall *GLIDP_POLYGON)(DWORD, const float *);
 typedef void (__stdcall *GLIDP_TEX)(DWORD, DWORD, DWORD, const DWORD *);
 typedef void (__stdcall *GLIDP_TABLE)(DWORD, DWORD, const void *);
 typedef void (__stdcall *GLIDP_FOGTABLE)(const BYTE *);
@@ -232,6 +237,9 @@ void __stdcall V9xGlideProbeEntry(void)
     GLIDP_V1 depth_function;
     GLIDP_V1 depth_mask;
     GLIDP_TRI triangle;
+    GLIDP_TRI clipped;
+    GLIDP_TRI clipped_smooth;
+    GLIDP_POLYGON clipped_polygon;
     GLIDP_LINE line;
     GLIDP_TEX download;
     GLIDP_TEX source;
@@ -255,6 +263,7 @@ void __stdcall V9xGlideProbeEntry(void)
     float a[GLIDP_VERTEX_FLOATS];
     float b[GLIDP_VERTEX_FLOATS];
     float c[GLIDP_VERTEX_FLOATS];
+    float polygon[4 * GLIDP_POLYGON_FLOATS];
     char text[96];
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
@@ -290,6 +299,10 @@ void __stdcall V9xGlideProbeEntry(void)
     depth_function = (GLIDP_V1)glidp_proc("_grDepthBufferFunction@4");
     depth_mask = (GLIDP_V1)glidp_proc("_grDepthMask@4");
     triangle = (GLIDP_TRI)glidp_proc("_grDrawTriangle@12");
+    clipped = (GLIDP_TRI)glidp_proc("_guDrawTriangleWithClip@12");
+    clipped_smooth = (GLIDP_TRI)glidp_proc("_guAADrawTriangleWithClip@12");
+    clipped_polygon = (GLIDP_POLYGON)glidp_proc(
+        "_guDrawPolygonVertexListWithClip@8");
     line = (GLIDP_LINE)glidp_proc("_grDrawLine@8");
     download = (GLIDP_TEX)glidp_proc("_grTexDownloadMipMap@16");
     source = (GLIDP_TEX)glidp_proc("_grTexSource@16");
@@ -373,6 +386,36 @@ void __stdcall V9xGlideProbeEntry(void)
     triangle(a, b, c);
     glidp_check("ClipInside", GLIDP_BUFFER_BACK, 10ul, 10ul, GLIDP_WHITE);
     glidp_check("ClipOutside", GLIDP_BUFFER_BACK, 60ul, 10ul, GLIDP_BLACK);
+
+    /* The utility library's: from left of and above the screen to right of
+     * and below it. Mortal Kombat 4 draws with the first alone. */
+    clip(70ul, 0ul, 90ul, 20ul);
+    glidp_vertex(a, -200.0f, -200.0f, 1.0f, 255.0f, 0.0f, 0.0f);
+    glidp_vertex(b, 1400.0f, -200.0f, 1.0f, 255.0f, 0.0f, 0.0f);
+    glidp_vertex(c, -200.0f, 1200.0f, 1.0f, 255.0f, 0.0f, 0.0f);
+    clipped(a, b, c);
+    glidp_check("GuClipInside", GLIDP_BUFFER_BACK, 80ul, 10ul, GLIDP_RED);
+    glidp_check("GuClipOutside", GLIDP_BUFFER_BACK, 95ul, 10ul, GLIDP_BLACK);
+    clip(100ul, 0ul, 120ul, 20ul);
+    clipped_smooth(a, b, c);
+    glidp_check("GuAaClipInside", GLIDP_BUFFER_BACK, 110ul, 10ul, GLIDP_RED);
+    glidp_check("GuAaClipOutside", GLIDP_BUFFER_BACK, 125ul, 10ul,
+                GLIDP_BLACK);
+    clip(130ul, 0ul, 150ul, 20ul);
+    for (i = 0u; i < 4u; ++i) {
+        float corner[GLIDP_VERTEX_FLOATS];
+        unsigned int k;
+
+        glidp_vertex(corner, i == 1u || i == 2u ? 900.0f : -100.0f,
+                     i >= 2u ? 700.0f : -100.0f, 1.0f, 255.0f, 0.0f, 0.0f);
+        for (k = 0u; k < GLIDP_POLYGON_FLOATS; ++k) {
+            polygon[i * GLIDP_POLYGON_FLOATS + k] = corner[k];
+        }
+    }
+    clipped_polygon(4ul, polygon);
+    glidp_check("GuPolygonInside", GLIDP_BUFFER_BACK, 140ul, 10ul, GLIDP_RED);
+    glidp_check("GuPolygonOutside", GLIDP_BUFFER_BACK, 155ul, 10ul,
+                GLIDP_BLACK);
     clip(0ul, 0ul, 640ul, 480ul);
 
     /* A horizontal HUD-style line, and a triangle carrying the snap bias. */

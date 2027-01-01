@@ -1,0 +1,6 @@
+V9XFRNT 1920x1080 device hr=00000000
+Front 0 ms=110 wrong=0 PASS
+Front 1 ms=104 wrong=0 PASS
+Front 2 ms=105 wrong=0 PASS
+Draw hr=00000000 wrong=0 PASS
+Result PASS

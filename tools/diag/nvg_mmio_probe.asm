@@ -179,6 +179,7 @@ NvgWindowsGf108 label dword
     dd 1370e0h, 1370e8h
     dd 137100h, 137104h ; PLL or divider, one bit a clock
     dd 137120h, 137180h ; dividers and their sources
+    dd 137180h, 137198h ; hub, copy, PMU and video clock sources
     dd 1371d0h, 137210h
     dd 137250h, 137290h
     dd 137300h, 137340h ; memory clock dividers
@@ -211,6 +212,7 @@ NvgWindowsGf108 label dword
     dd 610f58h, 611098h ; the same for head 1
     dd 614004h, 614008h ; display capabilities
     dd 6194e8h, 6194ech ; VGA ownership
+    dd 619f04h, 619f08h ; the BIOS image's place (subdev/bios/shadowramin.c)
     dd 700000h, 800000h ; PRAMIN, 1 MiB of video memory
 NVG_WINDOWS_GF108       equ ($ - NvgWindowsGf108) / 8
 

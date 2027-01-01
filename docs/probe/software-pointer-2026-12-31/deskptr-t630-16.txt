@@ -1,0 +1,38 @@
+desktop 800 x 600 x 16, block 8ED4D000, shadow 8E861000 pitch 1664
+DirectDraw: primary 00000000 video 00000000 system 00000000 clipper 00000000
+pointer over a still window                      0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+FillRect each frame                              0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+SetDIBitsToDevice each frame                     0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+StretchDIBits each frame                         0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+small copies round the pointer                   0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+SetDIBitsToDevice, palette animated              0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy from video memory, clipper       0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy from system memory, clipper      0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy from video memory             1180 pixels left on the screen (52,55)-(87,87), 131 of 13300 samples in GDI's copy
+DirectDraw copy from system memory            1180 pixels left on the screen (52,55)-(87,87), 131 of 13300 samples in GDI's copy
+DirectDraw Lock of the screen                    0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw GetDC of the screen                   0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DIB section, BitBlt (WinG)                       0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+the same, pointer hidden meanwhile               0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+the same, pointer shape changing                 0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+a sprite, the screen kept and put back           0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+ScrollDC each frame                          45200 pixels left on the screen (0,0)-(399,299), 5443 of 13300 samples in GDI's copy
+a sprite by DirectDraw from the screen        1200 pixels left on the screen (30,30)-(369,279), 133 of 13300 samples in GDI's copy
+the same, clipper                             6299 pixels left on the screen (30,30)-(379,283), 685 of 13300 samples in GDI's copy
+the window kept and put back                     0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+a masked sprite                              70601 pixels left on the screen (0,0)-(399,299), 7844 of 13300 samples in GDI's copy
+-- the mouse moving by itself meanwhile
+still window                                     0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+FillRect                                         0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+SetDIBitsToDevice                                0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+StretchDIBits                                    0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DIB_section, BitBlt (WinG)                       0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+the same, pointer hidden meanwhile               0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+the same, shape changing                         0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+the window kept and put back                     0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy, video memory, clipper           0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy, system memory, clipper          0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+DirectDraw copy, video memory, no clipper     1276 pixels left on the screen (158,71)-(197,103), 147 of 13300 samples in GDI's copy
+DirectDraw Lock                                  0 pixels left on the screen, 0 of 13300 samples in GDI's copy
+moves by the other thread: 3326
+RESULT DONE

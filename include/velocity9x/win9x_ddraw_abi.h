@@ -244,6 +244,7 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDBLT_LAST_PRESENTATION  0x20000000ul
 #define V9X_DDROP_SRCCOPY            0x00cc0020ul
 #define V9X_DDLOCK_WAIT              0x00000001ul
+#define V9X_DDLOCK_NOSYSLOCK         0x00000800ul
 #define V9X_DDLOCK_DONOTWAIT         0x00004000ul
 
 #define V9X_DDSD_CAPS                0x00000001ul
@@ -2466,14 +2467,12 @@ typedef struct v9x_ddhal_destroydriverdata {
  * which the 16-bit side sets from the family table. The two were the same
  * number while the table was a fixed seven rows duplicated on both sides.
  *
- * 32 is a cap on what DirectDraw is told about rather than on what the display
- * driver offers: once modes are discovered from the video BIOS a card can list
- * more than this, and dd16.c takes a subset. At 36 bytes per entry this costs
- * 1152 bytes of the 4096-byte DPMI block the whole structure has to fit in
- * (V9X_DD_SHARED_BYTES in src\display16\runtime.asm), which measured at 3096
- * bytes total - so raising it further is possible but not free.
+ * Room for every row of the display driver's table (V9X_MODE_TABLE_MAX,
+ * vbe_modes.h; dd16.c asserts it). It was 32 until 2027-01-01, and a card
+ * with more modes lost all but three of its 32 bpp ones to DirectDraw
+ * programs (docs\issues\2027-01-01-directdraw-lacks-32-bpp-modes.md).
  */
-#define V9X_DD_MODE_COUNT           32u
+#define V9X_DD_MODE_COUNT           64u
 
 /* fb.flags */
 #define V9X_DD_FB_VALID          0x00000001ul

@@ -61,6 +61,7 @@ unsigned int v9x_run_sdma41_tests(void);
 unsigned int v9x_run_gfx9_cp_tests(void);
 unsigned int v9x_run_dcn21_scanout_tests(void);
 unsigned int v9x_run_dcn21_palette_tests(void);
+unsigned int v9x_run_dce_cursor_tests(void);
 unsigned int v9x_run_cezanne_palette_tests(void);
 /* tests\host\test_dcn21_overlay.c: the DCN 2.1 overlay's placement on
  * M-VEYK4N's desktop and panel, same convention. */
@@ -423,6 +424,8 @@ unsigned int v9x_run_d3d_cut_tests(void);
 
 /* tests\host\test_d3d_vs9_funcs.c: DirectX 9's vertex shader functions. */
 unsigned int v9x_run_d3d_vs9_funcs_tests(void);
+/* tests\host\test_d3d_query.c: Direct3D 9's queries. */
+unsigned int v9x_run_d3d_query_tests(void);
 
 /* tests\host\test_d3d_stretch.c: StretchRect's linear filter. */
 unsigned int v9x_run_d3d_stretch_tests(void);
@@ -704,6 +707,10 @@ unsigned int v9x_run_ga102_ps20_tests(void);
 
 /* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
 unsigned int v9x_run_ga102_vs_tests(void);
+/* tests\host\test_gf108_vs.c: the same for the GT 630. */
+unsigned int v9x_run_gf108_vs_tests(void);
+/* tests\host\test_gf108_clk.c: its clock step, and its BIOS's 1440x900. */
+unsigned int v9x_run_gf108_clk_tests(void);
 
 /* tests\host\test_cm_shader.c: Cayman (Trinity) shader words, held to Linux
  * 3.9's Cayman blit shaders bit for bit. */
@@ -1799,6 +1806,7 @@ int main(int argc, char **argv)
     failures += v9x_run_gfx9_cp_tests();
     failures += v9x_run_dcn21_scanout_tests();
     failures += v9x_run_dcn21_palette_tests();
+    failures += v9x_run_dce_cursor_tests();
     failures += v9x_run_cezanne_palette_tests();
     failures += v9x_run_dcn21_overlay_tests();
     failures += v9x_run_gfx9_zorder_tests();
@@ -1928,6 +1936,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_fetch_tests();
     failures += v9x_run_d3d_cut_tests();
     failures += v9x_run_d3d_vs9_funcs_tests();
+    failures += v9x_run_d3d_query_tests();
     failures += v9x_run_d3d_stretch_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
@@ -2017,6 +2026,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
     failures += v9x_run_ga102_vs_tests();
+    failures += v9x_run_gf108_vs_tests();
+    failures += v9x_run_gf108_clk_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();
     failures += v9x_run_eg_3d_tests();

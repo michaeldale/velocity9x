@@ -654,6 +654,18 @@ static void test_tables(void)
     texture.format = V9X_GA102_D3D_TEX_Q8W8V8U8;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x58d12488ul);
+    /* L8, A8 and A8L8: R8 or G8R8, and where each component comes from. */
+    texture.format = V9X_GA102_D3D_TEX_L8;
+    CHECK(v9x_ga102_d3d_texel_bytes(texture.format) == 1ul &&
+          v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == (0x1dul | 0x00024900ul | 0x74900000ul));
+    texture.format = V9X_GA102_D3D_TEX_A8;
+    CHECK(v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == (0x1dul | 0x00024900ul | 0x20000000ul));
+    texture.format = V9X_GA102_D3D_TEX_A8L8;
+    CHECK(v9x_ga102_d3d_texel_bytes(texture.format) == 2ul &&
+          v9x_ga102_d3d_header(header, &texture) &&
+          header[0] == (0x18ul | 0x00024900ul | 0x34900000ul));
     texture.format = V9X_GA102_D3D_TEX_V8U8;
     CHECK(v9x_ga102_d3d_header(header, &texture) &&
           header[0] == 0x70d12498ul);
@@ -1370,6 +1382,18 @@ static void test_vertex_draw(void)
     CHECK(once(&push, 0ul, 0x0d78ul) == 77ul);
     CHECK(once(&push, 0ul, 0x1618ul) == 1ul);
     CHECK(first_of(&push, 0ul, 0x193cul) == 0x101bul);
+    /* No user clip planes, and the switch not touched; three, on for the
+     * draw and off after it. */
+    (void)value_of(&push, 0ul, 0x1510ul, &times);
+    CHECK(times == 0ul);
+    fetch.planes = 3ul;
+    v9x_ga102_push_init(&push, buffer, V9X_GA102_D3D_VERTEX_DRAW_WORDS);
+    CHECK(v9x_ga102_d3d_push_draw_fetched(&push, &state, &parts, &fetch,
+                                          &vertex, &pixel) == V9X_STATUS_OK);
+    CHECK(first_of(&push, 0ul, 0x1510ul) == 7ul);
+    CHECK(value_of(&push, 0ul, 0x1510ul, &times) == 0ul && times == 2ul);
+    CHECK(first_of(&push, 0ul, 0x1940ul) == 0ul);
+    fetch.planes = 0ul;
     CHECK(value_of(&push, 0ul, 0x1918ul, &times) == 0ul);
     (void)value_of(&push, 0ul, 0x17e0ul, &times);
     CHECK(times == 0ul);

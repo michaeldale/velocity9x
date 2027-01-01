@@ -976,20 +976,46 @@ v9x_u32 __stdcall grLfbWriteRegion(v9x_u32 buffer, v9x_u32 x, v9x_u32 y,
 
 /* ---- drawing ------------------------------------------------------- */
 
-void __stdcall grDrawTriangle(const v9x_u32 *a, const v9x_u32 *b,
-                              const v9x_u32 *c)
+static void v9x_glide_one_triangle(unsigned int ix, const v9x_u32 *a,
+                                   const v9x_u32 *b, const v9x_u32 *c)
 {
-    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grDrawTriangle);
+    v9x_u32 call = v9x_glide_count(ix);
 
     v9x_glide_triangle((const float *)a, (const float *)b, (const float *)c);
     if (!v9x_glide_sampled(call)) {
         return;
     }
-    v9x_glide_logf(V9X_GLIDE_IX_grDrawTriangle, call, "swap=%lu",
-                   v9x_glide_swap_count());
-    v9x_glide_vertex(V9X_GLIDE_IX_grDrawTriangle, call, 'a', a);
-    v9x_glide_vertex(V9X_GLIDE_IX_grDrawTriangle, call, 'b', b);
-    v9x_glide_vertex(V9X_GLIDE_IX_grDrawTriangle, call, 'c', c);
+    v9x_glide_logf(ix, call, "swap=%lu", v9x_glide_swap_count());
+    v9x_glide_vertex(ix, call, 'a', a);
+    v9x_glide_vertex(ix, call, 'b', b);
+    v9x_glide_vertex(ix, call, 'c', c);
+}
+
+void __stdcall grDrawTriangle(const v9x_u32 *a, const v9x_u32 *b,
+                              const v9x_u32 *c)
+{
+    v9x_glide_one_triangle(V9X_GLIDE_IX_grDrawTriangle, a, b, c);
+}
+
+/*
+ * The utility library's forms for a program that lets its triangles run off
+ * the window: 3dfx's cut them in software before they reached the chip. Every
+ * triangle here is cut to the clip window (glide_core.c,
+ * v9x_glide_queue_clipped), so they are the plain ones. Mortal Kombat 4 draws
+ * its whole picture with the first and was black while it was a stub
+ * (docs\issues\2026-12-31-glide-clipped-triangles-not-drawn.md). The
+ * anti-aliased form is drawn without the smoothing.
+ */
+void __stdcall guDrawTriangleWithClip(const v9x_u32 *a, const v9x_u32 *b,
+                                      const v9x_u32 *c)
+{
+    v9x_glide_one_triangle(V9X_GLIDE_IX_guDrawTriangleWithClip, a, b, c);
+}
+
+void __stdcall guAADrawTriangleWithClip(const v9x_u32 *a, const v9x_u32 *b,
+                                        const v9x_u32 *c)
+{
+    v9x_glide_one_triangle(V9X_GLIDE_IX_guAADrawTriangleWithClip, a, b, c);
 }
 
 void __stdcall grDrawLine(const v9x_u32 *a, const v9x_u32 *b)
@@ -1088,6 +1114,14 @@ void __stdcall grDrawPlanarPolygonVertexList(v9x_u32 count,
                                              const v9x_u32 *list)
 {
     v9x_glide_polygon(V9X_GLIDE_IX_grDrawPlanarPolygonVertexList, count, 0,
+                      list);
+}
+
+/* As guDrawTriangleWithClip. */
+void __stdcall guDrawPolygonVertexListWithClip(v9x_u32 count,
+                                               const v9x_u32 *list)
+{
+    v9x_glide_polygon(V9X_GLIDE_IX_guDrawPolygonVertexListWithClip, count, 0,
                       list);
 }
 

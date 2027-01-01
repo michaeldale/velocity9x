@@ -8075,12 +8075,17 @@ static DWORD d32_t19_program(D32_OBJECT *device, DWORD program,
  *            taken: MIPMAPLODBIAS up from level 0 and down from level 2.
  *   Aniso    the same chain over 64 by 8 pixels: eight texels to a pixel
  *            one way is level 3, and anisotropy keeps it at 1 or less.
+ *   Linear   the 4 by 4 texture magnified 16 times, every pixel against the
+ *            four texels round it weighted by distance.
+ *   Trilin   the chain between levels, by a fractional bias: the two levels
+ *            weighted by the fraction. With no mip filter, level 0 alone.
  *
  * L16 is not here: Direct3D 8 refuses the format (INVALIDCALL).
  */
 #define D32_D3DTSS_BORDERCOLOR   15ul
 #define D32_D3DTSS_MIPMAPLODBIAS 19ul
 #define D32_D3DTSS_MAXANISOTROPY 21ul
+#define D32_D3DTEXF_LINEAR       2ul
 #define D32_D3DTEXF_ANISOTROPIC  3ul
 #define D32_D3DTADDRESS_WRAP       1ul
 #define D32_D3DTADDRESS_BORDER     4ul
@@ -8375,9 +8380,128 @@ static DWORD d32_t19_sampler_aniso(D32_OBJECT *device, DWORD format)
             !d32_t19_near(middle, d32_t19_sampler_level(1ul), format));
 }
 
+/* near and far mixed, part of whole of the second, to the nearest step. */
+static DWORD d32_t19_sampler_mix(DWORD near_colour, DWORD far_colour,
+                                 long part, long whole)
+{
+    DWORD mixed = 0ul;
+    DWORD shift;
+
+    for (shift = 0ul; shift < 24ul; shift += 8ul) {
+        long a = (long)((near_colour >> shift) & 0xfful);
+        long b = (long)((far_colour >> shift) & 0xfful);
+
+        mixed |= (DWORD)((a * (whole - part) + b * part + whole / 2l) / whole)
+                 << shift;
+    }
+    return mixed;
+}
+
+/* A pixel's place among the four texels of an axis: the texel before it and
+ * how far past that one's centre it is, in 32nds, held at the edges. */
+static long d32_t19_sampler_place(long pixel, long *next, long *part)
+{
+    long at = pixel * 2l + 1l - 16l;
+    long texel;
+
+    if (at < 0l) {
+        at = 0l;
+    }
+    texel = at / 32l;
+    *part = at % 32l;
+    *next = texel + 1l;
+    if (*next >= D32_T19_SAMPLER_SIDE) {
+        *next = D32_T19_SAMPLER_SIDE - 1l;
+    }
+    return texel;
+}
+
+static DWORD d32_t19_sampler_linear(D32_OBJECT *device, DWORD format)
+{
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    DWORD bad;
+    DWORD middle;
+    DWORD x;
+    DWORD y;
+
+    for (y = 0ul; y < D32_T19_SIDE; ++y) {
+        for (x = 0ul; x < D32_T19_SIDE; ++x) {
+            long right;
+            long below;
+            long across;
+            long down;
+            long u = d32_t19_sampler_place((long)x, &right, &across);
+            long v = d32_t19_sampler_place((long)y, &below, &down);
+
+            d32_t19_sampler_want[y * D32_T19_SIDE + x] = d32_t19_sampler_mix(
+                d32_t19_sampler_mix(d32_t19_sampler_texel(u, v),
+                                    d32_t19_sampler_texel(right, v),
+                                    across, 32l),
+                d32_t19_sampler_mix(d32_t19_sampler_texel(u, below),
+                                    d32_t19_sampler_texel(right, below),
+                                    across, 32l),
+                down, 32l);
+        }
+    }
+    tss(device, 0ul, D32_TSS_MAGFILTER, D32_D3DTEXF_LINEAR);
+    bad = d32_t19_sampler_draw(device, "T19SamplerLinear", D32_T19_SIDE,
+                               D32_T19_SIDE, 0.0f, 1.0f, format, &middle);
+    tss(device, 0ul, D32_TSS_MAGFILTER, D32_D3DTEXF_POINT);
+    return bad;
+}
+
+static DWORD d32_t19_sampler_trilinear(D32_OBJECT *device, DWORD format)
+{
+    /* The quad's side, the bias, the nearer level and the quarters of the
+     * next one; the last run takes no mip filter. */
+    static const struct {
+        DWORD side;
+        float bias;
+        DWORD level;
+        long quarters;
+        DWORD filter;
+    } runs[4] = {
+        { 64ul, 0.5f, 0ul, 2l, D32_D3DTEXF_LINEAR },
+        { 64ul, 1.75f, 1ul, 3l, D32_D3DTEXF_LINEAR },
+        { 16ul, -0.75f, 1ul, 1l, D32_D3DTEXF_LINEAR },
+        { 16ul, 0.0f, 0ul, 0l, D32_D3DTEXF_NONE }
+    };
+    d32_stage_state_fn tss = (d32_stage_state_fn)
+        device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
+    char name[40];
+    DWORD bad = 0ul;
+    DWORD middle;
+    DWORD run;
+
+    tss(device, 0ul, D32_TSS_MINFILTER, D32_D3DTEXF_LINEAR);
+    tss(device, 0ul, D32_TSS_MAGFILTER, D32_D3DTEXF_LINEAR);
+    for (run = 0ul; run < 4ul; ++run) {
+        tss(device, 0ul, D32_TSS_MIPFILTER, runs[run].filter);
+        tss(device, 0ul, D32_D3DTSS_MIPMAPLODBIAS,
+            d32_float_bits(runs[run].bias));
+        d32_t19_sampler_flat(d32_t19_sampler_mix(
+            d32_t19_sampler_level(runs[run].level),
+            d32_t19_sampler_level(runs[run].level + 1ul),
+            runs[run].quarters, 4l));
+        wsprintfA(name, "T19SamplerTrilin%lu", run);
+        bad += d32_t19_sampler_draw(device, name, runs[run].side,
+                                    runs[run].side, 0.0f, 1.0f, format,
+                                    &middle);
+    }
+    tss(device, 0ul, D32_D3DTSS_MIPMAPLODBIAS, 0ul);
+    tss(device, 0ul, D32_TSS_MIPFILTER, D32_D3DTEXF_NONE);
+    tss(device, 0ul, D32_TSS_MINFILTER, D32_D3DTEXF_POINT);
+    tss(device, 0ul, D32_TSS_MAGFILTER, D32_D3DTEXF_POINT);
+    return bad;
+}
+
 static DWORD d32_t19_sampler_row(D32_OBJECT *device, DWORD format)
 {
-    static const char *const names[3] = { "Border", "Bias", "Aniso" };
+    static const char *const names[5] = { "Border", "Bias", "Aniso",
+                                          "Linear", "Trilin" };
+    /* The chain of flat levels, or the 4 by 4 texture. */
+    static const BYTE chained[5] = { 0, 1, 1, 0, 1 };
     d32_stage_state_fn tss = (d32_stage_state_fn)
         device->vtbl[D3DDEV8_SET_TEXTURE_STAGE_STATE];
     D32_OBJECT *texture;
@@ -8406,19 +8530,19 @@ static DWORD d32_t19_sampler_row(D32_OBJECT *device, DWORD format)
     tss(device, 0ul, D32_D3DTSS_ADDRESSU, D32_D3DTADDRESS_CLAMP);
     tss(device, 0ul, D32_D3DTSS_ADDRESSV, D32_D3DTADDRESS_CLAMP);
     tss(device, 1ul, D32_TSS_COLOROP, D32_TOP_DISABLE);
-    for (part = 0ul; part < 3ul; ++part) {
+    for (part = 0ul; part < 5ul; ++part) {
         verdict = 0;
         texture = 0;
         if ((part == 0ul &&
              (d32_t19_address_caps & D32_ADDRESSCAPS_SAMPLER) !=
                  D32_ADDRESSCAPS_SAMPLER) ||
-            (part == 1ul &&
+            ((part == 1ul || part == 4ul) &&
              (d32_t19_raster_caps & D32_RASTERCAPS_MIPMAPLODBIAS) == 0ul) ||
             (part == 2ul &&
              (d32_t19_raster_caps & D32_RASTERCAPS_ANISOTROPY) == 0ul)) {
             verdict = "skip-no-cap";
         } else {
-            hr = d32_t19_sampler_texture(device, part, &texture);
+            hr = d32_t19_sampler_texture(device, chained[part], &texture);
             if (hr != 0) {
                 wsprintfA(key, "T19Sampler%sHr", names[part]);
                 d32_hx(key, (DWORD)hr);
@@ -8430,7 +8554,9 @@ static DWORD d32_t19_sampler_row(D32_OBJECT *device, DWORD format)
                 device, 0ul, texture);
             bad = part == 0ul ? d32_t19_sampler_borders(device, format) :
                   part == 1ul ? d32_t19_sampler_biases(device, format) :
-                                d32_t19_sampler_aniso(device, format);
+                  part == 2ul ? d32_t19_sampler_aniso(device, format) :
+                  part == 3ul ? d32_t19_sampler_linear(device, format) :
+                                d32_t19_sampler_trilinear(device, format);
             verdict = bad == 0ul ? "pass" : "mismatch";
         }
         ((d32_set_texture_fn)device->vtbl[D3DDEV8_SET_TEXTURE])(device, 0ul,

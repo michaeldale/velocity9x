@@ -320,6 +320,19 @@ static void test_push(void)
     v9x_ga102_push_clear(&push, rgba);
     CHECK(v9x_ga102_push_triangles(&push, 0x08301000ul, 3ul) ==
           V9X_STATUS_OK);
+    {
+        v9x_u32 at = push.count;
+
+        v9x_ga102_push_pixel_count(&push, 1ul);
+        v9x_ga102_push_pixel_report(&push, 0x08fc0010ul, 7ul);
+        CHECK(push.count == at + 7ul && push.words[at] == 0x20010545ul &&
+              push.words[at + 1ul] == 1ul &&
+              push.words[at + 2ul] == 0x200406c0ul &&
+              push.words[at + 4ul] == 0x08fc0010ul &&
+              push.words[at + 5ul] == 7ul &&
+              push.words[at + 6ul] == 0x0100f002ul);
+        push.count = at;
+    }
     v9x_ga102_push_3d_release(&push, 0x08009000ul, 0x12345678ul);
     check_push(&push, 0ul, ga102_3d_draw,
                sizeof(ga102_3d_draw) / sizeof(ga102_3d_draw[0]));

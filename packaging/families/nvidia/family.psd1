@@ -459,6 +459,12 @@
             # bytes past its budget (leaf16.h).
             @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
+            # The GT 630's 1440x900 (velocity9x\nv_vbios.h), with the records'
+            # format and the shadow's locks from atom_vesa.c, beside edid.c,
+            # which both call near.
+            @{ Name = 'atom_vesa'; Path = 'src\common\atom_vesa.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'nv_vbios'; Path = 'src\common\nv_vbios.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'nvidia_vbios16'; Path = 'src\display16\nvidia_vbios16.c'; CodeSegment = 'LEAFCODE' }
             # The PAT plan, for gt218_hw16.c's write-combining fallback. In
             # LEAFCODE, as on ati, since the FX 5200's text on the engine had
             # no room in _TEXT (v9x_pat_plan_wc is V9X_LEAF_FAR).

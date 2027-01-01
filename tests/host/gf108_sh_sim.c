@@ -171,6 +171,10 @@ static int step_float(struct ga102_sim *sim, v9x_u32 low, v9x_u32 high)
     case 0x32ul: /* rcp and its kind */
         a = with_signs(a_bits, field(low, 9u, 1u), field(low, 7u, 1u));
         switch (field(low, 26u, 6u)) {
+        /* What the step before made ready: the model keeps it as it is. */
+        case 0ul: a = (float)cos((double)a); break;
+        case 1ul: a = (float)sin((double)a); break;
+        case 2ul: a = (float)pow(2.0, (double)a); break;
         case 3ul: a = (float)(log((double)a) / log(2.0)); break;
         case 4ul: a = 1.0f / a; break;
         case 5ul: a = (float)(1.0 / sqrt((double)a)); break;
@@ -204,6 +208,14 @@ static int step_float(struct ga102_sim *sim, v9x_u32 low, v9x_u32 high)
                                                                     a * b;
         write_float(sim, low, field(high, 25u, 1u) != 0ul ? -c : c,
                     field(low, 5u, 1u) != 0ul);
+        return 1;
+    case 0x18ul: /* made ready for a sine, or with bit 5 a power of two */
+        if (field(low, 20u, 6u) != 0ul || field(high, 14u, 9u) != 0ul ||
+            field(high, 23u, 3u) != 0ul || (low & 0x298ul) != 0ul) {
+            return stop(sim, "a preparation the model does not have");
+        }
+        write_float(sim, low, with_signs(b_bits, field(low, 8u, 1u),
+                                         field(low, 6u, 1u)), 0);
         return 1;
     case 0x0cul: /* fma */
         if ((high & 0x03800000ul) != 0ul || (low & 0xd8ul) != 0ul) {
@@ -283,7 +295,7 @@ static int step_move(struct ga102_sim *sim, v9x_u32 low, v9x_u32 high)
         return stop(sim, "an immediate of 20 bits");
     }
     if (field(high, 26u, 6u) != 0x08ul && field(high, 17u, 6u) != 0ul &&
-        field(high, 26u, 6u) != 0x04ul) {
+        field(high, 26u, 6u) != 0x04ul && field(high, 26u, 6u) != 0x05ul) {
         return stop(sim, "a move the model does not have");
     }
     if (!sources(sim, low, high, &b_bits, &c_bits)) {
@@ -308,6 +320,15 @@ static int step_move(struct ga102_sim *sim, v9x_u32 low, v9x_u32 high)
         }
         write_reg(sim, low, as_bits((float)floor((double)with_signs(
             b_bits, field(low, 8u, 1u), field(low, 6u, 1u)))));
+        return 1;
+    case 0x05ul: /* cvt: f32 to s32, towards zero */
+        if (field(low, 20u, 3u) != 2ul || field(low, 23u, 3u) != 2ul ||
+            field(low, 7u, 1u) != 1ul || field(low, 9u, 1u) != 0ul ||
+            field(high, 17u, 9u) != 3ul) {
+            return stop(sim, "a conversion the model does not have");
+        }
+        write_reg(sim, low, (v9x_u32)(v9x_s32)with_signs(
+            b_bits, field(low, 8u, 1u), field(low, 6u, 1u)));
         return 1;
     default:
         return stop(sim, "a move the model does not have");
@@ -368,6 +389,17 @@ static int step_memory(struct ga102_sim *sim, v9x_u32 low, v9x_u32 high,
     v9x_u32 reg = gives ? field(low, 26u, 6u) : field(low, 14u, 6u);
     v9x_u32 n;
 
+    if (field(high, 26u, 6u) == 0x05ul) { /* ld from c0 by a register */
+        if (field(high, 10u, 16u) != 0ul || field(low, 3u, 7u) != 0x10ul) {
+            return stop(sim, "a load the model does not have");
+        }
+        at = (field(low, 26u, 6u) | (field(high, 0u, 10u) << 6)) +
+             reg_bits(sim, field(low, 20u, 6u));
+        at &= 0xfffffffful;
+        write_reg(sim, low, (at & 3ul) == 0ul && at / 4ul < sim->c_words ?
+                                sim->c[at / 4ul] : 0ul);
+        return 1;
+    }
     if (field(high, 31u, 1u) != 0ul) {
         return step_texture(sim, low, high, texel);
     }

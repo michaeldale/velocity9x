@@ -59,6 +59,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
 #include "d3d_vs9_funcs.h"
+#include "d3d_query.h"
 #include "d3d_stretch.h"
 #include "d3d_ffvs.h"
 #include "d3d_tnl_cpu.h"
@@ -5086,6 +5087,10 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/* Direct3D 9's queries: every process's, as the engine is; a context's own
+ * by its address. */
+static V9X_D3D_QUERY_TABLE v9x_d3d_queries;
+
 /* DDI 8's pixel shader programs (step 5b; the draws that use them follow
  * v9x_d3d_ddi8_shader_draw). A context's are forgotten as it goes. */
 static V9X_D3D_PS_SHADER v9x_d3d_ps_table[V9X_D3D_PS_TABLE_SLOTS];
@@ -5209,6 +5214,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
                        v9x_d3d_ps9_state(context)->triangles, 0ul);
         v9x_d3d_ps9_forget(v9x_d3d_ps9_table, V9X_D3D_PS9_TABLE_SLOTS,
                            context);
+        v9x_d3d_query_forget(&v9x_d3d_queries, context);
     }
     if (context->ddi8 != 0ul) {
         v9x_d3d_ps_log("ps-summary", (DWORD)context, context->ddi8_ps_dropped,
@@ -12203,6 +12209,20 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
         /* By its code alone, with no bit count (3DMark03's volumes;
          * V9XD9 Volume9L16 read them black). */
         *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8 ||
+               pf->dwFourCC == V9X_D3DFMT_L8) {
+        *bytes = 1ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8L8) {
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_L6V5U5) {
+        /* The signed ones, likewise: with no size their uploads were
+         * refused, and Half-Life 2: Episode One's bumped models, lit
+         * through a Q8W8V8U8 cube, were black (M-Y594FB, 2027-01-01). */
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_X8L8V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
+        *bytes = 4ul;
     } else if (pf->dwFourCC >= V9X_D3DFMT_R16F &&
                pf->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
         /* The float formats, likewise by code: 2, 4, 8, 4, 8, 16. */
@@ -12240,6 +12260,11 @@ DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
         }
         row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
     } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               format->dwFourCC != V9X_D3DFMT_A8 &&
+               format->dwFourCC != V9X_D3DFMT_L8 &&
+               format->dwFourCC != V9X_D3DFMT_A8L8 &&
+               (format->dwFourCC < V9X_D3DFMT_V8U8 ||
+                format->dwFourCC > V9X_D3DFMT_Q8W8V8U8) &&
                (format->dwFourCC < V9X_D3DFMT_R16F ||
                 format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
         return 0ul;
@@ -18872,6 +18897,17 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     }
     vs->cull = context->cull_mode;
     vs->z_clip = context->clipping;
+    /* at is 1 for the fixed function, whose planes are the world's. From
+     * the vertex processing state, where this draw's programs come from:
+     * context->tnl is only an engine's with DirectX 7 T&L, so GCN and
+     * TeraScale have none (V9XD9 HwVs9Case5 uncut, t630 boot 144). */
+    vs->planes = 0ul;
+    if (ops->limits != 0 &&
+        (ops->limits->dx9_features & V9X_D3D_DX9_CLIP_PLANES) != 0ul &&
+        context->vp != 0 && context->pid == GetCurrentProcessId()) {
+        vs->planes = v9x_d3d_tnl_clip_planes(
+            &((const V9X_VP_STATE *)context->vp)->tnl, at == 0ul, vs->plane);
+    }
     /* Points: each two triangles, placed by the VS. Their size is
      * POINTSIZE (or oPts), held to POINTSIZE_MIN and to POINTSIZE_MAX no
      * larger than the caps' MaxPointSize (v9x_dp2_point_size's rule);
@@ -20149,6 +20185,91 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
     return 1;
 }
 
+/* ---- Direct3D 9's queries (d3d_query.h). ---- */
+
+/* CREATEQUERY's and ISSUEQUERY's two words a record, DELETEQUERY's one. What
+ * was gathered is drawn first, so that a count starts and stops between the
+ * draws it was asked for between. */
+static void v9x_d3d_query_records(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                                  v9x_u32 count, const DWORD *words)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    DWORD slot;
+    DWORD i;
+
+    if (ops == 0 || ops->query_mark == 0) {
+        v9x_d3d_ddi7_log("dx9-query", op, count, count != 0ul ? words[0]
+                                                              : 0ul, 0ul);
+        return;
+    }
+    for (i = 0ul; i < count; ++i) {
+        if (op == V9X_DP2OP_DELETEQUERY) {
+            v9x_d3d_query_delete(&v9x_d3d_queries, context, words[i]);
+            continue;
+        }
+        if (op == V9X_DP2OP_CREATEQUERY) {
+            if (v9x_d3d_query_create(&v9x_d3d_queries, context,
+                                     words[i * 2ul], words[i * 2ul + 1ul]) ==
+                V9X_D3D_QUERY_NONE) {
+                v9x_d3d_ddi7_log("dx9-query-full", words[i * 2ul],
+                                 words[i * 2ul + 1ul], 0ul, 0ul);
+            }
+            continue;
+        }
+        slot = v9x_d3d_query_find(&v9x_d3d_queries, context, words[i * 2ul]);
+        if (slot == V9X_D3D_QUERY_NONE) {
+            v9x_d3d_ddi7_log("dx9-query-unknown", words[i * 2ul],
+                             words[i * 2ul + 1ul], 0ul, 0ul);
+            continue;
+        }
+        v9x_d3d_dp2_draw_run();
+        if ((words[i * 2ul + 1ul] & V9X_D3D_QUERY_BEGIN) != 0ul) {
+            v9x_d3d_query_begin(&v9x_d3d_queries, slot);
+            (void)ops->query_mark(slot, 0, 0);
+        }
+        if ((words[i * 2ul + 1ul] & V9X_D3D_QUERY_END) != 0ul) {
+            v9x_d3d_query_end(&v9x_d3d_queries, slot, 0ul);
+            v9x_d3d_queries.query[slot].number =
+                ops->query_mark(slot, 1, v9x_d3d_queries.begun == 0ul);
+        }
+    }
+}
+
+/*
+ * The answers that are ready, over this call's own commands, which are done
+ * with; how many bytes of them. The buffer is the runtime's, its size
+ * lpGbl->dwLinearSize, which an execute buffer's lPitch is.
+ */
+#define V9X_D3D_QUERY_ROOM_MAX 2000ul
+
+static DWORD v9x_d3d_query_answers(const V9X_D3D_CONTEXT *context,
+                                   const V9X_DD_SURFACE_LCL *buffer,
+                                   BYTE *commands, DWORD offset)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    DWORD size;
+    DWORD room;
+
+    if (v9x_d3d_queries.waiting == 0ul || ops == 0 || ops->query_read == 0) {
+        return 0ul;
+    }
+    size = (DWORD)buffer->lpGbl->lPitch;
+    if (size <= offset) {
+        v9x_d3d_ddi7_log("dx9-query-room", size, offset, 0ul, 0ul);
+        return 0ul;
+    }
+    room = size - offset;
+    if (room > V9X_D3D_QUERY_ROOM_MAX) {
+        room = V9X_D3D_QUERY_ROOM_MAX;
+    }
+    if (IsBadWritePtr(commands + offset, room)) {
+        v9x_d3d_ddi7_log("dx9-query-room", size, offset, room, 1ul);
+        return 0ul;
+    }
+    return v9x_d3d_query_respond(&v9x_d3d_queries, context, ops->query_read,
+                                 commands + offset, room);
+}
+
 static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -20398,11 +20519,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_CREATEQUERY:
     case V9X_DP2OP_ISSUEQUERY:
     case V9X_DP2OP_DELETEQUERY:
-        /* No query is claimed (GETD3DQUERYCOUNT 0), so none should come;
-         * one that does is logged with its ID and type or flags. */
-        v9x_d3d_ddi7_log("dx9-query", op, count, bytes >= 4ul ? words[0]
-                                                              : 0ul,
-                         bytes >= 8ul ? words[1] : 0ul);
+        v9x_d3d_query_records(context, op, count, words);
         return 1;
 
     case V9X_DP2OP_BLT:
@@ -20902,7 +21019,11 @@ static DWORD v9x_d3d_draw_primitives2_body(
          * where a driver would write RESPONSEQUERY (the spec's question
          * 7). A call that leaves no response says so. */
         if (user.context->ddi9 != 0ul) {
-            data->dwErrorOffset = data->dwCommandOffset;
+            data->dwErrorOffset = data->dwCommandOffset +
+                v9x_d3d_query_answers(
+                    user.context,
+                    (const V9X_DD_SURFACE_LCL *)data->lpDDCommands, commands,
+                    data->dwCommandOffset);
         }
     }
     /* DDI 9: what the first calls were given and answered, while how the
@@ -20961,6 +21082,16 @@ DWORD __stdcall V9xD3dValidateTextureStageState(
         return V9X_DDHAL_DRIVER_HANDLED;
     }
 #endif
+    /* Under a pixel shader the stages are not used, whatever they are left
+     * at, and the draw is one pass. Judged by them all the same, 102 pairs
+     * of stage operations of 676 were refused (V9XD9 Validate9, the t630
+     * and the HD 5450, 2027-01-01); D3DX asks this of each technique of an
+     * effect, and a program drops the material of one that is refused. */
+    if (context->ddi8_ps != 0ul) {
+        data->dwNumPasses = 1ul;
+        data->ddrval = V9X_DD_OK;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     /* Stages a DDI 8 draw takes through their own pixel shader - a cube,
      * DOTPRODUCT3, BUMPENVMAP - are one pass when that program exists,
      * whatever the two units would have said of them; only when the
@@ -21477,12 +21608,12 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 29ul
+#define V9X_D3D_FORMATS8_ROOM 32ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-    DWORD textures[19];
+    DWORD textures[22];
     DWORD count = v9x_hal->d3d_global.dwNumTextureFormats;
     DWORD depths = v9x_hal->d3d_global.hwCaps.dwDeviceRenderBitDepth;
     DWORD renders = 0ul;
@@ -21530,6 +21661,17 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
      * and it stops at "Unable to create volume texture" without it. */
     if (ops != 0 && ops->limits != 0 && ops->limits->luminance16 != 0ul) {
         textures[count++] = V9X_D3DFMT_L16;
+    }
+    if (ops != 0 && ops->limits != 0) {
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_L8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8L8;
+        }
     }
     /* Direct3D 9's float textures where the engine samples them
      * (limits->float_textures): HDR and shadow-map paths of DirectX 9
@@ -21872,6 +22014,12 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
                 caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
                 caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
+                if (ops->limits != 0 &&
+                    (ops->limits->dx9_features & V9X_D3D_DX9_CLIP_PLANES) !=
+                        0ul) {
+                    caps.dx8.MaxUserClipPlanes =
+                        (DWORD)V9X_D3D_TNL_CLIP_PLANES;
+                }
                 tail->VS20Caps = 0ul;
                 tail->VS20DynamicFlowControlDepth = 0ul;
                 tail->VS20NumTemps = V9X_D3D_CAPS9_VS20_TEMPS;
@@ -21937,17 +22085,32 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         break;
 
     case V9X_D3DGDI2_TYPE_GETD3DQUERYCOUNT:
-        /* No queries. EVENT needs an answer to ISSUEQUERY, and where a
-         * driver writes D3DDP2OP_RESPONSEQUERY is in no local header (the
-         * spec's question 7); claiming it unanswered could leave a
-         * program waiting on it. Claimed anyway on boot 343, it did not
-         * bring back the HAL that GETDDIVERSION's answer took away
-         * (V9X_D3D_DDI9_VERSION_CLAIMED). */
+        /* EVENT and OCCLUSION where the engine counts pixels, else none: a
+         * query claimed and never answered could leave a program waiting
+         * on it. */
         if (v9x_d3d_ddi9_for_object() &&
             expected >= sizeof(V9X_DD_GETD3DQUERYCOUNTDATA)) {
-            ((V9X_DD_GETD3DQUERYCOUNTDATA *)gdi2)->dwNumQueries = 0ul;
+            const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+            ((V9X_DD_GETD3DQUERYCOUNTDATA *)gdi2)->dwNumQueries =
+                ops != 0 && ops->query_mark != 0 ? 2ul : 0ul;
             data->dwActualSize = sizeof(V9X_DD_GETD3DQUERYCOUNTDATA);
             data->ddRVal = V9X_DD_OK;
+        }
+        break;
+
+    case V9X_D3DGDI2_TYPE_GETD3DQUERY:
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETD3DQUERYDATA)) {
+            V9X_DD_GETD3DQUERYDATA *answer = (V9X_DD_GETD3DQUERYDATA *)gdi2;
+
+            if (answer->dwQueryIndexOrType < 2ul) {
+                answer->dwQueryIndexOrType =
+                    answer->dwQueryIndexOrType == 0ul
+                        ? V9X_D3D_QUERY_EVENT : V9X_D3D_QUERY_OCCLUSION;
+                data->dwActualSize = sizeof(*answer);
+                data->ddRVal = V9X_DD_OK;
+            }
         }
         break;
 
@@ -22493,15 +22656,37 @@ static const V9X_D3D_ENGINE_OPS *v9x_r3d_engine(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
 
-    /* The RTX 3080's engine serves Direct3D alone so far (Step 6 of
-     * docs\plans\nvidia-ga102-3d.md), and so does the GT 630's (Phase 6 of
-     * docs\plans\nvidia-gf108-gt630.md). */
     if (v9x_hal == 0 || ops == 0 || ops->ready == 0 || !ops->ready() ||
-        ops->draw == 0 || ops == &v9x_d3d_engine_ga102 ||
-        ops == &v9x_d3d_engine_gf108) {
+        ops->draw == 0) {
         return 0;
     }
     return ops;
+}
+
+/*
+ * Starts an engine whose 3D half waits for its first user, as the RTX 3080's
+ * does (ddhal_internal.h, direct3d_used): V9xD3dContextCreate asks for that
+ * for a Direct3D program, and OpenGL and Glide make no context here. Asked at
+ * the first draw or clear of a process and after each change of mode, which
+ * is when a Direct3D program makes its context. Not at describe: Glide and
+ * the pixel formats ask that to see whether there is a card at all.
+ */
+static DWORD v9x_r3d_started_process;
+static DWORD v9x_r3d_started_generation;
+
+static void v9x_r3d_start_engine(void)
+{
+    const V9X_ENGINE32_OPS *engine2d = v9x_engine32();
+    DWORD process = GetCurrentProcessId();
+
+    if (engine2d == 0 || engine2d->direct3d_used == 0 ||
+        (process == v9x_r3d_started_process &&
+         v9x_r3d_generation == v9x_r3d_started_generation)) {
+        return;
+    }
+    v9x_r3d_started_process = process;
+    v9x_r3d_started_generation = v9x_r3d_generation;
+    engine2d->direct3d_used();
 }
 
 /*
@@ -23518,6 +23703,26 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
     return V9X_R3D_RESULT_OK;
 }
 
+/* A rectangle of a render-interface clear's colour. tiled asks for it in the
+ * copy the RTX 3080 and the GT 630 draw in, which is nothing where the engine
+ * keeps none: see v9x_r3d_clear_body. */
+static int v9x_d3d_colour_tiled(void);
+static int v9x_d3d_tiled_colour_fill(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD layout, LONG x1, LONG y1, LONG x2,
+                                     LONG y2, DWORD pixel);
+
+static int v9x_r3d_fill_color(const V9X_R3D_CLEAR *clear, int tiled, LONG x1,
+                              LONG y1, LONG x2, LONG y2, DWORD packed)
+{
+    if (tiled) {
+        return clear->format != V9X_R3D_FORMAT_XRGB1555 &&
+               v9x_d3d_tiled_colour_fill(
+                   (const V9X_DD_SURFACE_LCL *)v9x_r3d_context.target,
+                   clear->format, x1, y1, x2, y2, packed);
+    }
+    return v9x_hal_color_fill(v9x_r3d_context.target, x1, y1, x2, y2, packed);
+}
+
 /*
  * The colour part of a render-interface clear through the engine's
  * DDBLT_COLORFILL, as Clear2 sends its colour (v9x_hal_color_fill), the
@@ -23528,7 +23733,7 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
  * rectangle was filled; 0 leaves the colour to the CPU clear.
  */
 static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
-                                      const V9X_R3D_CLEAR *clear)
+                                      const V9X_R3D_CLEAR *clear, int tiled)
 {
     DWORD rgb = clear->color_value;
     DWORD packed;
@@ -23558,9 +23763,8 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         return 0;
     }
     if (request->rect_count == 0ul) {
-        return v9x_hal_color_fill(v9x_r3d_context.target, 0l, 0l,
-                                  (LONG)clear->width, (LONG)clear->height,
-                                  packed);
+        return v9x_r3d_fill_color(clear, tiled, 0l, 0l, (LONG)clear->width,
+                                  (LONG)clear->height, packed);
     }
     for (index = 0ul; index < request->rect_count; ++index) {
         const V9X_R3D_ABI_RECT *rect = &request->rects[index];
@@ -23568,7 +23772,7 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         if (rect->right <= rect->left || rect->bottom <= rect->top) {
             continue;
         }
-        if (!v9x_hal_color_fill(v9x_r3d_context.target, (LONG)rect->left,
+        if (!v9x_r3d_fill_color(clear, tiled, (LONG)rect->left,
                                 (LONG)rect->top, (LONG)rect->right,
                                 (LONG)rect->bottom, packed)) {
             return 0;
@@ -23608,20 +23812,6 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     if (result != V9X_R3D_RESULT_OK) {
         return result;
     }
-    /* The CPU writes the colour into the linear target: an engine holding
-     * a copy of it (the NV50's tiled shadow) gives its drawing back and
-     * lets the copy go, or the next draw would go on over the stale copy
-     * and the clear be lost. Before the drain, which then waits for that
-     * copy-back too. */
-    if (request->clear_color != 0ul && v9x_r3d_context.target != 0) {
-        v9x_d3d_surface_written(v9x_r3d_context.target);
-    }
-    /* The CPU writes both surfaces; anything the engine still owes them has
-     * to land first, or it would land on top of the clear. */
-    result = v9x_r3d_drain();
-    if (result != V9X_R3D_RESULT_OK) {
-        return result;
-    }
     clear.color = (void *)(v9x_hal->fb.linear_base +
                            v9x_r3d_context.target_offset);
     clear.color_pitch = v9x_r3d_context.pitch;
@@ -23658,6 +23848,30 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     clear.write_depth = request->write_depth;
     clear.rects = (const V9X_R3D_CLEAR_RECT *)request->rects;
     clear.rect_count = request->rect_count;
+    /* First in the copy the engine draws in, if it keeps one: queued behind
+     * the frame's draws, where the way below gives the copy back, waits and
+     * has the next draw load it again. */
+    if (clear.clear_color != 0ul &&
+        v9x_r3d_clear_color_engine(request, &clear, 1)) {
+        clear.clear_color = 0ul;
+    }
+    /* The CPU writes the colour into the linear target: an engine holding
+     * a copy of it (the NV50's tiled shadow) gives its drawing back and
+     * lets the copy go, or the next draw would go on over the stale copy
+     * and the clear be lost. Before the drain, which then waits for that
+     * copy-back too. */
+    if (clear.clear_color != 0ul && v9x_r3d_context.target != 0) {
+        v9x_d3d_surface_written(v9x_r3d_context.target);
+    }
+    /* The CPU writes both surfaces; anything the engine still owes them has
+     * to land first, or it would land on top of the clear. Where the colour
+     * is tiled the depth is too, and is filled behind the draws. */
+    if (clear.clear_color != 0ul || !v9x_d3d_colour_tiled()) {
+        result = v9x_r3d_drain();
+        if (result != V9X_R3D_RESULT_OK) {
+            return result;
+        }
+    }
     /* ABI 9: a depth surface with a stencil has its depth and stencil
      * written apart, each keeping the other's bits; the clear below then
      * does the colour alone. */
@@ -23689,7 +23903,7 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
         clear.clear_depth = 0ul;
     }
     if (clear.clear_color != 0ul &&
-        v9x_r3d_clear_color_engine(request, &clear)) {
+        v9x_r3d_clear_color_engine(request, &clear, 0)) {
         clear.clear_color = 0ul;
     }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
@@ -23769,6 +23983,13 @@ static void v9x_d3d_clear2_note_refused(DWORD where,
     v9x_d3d_ddi7_log_always("clear2-refused-size", size, depth_size,
                             context != 0 ? context->depth_offset : 0ul,
                             context != 0 ? context->target_offset : 0ul);
+}
+
+static int v9x_d3d_colour_tiled(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return ops == &v9x_d3d_engine_ga102 || ops == &v9x_d3d_engine_gf108;
 }
 
 /* The NVIDIA engines that draw in a tiled copy of the target clear it there,
@@ -24118,12 +24339,12 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     DWORD index;
 
     if (ops == 0) {
-        /* UNSUPPORTED when no mode or retry could change the answer, so
+        /* UNSUPPORTED when no mode or retry could change the answer, as on
+         * an RTX 3080 without NVIDIA's files or whose engine failed, so
          * that Glide reports no board: Mortal Kombat 4 and Tarzan took the
-         * board it offered on the RTX 3080 and never tried Direct3D
+         * board it once offered there and never tried Direct3D
          * (docs\issues\2026-12-28-rtx3080-first-games-faults.md). */
-        return v9x_d3d_engine() == &v9x_d3d_engine_ga102 ||
-                       v9x_d3d_engine() == &v9x_d3d_engine_gf108
+        return v9x_d3d_engine() == &v9x_d3d_engine_ga102
                    ? V9X_R3D_RESULT_UNSUPPORTED
                    : V9X_R3D_RESULT_NOT_READY;
     }
@@ -24314,10 +24535,11 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->engine = V9X_R3D_ABI_ENGINE_SVGA3D;
         name = "Velocity9x VMware SVGA3D";
     } else if (ops == &v9x_d3d_engine_ga102) {
-        /* Not reached while v9x_r3d_engine refuses it: named for the day it
-         * is not. No hw_texture branch below. */
         out->engine = V9X_R3D_ABI_ENGINE_GA102;
         name = "Velocity9x GeForce RTX 3080";
+    } else if (ops == &v9x_d3d_engine_gf108) {
+        out->engine = V9X_R3D_ABI_ENGINE_GF108;
+        name = "Velocity9x GeForce GT 630";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers
@@ -24521,6 +24743,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
+    } else if (ops == &v9x_d3d_engine_ga102 ||
+               ops == &v9x_d3d_engine_gf108) {
+        /* The RTX 3080's and the GT 630's, on the GeForce 210's terms: CPU
+         * levels are refused (d3d_ga102_map.c) and there is no fallback. */
+        out->hw_texture_size_max = ops->limits->texture_size_max;
+        out->hw_texture_size_min = ops->limits->texture_size_min;
+        out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
     }
     for (index = 0ul; index + 1ul < sizeof(out->renderer) &&
                       name[index] != '\0'; ++index) {
@@ -24621,6 +24850,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw(const V9X_R3D_ABI_DRAW *draw,
      */
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24664,6 +24894,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_tnl(
     }
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_tnl_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24697,6 +24928,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_shader(
     }
     v9x_fpu_save(&fpu);
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_draw_shader_body(draw, outcome);
     v9x_fpu_restore(&fpu);
     v9x_win16_leave();
@@ -24719,6 +24951,7 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_clear(const V9X_R3D_ABI_CLEAR *clear)
         return V9X_R3D_RESULT_NOT_READY;
     }
     v9x_d3d_dp2_flush_pending();
+    v9x_r3d_start_engine();
     result = v9x_r3d_clear_body(clear);
     v9x_win16_leave();
     return result;

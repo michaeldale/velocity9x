@@ -1,7 +1,7 @@
 /*
  * The GF108 (Fermi) shader instruction encoder: ga102_shader.h's functions,
- * under GF108 names (gf108_d3d.h), for the instructions the fixed function
- * and DirectX 8's pixel shaders need. An instruction is 64 bits, and the
+ * under GF108 names (gf108_d3d.h), for the instructions the fixed function,
+ * DirectX 8's pixel shaders and vertex programs need. An instruction is 64 bits, and the
  * chip itself waits for a result that is not ready, so there is nothing to
  * schedule. The comment on each names the function it follows in Mesa's
  * nv50_ir_emit_nvc0.cpp. Pure arithmetic, no I/O.
@@ -67,6 +67,8 @@
 #define V9X_GF108_SH_MOV             0x28000000ul
 #define V9X_GF108_SH_MOV_LONG        0x18000000ul
 #define V9X_GF108_SH_SFN             0xc8000000ul
+#define V9X_GF108_SH_PREPARE         0x60000000ul
+#define V9X_GF108_SH_LDC             0x14000000ul
 #define V9X_GF108_SH_CVT             0x10000000ul
 #define V9X_GF108_SH_VFETCH          0x06000000ul
 #define V9X_GF108_SH_EXPORT          0x0a000000ul
@@ -501,20 +503,52 @@ void v9x_ga102_sh_sel(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 a,
     v9x_gf108_sh_emit(sh, word[0], word[1]);
 }
 
+/* One over what makes ga102_shader.h's turns of radians, 2 pi's bits. */
+#define V9X_GF108_SH_TWO_PI          0x40c90fdbul
+
+/* emitPreOp: src, a register, made ready for the power of two (power 1) or
+ * for the cosine and sine, which take radians here. */
+static void v9x_gf108_sh_prepare(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                                 v9x_u32 power, v9x_u32 src)
+{
+    v9x_u32 mods = v9x_gf108_sh_mods(sh, src, V9X_GF108_SH_SIGNS);
+    v9x_u32 low = (power << 5) |
+                  (v9x_gf108_sh_plain(sh, dst, 1ul) << V9X_GF108_SH_AT_DST) |
+                  (v9x_gf108_sh_reg(sh, src, 1ul) << V9X_GF108_SH_AT_SRC1);
+
+    if ((mods & V9X_GA102_SH_MOD_ABS) != 0ul) {
+        low |= 1ul << 6;
+    }
+    if ((mods & V9X_GA102_SH_MOD_NEG) != 0ul) {
+        low |= 1ul << 8;
+    }
+    v9x_gf108_sh_emit(sh, low, V9X_GF108_SH_PREPARE);
+}
+
 /* emitSFnOp. The source is a register. Cosine, sine and the power of two
- * take theirs from a step before (emitPreOp) that nothing here needs. */
+ * take theirs from emitPreOp, here in dst. */
 void v9x_ga102_sh_mufu(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 fn,
                        v9x_u32 src)
 {
-    v9x_u32 mods = v9x_gf108_sh_mods(sh, src, V9X_GF108_SH_SIGNS);
+    v9x_u32 mods;
     v9x_u32 low;
 
-    if ((fn != V9X_GA102_SH_MUFU_RCP && fn != V9X_GA102_SH_MUFU_RSQ &&
-         fn != V9X_GA102_SH_MUFU_LG2) ||
+    if (fn > V9X_GA102_SH_MUFU_RSQ || sh->guard != V9X_GA102_SH_PT ||
         v9x_gf108_sh_file(src) != V9X_GA102_SH_FILE_R) {
         v9x_gf108_sh_invalid(sh);
         return;
     }
+    if (fn == V9X_GA102_SH_MUFU_COS || fn == V9X_GA102_SH_MUFU_SIN) {
+        v9x_ga102_sh_imm(sh, V9X_GF108_SH_TWO_PI);
+        v9x_ga102_sh_fmul(sh, dst, src, V9X_GA102_SH_IMM);
+        src = dst;
+    }
+    if (fn <= V9X_GA102_SH_MUFU_EX2) {
+        v9x_gf108_sh_prepare(sh, dst, fn == V9X_GA102_SH_MUFU_EX2 ? 1ul : 0ul,
+                             src);
+        src = dst;
+    }
+    mods = v9x_gf108_sh_mods(sh, src, V9X_GF108_SH_SIGNS);
     low = (fn << V9X_GF108_SH_AT_SRC1) |
           (v9x_gf108_sh_plain(sh, dst, 1ul) << V9X_GF108_SH_AT_DST) |
           (v9x_gf108_sh_reg(sh, src, 1ul) << V9X_GF108_SH_AT_SRC0);
@@ -527,16 +561,16 @@ void v9x_ga102_sh_mufu(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 fn,
     v9x_gf108_sh_emit(sh, low, V9X_GF108_SH_SFN);
 }
 
-/* emitCVT, OP_FLOOR: f32 to f32, both sizes 2 to the 2, rounded down to a
- * whole number. */
-void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
+/* emitCVT from f32, both sizes 2 to the 2; low and high say to what. */
+static void v9x_gf108_sh_convert(struct v9x_ga102_sh *sh, v9x_u32 dst,
+                                 v9x_u32 src, v9x_u32 low, v9x_u32 high)
 {
     v9x_u32 mods = v9x_gf108_sh_mods(sh, src, V9X_GF108_SH_SIGNS);
     v9x_u32 word[2];
 
-    word[0] = 0x00000004ul | (1ul << 7) | (2ul << 20) | (2ul << 23) |
+    word[0] = 0x00000004ul | low | (2ul << 20) | (2ul << 23) |
               (v9x_gf108_sh_plain(sh, dst, 1ul) << V9X_GF108_SH_AT_DST);
-    word[1] = V9X_GF108_SH_CVT | (1ul << 17);
+    word[1] = V9X_GF108_SH_CVT | high;
     if ((mods & V9X_GA102_SH_MOD_ABS) != 0ul) {
         word[0] |= 1ul << 6;
     }
@@ -550,6 +584,35 @@ void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
     } else {
         v9x_gf108_sh_invalid(sh);
     }
+    v9x_gf108_sh_emit(sh, word[0], word[1]);
+}
+
+/* OP_FLOOR: down to a whole number, still a float. */
+void v9x_ga102_sh_floor(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
+{
+    v9x_gf108_sh_convert(sh, dst, src, 1ul << 7, 1ul << 17);
+}
+
+/* Towards zero (ROUND_Z), to s32. */
+void v9x_ga102_sh_whole(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 src)
+{
+    v9x_gf108_sh_convert(sh, dst, src, 1ul << 7, (3ul << 17) | 0x04000000ul);
+}
+
+/* emitLOAD from a constant buffer, one word (emitLoadStoreType's 80h). */
+void v9x_gf108_sh_indexed(struct v9x_ga102_sh *sh, v9x_u32 dst, v9x_u32 index,
+                          v9x_u32 buffer, v9x_u32 offset)
+{
+    v9x_u32 word[2];
+
+    word[0] = 0x00000086ul |
+              (v9x_gf108_sh_plain(sh, dst, 1ul) << V9X_GF108_SH_AT_DST) |
+              (v9x_gf108_sh_plain(sh, index, 1ul) << V9X_GF108_SH_AT_SRC0);
+    word[1] = V9X_GF108_SH_LDC;
+    if (offset > 0xfffful) {
+        v9x_gf108_sh_invalid(sh);
+    }
+    v9x_gf108_sh_constant(sh, V9X_GA102_SH_C(buffer, offset), 0ul, word);
     v9x_gf108_sh_emit(sh, word[0], word[1]);
 }
 

@@ -24,12 +24,12 @@ void V9X_LEAF_FAR v9x_cursor_configure(unsigned long engine_type,
                                        unsigned short device_id);
 
 /* The HwCursor= word V9XHW.INI carries. */
-const char FAR * V9X_LEAF_FAR v9x_cursor_state_text(void);
+const char __far * V9X_LEAF_FAR v9x_cursor_state_text(void);
 
 /* The overlay off while the screen is someone else's (Disable, a
  * full-screen DOS box), and back once this driver may draw again. Far, for
  * sswitch16.c's segment. */
-void FAR PASCAL V9xCursorHide(void);
-void FAR PASCAL V9xCursorRestore(void);
+void __far __pascal V9xCursorHide(void);
+void __far __pascal V9xCursorRestore(void);
 
 #endif

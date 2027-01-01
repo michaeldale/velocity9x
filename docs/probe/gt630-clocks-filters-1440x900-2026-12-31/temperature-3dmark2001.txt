@@ -1,0 +1,10 @@
+   8 s  56 C  divider 01200000  gpio 72700000
+  42 s  57 C  divider 01200000  gpio 72700000
+  87 s  56 C  divider 01200000  gpio 72700000
+ 121 s  57 C  divider 01200000  gpio 72700000
+ 155 s  58 C  divider 01200000  gpio 72700000
+ 192 s  59 C  divider 01200000  gpio 72700000
+ 226 s  60 C  divider 01200000  gpio 72700000
+ 260 s  63 C  divider 01200000  gpio 72700000
+ 297 s  59 C  divider 01200000  gpio 72700000
+ 333 s  59 C  divider 01200000  gpio 72700000

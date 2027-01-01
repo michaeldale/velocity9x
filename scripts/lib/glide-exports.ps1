@@ -27,8 +27,9 @@ $script:V9xGlideExportCount = 130
 # (2026-10-12), grSstQueryBoards for Descent 3 (2026-12-05), and eleven for
 # Unreal Tournament (2026-12-23): the screen size, the four polygon calls,
 # the two single-level downloads, guAlphaSource, guTexCombineFunction and
-# guFogTableIndexToW.
-$script:V9xGlideWrittenCount = 69
+# guFogTableIndexToW. The three clipped triangle calls are Mortal Kombat 4's
+# (2026-12-31), which draws with nothing else.
+$script:V9xGlideWrittenCount = 72
 
 function Get-V9xGlideEntries {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
@@ -59,7 +60,7 @@ function Get-V9xGlideEntries {
     }
     $written = @($entries | Where-Object { $_.Kind -eq 'Written' }).Count
     if ($written -ne $script:V9xGlideWrittenCount) {
-        throw "glide_entrypoints.psd1 has $written Written entries; expected $script:V9xGlideWrittenCount (NFS2SEA.EXE's imports, Carmageddon II's seven, Descent 3's one and Unreal Tournament's eleven)."
+        throw "glide_entrypoints.psd1 has $written Written entries; expected $script:V9xGlideWrittenCount (NFS2SEA.EXE's imports, Carmageddon II's seven, Descent 3's one, Unreal Tournament's eleven and Mortal Kombat 4's three)."
     }
     return $entries
 }

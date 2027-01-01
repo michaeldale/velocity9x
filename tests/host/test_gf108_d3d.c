@@ -151,7 +151,7 @@ static void test_encoder(void)
                      V9X_GA102_SH_TEX_2D, V9X_GA102_SH_LOD_AUTO, 0xful, 0ul);
     CHECK(sh.invalid != 0ul);
     v9x_ga102_sh_init(&sh, words, 256ul);
-    v9x_ga102_sh_mufu(&sh, R(0), V9X_GA102_SH_MUFU_SIN, R(0));
+    v9x_ga102_sh_mufu(&sh, R(0), V9X_GA102_SH_MUFU_SQRT, R(0));
     CHECK(sh.invalid != 0ul);
     v9x_ga102_sh_init(&sh, words, 3ul);
     v9x_ga102_sh_mov(&sh, R(0), R(1));

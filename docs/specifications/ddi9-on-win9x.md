@@ -64,8 +64,8 @@ The tree answers `DXVERSION`, `GETD3DCAPS8`, `GETFORMATCOUNT` and
 | GETMULTISAMPLEQUALITYLEVELS | 16h | `D3DFORMAT Format` (in); a DWORD bit-field, `bFlip` bit 0 and `MSType` bits 31:1 (in); `QualityLevels` (out) (`:2262-2268`) | decline, or answer 0 levels |
 | DEFERRED_AGP_AWARE, FREE_DEFERRED_AGP | 18h, 19h | "NT only" (header comment, `:2159-2160`) | decline |
 | DEFER_AGP_FREES | 20h | not marked NT-only; no payload struct | decline |
-| GETD3DQUERYCOUNT | 21h | `dwNumQueries` (out) (`:2272-2276`) | answer 0 (below) |
-| GETD3DQUERY | 22h | a union: `dwQueryIndex` (in), `D3DQUERYTYPE QueryType` (out) (`:2278-2285`) | not asked with a count of 0 (inferred); declined |
+| GETD3DQUERYCOUNT | 21h | `dwNumQueries` (out) (`:2272-2276`) | 2 where the engine counts pixels, else 0 |
+| GETD3DQUERY | 22h | a union: `dwQueryIndex` (in), `D3DQUERYTYPE QueryType` (out) (`:2278-2285`) | index 0 `EVENT`, 1 `OCCLUSION`; not asked with a count of 0 |
 | GETDDIVERSION | 23h | `dwDXVersion` (in, "9 for DX9"), `dwDDIVersion` (out, `DX9_DDI_VERSION` = 4) (`:2288-2295`) | answer 4 |
 
 - **Sizes.** Every payload is DWORDs after the 16-byte header, so on
@@ -623,7 +623,7 @@ hold except where stated.
 | 4 | Do BLT, SURFACEBLT, COLORFILL, GENERATEMIPSUBLEVELS arrive with their caps 0? | step 1, per-op counts |
 | 5 | Do scissor and depth bias need drawing before the RasterCaps bits, or does the runtime fall back? | step 1 claims neither; a title that needs them asks |
 | 6 | At DDI 9 with software vertex processing: 73/76 or 45/47; 80 or 49; is the stream offset ever non-zero? | step 1, per-op counts |
-| 7 | Where does the driver write `RESPONSEQUERY`, and how does the runtime poll an `EVENT`? | **inferred** (boots 350-352): the runtime reads `[dwCommandOffset, dwErrorOffset)` back as `D3DHAL_DP2RESPONSE` records, so responses go over the command buffer and end at `dwErrorOffset`; a call with none returns an empty span. How an `EVENT` is polled is still open |
+| 7 | Where does the driver write `RESPONSEQUERY`, and how does the runtime poll an `EVENT`? | **inferred** (boots 350-352): the runtime reads `[dwCommandOffset, dwErrorOffset)` back as `D3DHAL_DP2RESPONSE` records, so responses go over the command buffer and end at `dwErrorOffset`; a call with none returns an empty span. **Measured** 2027-01-01 (M-Y594FB boot 160): records written there answer `EVENT` and `OCCLUSION`, one a query, each `{88, 0, 1, 20} {id, 4} DWORD`; `GetData` with `FLUSH` brings further DP2 calls until the answer comes |
 | 8 | Is `D3DCAPS9` 304 bytes to this runtime? | **measured**: `dwExpectedSize` 130h (boot 342) |
 | 9 | Does `wStage` above 7 reach the driver for samplers 8-15? | step 4, V9XD9's `s15` row |
 | 10 | Which PS 3.0 minima does the runtime check before accepting `FFFF0300h`? | step 4 |

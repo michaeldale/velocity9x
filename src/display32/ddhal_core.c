@@ -2619,6 +2619,133 @@ static DWORD v9x_lock_kind(const V9X_DD_SURFACE_LCL *surface)
     return V9X_D3D_LOCK_KIND_VIDEO;
 }
 
+/*
+ * The visible page, copied for a Direct3D 8 or 9 program that locks it.
+ *
+ * GetFrontBuffer locks the whole page and converts it one pixel at a time,
+ * and each of those reads is a trip over the bus: 2,420 ms at 1920x1080 on
+ * an RTX 3080, a freeze each time Max Payne took the picture for its next
+ * screen (docs\issues\2027-01-01-max-payne-front-buffer-freeze.md). The
+ * streaming load brings 64 bytes a trip, so the page goes to ordinary
+ * memory that way and the runtime reads the copy.
+ *
+ * Only the runtime's own lock: it asks for the whole surface with
+ * NOSYSLOCK (0841h measured), a DirectDraw program's without (0441h). One
+ * of those that draws on the screen under its lock would pay the read each
+ * frame. Should one ask the same way, what it wrote still gets there: a
+ * row whose sum has changed goes back at Unlock.
+ *
+ * The memory is the locking process's, made at the lock and freed at the
+ * unlock. These statics are every process's: a copy whose owner ended
+ * without unlocking went with it, and is forgotten.
+ */
+static const V9X_DD_SURFACE_LCL *v9x_front_copy_surface;
+static DWORD v9x_front_copy_pid;
+static BYTE *v9x_front_copy_memory;
+static DWORD v9x_front_copy_offset;
+static DWORD v9x_front_copy_pitch;
+static DWORD v9x_front_copy_rows;
+static DWORD v9x_front_copy_row_bytes;
+
+/* A row's sum, each DWORD turned into its place. */
+static DWORD v9x_front_copy_sum(const BYTE *row, DWORD bytes)
+{
+    const DWORD *word = (const DWORD *)row;
+    DWORD count = bytes >> 2;
+    DWORD sum = 0ul;
+
+    while (count-- != 0ul) {
+        sum = ((sum << 5) | (sum >> 27)) ^ *word++;
+    }
+    return sum;
+}
+
+/* The copy's address, or 0 where the lock is not one to serve so. */
+static DWORD v9x_front_copy_lock(const V9X_DDHAL_LOCKDATA *data)
+{
+    const V9X_DD_SURFACE_LCL *surface = data->lpDDSurface;
+    DWORD offset;
+    DWORD pitch;
+    DWORD rows;
+    DWORD row_bytes;
+    DWORD *sums;
+    BYTE *memory;
+    DWORD row;
+
+    if (!v9x_hal_stream_read || data->bHasRect != 0ul ||
+        (data->dwFlags & V9X_DDLOCK_NOSYSLOCK) == 0ul || surface == 0 ||
+        surface->lpGbl == 0 || surface->lpGbl->lPitch <= 0l ||
+        v9x_lock_kind(surface) != V9X_D3D_LOCK_KIND_PRIMARY) {
+        return 0ul;
+    }
+    if (GetModuleHandleA("D3D8.DLL") == 0 &&
+        GetModuleHandleA("D3D9.DLL") == 0) {
+        return 0ul;
+    }
+    if (v9x_front_copy_surface != 0 &&
+        v9x_front_copy_pid == GetCurrentProcessId()) {
+        return 0ul;
+    }
+    offset = v9x_surface_offset(surface);
+    pitch = (DWORD)surface->lpGbl->lPitch;
+    rows = (DWORD)surface->lpGbl->wHeight;
+    row_bytes = (DWORD)surface->lpGbl->wWidth *
+                (v9x_hal->fb.bits_per_pixel >> 3);
+    /* Whole DWORDs, for the sum. */
+    row_bytes = (row_bytes + 3ul) & ~3ul;
+    if (offset == 0xfffffffful || rows == 0ul || row_bytes > pitch) {
+        return 0ul;
+    }
+    /* The rows as the surface has them, then a sum for each. */
+    memory = (BYTE *)VirtualAlloc(0, rows * pitch + rows * sizeof(DWORD),
+                                  MEM_COMMIT, PAGE_READWRITE);
+    if (memory == 0) {
+        return 0ul;
+    }
+    v9x_cpu_rect_copy(memory,
+                      (const BYTE *)v9x_hal->fb.linear_base + offset, 0ul,
+                      row_bytes, rows, pitch);
+    sums = (DWORD *)(memory + rows * pitch);
+    for (row = 0ul; row < rows; ++row) {
+        sums[row] = v9x_front_copy_sum(memory + row * pitch, row_bytes);
+    }
+    v9x_front_copy_surface = surface;
+    v9x_front_copy_pid = GetCurrentProcessId();
+    v9x_front_copy_memory = memory;
+    v9x_front_copy_offset = offset;
+    v9x_front_copy_pitch = pitch;
+    v9x_front_copy_rows = rows;
+    v9x_front_copy_row_bytes = row_bytes;
+    return (DWORD)memory;
+}
+
+static void v9x_front_copy_unlock(const V9X_DD_SURFACE_LCL *surface)
+{
+    BYTE *memory = v9x_front_copy_memory;
+    BYTE *page;
+    const DWORD *sums;
+    DWORD row;
+
+    if (v9x_front_copy_surface == 0 || surface != v9x_front_copy_surface ||
+        v9x_front_copy_pid != GetCurrentProcessId()) {
+        return;
+    }
+    page = (BYTE *)v9x_hal->fb.linear_base + v9x_front_copy_offset;
+    sums = (const DWORD *)(memory +
+                           v9x_front_copy_rows * v9x_front_copy_pitch);
+    for (row = 0ul; row < v9x_front_copy_rows; ++row) {
+        if (v9x_front_copy_sum(memory + row * v9x_front_copy_pitch,
+                               v9x_front_copy_row_bytes) != sums[row]) {
+            v9x_cpu_rect_copy(page, memory, row * v9x_front_copy_pitch,
+                              v9x_front_copy_row_bytes, 1ul,
+                              v9x_front_copy_pitch);
+        }
+    }
+    v9x_front_copy_surface = 0;
+    v9x_front_copy_memory = 0;
+    (void)VirtualFree(memory, 0ul, MEM_RELEASE);
+}
+
 static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
 {
     DWORD address;
@@ -2667,6 +2794,9 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
     address = v9x_d3d_lock_address(
         (const V9X_DD_SURFACE_LCL *)data->lpDDSurface,
         data->bHasRect != 0ul ? data->rArea : 0);
+    if (address == 0ul) {
+        address = v9x_front_copy_lock(data);
+    }
     if (address != 0ul) {
         data->lpSurfData = address;
         return V9X_DDHAL_DRIVER_HANDLED;
@@ -2680,6 +2810,7 @@ DWORD __stdcall V9xHalUnlock(V9X_DDHAL_UNLOCKDATA *data)
     /* The engine's own layout back, then the CPU's writes to the surface
      * out of the write-combining buffers before the engine can be told to
      * read it. */
+    v9x_front_copy_unlock((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
     v9x_d3d_unlock_surface((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
     v9x_wc_drain();
     /* After the drain, so the read-back sees the application's writes. */

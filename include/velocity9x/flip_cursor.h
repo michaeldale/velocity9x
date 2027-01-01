@@ -38,7 +38,7 @@
  * still land during a draw). shown is nonzero when GDI has a shape
  * this can draw, at most 32x32. x and y are the hot spot's screen
  * position. bits_pixel is 1 for a monochrome shape, whose XOR mask is
- * xor_mask, or 16 or 32 for a colour one, whose XOR image is color, in the
+ * xor_mask, or 8, 16 or 32 for a colour one, whose XOR image is color, in the
  * screen's own pixel format; the masks are 4 bytes a row and the colour
  * rows 128, whatever GDI's were. 4,392 bytes, 16-bit fields only after
  * the serial.
@@ -126,7 +126,8 @@ v9x_status V9X_LEAF_FAR v9x_flip_cursor_take(struct v9x_flip_cursor *cursor,
                                              const v9x_u8 *masks);
 
 /*
- * Draw cursor into a page of width x height pixels, bytes_per_pixel 2 or 4,
+ * Draw cursor into a page of width x height pixels, bytes_per_pixel 1, 2 or 4
+ * (at 1 black is palette entry 0 and white FFh, as the DIB Engine has them),
  * rows pitch bytes apart, with the hot spot at (x, y). Monochrome: where
  * AND is 0 the pixel becomes black (XOR 0) or white (XOR 1); where AND is 1
  * it is kept (XOR 0) or inverted (XOR 1). Colour: where AND is 0 the pixel

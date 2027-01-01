@@ -530,23 +530,4 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_display_outcome(v9x_u16 source,
                                              v9x_u16 listed_vbe,
                                              v9x_u16 listed_panel);
 
-/*
- * Choose which rows to publish to DirectDraw, whose shared block holds fewer
- * than the table can.
- *
- * Fills indices[] with row indices and returns how many. 640x480, 800x600 and
- * 1024x768 at every depth first, in table order, because those are what
- * applications ask for; then the other rows at 8 and 16 bpp, in table order,
- * because that is what the driver accelerates; then the other 24 and 32 bpp
- * rows by ascending pixel area. Stops at capacity.
- *
- * publication, when non-null, is the per-row byte array v9x_vbe_publish_rows
- * filled: a row without the PUBLISHED bit is never selected, so DirectDraw's
- * list can never advertise a geometry GDI would refuse to validate. Null means
- * every row is published, which is the pre-publication behaviour.
- */
-v9x_u16 V9X_LEAF_FAR v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
-                          const v9x_u8 *publication,
-                          v9x_u16 *indices, v9x_u16 capacity);
-
 #endif /* VELOCITY9X_VBE_MODES_H */

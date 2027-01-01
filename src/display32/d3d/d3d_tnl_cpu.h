@@ -135,6 +135,13 @@ void v9x_d3d_tnl_cpu_setup(V9X_D3D_TNL_CPU *cpu, V9X_D3D_TNL_STATE *state,
  * point size is oPts where written, else POINTSIZE; the user planes are
  * in clip space, as DirectX 8 gives them under a shader.
  */
+/* The enabled user clip planes in clip space, and how many: a vertex
+ * shader's (programmed) are given there, the fixed function's in the
+ * world, and brought over by the view and projection's inverse. */
+v9x_u32 v9x_d3d_tnl_clip_planes(const V9X_D3D_TNL_STATE *state,
+                                int programmed,
+                                float plane[V9X_D3D_TNL_CLIP_PLANES][4]);
+
 void v9x_d3d_tnl_cpu_setup_vs(V9X_D3D_TNL_CPU *cpu,
                               const V9X_D3D_TNL_STATE *state,
                               const V9X_VS11_PROGRAM *program,

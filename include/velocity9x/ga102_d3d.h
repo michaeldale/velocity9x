@@ -91,6 +91,10 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 #define V9X_GA102_D3D_TEX_R16F       12ul
 #define V9X_GA102_D3D_TEX_A16B16G16R16F 14ul
 #define V9X_GA102_D3D_TEX_A32B32G32R32F 17ul
+/* Luminance, alpha, and both, the luminance in the low byte. */
+#define V9X_GA102_D3D_TEX_L8         18ul
+#define V9X_GA102_D3D_TEX_A8         19ul
+#define V9X_GA102_D3D_TEX_A8L8       20ul
 #define V9X_GA102_D3D_TEX_IS_FLOAT(format) \
     ((format) >= V9X_GA102_D3D_TEX_R16F && \
      (format) <= V9X_GA102_D3D_TEX_A32B32G32R32F)
@@ -384,6 +388,8 @@ struct v9x_ga102_d3d_fetch {
     v9x_u32 z_max;
     v9x_u32 z_clip;          /* what lies past them is cut, not held */
     v9x_u32 cull;            /* V9X_GA102_D3D_CULL_* */
+    /* How many clip distances the vertex program gives, each cutting. */
+    v9x_u32 planes;
 };
 
 /* The most words it writes. */

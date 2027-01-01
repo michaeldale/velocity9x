@@ -5,7 +5,8 @@
  * memory the tiled surfaces lie in, and what it offers. Phase 5 of docs\
  * plans\nvidia-gf108-gt630.md.
  *
- * The vertices are transformed by the CPU, a DirectX 8 vertex shader's too.
+ * DirectX 7's and 8's vertices are transformed on the chip, by gf108_vs.c's
+ * programs; a DirectX 6 program does its own.
  */
 #include "velocity9x/gf108_d3d.h"
 #include "velocity9x/gf108_fb.h"

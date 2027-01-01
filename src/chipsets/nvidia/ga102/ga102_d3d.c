@@ -165,6 +165,7 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 #define V9X_GA102_D3D_DXT45          0x26ul
 #define V9X_GA102_D3D_G8R8           0x18ul
 #define V9X_GA102_D3D_R16            0x1bul
+#define V9X_GA102_D3D_R8             0x1dul
 #define V9X_GA102_D3D_R32_G32_B32_A32 0x01ul
 #define V9X_GA102_D3D_R16_G16_B16_A16 0x03ul
 #define V9X_GA102_D3D_R32_G32        0x04ul
@@ -183,6 +184,9 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 /* x and y, then zero and one: what the other engines read V8U8 as. */
 #define V9X_GA102_D3D_SOURCE_RG01    0x70d00000ul
 #define V9X_GA102_D3D_SOURCE_RRR1    0x74900000ul
+/* Zero three times and R; and R three times and G. */
+#define V9X_GA102_D3D_SOURCE_000R    0x20000000ul
+#define V9X_GA102_D3D_SOURCE_RRRG    0x34900000ul
 #define V9X_GA102_D3D_SOURCE_R111    0x7fd00000ul
 #define V9X_GA102_D3D_SOURCE_RG11    0x7ed00000ul
 
@@ -239,7 +243,11 @@ v9x_u32 v9x_ga102_d3d_texel_bytes(v9x_u32 format)
     case V9X_GA102_D3D_TEX_A4R4G4B4:
     case V9X_GA102_D3D_TEX_V8U8:
     case V9X_GA102_D3D_TEX_L16:
+    case V9X_GA102_D3D_TEX_A8L8:
         return 2ul;
+    case V9X_GA102_D3D_TEX_L8:
+    case V9X_GA102_D3D_TEX_A8:
+        return 1ul;
     default:
         return 0ul;
     }
@@ -286,6 +294,15 @@ static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
     case V9X_GA102_D3D_TEX_L16:
         return V9X_GA102_D3D_R16 | V9X_GA102_D3D_UNORM |
                V9X_GA102_D3D_SOURCE_RRR1;
+    case V9X_GA102_D3D_TEX_L8:
+        return V9X_GA102_D3D_R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_RRR1;
+    case V9X_GA102_D3D_TEX_A8:
+        return V9X_GA102_D3D_R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_000R;
+    case V9X_GA102_D3D_TEX_A8L8:
+        return V9X_GA102_D3D_G8R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_RRRG;
     default:
         return 0ul;
     }
@@ -959,6 +976,10 @@ void v9x_ga102_d3d_vertex_constants(v9x_u32 *words, v9x_u32 width,
 /* Fail, zfail, pass, compare; the reference, its mask, the write mask. */
 #define V9X_GA102_D3D_STENCIL_OPS          0x1384ul
 #define V9X_GA102_D3D_ZETA_SELECT          0x1538ul
+/* A bit a clip distance (clc797.h's SET_USER_CLIP_ENABLE); and whether each
+ * cuts, 0, or drops a triangle whole. */
+#define V9X_GA102_D3D_USER_CLIP            0x1510ul
+#define V9X_GA102_D3D_USER_CLIP_OP         0x1940ul
 #define V9X_GA102_D3D_SLOPE_DEPTH_BIAS     0x156cul
 #define V9X_GA102_D3D_TWO_SIDED_STENCIL    0x1594ul
 #define V9X_GA102_D3D_BACK_STENCIL_OPS     0x1598ul
@@ -1437,7 +1458,6 @@ v9x_status v9x_ga102_d3d_push_draw(struct v9x_ga102_push *push,
                                    V9X_STATUS_OK;
 }
 
-#ifndef V9X_GA102_AS_GF108
 /* ---- A draw whose vertices the chip fetches. ---- */
 
 int v9x_ga102_d3d_attribute(v9x_u32 type, v9x_u32 stream, v9x_u32 offset,
@@ -1517,6 +1537,11 @@ static void v9x_ga102_d3d_push_viewport(
     } else {
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);
     }
+    if (fetch->planes != 0ul) {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP_OP, 0ul);
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP,
+                          (1ul << fetch->planes) - 1ul);
+    }
     /* The first corner's flat colours, a fan's being its middle one. */
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_PROVOKING_VERTEX, 0ul);
     run[0] = V9X_GA102_D3D_FLOAT_ONE;
@@ -1551,10 +1576,18 @@ static void v9x_ga102_d3d_push_fetch(struct v9x_ga102_push *push,
                                     index * V9X_GA102_D3D_STREAM_STRIDE,
                                     0ul), run, 3ul);
         run[0] = 0ul;
+#ifdef V9X_GA102_AS_GF108
+        run[1] = fetch->stream[index].address + fetch->stream[index].bytes -
+                 1ul;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_LIMIT +
+                                                   index * 8ul, 0ul), run,
+                          2ul);
+#else
         run[1] = fetch->stream[index].bytes;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_STREAM_SIZE +
                                                    index * 8ul, 0ul), run,
                           2ul);
+#endif
     }
 }
 
@@ -1566,6 +1599,9 @@ static void v9x_ga102_d3d_push_unfetch(
 
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_CLIP_CONTROL,
                       V9X_GA102_D3D_CLIP_PLAIN);
+    if (fetch->planes != 0ul) {
+        v9x_ga102_d3d_set(push, V9X_GA102_D3D_USER_CLIP, 0ul);
+    }
     if (fetch->cull == V9X_GA102_D3D_CULL_CW ||
         fetch->cull == V9X_GA102_D3D_CULL_CCW) {
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_CULL, 0ul);
@@ -1593,7 +1629,7 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
     const struct v9x_ga102_program *vertex,
     const struct v9x_ga102_program *pixel)
 {
-    v9x_u32 run[2];
+    v9x_u32 run[4];
     v9x_status status;
 
     if (!v9x_ga102_d3d_fetchable(fetch)) {
@@ -1611,12 +1647,21 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
 
     if (fetch->index_address != 0ul) {
         run[0] = 0ul;
+#ifdef V9X_GA102_AS_GF108
+        /* The last byte's address follows (SET_INDEX_BUFFER_C). */
+        run[1] = fetch->index_address;
+        run[2] = 0ul;
+        run[3] = fetch->index_address + fetch->count * 2ul - 1ul;
+        v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_BUFFER,
+                                                   0ul), run, 4ul);
+#else
         run[1] = fetch->count * 2ul;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_SIZE,
                                                    0ul), run, 2ul);
         run[1] = fetch->index_address;
         v9x_ga102_d3d_run(push, V9X_GA102_D3D_HEAD(V9X_GA102_D3D_INDEX_BUFFER,
                                                    0ul), run, 2ul);
+#endif
         v9x_ga102_d3d_set(push, V9X_GA102_D3D_INDEX_BYTES, 1ul);
     }
     v9x_ga102_d3d_set(push, V9X_GA102_D3D_BEGIN, fetch->topology);
@@ -1632,7 +1677,6 @@ v9x_status v9x_ga102_d3d_push_draw_fetched(
     return push->overflow != 0ul ? V9X_STATUS_INSUFFICIENT_MEMORY :
                                    V9X_STATUS_OK;
 }
-#endif
 
 v9x_status v9x_ga102_d3d_push_clear_zeta(
     struct v9x_ga102_push *push, const struct v9x_ga102_d3d_surface *zeta,

@@ -31,6 +31,7 @@
  * has no DirectX 9 and no vertices on the chip.
  */
 #include "d3d_internal.h"
+#include "d3d_query.h"
 #include "d3d_caps8.h"
 #include "d3d_caps9.h"
 #include "d3d_ffvs.h"
@@ -50,6 +51,7 @@
 /* DirectX 7's bump maps, as d3d_nv50.c has it. */
 #define V9X_D3D_GA102_DDPF_BUMPDUDV  0x00080000ul
 #define V9X_D3D_GA102_DDPF_LUMINANCE 0x00020000ul
+#define V9X_D3D_GA102_DDPF_ALPHA     0x00000002ul
 
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
  * clips nor moves the vertices. A target is at most what a slot holds, or,
@@ -86,7 +88,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
     8ul,            /* stencil_bits */
-    V9X_D3D_DX9_PS30_LIST,      /* dx9_features */
+    V9X_D3D_DX9_PS30_LIST | V9X_D3D_DX9_CLIP_PLANES, /* dx9_features */
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
@@ -102,7 +104,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* float_four_channel */
     0ul,            /* max_anisotropy */
     0ul,            /* fog_per_pixel */
-    1ul             /* srgb */
+    1ul,            /* srgb */
+    V9X_D3D_GREY_ALL /* grey_textures */
 };
 #endif
 
@@ -242,7 +245,36 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
                 *bytes_out = 2ul;
                 return V9X_GA102_D3D_TEX_L16;
             }
+            /* And L8, A8L8 and A8, whose dwRGBBitCount is the alpha's. */
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_LUMINANCE) != 0ul &&
+                format->dwRBitMask == 0xfful) {
+                alpha = (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul ?
+                        1ul : 0ul;
+                if (format->dwRGBBitCount == 8ul && alpha == 0ul) {
+                    *bytes_out = 1ul;
+                    return V9X_GA102_D3D_TEX_L8;
+                }
+                if (format->dwRGBBitCount == 16ul && alpha != 0ul) {
+                    *bytes_out = 2ul;
+                    return V9X_GA102_D3D_TEX_A8L8;
+                }
+            }
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_ALPHA) != 0ul &&
+                format->dwRGBBitCount == 8ul) {
+                *bytes_out = 1ul;
+                return V9X_GA102_D3D_TEX_A8;
+            }
             return V9X_GA102_D3D_TEX_NONE;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_L8 ||
+            format->dwFourCC == V9X_D3DFMT_A8) {
+            *bytes_out = 1ul;
+            return format->dwFourCC == V9X_D3DFMT_L8 ?
+                   V9X_GA102_D3D_TEX_L8 : V9X_GA102_D3D_TEX_A8;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_A8L8) {
+            *bytes_out = 2ul;
+            return V9X_GA102_D3D_TEX_A8L8;
         }
         if (format->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
             *bytes_out = 4ul;
@@ -2416,6 +2448,8 @@ static int v9x_d3d_ga102_draw_shader9(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
+#endif
+
 /*
  * DirectX 9's and the fixed function's vertices on the chip, slice 8: the
  * application's own, fetched as they lie, under vs's program (ga102_vs.h) and
@@ -2524,10 +2558,12 @@ static DWORD v9x_d3d_ga102_vertex_program(const struct v9x_d3d_vs9 *vs,
     desc.fog = vs->fog;
     desc.from = feed->from;
     desc.give = feed->give;
+    desc.planes = vs->planes;
     key = desc.defaulted | (desc.ones << 16);
     /* Sets 4 to 7 are never another's: DirectX 8 reads four. */
     more = V9X_D3D_GA102_VERTEX_KEY | desc.points | (desc.fog << 4) |
-           (desc.give << 8) | ((desc.from & 0x7777ul) << 12);
+           (desc.give << 8) | ((desc.from & 0x7777ul) << 12) |
+           (desc.planes << 28);
     index = v9x_d3d_ga102_find_program(vs->owner, vs->serial, key, more);
     if (index != V9X_D3D_GA102_PROGRAMS) {
         return index;
@@ -2852,6 +2888,10 @@ static int v9x_d3d_ga102_send_fetched(const V9X_D3D_GA102_RUN *run,
     v9x_ga102_vs_constants(vs->program != 0 ? vs->program : &none,
                            &vertex->vs, vs->constants, feed->constants,
                            figures, table);
+    for (index = 0ul; index < vs->planes * 4ul; ++index) {
+        value.f = vs->plane[index / 4ul][index % 4ul];
+        table[vertex->vs.planes * 4ul + index] = value.bits;
+    }
     v9x_d3d_ga102_put(memory + V9X_D3D_GA102_VS_CONSTANTS_AT / 4ul, table,
                       vertex->vs.rows * 16ul);
     v9x_d3d_ga102_put(memory + at->pixel / 4ul, run->constants,
@@ -2993,11 +3033,13 @@ static int v9x_d3d_ga102_fetched_body(V9X_D3D_GA102_RUN *run,
     }
     fetch.z_clip = vs->z_clip;
     fetch.cull = vs->cull;
+    fetch.planes = vs->planes;
     slot->dirty = 1ul;
     return v9x_d3d_ga102_send_fetched(run, vs, feed, &at, &fetch, memory,
                                       address);
 }
 
+#ifndef V9X_GA102_AS_GF108
 /* d3d_internal.h, draw_shader9_vs. Declined with -1 for what it is not given
  * and -5 for the state or a texture; the rest as above. */
 static int v9x_d3d_ga102_vs_body(const V9X_R3D_DRAW *draw,
@@ -3039,6 +3081,8 @@ static int v9x_d3d_ga102_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return drawn;
 }
+
+#endif
 
 /*
  * DirectX 7 and 8: object-space vertices under the fixed function, with the
@@ -3190,6 +3234,7 @@ static int v9x_d3d_ga102_object(const V9X_R3D_TNL *tnl,
                         (DWORD)v9x_float_to_long(tnl->viewport_height);
     vs->cull = tnl->cull;
     vs->z_clip = 1ul;
+    vs->planes = 0ul;
     if (source->points != 0ul) {
         /* Four vertices each, and an index is 16 bits. */
         if (vs->vertex_count > 0x10000ul / V9X_D3D_GA102_CORNERS) {
@@ -3477,7 +3522,6 @@ static int v9x_d3d_ga102_draw_vs11(const V9X_R3D_DRAW *draw,
     return drawn;
 }
 
-#endif
 
 /* ---- Z buffers. ---- */
 
@@ -4263,6 +4307,53 @@ static void v9x_d3d_ga102_surface_written(const V9X_DD_SURFACE_LCL *surface)
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
+#ifndef V9X_GA102_AS_GF108
+/* ---- Queries (d3d_internal.h, query_mark). ---- */
+
+/* A slot's two reports of four words, the end's first as nouveau's. */
+#define V9X_D3D_GA102_REPORT_BYTES   16ul
+typedef char v9x_d3d_ga102_assert_reports[
+    (V9X_D3D_QUERIES * 2ul * V9X_D3D_GA102_REPORT_BYTES <=
+     V9X_GA102_3D_REPORTS_BYTES) ? 1 : -1];
+
+static DWORD v9x_d3d_ga102_query_mark(DWORD slot, int end, int last)
+{
+    v9x_u32 words[16ul + V9X_GA102_3D_RELEASE_WORDS];
+    struct v9x_ga102_push push;
+    DWORD address;
+
+    if (!v9x_d3d_ga102_ready() || !v9x_d3d_ga102_begin()) {
+        return 0ul;
+    }
+    (void)v9x_ga102_3d_reports(&address);
+    address += (slot * 2ul + (end ? 0ul : 1ul)) * V9X_D3D_GA102_REPORT_BYTES;
+    v9x_ga102_push_init(&push, words, sizeof(words) / sizeof(words[0]));
+    if (!end) {
+        v9x_ga102_push_pixel_count(&push, 1ul);
+    }
+    v9x_ga102_push_pixel_report(&push, address, slot);
+    if (last) {
+        v9x_ga102_push_pixel_count(&push, 0ul);
+    }
+    return v9x_d3d_ga102_send(&push, 0) ? v9x_ga102_3d_last() : 0ul;
+}
+
+static int v9x_d3d_ga102_query_read(v9x_u32 slot, v9x_u32 number,
+                                    v9x_u32 *pixels)
+{
+    volatile DWORD *reports;
+    DWORD address;
+
+    if (!v9x_ga102_3d_reached(number)) {
+        return 0;
+    }
+    reports = v9x_ga102_3d_reports(&address) +
+              slot * 2ul * (V9X_D3D_GA102_REPORT_BYTES / 4ul);
+    *pixels = reports[1] - reports[5];
+    return 1;
+}
+#endif
+
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     &v9x_d3d_ga102_limits,
     v9x_d3d_ga102_texture_format,
@@ -4275,11 +4366,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     v9x_d3d_ga102_accepts,
     0,                                  /* draw_indexed */
     0,                                  /* draw_tnl */
-#ifdef V9X_GA102_AS_GF108
-    0,                                  /* tnl_available */
-#else
     v9x_d3d_ga102_ready,                /* tnl_available */
-#endif
     v9x_d3d_ga102_lock_surface,         /* lock_surface: DXT levels */
     v9x_d3d_ga102_unlock_surface,
     v9x_d3d_ga102_draw_shader,
@@ -4297,11 +4384,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* indexed_available */
     0,                                  /* surface_access */
     0,                                  /* draw_indexed_fvf */
-    0,                                  /* draw_tnl_fvf */
-    0,                                  /* draw_shader_tnl */
+    v9x_d3d_ga102_draw_tnl_fvf,
+    v9x_d3d_ga102_draw_shader_tnl,
     0,                                  /* vertex_buffer */
     0,                                  /* vertex_resident */
-    0,                                  /* draw_vs11 */
+    v9x_d3d_ga102_draw_vs11,
     1ul                                 /* ps11_extended */
 #else
     1ul,                                /* ddi9 */
@@ -4321,6 +4408,9 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_ga102 = {
     0,                                  /* vertex_buffer */
     0,                                  /* vertex_resident */
     v9x_d3d_ga102_draw_vs11,
-    1ul                                 /* ps11_extended */
+    1ul,                                /* ps11_extended */
+    0,                                  /* draw_vs11_shader9 */
+    v9x_d3d_ga102_query_mark,
+    v9x_d3d_ga102_query_read
 #endif
 };

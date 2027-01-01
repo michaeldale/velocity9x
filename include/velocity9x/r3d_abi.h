@@ -318,9 +318,11 @@ typedef struct v9x_r3d_abi_state {
 #define V9X_R3D_ABI_ENGINE_NV34     19ul
 /* VMware's SVGA3D (d3d_svga.c), 2026-12-15, on the same terms. */
 #define V9X_R3D_ABI_ENGINE_SVGA3D   20ul
-/* The GeForce RTX 3080's Ampere engine (d3d_ga102.c), 2026-12-28. The render
- * interface is refused on it so far (v9x_r3d_engine). */
+/* The GeForce RTX 3080's Ampere engine (d3d_ga102.c), 2026-12-28; the render
+ * interface serves it since 2026-12-31. */
 #define V9X_R3D_ABI_ENGINE_GA102    21ul
+/* The GeForce GT 630's Fermi engine (d3d_gf108.c), 2026-12-31. */
+#define V9X_R3D_ABI_ENGINE_GF108    22ul
 
 typedef struct v9x_r3d_abi_describe {
     v9x_u32 struct_bytes;

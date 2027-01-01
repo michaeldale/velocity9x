@@ -22,8 +22,25 @@ build identifier so exact guest-tested binaries remain traceable.
   Its BIOS has no such modes, so games that asked for one were refused. Measured with
   Quake II's software renderer. Radeon HD 5000 to HD 8000 cards whose BIOS lacks them
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
-  six sizes in another way, which has not run on one yet
+  six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **Games are offered every resolution the card has.** On cards with more than 32 display
+  modes the driver left the rest out of the list DirectDraw games choose from, the large
+  32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit
+  colour, and now offers all 16. Measured on that card; no game tried
+  ([record](docs/issues/2027-01-01-directdraw-lacks-32-bpp-modes.md)).
+- **`ati` package, Radeon HD 5000 to HD 8000 and the HP t630: the card draws the mouse
+  pointer itself.** Programs that draw straight onto the screen no longer wipe it out or
+  leave copies of it behind. Measured on a t630 and an HD 5450; no game tried. In 256
+  colours, pointers that invert what is under them, such as the text bar, can look
+  different from before. With a second monitor on, the pointer is drawn as before
+  ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
+- **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): a speed-up of 1.14.0
+  is turned off.** One HD 5450 stopped drawing anything 3D until a restart, in
+  3DMark 2001 SE. With each draw sending all its settings to the card again it finished
+  the one run made. It is not a whole cure: 3DMark03's Game Test 1 and CPU Test 1 still
+  stop the same card, and once the whole PC, and the cause is not known. Far Cry is likely to lose about 1 frame a second in 28
+  ([record](docs/issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
   copy of a 512x512 picture at 8 bpp took 579 ms and takes 0.09. DirectDraw programs get
@@ -31,15 +48,67 @@ build identifier so exact guest-tested binaries remain traceable.
   engine runs the nouveau project's microcode, which is in the package under its MIT
   licence (NOTICES.TXT). Every byte compared is right on one owner's card
   ([record](docs/decisions/2026-12-31-gf108-driver-2d.md)).
-- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8 run on the card**, pixel
-  shaders 1.0 to 1.3 included; the CPU drew it before and still transforms the vertices.
-  On one owner's card 3DMark 2000 gives 3222 and 3DMark 2001 SE 2588, and the Rollcage demo
-  draws right. No other game run. **OpenGL and Glide no longer start on this card**, unless
-  you choose the CPU rasterizer for Direct3D on the Velocity9x Advanced tab
-  ([record](docs/decisions/2026-12-31-gf108-direct3d.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): Direct3D 7 and 8, OpenGL and Glide run on
+  the card**, with pixel shaders 1.0 to 1.3 and hardware transform and lighting for
+  DirectX 7 and 8, vertex shaders 1.1 included. The CPU did all of it before. On one
+  owner's card 3DMark 2001 SE gives 5651, and the Rollcage demo draws right in its Direct3D
+  and its Glide build.
+  The Quake 3 demo draws right too, at 44 fps in 800x600
+  ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
+  [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): the 3D core runs at its rated clock.** The
+  card starts at half of it, and the driver now takes the level its own BIOS lists for
+  full 3D work, 810 MHz core and 1,620 MHz shader at 1.08 V. 3DMark 2001 SE goes from 5002
+  to 5651 and the chip reached 63 degrees in it, on one owner's card. The memory stays at
+  the clock the BIOS set
+  ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): a 1440x900 monitor gets 1440x900**, at 8, 16
+  and 32 bpp, from the second restart after installing. The card's BIOS offers 1280x800 at
+  most. Checked in the display's registers on one owner's card; nobody has looked at the
+  monitor yet, and no game has been run at that size
+  ([record](docs/decisions/2026-12-31-gf108-clocks-filters-and-1440x900.md)).
+- **`nvidia` package, GeForce RTX 3080: OpenGL and Glide run on the card**, with NVIDIA's
+  firmware files in place as for Direct3D. The Quake 3 demo gives 98.9 fps in 800x600x32,
+  and Half-Life draws right in OpenGL. Games that prefer Glide, such as Mortal Kombat 4 and
+  Tarzan, now use it here
+  ([record](docs/decisions/2026-12-31-ga102-opengl-and-glide.md)).
+- **Every package, on a processor with SSE4.1: Direct3D 8 and 9 games no longer stop for
+  seconds when they take a picture of the screen.** Max Payne did at 1920x1080 on an RTX
+  3080. The call took 2.4 seconds there and takes 0.1. Measured on that card with a test
+  program ([record](docs/issues/2027-01-01-max-payne-front-buffer-freeze.md)).
+- **`nvidia` package, GeForce RTX 3080: water in Half-Life 2: Episode Two is there, and
+  reflects.** The driver told the game that the card has no user clip planes; DirectX 9
+  programs get six, cut on the card. Seen in one saved game
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md)).
+- **`ati` package, HD 5000 and later cards that run DirectX 9 vertex shaders: user clip
+  planes.** Games built on Half-Life 2's engine would have lost their water's
+  reflections there as on the RTX 3080 above. The cutting is exact on a Radeon HD 5450
+  and an HP t630; no such game has been run on a Radeon
+  ([record](docs/issues/2027-01-01-episode-two-water-invisible.md#the-radeons)).
+- **DirectX 9, every card: textures in the signed format `Q8W8V8U8` arrive, and games may
+  make 8,192 vertex shaders.** Such textures read as zero and locking part of one gave a
+  wrong address. Half-Life 2: Episode One drew its bumped models black for it, and lost
+  others past its 2,048th shader. Seen right on an RTX 3080; the format is tested on two
+  Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
+- **DirectX 8 and 9, every card: a draw under a pixel shader is no longer called
+  impossible for what the texture stages were left at.** Programs that ask first
+  (`ValidateDevice`) may leave such things out. It is likely what made F.E.A.R.'s rooms
+  black, which has not been checked in the game yet
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
+  Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
+  Counts are exact in every case tested. Other cards have none yet
+  ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
+  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
+  starts now but still ends after about 50 seconds
+  ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md)).
+- **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
+  triangles that run off the screen drew nothing. Run on the RTX 3080 only
+  ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).
 - **`nvidia` package, GeForce RTX 3080 and GT 630: old Direct3D games that ask for colour
   keys or two of Direct3D 5's texture blends get them.** Rollcage drew its smoke and lights
-  as black rectangles without. Measured on the GT 630, not run on the RTX 3080
+  as black rectangles without. Measured on both
   ([record](docs/issues/2026-12-31-texture-blends-not-claimed.md)).
 - **`intel-gma` package: Intel HD Graphics in Ivy Bridge GT1 laptops
   (`8086:0156`, such as the Pentium 2020M) is recognised**, using the HD 4000's code with
@@ -71,7 +140,8 @@ build identifier so exact guest-tested binaries remain traceable.
   t630 and the Ryzen of the owner who reported it both are gone, and a mouse move costs
   0.03 to 0.18 ms where it took 1.8 or more. Its owner reports
   Settlers IV free of it. No NVIDIA card has been run on it.
-  Intel HD Graphics are not helped by it
+  Games in 256 colours that flip had no pointer at all and have it now, measured on the
+  HD 5450 and the t630. Intel HD Graphics are not helped by it
   ([record](docs/issues/2026-12-30-pointer-over-flipped-pages-square-and-missing.md)).
 - **`nvidia` package, GeForce 210, 9500 GT, 9800 GT and GTS 250: no black strip at the
   bottom** of full-screen games that show two pages in turn. A page was cleared while

@@ -113,7 +113,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
     8ul,            /* stencil_bits: D24S8's plane, as the Carrizo's */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30 | V9X_D3D_DX9_CLIP_PLANES,
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
@@ -170,7 +170,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
      * is claimed */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30 | V9X_D3D_DX9_CLIP_PLANES,
     /* alpha_targets: an A8R8G8B8 target's alpha written and read by
      * DESTALPHA, as the Oland's (step 3) */
     1ul,
@@ -230,7 +230,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
      * ps_3_0 lowering (5a-5e), so PS 3.0 (5f7) */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30 | V9X_D3D_DX9_CLIP_PLANES,
     /* alpha_targets: an A8R8G8B8 target's alpha written (CB_TARGET_MASK
      * bit 3) and read by DESTALPHA (d3d_vi_map.c), framebuffer alpha for
      * 3DMark03 */
@@ -287,7 +287,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     8ul,
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30 | V9X_D3D_DX9_CLIP_PLANES,
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
@@ -3284,6 +3284,16 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     }
     state.cull = vs->cull;
     state.z_clip = vs->z_clip != 0ul ? 1ul : 0ul;
+    state.planes = vs->planes;
+    for (n = 0ul; n < vs->planes * 4ul; ++n) {
+        union {
+            float f;
+            v9x_u32 u;
+        } value;
+
+        value.f = vs->plane[n / 4ul][n % 4ul];
+        state.plane[n / 4ul][n % 4ul] = value.u;
+    }
     /* Flat shading: the two colours, which come first; the fog factor is a
      * parameter of its own (vi_ps20.h). */
     state.flat_params = draw->shade_mode == V9X_R3D_SHADE_FLAT
