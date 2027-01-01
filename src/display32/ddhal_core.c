@@ -2769,6 +2769,57 @@ static void v9x_front_copy_unlock(const V9X_DD_SURFACE_LCL *surface)
     (void)VirtualFree(memory, 0ul, MEM_RELEASE);
 }
 
+/*
+ * The address of a page at the frame buffer's start, for a lock DirectDraw
+ * would serve from its alias of video memory; 0 for any other lock.
+ *
+ * With DDLOCK_NOSYSLOCK DirectDraw hands out a second mapping of video memory
+ * for what is not on screen, and nothing lies in front of that one. After a
+ * flip the back buffer can be the page at offset 0, and a program that reads
+ * just above its picture then faults: Need for Speed Porsche looks at 4 x 4
+ * pixels for the sun's glare, from row -2 on M-VEYK4N. MEASURED with LOCKGD
+ * on the HD 5450 and the t630 (2027-01-01): row -2 faults in the alias and
+ * reads in the driver's own mapping, which has memory before it
+ * (docs\issues\2027-01-01-nfs-porsche-reads-above-the-back-buffer.md).
+ *
+ * The first V9X_LOCK_MARGIN bytes are where such a read can leave the alias.
+ * The surface on screen is left alone: DirectDraw gives it without an alias.
+ */
+#define V9X_LOCK_MARGIN 0x10000ul
+
+static DWORD v9x_lock_first_page(const V9X_DDHAL_LOCKDATA *data)
+{
+    const V9X_DD_SURFACE_LCL *surface =
+        (const V9X_DD_SURFACE_LCL *)data->lpDDSurface;
+    const LONG *rect;
+    DWORD offset;
+    DWORD bits;
+
+    if ((data->dwFlags & V9X_DDLOCK_NOSYSLOCK) == 0ul || v9x_hal == 0 ||
+        surface == 0 || surface->lpGbl == 0 ||
+        surface->lpGbl->lPitch <= 0l ||
+        (surface->ddsCaps & (V9X_DDSCAPS_BACKBUFFER | V9X_DDSCAPS_FLIP)) ==
+            0ul ||
+        (surface->ddsCaps & (V9X_DDSCAPS_SYSTEMMEMORY |
+                             V9X_DDSCAPS_PRIMARYSURFACE)) != 0ul) {
+        return 0ul;
+    }
+    offset = v9x_surface_offset(surface);
+    if (offset >= V9X_LOCK_MARGIN) {
+        return 0ul;
+    }
+    offset += v9x_hal->fb.linear_base;
+    if (data->bHasRect != 0ul) {
+        bits = (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul
+                   ? surface->lpGbl->ddpfSurface.dwRGBBitCount
+                   : v9x_hal->fb.bits_per_pixel;
+        rect = (const LONG *)data->rArea;
+        offset += (DWORD)rect[1] * (DWORD)surface->lpGbl->lPitch +
+                  (DWORD)rect[0] * ((bits + 7ul) >> 3);
+    }
+    return offset;
+}
+
 static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
 {
     DWORD address;
@@ -2819,6 +2870,9 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
         data->bHasRect != 0ul ? data->rArea : 0);
     if (address == 0ul) {
         address = v9x_front_copy_lock(data);
+    }
+    if (address == 0ul) {
+        address = v9x_lock_first_page(data);
     }
     if (address != 0ul) {
         data->lpSurfData = address;
