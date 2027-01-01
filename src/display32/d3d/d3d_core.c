@@ -21080,6 +21080,16 @@ DWORD __stdcall V9xD3dValidateTextureStageState(
         return V9X_DDHAL_DRIVER_HANDLED;
     }
 #endif
+    /* Under a pixel shader the stages are not used, whatever they are left
+     * at, and the draw is one pass. Judged by them all the same, 102 pairs
+     * of stage operations of 676 were refused (V9XD9 Validate9, the t630
+     * and the HD 5450, 2027-01-01); D3DX asks this of each technique of an
+     * effect, and a program drops the material of one that is refused. */
+    if (context->ddi8_ps != 0ul) {
+        data->dwNumPasses = 1ul;
+        data->ddrval = V9X_DD_OK;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     /* Stages a DDI 8 draw takes through their own pixel shader - a cube,
      * DOTPRODUCT3, BUMPENVMAP - are one pass when that program exists,
      * whatever the two units would have said of them; only when the
