@@ -97,6 +97,7 @@
  * DOS survey (GitHub issue 80), not run
  * (docs\decisions\2026-12-23-haswell-ult-gt1-0a0e.md). */
 #define V9X_PCI_DEVICE_HD_HSW_ULT_GT1    ((v9x_u16)0x0A0Eu)
+#define V9X_PCI_DEVICE_HD_HSW_DESKTOP_GT1    ((v9x_u16)0x0402u)
 /*
  * Ivy Bridge GT2 desktop, HD Graphics 4000: Gen7, on the Haswell path for
  * 2D (the same BAR layout, GTT and BCS ring), with Ivy Bridge's forcewake
