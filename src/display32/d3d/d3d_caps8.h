@@ -57,6 +57,9 @@
 #define V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET 0x00000100ul
 #define V9X_D3DFORMAT_OP_DISPLAYMODE              0x00000400ul
 #define V9X_D3DFORMAT_OP_3DACCELERATION           0x00000800ul
+/* DirectX 9's: without it d3d9.dll makes no offscreen plain surface of the
+ * format, in system memory either. The DDI 9 headers' value. */
+#define V9X_D3DFORMAT_OP_OFFSCREENPLAIN           0x00004000ul
 #define V9X_D3DFORMAT_OP_SRGBREAD                 0x00008000ul
 #define V9X_D3DFORMAT_OP_SRGBWRITE                0x00100000ul
 
@@ -114,8 +117,9 @@ void v9x_d3d_caps8_srgb(V9X_D3D_FORMAT8 *list, v9x_u32 count);
  * formats for depth16_bits (16: D16) and depth32_bits (24: D24X8, and
  * D24S8 too with stencil_bits 8), each with the colour depth free, as the
  * DDI 7 description already allows any pairing. One entry per format, its
- * operations merged. Writes at most room entries; returns how many there
- * are.
+ * operations merged. The RGB formats, those v9x_d3d_caps8_format_of names,
+ * are offscreen plain surfaces too. Writes at most room entries; returns how
+ * many there are.
  */
 v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
                               v9x_u32 renders, v9x_u32 depth16_bits,
