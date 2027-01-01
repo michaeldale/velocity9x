@@ -87,6 +87,10 @@ build identifier so exact guest-tested binaries remain traceable.
   The Quake 3 demo draws right too, at 44 fps in 800x600
   ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
   [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): DirectX 9 with pixel and vertex shaders 2.0
+  runs on the card**, with float textures, clip planes and occlusion queries. Shaders 3.0
+  are not offered. Our tests pass on the card; no DirectX 9 game has been tried yet.
+  DirectX 8 shaders that use five or six textures no longer get black for the last two.
 - **`nvidia` package, GeForce GT 630 (GF108): the 3D core runs at its rated clock.** The
   card starts at half of it, and the driver now takes the level its own BIOS lists for
   full 3D work, 810 MHz core and 1,620 MHz shader at 1.08 V. 3DMark 2001 SE goes from 5002
@@ -147,9 +151,13 @@ build identifier so exact guest-tested binaries remain traceable.
   times. No game has been compared yet. The GeForce GT 630 has the same change, not run
   ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
-  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
-  starts now but still ends after about 50 seconds
+  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them
   ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md)).
+- **DirectX 9 on the GeForce RTX 3080 and on Radeons from the HD 5000 on: vertices with
+  small whole numbers, normalised bytes and shorts, and 16-bit floats.** Hitman: Blood Money
+  crashed after its films for want of them, and its films were black for want of `ColorFill`.
+  It reaches its menu and first scene now, slowly. Run on the RTX 3080 only
+  ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md#the-second-end-ubyte4)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

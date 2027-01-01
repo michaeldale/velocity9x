@@ -580,6 +580,8 @@ static void test_setup(void)
     CHECK(GIVEN(0x1608ul) == 0ul && GIVEN(0x160cul) == 0x03e00000ul);
     CHECK(GIVEN(0x17c0ul) == 0x0f000000ul && GIVEN(0x17c4ul) == 3ul);
     CHECK(GIVEN(0x16a8ul) == 0x00030003ul && GIVEN(0x1664ul) == 4ul);
+    /* Sixteen textures for a pixel shader; the engine starts with four. */
+    CHECK(GIVEN(0x2240ul) == 0x54ul);
 }
 
 static void base_state(struct v9x_ga102_d3d_state *state)

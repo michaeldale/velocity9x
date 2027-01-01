@@ -99,6 +99,13 @@ void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
 #define V9X_D3D_CAPS9_VS20_STATIC   4ul
 #define V9X_D3D_CAPS9_VS20_EXECUTED 65535ul
 
+/* D3DDTCAPS_*: UBYTE4, UBYTE4N, SHORT2N, SHORT4N, USHORT2N, USHORT4N,
+ * FLOAT16_2 and FLOAT16_4. A declaration with a type not named is refused on
+ * a hardware vertex processing device. Every engine with vertex programs
+ * fetches these (the types' tables in ga102_d3d.c, vi_fetch.c and
+ * eg_shader.c); UDEC3 and DEC3N are left out, no list asking for them. */
+#define V9X_D3D_CAPS9_DECLTYPES     0x0000033ful
+
 /* MaxAnisotropy with V9X_D3D_DX9_SAMPLER: 16, the PS 3.0 list's and the
  * S#'s largest MAX_ANISO_RATIO. */
 #define V9X_D3D_CAPS9_MAX_ANISOTROPY 16ul

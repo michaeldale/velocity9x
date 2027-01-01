@@ -101,7 +101,6 @@ void v9x_d3d_caps9_vs20(V9X_D3D_CAPS9_TAIL *tail)
 #define V9X_D3D_CAPS9_VS30_TEMPS         32ul
 #define V9X_D3D_CAPS9_VS30_SLOTS         512ul
 #define V9X_D3D_CAPS9_VS30_DEVCAPS2      0x00000040ul
-#define V9X_D3D_CAPS9_VS30_DECLTYPES     0x0000033ful
 #define V9X_D3D_CAPS9_VS30_VTX_FILTER    0x01000100ul
 
 void v9x_d3d_caps9_vs30(V9X_D3D_CAPS9_TAIL *tail)
@@ -114,7 +113,7 @@ void v9x_d3d_caps9_vs30(V9X_D3D_CAPS9_TAIL *tail)
     tail->MaxVertexShader30InstructionSlots = V9X_D3D_CAPS9_VS30_SLOTS;
     tail->VertexTextureFilterCaps = V9X_D3D_CAPS9_VS30_VTX_FILTER;
     tail->DevCaps2 |= V9X_D3D_CAPS9_VS30_DEVCAPS2;
-    tail->DeclTypes |= V9X_D3D_CAPS9_VS30_DECLTYPES;
+    tail->DeclTypes |= V9X_D3D_CAPS9_DECLTYPES;
 }
 
 void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail)
