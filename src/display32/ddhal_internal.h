@@ -1099,7 +1099,8 @@ int v9x_eg_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
                           DWORD depth);
 int v9x_eg_cp_before_read(DWORD low);
 /* For the shadow of a stream about to be built for submit_open (eg_3d.h):
- * what the card holds, or null on Trinity, whose state is its own. One
+ * null on every chip since 1.15.0, so each draw sends all its state, as
+ * Trinity always did (the stall on one HD 5450, in eg_cp.c). One
  * attached and not submitted makes the next start from nothing, and so do
  * a submission without it and every drain. */
 struct v9x_eg_pm4_shadow *v9x_eg_cp_shadow_attach(void);

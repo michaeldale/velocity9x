@@ -17,7 +17,10 @@ Everything done is on GitLab main; nothing is half built. The record is
    card would end most of it, as GCN's do
    ([plan](ati-gcn-resident-vertex-buffers.md)). The largest step. Filling whole
    lines gained little.
-3. **The state filter**, 3 to 3.5 ms. The builders still set every register for
+3. **The state filter**, 3 to 3.5 ms. Off since 2027-01-01, as the main suspect
+   for a CP stall
+   ([issue](../issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)); it has to be
+   cleared or its fault found before it is used again. The builders still set every register for
    each draw; not calling them for what has not changed is the next step.
 
 ## Must run before a release
