@@ -15,7 +15,7 @@ whoever makes the release. The steps are `docs/RELEASING.md`.
   in 256 colours; brightness sliders (not Cezanne); clip planes; 4K monitor
   sizes on AMD PCs and in their right shape; small 16-bit sizes, which Assault
   Rigs needs; Formula 1's menu and colours (3DCIF).
-- **Radeon X1200:** Direct3D through a command ring.
+- **Radeon X1200:** Direct3D through a command ring; two textures a pass, Z24S8.
 - **Intel HD 2000 to HD 4600:** pages no longer flash at 800x600; brightness
   sliders; laptop Ivy Bridge GT1 recognised.
 - **GeForce 210, 9500 GT, 9800 GT, GTS 250:** no black strip; no stretched
@@ -31,7 +31,6 @@ Each belongs to another session. Merge it or leave it out before the freeze.
 | Branch | What | State |
 |---|---|---|
 | `main`, this checkout only | destroyed surfaces looked up, AquaMark 3 26 to 29 frames/s on an HD 4600; a plan for Display Properties pages | committed, not pushed |
-| `rs690-two-stage` | X1200: two textures a pass, Z24S8, 740 in 3DMark 2001 SE | a frame grab takes the PC down |
 | `m92-shaders` | R6xx and R7xx: DirectX 8 and 9 shaders, 24-bit depth | its laptop went offline; DirectX 9 not run |
 
 ## Owed before a release
@@ -47,6 +46,9 @@ Each belongs to another session. Merge it or leave it out before the freeze.
 
 ## Say so in the notes
 
+- The X1200's command ring stalled in 3DMark 2001 SE with V9XTRACE's frame grab armed,
+  and in none of five runs without it. Left for a later release
+  ([record](../issues/2027-01-01-x1200-offline-in-3dmark2001-z24.md)).
 - One HD 5450 still stops in 3DMark03, and the cause is not known
   ([record](../issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)).
 - RTX 3080: games at the desktop's own resolution are limited to 94 MiB

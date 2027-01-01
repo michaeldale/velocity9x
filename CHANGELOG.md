@@ -168,6 +168,13 @@ build identifier so exact guest-tested binaries remain traceable.
   on an HP t5730, from 543, one run each by its owner; part of the gain is from other
   changes since. No game has been run
   ([record](docs/plans/ati-rs690-command-ring.md)).
+- **`ati` package, Radeon X1200 (RS690): two textures in one pass, and a 24-bit depth
+  buffer with stencil.** 3DMark 2001 SE gives 740 on the HP t5730 at 1024x768 in 16-bit
+  colour. A triangle with one texture costs the processor about 8 % more. No game has
+  been run ([record](docs/decisions/2027-01-01-x1200-two-stages-z24.md)). Known fault:
+  the PC stopped twice in 3DMark while our own frame capture tool was on, and in none of
+  five runs without it; the cause is not known
+  ([record](docs/issues/2027-01-01-x1200-offline-in-3dmark2001-z24.md)).
 - **Every package: a crash report names a program's first fault.** The driver's recorder
   could call an exception handler of the program's that was gone, and then recorded its
   own faults over the real one
