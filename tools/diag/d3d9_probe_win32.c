@@ -6570,7 +6570,7 @@ static int d9_srgb9(D9_OBJECT *device)
  * (Portal's lightmaps, 2026-12-30). A format that does not create is skipped.
  */
 #define D9_USAGE_DYNAMIC 0x200ul
-#define D9_LOCKRECT_FORMATS 13
+#define D9_LOCKRECT_FORMATS 16
 
 static int d9_lockrect9(D9_OBJECT *device)
 {
@@ -6585,6 +6585,9 @@ static int d9_lockrect9(D9_OBJECT *device)
         { "LockRect9Dxt1", D9_FMT_DXT1, 8ul, 4ul },
         { "LockRect9Dxt5", D9_FMT_DXT5, 16ul, 4ul },
         { "LockRect9L16", 81ul, 2ul, 1ul },
+        { "LockRect9L8", 50ul, 1ul, 1ul },
+        { "LockRect9A8", 28ul, 1ul, 1ul },
+        { "LockRect9A8L8", 51ul, 2ul, 1ul },
         { "LockRect9V8U8", 60ul, 2ul, 1ul },
         { "LockRect9Q8W8V8U8", 63ul, 4ul, 1ul },
         { "LockRect9R16F", D9_FMT_R16F, 2ul, 1ul },
@@ -6817,6 +6820,135 @@ static int d9_signed9(D9_OBJECT *device)
     d9_release(flat);
     d9_release(cube);
     d9_line("Signed9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Grey9: L8, A8 and A8L8 as managed textures, which the runtime uploads by
+ * TEXBLT, with mip levels and without. Hitman: Blood Money asks for an L8 one
+ * of 256 x 256 with nine levels and ends when it gets none (2027-01-01). The
+ * texel is luminance 40h and alpha A0h: the colour is read as it is, and the
+ * alpha through a shader that puts it in all three.
+ */
+#define D9_FMT_A8 28ul
+#define D9_FMT_L8 50ul
+#define D9_FMT_A8L8 51ul
+
+/* ps_2_0; dcl t0.xy; dcl_2d s15; texld r0, t0, s15; mov r1, r0.w;
+ * mov oC0, r1. */
+static const DWORD d9_ps_texture_alpha[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb0030000ul,
+    0x0200001ful, 0x90000000ul, 0xa00f080ful,
+    0x03000042ul, 0x800f0000ul, 0xb0e40000ul, 0xa0e4080ful,
+    0x02000001ul, 0x800f0001ul, 0x80ff0000ul,
+    0x02000001ul, 0x800f0800ul, 0x80e40001ul,
+    0x0000fffful
+};
+
+static int d9_grey9(D9_OBJECT *device)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const struct {
+        const char *name;
+        DWORD format;
+        DWORD colour;
+        DWORD alpha;
+    } cases[3] = {
+        { "Grey9L8", D9_FMT_L8, 0xff404040ul, 0xfffffffful },
+        { "Grey9A8", D9_FMT_A8, 0xff000000ul, 0xffa0a0a0ul },
+        { "Grey9A8L8", D9_FMT_A8L8, 0xff404040ul, 0xffa0a0a0ul }
+    };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *shader[2] = { 0, 0 };
+    char key[32];
+    DWORD i;
+    DWORD n;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Grey9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "grey9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &shader[0]);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture_alpha, &shader[1]);
+    if (shader[0] == 0 || shader[1] == 0) {
+        d9_line("Grey9", "NO-OBJECTS");
+        d9_release(shader[0]);
+        d9_release(shader[1]);
+        return 0;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_LINEAR);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_LINEAR);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, white, 1u);
+    for (i = 0ul; i < 6ul; ++i) {
+        DWORD format = cases[i / 2ul].format;
+        UINT levels = (i & 1ul) != 0ul ? 9u : 1u;
+        UINT level;
+        D9_OBJECT *texture = 0;
+        HRESULT hr;
+
+        wsprintfA(key, "%s%s", cases[i / 2ul].name,
+                  levels != 1u ? "Mips" : "");
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, 256u, 256u, levels, 0ul, format, D9_POOL_MANAGED,
+            &texture, 0);
+        if (hr != 0 || texture == 0) {
+            d9_line(key, "SKIP-NOT-CREATED");
+            continue;
+        }
+        for (level = 0u; level < levels; ++level) {
+            D9_LOCKED locked;
+            UINT x;
+            UINT y;
+
+            d9_zero(&locked, sizeof(locked));
+            hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+                texture, level, &locked, 0, 0ul);
+            if (hr != 0 || locked.bits == 0) {
+                break;
+            }
+            for (y = 0u; y < 256u >> level; ++y) {
+                BYTE *row = (BYTE *)locked.bits + (INT)y * locked.pitch;
+
+                for (x = 0u; x < 256u >> level; ++x) {
+                    if (format == D9_FMT_A8L8) {
+                        ((WORD *)row)[x] = 0xa040u;
+                    } else {
+                        row[x] = format == D9_FMT_L8 ? 0x40u : 0xa0u;
+                    }
+                }
+            }
+            ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture,
+                                                                level);
+        }
+        set(device, 15ul, D9_SAMP_MIPFILTER,
+            levels != 1u ? D9_TEXF_LINEAR : D9_TEXF_NONE);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        for (n = 0ul; n < 2ul; ++n) {
+            wsprintfA(key, "%s%s%s", cases[i / 2ul].name,
+                      levels != 1u ? "Mips" : "", n != 0ul ? "Alpha" : "");
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                                shader[n]);
+            pass = d9_ps_quad(device, key,
+                              n != 0ul ? cases[i / 2ul].alpha
+                                       : cases[i / 2ul].colour) && pass;
+        }
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+        d9_release(texture);
+    }
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader[0]);
+    d9_release(shader[1]);
+    d9_line("Grey9", pass ? "PASS" : "FAIL");
     return pass;
 }
 
@@ -11701,6 +11833,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_srgb9(device) && pass;
     pass = d9_lockrect9(device) && pass;
     pass = d9_signed9(device) && pass;
+    pass = d9_grey9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

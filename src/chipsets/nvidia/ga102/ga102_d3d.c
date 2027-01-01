@@ -165,6 +165,7 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 #define V9X_GA102_D3D_DXT45          0x26ul
 #define V9X_GA102_D3D_G8R8           0x18ul
 #define V9X_GA102_D3D_R16            0x1bul
+#define V9X_GA102_D3D_R8             0x1dul
 #define V9X_GA102_D3D_R32_G32_B32_A32 0x01ul
 #define V9X_GA102_D3D_R16_G16_B16_A16 0x03ul
 #define V9X_GA102_D3D_R32_G32        0x04ul
@@ -183,6 +184,9 @@ int v9x_ga102_d3d_volume(v9x_u32 width, v9x_u32 height, v9x_u32 depth,
 /* x and y, then zero and one: what the other engines read V8U8 as. */
 #define V9X_GA102_D3D_SOURCE_RG01    0x70d00000ul
 #define V9X_GA102_D3D_SOURCE_RRR1    0x74900000ul
+/* Zero three times and R; and R three times and G. */
+#define V9X_GA102_D3D_SOURCE_000R    0x20000000ul
+#define V9X_GA102_D3D_SOURCE_RRRG    0x34900000ul
 #define V9X_GA102_D3D_SOURCE_R111    0x7fd00000ul
 #define V9X_GA102_D3D_SOURCE_RG11    0x7ed00000ul
 
@@ -239,7 +243,11 @@ v9x_u32 v9x_ga102_d3d_texel_bytes(v9x_u32 format)
     case V9X_GA102_D3D_TEX_A4R4G4B4:
     case V9X_GA102_D3D_TEX_V8U8:
     case V9X_GA102_D3D_TEX_L16:
+    case V9X_GA102_D3D_TEX_A8L8:
         return 2ul;
+    case V9X_GA102_D3D_TEX_L8:
+    case V9X_GA102_D3D_TEX_A8:
+        return 1ul;
     default:
         return 0ul;
     }
@@ -286,6 +294,15 @@ static v9x_u32 v9x_ga102_d3d_components(v9x_u32 format)
     case V9X_GA102_D3D_TEX_L16:
         return V9X_GA102_D3D_R16 | V9X_GA102_D3D_UNORM |
                V9X_GA102_D3D_SOURCE_RRR1;
+    case V9X_GA102_D3D_TEX_L8:
+        return V9X_GA102_D3D_R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_RRR1;
+    case V9X_GA102_D3D_TEX_A8:
+        return V9X_GA102_D3D_R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_000R;
+    case V9X_GA102_D3D_TEX_A8L8:
+        return V9X_GA102_D3D_G8R8 | V9X_GA102_D3D_UNORM |
+               V9X_GA102_D3D_SOURCE_RRRG;
     default:
         return 0ul;
     }

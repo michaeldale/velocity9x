@@ -19,6 +19,9 @@
 #define V9X_D3DFMT_X1R5G5B5 24ul
 #define V9X_D3DFMT_A1R5G5B5 25ul
 #define V9X_D3DFMT_A4R4G4B4 26ul
+#define V9X_D3DFMT_A8       28ul
+#define V9X_D3DFMT_L8       50ul
+#define V9X_D3DFMT_A8L8     51ul
 #define V9X_D3DFMT_V8U8     60ul
 #define V9X_D3DFMT_L6V5U5   61ul
 #define V9X_D3DFMT_X8L8V8U8 62ul
