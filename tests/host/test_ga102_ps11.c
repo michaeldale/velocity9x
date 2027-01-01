@@ -83,7 +83,9 @@ static unsigned int failures;
 /* 1 over w: a power of two, so that the program's division back is
  * exact. */
 #define WEIGHT     0.5f
+#ifndef DEPTH_REG          /* test_gf108_ps11.c has its own */
 #define DEPTH_REG  5ul
+#endif
 
 static v9x_u32 words[128];
 static v9x_u32 used;

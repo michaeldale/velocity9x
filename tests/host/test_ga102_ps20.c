@@ -32,7 +32,9 @@ static unsigned int failures;
 #define PROGRAM_WORDS 32768ul
 /* 1 over w: a power of two, so that the division back is exact. */
 #define WEIGHT     0.5f
+#ifndef DEPTH_REG          /* test_gf108_ps20.c has its own */
 #define DEPTH_REG  5ul
+#endif
 
 static v9x_u32 program_words[PROGRAM_WORDS];
 static struct ga102_sim quad_sim[V9X_SM_LANES];
@@ -41,6 +43,9 @@ static v9x_u32 programs;
 static v9x_u32 refused;
 static v9x_u32 most_words;
 static v9x_u32 most_registers;
+#ifdef GF108_TIGHT
+static v9x_u32 too_tight;
+#endif
 
 /* The case being run, for the model's sampler. */
 static const struct v9x_ts_ps20_case *sampled_with;
@@ -89,7 +94,11 @@ static float held(float value)
 static void sim_texel(v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
                       const float *coords, float rgba[4])
 {
+#ifdef V9X_GA102_AS_GF108
+    v9x_u32 n = handle;     /* a texture's number, not a place in c0 */
+#else
     v9x_u32 n = handle - sampled_needs.handle;
+#endif
     v9x_u32 want;
     v9x_u32 way = lod == V9X_GA102_SH_LOD_LEVEL ? 2ul :
                   lod == GA102_SIM_LOD_GRADIENTS ? 4ul : 1ul;
@@ -135,6 +144,11 @@ static int taken(const V9X_SM_PROGRAM *program)
         program->minor != 0ul) {
         return 0;
     }
+#ifdef V9X_GA102_AS_GF108
+    if (program->major == 3ul) {
+        return 0;
+    }
+#endif
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
@@ -319,6 +333,12 @@ unsigned int v9x_ga102_check_ps20(const char *name,
         }
         return 0u;
     }
+#ifdef GF108_TIGHT
+    if (status == V9X_STATUS_INVALID_ARGUMENT) {
+        ++too_tight;
+        return 0u;
+    }
+#endif
     if (status != V9X_STATUS_OK) {
         printf("FAIL ga102_ps20 %s: does not translate (status %lu)\n", name,
                (unsigned long)status);
@@ -444,9 +464,173 @@ static void declare(v9x_u32 samplers, v9x_u32 kind)
     }
 }
 
+#ifdef V9X_GA102_AS_GF108
+/*
+ * Three temporaries that change places: each a constant, a sum or a lookup by
+ * another, over what it was; the colour from one of them, swizzled, while the
+ * others are still wanted; and last a depth. Random, and held to the same
+ * sums done here.
+ */
+#define MIXED_PROGRAMS 4000ul
+#define MIXED_TEMPS    3ul
+#define MIXED_STEPS    14ul
+static v9x_u32 mixed_state = 0x2f6e2b1ul;
+
+static v9x_u32 mixed_pick(v9x_u32 below)
+{
+    mixed_state = (mixed_state * 1103515245ul + 12345ul) & 0xfffffffful;
+    return ((mixed_state >> 16) & 0x7ffful) % below;
+}
+
+static void mixed_texel(v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
+                        const float *coords, float rgba[4])
+{
+    v9x_u32 c;
+
+    (void)handle;
+    (void)shape;
+    (void)lod;
+    for (c = 0ul; c < 4ul; ++c) {
+        rgba[c] = coords[0] * 0.5f - coords[1] * 0.25f + (float)c * 0.375f;
+    }
+}
+
+static void mixed(void)
+{
+    static const struct v9x_ga102_ps20_desc desc = { 0ul, 0ul, 0ul, 0ul,
+                                                     0ul };
+    static struct ga102_sim sim;
+    struct v9x_ga102_program built;
+    V9X_SM_PROGRAM program;
+    v9x_status status;
+    float temp[MIXED_TEMPS][4];
+    float next[4];
+    float colour[4];
+    v9x_u32 tried;
+    v9x_u32 fits = 0ul;
+    v9x_u32 wrong = 0ul;
+    v9x_u32 step;
+    v9x_u32 to;
+    v9x_u32 from;
+    v9x_u32 other;
+    v9x_u32 swizzle;
+    v9x_u32 drawn;
+    v9x_u32 c;
+
+    for (tried = 0ul; tried < MIXED_PROGRAMS; ++tried) {
+        declare(1ul, 2ul);
+        memset(&sim, 0xcc, sizeof(sim));
+        sim.killed = 0;
+        sim.in[0x7cul / 4ul] = as_bits(1.0f);
+        for (c = 0ul; c < 128ul; ++c) {
+            sim.c[c] = as_bits((float)(c * 7ul % 64ul) * 0.03125f);
+        }
+        drawn = MIXED_TEMPS + mixed_pick(MIXED_STEPS - MIXED_TEMPS);
+        for (step = 0ul; step < MIXED_STEPS; ++step) {
+            if (step == drawn) {
+                from = mixed_pick(MIXED_TEMPS);
+                swizzle = mixed_pick(256ul);
+                put(OP(V9X_SM_OP_MOV, 2ul));
+                put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+                put(SRC(V9X_SM_FILE_TEMP, from, swizzle));
+                for (c = 0ul; c < 4ul; ++c) {
+                    colour[c] = temp[from][(swizzle >> (2ul * c)) & 3ul];
+                }
+                continue;
+            }
+            to = step < MIXED_TEMPS ? step : mixed_pick(MIXED_TEMPS);
+            from = mixed_pick(MIXED_TEMPS);
+            other = mixed_pick(MIXED_TEMPS);
+            swizzle = mixed_pick(256ul);
+            switch (step < MIXED_TEMPS ? 0ul : mixed_pick(4ul)) {
+            case 0ul:
+                put(OP(V9X_SM_OP_MOV, 2ul));
+                put(DST(V9X_SM_FILE_TEMP, to, 15ul));
+                put(SRC(V9X_SM_FILE_CONST, step, swizzle));
+                for (c = 0ul; c < 4ul; ++c) {
+                    memcpy(&next[c], &sim.c[step * 4ul +
+                                            ((swizzle >> (2ul * c)) & 3ul)],
+                           sizeof(next[c]));
+                }
+                break;
+            case 1ul:
+                put(OP(V9X_SM_OP_TEX, 3ul));
+                put(DST(V9X_SM_FILE_TEMP, to, 15ul));
+                put(SRC(V9X_SM_FILE_TEMP, from, XYZW));
+                put(SRC(V9X_SM_FILE_SAMPLER, 0ul, XYZW));
+                mixed_texel(0ul, 0ul, 0ul, temp[from], next);
+                break;
+            default:
+                put(OP(V9X_SM_OP_ADD, 3ul));
+                put(DST(V9X_SM_FILE_TEMP, to, 15ul));
+                put(SRC(V9X_SM_FILE_TEMP, from, swizzle));
+                put(SRC(V9X_SM_FILE_TEMP, other, XYZW) | 0x01000000ul);
+                for (c = 0ul; c < 4ul; ++c) {
+                    next[c] = temp[from][(swizzle >> (2ul * c)) & 3ul] -
+                              temp[other][c];
+                }
+                break;
+            }
+            memcpy(temp[to], next, sizeof(next));
+        }
+        /* The depth wants a channel of each. */
+        put(OP(V9X_SM_OP_ADD, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+        put(SRC(V9X_SM_FILE_TEMP, 0ul, 0x1bul));
+        put(SRC(V9X_SM_FILE_TEMP, 1ul, XYZW));
+        put(OP(V9X_SM_OP_ADD, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+        put(SRC(V9X_SM_FILE_TEMP, 0ul, 0x1bul));
+        put(SRC(V9X_SM_FILE_TEMP, 2ul, XYZW));
+        put(OP(V9X_SM_OP_MOV, 2ul));
+        put(DST(V9X_SM_FILE_DEPTHOUT, 0ul, 1ul));
+        put(SRC(V9X_SM_FILE_TEMP, 0ul, 0ul));
+        put(END);
+        next[0] = held(temp[0][0] + temp[1][3] + temp[2][0]);
+        CHECK(parse(&program));
+        status = v9x_ga102_ps20_build(program_words, PROGRAM_WORDS, &program,
+                                      &desc, &built);
+        if (status != V9X_STATUS_OK) {
+#ifndef GF108_TIGHT
+            ++wrong;
+#endif
+            continue;
+        }
+        ++fits;
+        if (!ga102_sim_run(&sim, program_words + V9X_GA102_SPH_WORDS,
+                           built.words - V9X_GA102_SPH_WORDS, mixed_texel) ||
+            !near_to(ga102_sim_reg(&sim, DEPTH_REG), next[0], 0.001f)) {
+            ++wrong;
+            continue;
+        }
+        for (c = 0ul; c < 4ul; ++c) {
+            if (!near_to(ga102_sim_reg(&sim, c), colour[c], 0.001f)) {
+                ++wrong;
+                break;
+            }
+        }
+    }
+    printf("INFO gf108_ps20 mixed: %lu of %lu fit, %lu wrong\n",
+           (unsigned long)fits, MIXED_PROGRAMS, (unsigned long)wrong);
+    CHECK(wrong == 0ul && fits > MIXED_PROGRAMS / 10ul);
+}
+#endif
+
+#ifndef GF108_TIGHT
 /* The longest a 2.0 program gets: 32 biased cube lookups and 64 arithmetic
  * slots of what takes the most instructions, each result clamped apart. It
  * must fit what the HAL sets aside, with fog and twelve temporaries. */
+#ifdef V9X_GA102_AS_GF108
+/* What nothing reads is left out there: each reads the one before, and the
+ * colour the last. Instructions are shorter too. */
+#define LONGEST_READS 11ul
+#define LONGEST_LAST  2ul
+#define LONGEST_LEAST 1500ul
+#else
+#define LONGEST_READS 0ul
+#define LONGEST_LAST  0ul
+#define LONGEST_LEAST 4096ul
+#endif
 static void longest(void)
 {
     static const struct v9x_ga102_ps20_desc desc = { 0ul, 1ul, 0ul, 0ul,
@@ -468,18 +652,19 @@ static void longest(void)
         put(DST(V9X_SM_FILE_TEMP, i % 12ul, 15ul) | 0x00100000ul);
         put(SRC(V9X_SM_FILE_CONST, i % 32ul, 0x93ul) | 0x01000000ul);
         put(SRC(V9X_SM_FILE_CONST, (i + 1ul) % 32ul, 0x93ul) | 0x01000000ul);
-        put(SRC(V9X_SM_FILE_TEMP, i % 12ul, 0x93ul) | 0x01000000ul);
+        put(SRC(V9X_SM_FILE_TEMP, (i + LONGEST_READS) % 12ul, 0x93ul) |
+            0x01000000ul);
     }
     put(OP(V9X_SM_OP_MOV, 2ul));
     put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
-    put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+    put(SRC(V9X_SM_FILE_TEMP, LONGEST_LAST, XYZW));
     put(END);
     CHECK(parse(&program));
     CHECK(v9x_ga102_ps20_build(program_words, PROGRAM_WORDS, &program, &desc,
                                &built) == V9X_STATUS_OK);
     printf("INFO ga102_ps20: the longest 2.0 program is %lu words of %lu\n",
            (unsigned long)built.words, (unsigned long)PROGRAM_WORDS);
-    CHECK(built.words > 4096ul && built.words <= PROGRAM_WORDS);
+    CHECK(built.words > LONGEST_LEAST && built.words <= PROGRAM_WORDS);
     CHECK(ga102_sh_hazard(program_words + V9X_GA102_SPH_WORDS,
                           built.words - V9X_GA102_SPH_WORDS) == 0ul);
     /* A word less is no room. */
@@ -720,24 +905,163 @@ static void refusals30(void)
     }
 }
 
+#ifdef V9X_GA102_AS_GF108
+/*
+ * As many values alive at once as 2.0 has room for: all twelve temporaries
+ * from ten inputs and eight constants, then fetched into one by one by
+ * coordinates that are each other's, biased and through a cube, while the
+ * rest wait; then all added up. With fog, a kill and a depth. Held to sums
+ * done here, in the model.
+ */
+#define FULLEST_TEMPS 12ul
+
+static void fullest_texel(v9x_u32 handle, v9x_u32 shape, v9x_u32 lod,
+                          const float *coords, float rgba[4])
+{
+    v9x_u32 c;
+
+    (void)handle;
+    (void)shape;
+    (void)lod;
+    for (c = 0ul; c < 4ul; ++c) {
+        rgba[c] = coords[0] * 0.5f + coords[1] * 0.25f + (float)c;
+    }
+}
+
+static void fullest(void)
+{
+    static const struct v9x_ga102_ps20_desc desc = { 0ul, 0ul, 0ul, 0ul,
+                                                     0ul };
+    static struct ga102_sim sim;
+    struct v9x_ga102_program built;
+    V9X_SM_PROGRAM program;
+    float temp[FULLEST_TEMPS][4];
+    float texel[4];
+    float want;
+    v9x_u32 i;
+    v9x_u32 c;
+
+    declare(1ul, 2ul);
+    for (i = 0ul; i < 2ul; ++i) {
+        put(OP(V9X_SM_OP_DCL, 2ul));
+        put(0x80000000ul);
+        put(DST(V9X_SM_FILE_INPUT, i, 15ul));
+    }
+    for (i = 0ul; i < FULLEST_TEMPS; ++i) {
+        put(OP(V9X_SM_OP_ADD, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, i, 15ul));
+        put(i < 2ul ? SRC(V9X_SM_FILE_INPUT, i, XYZW)
+                    : SRC(V9X_SM_FILE_TEXTURE, (i - 2ul) % 8ul, XYZW));
+        put(SRC(V9X_SM_FILE_CONST, i, XYZW));
+    }
+    for (i = 0ul; i < FULLEST_TEMPS; ++i) {
+        put(OP(V9X_SM_OP_TEX, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, i, 15ul));
+        put(SRC(V9X_SM_FILE_TEMP, (i + 5ul) % FULLEST_TEMPS, 0xe1ul));
+        put(SRC(V9X_SM_FILE_SAMPLER, 0ul, XYZW));
+    }
+    for (i = 1ul; i < FULLEST_TEMPS; ++i) {
+        put(OP(V9X_SM_OP_ADD, 3ul));
+        put(DST(V9X_SM_FILE_TEMP, 0ul, 15ul));
+        put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+        put(SRC(V9X_SM_FILE_TEMP, i, XYZW));
+    }
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_COLOROUT, 0ul, 15ul));
+    put(SRC(V9X_SM_FILE_TEMP, 0ul, XYZW));
+    put(OP(V9X_SM_OP_MOV, 2ul));
+    put(DST(V9X_SM_FILE_DEPTHOUT, 0ul, 1ul));
+    put(SRC(V9X_SM_FILE_TEXTURE, 7ul, 0ul));
+    put(END);
+    CHECK(parse(&program));
+    CHECK(v9x_ga102_ps20_build(program_words, PROGRAM_WORDS, &program, &desc,
+                               &built) == V9X_STATUS_OK);
+    printf("INFO gf108_ps20: twelve temporaries alive take %lu registers\n",
+           (unsigned long)built.registers);
+    CHECK(built.registers <= 63ul);
+
+    memset(&sim, 0xcc, sizeof(sim));
+    sim.killed = 0;
+    sim.in[0x7cul / 4ul] = as_bits(1.0f);
+    for (i = 0ul; i < V9X_GA102_PS20_INPUTS; ++i) {
+        for (c = 0ul; c < 4ul; ++c) {
+            sim.in[V9X_GA102_ATTR_GENERIC(i) / 4ul + c] =
+                as_bits((float)(i * 4ul + c) * 0.0625f);
+        }
+    }
+    for (i = 0ul; i < 32ul; ++i) {
+        for (c = 0ul; c < 4ul; ++c) {
+            sim.c[i * 4ul + c] = as_bits((float)(i + c * 3ul) * 0.125f);
+        }
+    }
+    for (i = 0ul; i < FULLEST_TEMPS; ++i) {
+        v9x_u32 input = i < 2ul ? i : 2ul + (i - 2ul) % 8ul;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            temp[i][c] = (float)(input * 4ul + c) * 0.0625f +
+                         (float)(i + c * 3ul) * 0.125f;
+        }
+    }
+    for (i = 0ul; i < FULLEST_TEMPS; ++i) {
+        float coords[2];
+
+        coords[0] = temp[(i + 5ul) % FULLEST_TEMPS][1];
+        coords[1] = temp[(i + 5ul) % FULLEST_TEMPS][0];
+        fullest_texel(0ul, 0ul, 0ul, coords, texel);
+        memcpy(temp[i], texel, sizeof(texel));
+    }
+    CHECK(ga102_sim_run(&sim, program_words + V9X_GA102_SPH_WORDS,
+                        built.words - V9X_GA102_SPH_WORDS, fullest_texel));
+    for (c = 0ul; c < 4ul; ++c) {
+        want = 0.0f;
+        for (i = 0ul; i < FULLEST_TEMPS; ++i) {
+            want += temp[i][c];
+        }
+        CHECK(near_to(ga102_sim_reg(&sim, c), want, 0.001f));
+    }
+    CHECK(near_to(ga102_sim_reg(&sim, DEPTH_REG), 1.0f, 0.001f));
+}
+#endif
+
+#endif
+
 /* After test_vi_ps20.c's and test_ts_ps20.c's, whose shaders are most of
  * this. */
 unsigned int v9x_run_ga102_ps20_tests(void)
 {
     failures = 0u;
+#ifdef GF108_TIGHT
+    printf("INFO gf108_tight: %lu programs, %lu do not fit 11 registers\n",
+           (unsigned long)programs, (unsigned long)too_tight);
+    CHECK(programs > 2500ul && too_tight > 0ul);
+    mixed();
+    CHECK(most_registers <= 63ul);
+#else
     constant_angle();
     longest();
     samplers();
     constants30();
+#ifdef V9X_GA102_AS_GF108
+    fullest();
+    mixed();
+    longest30(V9X_SM_OP_MAD, V9X_STATUS_UNSUPPORTED);
+#else
     longest30(V9X_SM_OP_MAD, V9X_STATUS_OK);
     longest30(V9X_SM_OP_CMP, V9X_STATUS_INSUFFICIENT_MEMORY);
+#endif
     refusals();
     refusals30();
     printf("INFO ga102_ps20: %lu programs, %lu refused; at most %lu words, "
            "%lu registers\n", (unsigned long)programs,
            (unsigned long)refused, (unsigned long)most_words,
            (unsigned long)most_registers);
+#ifdef V9X_GA102_AS_GF108
+    CHECK(programs > 3300ul);
+    CHECK(most_registers <= 63ul);
+#else
     CHECK(programs > 4500ul);
     CHECK(most_registers <= 255ul);
+#endif
+#endif
     return failures;
 }

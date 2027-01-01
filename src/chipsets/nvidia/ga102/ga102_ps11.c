@@ -36,7 +36,9 @@
 #include "velocity9x/ga102_shader.h"
 
 #define V9X_GA102_PS11_R_R           0ul
+#ifndef V9X_GA102_PS11_R_DEPTH_OUT        /* gf108_d3d.h has its own */
 #define V9X_GA102_PS11_R_DEPTH_OUT   5ul
+#endif
 #define V9X_GA102_PS11_R_T           8ul
 #define V9X_GA102_PS11_R_V           24ul
 #define V9X_GA102_PS11_R_TC          32ul

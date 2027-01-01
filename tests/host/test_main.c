@@ -704,6 +704,10 @@ unsigned int v9x_run_ts_vs_tests(void);
 
 /* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
 unsigned int v9x_run_ga102_ps20_tests(void);
+/* tests\host\test_gf108_ps20.c: the same for the GT 630. */
+unsigned int v9x_run_gf108_ps20_tests(void);
+/* tests\host\test_gf108_tight.c: and with few registers. */
+unsigned int v9x_run_gf108_tight_tests(void);
 
 /* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
 unsigned int v9x_run_ga102_vs_tests(void);
@@ -2025,6 +2029,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_ps20_tests();
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
+    failures += v9x_run_gf108_ps20_tests();
+    failures += v9x_run_gf108_tight_tests();
     failures += v9x_run_ga102_vs_tests();
     failures += v9x_run_gf108_vs_tests();
     failures += v9x_run_gf108_clk_tests();

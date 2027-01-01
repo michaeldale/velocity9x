@@ -1,7 +1,8 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **planned, nothing built.** Host work (slices 1 and 2) can
-start at any time. The rest needs M-WR8B90 back: it has been offline since 2026-12-31
+Date: 2027-01-01. Status: **slice 1 is done, on the host**
+([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md)). Slice 2 needs no
+card either. The rest needs M-WR8B90 back: it has been offline since 2026-12-31
 while its owner reinstalls Windows, and may return under another ID.
 
 Follows [nvidia-gf108-gt630.md](nvidia-gf108-gt630.md), which is done and left DirectX 9
@@ -77,6 +78,11 @@ Gate: all as on boot 65.
 
 ### 1. Pixel shaders 2.0, on the host
 
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md)): all 3,359
+programs taken and right, 32 registers at most, 60 in the worst case made for it. A 1.x
+shader's depth was in the wrong register; fixed, to be looked at in slice 3.
+
 - The writing-down encoder of `gf108_vs.c` made to serve both kinds of program, with groups.
 - `test_ga102_ps20.c`'s programs through it, in the model that `gf108_sh_sim.c` is.
 
@@ -104,7 +110,8 @@ Claim 2.0 with blends, depth bias, samplers, sizes, stencil, volumes and points
 (`V9X_D3D_DX9_*` less PS30). Vertices on the processor for this boot, so that a fault has
 one place to be.
 
-Gate: V9XD9 passes but for what is not claimed; V9XD32 as in slice 0.
+Gate: V9XD9 passes but for what is not claimed, a depth written by a 1.x and a 2.0 program
+among it; V9XD32 as in slice 0.
 
 ### 4. On the card: vertices, clip planes, float formats, queries
 

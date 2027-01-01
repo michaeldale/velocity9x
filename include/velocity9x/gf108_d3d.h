@@ -13,7 +13,8 @@
  *   gf108_3d.c     ga102_3d.c      the shader header and the setup
  *   gf108_d3d.c    ga102_d3d.c     surfaces, tables, programs, draws
  *   gf108_ps11.c   ga102_ps11.c    DirectX 8's pixel shaders
- *   gf108_vs.c     ga102_ps20.c    vertex programs, by way of its own
+ *   gf108_vs.c     ga102_ps20.c    vertex programs, and DirectX 9's pixel
+ *                                  shaders but for 3.0, by way of its own
  *                                  registers
  *   d3d_gf108.c    d3d_ga102.c     the DirectDraw side
  *   d3d_gf108_map.c d3d_ga102_map.c the neutral draw to state
@@ -177,6 +178,9 @@
  * and no program has both a depth and a three-row matrix: those need more
  * stages than there are. */
 #define V9X_GA102_PS11_R_DEPTH       51ul
+/* A depth is the word after one colour; the later chips leave one out
+ * (Mesa's nvc0_program.c). Not seen on the card. */
+#define V9X_GA102_PS11_R_DEPTH_OUT   4ul
 #define V9X_GA102_PS11_REGS_KEPT     0ul
 
 /*
