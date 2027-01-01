@@ -486,8 +486,8 @@ v9x_u32 v9x_d3d_rs690_map_draw2(const V9X_R3D_DRAW *draw,
      * every one was refused, and with no fallback for this chip they drew
      * nothing (docs\decisions\2026-11-06-rs690-opengl-draws-nothing.md).
      * Levels in CPU memory are not sampled: those stay refused. A second
-     * unit is drawn where the caller resolved one (the X600's two
-     * stages); without resolved1 it is refused as before. */
+     * unit is drawn where the caller resolved one (the X1200's and X600's
+     * two stages); without resolved1 it is refused as before. */
     if (draw->texture.levels != 0 || draw->texture.level_count != 0ul ||
         draw->texture1.levels != 0 || draw->texture1.level_count != 0ul ||
         (two_units && (resolved1 == 0 || draw->texture.object == 0 ||
@@ -536,8 +536,8 @@ v9x_u32 v9x_d3d_rs690_map_draw2(const V9X_R3D_DRAW *draw,
     state->cull = V9X_RS690_CULL_NONE;
 
     /* Depth needs the state, a bound Z16 or Z24S8 surface and a pitch.
-     * Only the X600's HAL places a 4-byte Z surface (d3d_rs690.c), so the
-     * other chips never pass 4 here. */
+     * A 4-byte Z surface is placed for the X1200 and X600 only
+     * (d3d_rs690.c), so the X1300 never passes 4 here. */
     if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
         draw->depth.pitch != 0ul) {
         if (depth_bytes != 2ul && depth_bytes != 4ul) {
