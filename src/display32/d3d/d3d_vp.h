@@ -173,11 +173,13 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
 #define V9X_VP_NONE  0xFFFFFFFFul
 /* Vertex shader functions kept, and the tokens of all of them together.
  * AquaMark 3 sets more than 256 (the t630, 2026-12-26), each about 150
- * tokens. Slots are looked up as declarations are, so a power of two;
- * the pool is 2 MiB of the context's VirtualAlloc, untouched until it is
- * used. */
-#define V9X_VP_FUNCS        2048u
-#define V9X_VP_FUNC_POOL    524288u
+ * tokens; Half-Life 2: Episode One makes at least 4,903 of about 220, and
+ * lost 2,855 of them at 2048 (M-Y594FB, docs\issues\2027-01-01-episode-
+ * one-black-models.md). Slots are looked up as declarations are, so a
+ * power of two; the pool is 8 MiB of the context's VirtualAlloc, untouched
+ * until it is used. */
+#define V9X_VP_FUNCS        8192u
+#define V9X_VP_FUNC_POOL    2097152u
 #define V9X_VP_VS_CONSTANTS 256u
 #define V9X_VP_VS_INTS      16u
 

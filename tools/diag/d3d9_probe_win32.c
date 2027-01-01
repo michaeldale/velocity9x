@@ -6570,7 +6570,7 @@ static int d9_srgb9(D9_OBJECT *device)
  * (Portal's lightmaps, 2026-12-30). A format that does not create is skipped.
  */
 #define D9_USAGE_DYNAMIC 0x200ul
-#define D9_LOCKRECT_FORMATS 11
+#define D9_LOCKRECT_FORMATS 13
 
 static int d9_lockrect9(D9_OBJECT *device)
 {
@@ -6585,6 +6585,8 @@ static int d9_lockrect9(D9_OBJECT *device)
         { "LockRect9Dxt1", D9_FMT_DXT1, 8ul, 4ul },
         { "LockRect9Dxt5", D9_FMT_DXT5, 16ul, 4ul },
         { "LockRect9L16", 81ul, 2ul, 1ul },
+        { "LockRect9V8U8", 60ul, 2ul, 1ul },
+        { "LockRect9Q8W8V8U8", 63ul, 4ul, 1ul },
         { "LockRect9R16F", D9_FMT_R16F, 2ul, 1ul },
         { "LockRect9G16R16F", D9_FMT_R16F + 1ul, 4ul, 1ul },
         { "LockRect9A16B16G16R16F", D9_FMT_R16F + 2ul, 8ul, 1ul },
@@ -6642,6 +6644,179 @@ static int d9_lockrect9(D9_OBJECT *device)
         d9_release(texture);
     }
     d9_line("LockRect9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Signed9: the signed formats as managed textures, which the runtime uploads
+ * by TEXBLT. They come to the driver as a code with no bit count; until
+ * 2027-01-01 every upload was refused and they read 0. Half-Life 2: Episode
+ * One normalises its bumped models' light in a Q8W8V8U8 cube, and drew them
+ * black. A texture of each, then the cube, each face its own colour: red is U
+ * and green minus V, so an unsigned reading fails. V8U8's blue is left out.
+ */
+#define D9_FMT_V8U8 60ul
+#define D9_FMT_Q8W8V8U8 63ul
+#define DEV9_CREATE_CUBE_TEXTURE 25
+#define CUBE9_LOCK_RECT 19
+#define CUBE9_UNLOCK_RECT 20
+
+typedef HRESULT (WINAPI *d9_create_cube_fn)(D9_OBJECT *, UINT, UINT, DWORD,
+                                            DWORD, DWORD, D9_OBJECT **,
+                                            void *);
+typedef HRESULT (WINAPI *d9_cube_lock_fn)(D9_OBJECT *, DWORD, UINT,
+                                          D9_LOCKED *, const RECT *, DWORD);
+typedef HRESULT (WINAPI *d9_cube_unlock_fn)(D9_OBJECT *, DWORD, UINT);
+
+/* ps_2_0; dcl_cube s15; mov r0, c0; texld r0, r0, s15; mul r0, r0, c31;
+ * mov oC0, r0. */
+static const DWORD d9_ps_cube[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x98000000ul, 0xa00f080ful,
+    0x02000001ul, 0x800f0000ul, 0xa0e40000ul,
+    0x03000042ul, 0x800f0000ul, 0x80e40000ul, 0xa0e4080ful,
+    0x03000005ul, 0x800f0000ul, 0x80e40000ul, 0xa0e4001ful,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
+/* Face n's texel: U 16 (n + 1), V minus 16 (6 - n), W 64, Q 127. */
+static DWORD d9_signed_texel(DWORD n)
+{
+    return (16ul * (n + 1ul)) | (((256ul - 16ul * (6ul - n)) & 0xfful) << 8) |
+           0x7f400000ul;
+}
+
+static DWORD d9_signed_want(DWORD n)
+{
+    return 0xff000000ul | ((16ul * (n + 1ul) * 255ul / 127ul) << 16) |
+           ((16ul * (6ul - n) * 255ul / 127ul) << 8) | (64ul * 255ul / 127ul);
+}
+
+static void d9_signed_fill(const D9_LOCKED *locked, DWORD format, DWORD n)
+{
+    UINT x;
+    UINT y;
+
+    for (y = 0u; y < 4u; ++y) {
+        BYTE *row = (BYTE *)locked->bits + (INT)y * locked->pitch;
+
+        for (x = 0u; x < 4u; ++x) {
+            if (format == D9_FMT_V8U8) {
+                ((WORD *)row)[x] = (WORD)d9_signed_texel(n);
+            } else {
+                ((DWORD *)row)[x] = d9_signed_texel(n);
+            }
+        }
+    }
+}
+
+static int d9_signed9(D9_OBJECT *device)
+{
+    static const float scale[2][4] = {
+        { 1.0f, -1.0f, 1.0f, 1.0f }, { 1.0f, -1.0f, 0.0f, 1.0f }
+    };
+    static const float toward[6][4] = {
+        { 1.0f, 0.1f, 0.1f, 0.0f }, { -1.0f, 0.1f, 0.1f, 0.0f },
+        { 0.1f, 1.0f, 0.1f, 0.0f }, { 0.1f, -1.0f, 0.1f, 0.0f },
+        { 0.1f, 0.1f, 1.0f, 0.0f }, { 0.1f, 0.1f, -1.0f, 0.0f }
+    };
+    static const char *const names[2] = { "Signed9Q8W8V8U8", "Signed9V8U8" };
+    static const DWORD formats[2] = { D9_FMT_Q8W8V8U8, D9_FMT_V8U8 };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *flat = 0;
+    D9_OBJECT *cube = 0;
+    D9_OBJECT *texture;
+    D9_LOCKED locked;
+    HRESULT hr;
+    char key[32];
+    DWORD i;
+    int pass = 1;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Signed9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "signed9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &flat);
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_cube, &cube);
+    if (flat == 0 || cube == 0) {
+        d9_line("Signed9", "NO-OBJECTS");
+        d9_release(flat);
+        d9_release(cube);
+        return 0;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_LINEAR);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_LINEAR);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, flat);
+    for (i = 0ul; i < 2ul; ++i) {
+        texture = 0;
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, 4u, 4u, 1u, 0ul, formats[i], D9_POOL_MANAGED, &texture,
+            0);
+        if (hr != 0 || texture == 0) {
+            d9_line(names[i], "SKIP-NOT-CREATED");
+            continue;
+        }
+        d9_zero(&locked, sizeof(locked));
+        hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+            texture, 0u, &locked, 0, 0ul);
+        if (hr == 0 && locked.bits != 0) {
+            d9_signed_fill(&locked, formats[i], 1ul);
+            ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+        }
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, scale[i], 1u);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        pass = d9_ps_quad(device, names[i],
+                          d9_signed_want(1ul) &
+                              (i == 1ul ? 0xffffff00ul : 0xfffffffful)) &&
+               pass;
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+        d9_release(texture);
+    }
+
+    texture = 0;
+    hr = ((d9_create_cube_fn)device->vtbl[DEV9_CREATE_CUBE_TEXTURE])(
+        device, 4u, 1u, 0ul, D9_FMT_Q8W8V8U8, D9_POOL_MANAGED, &texture, 0);
+    if (hr != 0 || texture == 0) {
+        d9_line("Signed9Cube", "SKIP-NOT-CREATED");
+    } else {
+        for (i = 0ul; i < 6ul; ++i) {
+            d9_zero(&locked, sizeof(locked));
+            hr = ((d9_cube_lock_fn)texture->vtbl[CUBE9_LOCK_RECT])(
+                texture, i, 0u, &locked, 0, 0ul);
+            if (hr == 0 && locked.bits != 0) {
+                d9_signed_fill(&locked, D9_FMT_Q8W8V8U8, i);
+                ((d9_cube_unlock_fn)texture->vtbl[CUBE9_UNLOCK_RECT])(
+                    texture, i, 0u);
+            }
+        }
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, cube);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, scale[0], 1u);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             texture);
+        for (i = 0ul; i < 6ul; ++i) {
+            ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+                device, 0u, toward[i], 1u);
+            wsprintfA(key, "Signed9Cube%lu", i);
+            pass = d9_ps_quad(device, key, d9_signed_want(i)) && pass;
+        }
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+        d9_release(texture);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(flat);
+    d9_release(cube);
+    d9_line("Signed9", pass ? "PASS" : "FAIL");
     return pass;
 }
 
@@ -11525,6 +11700,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_floatwide9(device) && pass;
     pass = d9_srgb9(device) && pass;
     pass = d9_lockrect9(device) && pass;
+    pass = d9_signed9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");

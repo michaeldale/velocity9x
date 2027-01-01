@@ -1526,9 +1526,9 @@ void v9x_d3d_lock_surface(const V9X_DD_SURFACE_LCL *surface);
 void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
 /* A locked rectangle's address (rect as DirectDraw has it, left, top, right,
  * bottom; null for the whole surface) in a format that has a code and no bit
- * count, from which DirectDraw would work it out: L16, the float ones, and a
- * rectangle of a DXT one. 0 for any other surface, whose address is
- * DirectDraw's to give. */
+ * count, from which DirectDraw would work it out: L16, the signed and the
+ * float ones, and a rectangle of a DXT one. 0 for any other surface, whose
+ * address is DirectDraw's to give. */
 DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
                            const LONG *rect);
 /* The engine's surface_access op (d3d_internal.h): a surface, or with 0

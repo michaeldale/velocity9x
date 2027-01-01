@@ -12201,6 +12201,15 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
         /* By its code alone, with no bit count (3DMark03's volumes;
          * V9XD9 Volume9L16 read them black). */
         *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_L6V5U5) {
+        /* The signed ones, likewise: with no size their uploads were
+         * refused, and Half-Life 2: Episode One's bumped models, lit
+         * through a Q8W8V8U8 cube, were black (M-Y594FB, 2027-01-01). */
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_X8L8V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
+        *bytes = 4ul;
     } else if (pf->dwFourCC >= V9X_D3DFMT_R16F &&
                pf->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
         /* The float formats, likewise by code: 2, 4, 8, 4, 8, 16. */
@@ -12238,6 +12247,8 @@ DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
         }
         row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
     } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               (format->dwFourCC < V9X_D3DFMT_V8U8 ||
+                format->dwFourCC > V9X_D3DFMT_Q8W8V8U8) &&
                (format->dwFourCC < V9X_D3DFMT_R16F ||
                 format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
         return 0ul;

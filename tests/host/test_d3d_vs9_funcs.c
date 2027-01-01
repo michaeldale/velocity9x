@@ -157,9 +157,25 @@ static void edge_test(void)
     start_over();
 }
 
+/* Half-Life 2: Episode One's 4,903, 220 DWORDs each on average. */
+static void episode_test(void)
+{
+    v9x_u32 lost = 0ul;
+    v9x_u32 n;
+
+    for (n = 1ul; n <= 4903ul; ++n) {
+        if (keep(n, 220ul) != V9X_VS9_KEPT) {
+            ++lost;
+        }
+    }
+    CHECK(lost == 0ul && whole(1ul, 220ul) && whole(4903ul, 220ul));
+    start_over();
+}
+
 unsigned int v9x_run_d3d_vs9_funcs_tests(void)
 {
     failures = 0u;
+    episode_test();
     portal_test();
     forget_test();
     edge_test();
