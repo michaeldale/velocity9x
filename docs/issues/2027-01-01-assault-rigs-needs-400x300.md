@@ -1,7 +1,7 @@
 # Assault Rigs (3DCIF) ends in a black screen: its menus need 400x300 at 16 bpp
 
-Date: 2027-01-01. Status: fixed on the t630, where the game now runs; not run on the PC it was reported
-from.
+Date: 2027-01-01. Status: fixed on the t630, where the game now runs; installed on the PC it was reported
+from, no answer yet.
 
 ## Reported
 
@@ -39,7 +39,9 @@ flips.
 - **On the HD 5450 (DCE 5 class) the picture is whole but not enlarged**: 400x300 sits in the middle of the
   640x480 picture with a black border, by video capture. Its BIOS has 320x200, 320x240 and 512x384 itself, so only
   400x300 and 640x400 are ours there.
-- The Cezanne part writes `DCSURF_PRI_VIEWPORT_DIMENSION` alone. By host test only so far.
+- **M-VEYK4N runs it since 2027-01-01 23:45** (`f2d7dd315`). `SMALL16` there: all five sizes with their four corners,
+  nothing right of or below them, but white differs from 640x480's at every one. Rounding in the scaler, or a
+  border as on the HD 5450: not told apart. Its owner was asked, and to play the game.
 - A game that takes a line to be twice the width would show a sheared picture. None is known.
 
 Files: [`../probe/small-16bpp-sizes-2027-01-01/`](../probe/small-16bpp-sizes-2027-01-01/).

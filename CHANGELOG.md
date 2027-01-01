@@ -31,8 +31,8 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
 - **`ati` package, 3DCIF games: strips of rectangles and quadrangles are drawn, and games that
   ask ATI's way are told the colour layout.** Formula 1's menu is made of such strips and
-  stayed empty; its full-screen pictures had wrong colours. Right in a test program on an
-  HD 5450; the game has not been run with it
+  stayed empty; its full-screen pictures had wrong colours. Both are right now, by the
+  owner of a Ryzen with Radeon Vega
   ([record](docs/issues/2026-10-16-3dcif-games-on-a-testers-rage-pro.md)).
 - **`ati` package, Radeon HD 5000 to HD 8000, the HP t630 and Ryzen with Radeon Vega (Cezanne):
   small 16-bit sizes.** 320x200, 320x240, 400x300, 512x384 and 640x400 are offered where the card's

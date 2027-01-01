@@ -2,7 +2,7 @@
 
 Date: 2026-10-16. Status: open. Keyed and masked draws fixed 2026-10-16,
 quadrangle and rectangle strips and F1's picture colours 2027-01-01
-(not run in the game); Tomb Raider's layout open.
+(the owner of a Cezanne confirms F1); Tomb Raider's layout open.
 
 Source: a tester's messages, passed on by Michael on 2026-10-15 and
 2026-10-16.
@@ -201,5 +201,7 @@ read after `ATI3DCIF_Init`. That is ATI's own driver's setting, which Velocity9x
 (`cif_dll.c`). `CIFSTRP` on the HD 5450, twice: no entry before, 1 after `Init`, no entry at the next start. A
 program that is killed or crashes can leave it at 1. The game itself has not been run with it. Of the titles we
 hold, only Formula 1 and ATI's `ATi-3D.exe` name the setting; Assault Rigs does not.
+
+The owner of M-VEYK4N, the same evening, with both changes: "F1 works perfectly".
 
 Files: [`../probe/cezanne-f1-3dcif-2027-01-01/`](../probe/cezanne-f1-3dcif-2027-01-01/).
