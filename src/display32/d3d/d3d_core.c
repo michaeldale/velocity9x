@@ -22146,6 +22146,7 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 tail->VS20StaticFlowControlDepth = V9X_D3D_CAPS9_VS20_STATIC;
                 tail->MaxVShaderInstructionsExecuted =
                     V9X_D3D_CAPS9_VS20_EXECUTED;
+                tail->DeclTypes |= V9X_D3D_CAPS9_DECLTYPES;
             }
         }
         for (at = 0ul; at < copy; ++at) {

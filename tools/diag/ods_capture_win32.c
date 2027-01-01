@@ -97,15 +97,89 @@ static void ods_string(HANDLE process, const OUTPUT_DEBUG_STRING_INFO *info,
     }
 }
 
+/*
+ * Where a thread stands: its registers and the top of its stack, for an
+ * exception as it is raised and for the thread the program ends in. A game
+ * that catches its own fault and ends itself says nothing otherwise
+ * (Hitman: Blood Money, 2027-01-01). The modules' bases, below, name the
+ * addresses.
+ */
+#define ODS_THREADS    64u
+#define ODS_STACK      48u
+/* A program may raise many it handles: C++ throws, a probe's reads. */
+#define ODS_FIRST_MAX  60ul
+
+static DWORD ods_thread_id[ODS_THREADS];
+static HANDLE ods_thread[ODS_THREADS];
+
+static void ods_thread_add(DWORD id, HANDLE handle)
+{
+    unsigned i;
+
+    for (i = 0u; i < ODS_THREADS; ++i) {
+        if (ods_thread[i] == 0) {
+            ods_thread_id[i] = id;
+            ods_thread[i] = handle;
+            return;
+        }
+    }
+}
+
+static void ods_thread_gone(DWORD id)
+{
+    unsigned i;
+
+    for (i = 0u; i < ODS_THREADS; ++i) {
+        if (ods_thread[i] != 0 && ods_thread_id[i] == id) {
+            ods_thread[i] = 0;
+        }
+    }
+}
+
+static void ods_where(HANDLE process, DWORD id)
+{
+    static CONTEXT context;
+    static DWORD stack[ODS_STACK];
+    char line[200];
+    DWORD got = 0ul;
+    unsigned i;
+
+    for (i = 0u; i < ODS_THREADS; ++i) {
+        if (ods_thread[i] != 0 && ods_thread_id[i] == id) {
+            break;
+        }
+    }
+    context.ContextFlags = CONTEXT_FULL;
+    if (i == ODS_THREADS || !GetThreadContext(ods_thread[i], &context)) {
+        ods_line("  [no context]");
+        return;
+    }
+    wsprintfA(line, "  eip=%08lX esp=%08lX ebp=%08lX eax=%08lX ebx=%08lX "
+              "ecx=%08lX edx=%08lX esi=%08lX edi=%08lX", context.Eip,
+              context.Esp, context.Ebp, context.Eax, context.Ebx, context.Ecx,
+              context.Edx, context.Esi, context.Edi);
+    ods_line(line);
+    (void)ReadProcessMemory(process, (const void *)context.Esp, stack,
+                            sizeof(stack), &got);
+    for (i = 0u; i + 8u <= got / 4ul; i += 8u) {
+        wsprintfA(line, "  +%03X %08lX %08lX %08lX %08lX %08lX %08lX %08lX "
+                  "%08lX", i * 4u, stack[i], stack[i + 1u], stack[i + 2u],
+                  stack[i + 3u], stack[i + 4u], stack[i + 5u], stack[i + 6u],
+                  stack[i + 7u]);
+        ods_line(line);
+    }
+}
+
 void __stdcall V9xOdsEntry(void)
 {
     STARTUPINFOA startup;
     PROCESS_INFORMATION child;
     DEBUG_EVENT event;
-    char line[160];
+    char line[200];
     char *command;
     DWORD started;
     DWORD exit_code = 2ul;
+    DWORD first_chances = 0ul;
     int seen_breakpoint = 0;
 
     CreateDirectoryA("C:\\V9XDIAG", 0);
@@ -161,21 +235,62 @@ void __stdcall V9xOdsEntry(void)
                 seen_breakpoint = 1;
                 break;
             }
-            if (event.u.Exception.dwFirstChance == 0ul) {
-                wsprintfA(line, "Exception=%08lX at %08lX (second chance)",
+            if (event.u.Exception.dwFirstChance == 0ul ||
+                ++first_chances <= ODS_FIRST_MAX) {
+                wsprintfA(line, "[%lu] Exception=%08lX at %08lX (%s chance) "
+                          "thread=%08lX args=%lu %08lX %08lX",
+                          (unsigned long)(GetTickCount() - started),
                           (unsigned long)record->ExceptionCode,
-                          (unsigned long)record->ExceptionAddress);
+                          (unsigned long)record->ExceptionAddress,
+                          event.u.Exception.dwFirstChance == 0ul ? "second"
+                                                                 : "first",
+                          (unsigned long)event.dwThreadId,
+                          (unsigned long)record->NumberParameters,
+                          (unsigned long)record->ExceptionInformation[0],
+                          (unsigned long)record->ExceptionInformation[1]);
                 ods_line(line);
+                ods_where(child.hProcess, event.dwThreadId);
             }
             verdict = DBG_EXCEPTION_NOT_HANDLED;
             break;
         }
+        case CREATE_THREAD_DEBUG_EVENT:
+            ods_thread_add(event.dwThreadId, event.u.CreateThread.hThread);
+            break;
+        case EXIT_THREAD_DEBUG_EVENT:
+            ods_thread_gone(event.dwThreadId);
+            break;
         case CREATE_PROCESS_DEBUG_EVENT:
+            ods_thread_add(event.dwThreadId,
+                           event.u.CreateProcessInfo.hThread);
             if (event.u.CreateProcessInfo.hFile != 0) {
                 CloseHandle(event.u.CreateProcessInfo.hFile);
             }
             break;
         case LOAD_DLL_DEBUG_EVENT:
+        {
+            /* Named by the export table's own name: Windows 98 gives no
+             * lpImageName that can be read. */
+            BYTE *base = (BYTE *)event.u.LoadDll.lpBaseOfDll;
+            DWORD at = 0ul;
+            DWORD got;
+            char name[32];
+
+            name[0] = '\0';
+            (void)ReadProcessMemory(child.hProcess, base + 0x3cul, &at, 4ul,
+                                    &got);
+            (void)ReadProcessMemory(child.hProcess, base + at + 0x78ul, &at,
+                                    4ul, &got);
+            if (at != 0ul) {
+                (void)ReadProcessMemory(child.hProcess, base + at + 0xcul,
+                                        &at, 4ul, &got);
+                (void)ReadProcessMemory(child.hProcess, base + at, name,
+                                        sizeof(name) - 1u, &got);
+                name[sizeof(name) - 1u] = '\0';
+            }
+            wsprintfA(line, "Module=%08lX %s", (unsigned long)base, name);
+            ods_line(line);
+        }
             if (event.u.LoadDll.hFile != 0) {
                 CloseHandle(event.u.LoadDll.hFile);
             }
@@ -186,6 +301,7 @@ void __stdcall V9xOdsEntry(void)
                       (unsigned long)exit_code,
                       (unsigned long)(GetTickCount() - started));
             ods_line(line);
+            ods_where(child.hProcess, event.dwThreadId);
             ContinueDebugEvent(event.dwProcessId, event.dwThreadId,
                                DBG_CONTINUE);
             CloseHandle(child.hThread);
