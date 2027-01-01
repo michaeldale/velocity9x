@@ -1,6 +1,6 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **slices 1 and 2 are done, on the host**
+Date: 2027-01-01. Status: **slice 0 is done, and 1 and 2 on the host**
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
 [draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
 M-5F8HGW, the same PC (M-WR8B90) after its
@@ -65,7 +65,7 @@ Each ends in a gate. A gate that fails stops the plan there and is written up in
 
 ### 0. The card as it comes back
 
-**Done but for 3DMark, 2027-01-01**
+**Done 2027-01-01, gate met: 3DMark 2001 SE 5588**
 ([record](../decisions/2027-01-01-gf108-baseline-under-directx-90c.md)): the PC is M-5F8HGW now.
 
 No driver change of ours in it. Needs the owner's word that DirectX 9.0c is installed;

@@ -4,8 +4,8 @@ Date: 2027-01-01. Slice 0 of [the plan](../plans/nvidia-gf108-directx9.md). The 
 **M-5F8HGW** (was M-WR8B90): its owner reinstalled Windows 98 SE. DirectX 4.09.00.0904.
 Evidence: [`docs/probe/gf108-dx90c-baseline-2027-01-01/`](../probe/gf108-dx90c-baseline-2027-01-01/).
 
-**Every test but 3DMark is as on boot 65. 3DMark 2001 SE has not run**, so slice 0 is open:
-it is not installed, and its setup asks for an agreement nobody had said yes to.
+**Every test is as on boot 65, and 3DMark 2001 SE gives 5588, from 5651.** Slice 0's gate is
+met; 5588 is the number later slices are held to.
 
 ## Run
 
@@ -22,6 +22,23 @@ Boot 5 runs GitLab main 5d41fa418, whole set, `build/frozen-gf108-dx9base`.
 | V9XD9 | pass; most rows skip, as DirectX 9 is not offered. Pixel shaders 1.3, vertex 1.1 |
 
 No engine fault file. Clocks raised to 810/1620 MHz on boot 4.
+
+### 3DMark 2001 SE, build 330, boot 5
+
+1024x768x32, 24-bit Z, compressed textures, D3D Hardware T&L; one run, two frames grabbed
+on the way. No engine timeout, nothing refused.
+
+| Test | Low | High |
+|---|---|---|
+| Car Chase | 59.6 fps | 42.7 fps |
+| Dragothic | 59.7 | 39.1 |
+| Lobby | 59.3 | 56.9 |
+| Nature | 51.5 | |
+
+Fill 433 and 2,968 MTexels/s; 16.4 and 15.6 MTriangles/s with one and eight lights; the
+bump and shader tests 59 to 60 fps. So the screen's 60 Hz holds most of them, and the score
+says little of what those could do. 1% under the old score in one run each is not taken for
+a difference between the runtimes. The old run has no per-test figures on record.
 
 ## The owner's two programs
 
@@ -42,5 +59,4 @@ Likely the cause, by its imports; not traced.
 
 ## Next
 
-One 3DMark 2001 SE run at its defaults, to compare with 5651 under the 8.1 runtime.
-`C:\extras\Tools\3DMARK01.exe` is on the PC. Then slice 3.
+Slice 3, pixel shaders 2.0 on the card.
