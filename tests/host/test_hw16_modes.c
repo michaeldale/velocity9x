@@ -720,6 +720,8 @@ unsigned short v9x_vbe_scan_pixels = 0u;
 unsigned short v9x_vbe_scan_lines = 0u;
 unsigned short v9x_vbe_pitch_before = 0u;
 unsigned short v9x_active_pitch = 0u;
+unsigned short v9x_active_small = 0u;
+unsigned short v9x_palettized = 0u;
 unsigned short v9x_active_width = 0u;
 
 #define v9x_hw16 v9x_hw16_s3

@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2027-01-01 Assault Rigs (3DCIF) ends in a black screen on the Cezanne: its menus need 400x300 at 16 bpp, which newer Radeons' BIOSes lack; five small 16 bpp sizes offered over 640x480 by the scaler, the game runs on the t630, not yet on the Cezanne; not enlarged on the HD 5450](2027-01-01-assault-rigs-needs-400x300.md)
 - [2027-01-01 Half-Life 2: Episode Two dies while loading (RTX 3080): the driver frees its copy of a render-target texture's record while it is still the target, and the next call reads it; fixed in the code every DirectX 8 and 9 card shares, no other card run; its owner's play owed](2027-01-01-episode-two-dies-while-loading.md)
 - [2027-01-01 Need for Speed Porsche crashes in races: it reads two rows above the back buffer, and DirectDraw's own mapping of video memory has nothing there; the mini-VDD now puts 64 KiB in front of it, and the HD 5450 and the t630 no longer fault; its owner raced twice without a crash](2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)
 - [2027-01-01 GTA San Andreas quits at its start when its resolution is the desktop's: Direct3D 9 on Windows 98 then leaves a framed window with the inside it had before; fixed in the HAL for full screen Direct3D 9 programs, the game runs on the Cezanne, its owner confirms](2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)

@@ -34,6 +34,11 @@ build identifier so exact guest-tested binaries remain traceable.
   stayed empty; its full-screen pictures had wrong colours. Right in a test program on an
   HD 5450; the game has not been run with it
   ([record](docs/issues/2026-10-16-3dcif-games-on-a-testers-rage-pro.md)).
+- **`ati` package, Radeon HD 5000 to HD 8000, the HP t630 and Ryzen with Radeon Vega (Cezanne):
+  small 16-bit sizes.** 320x200, 320x240, 400x300, 512x384 and 640x400 are offered where the card's
+  BIOS has none. Assault Rigs for 3D Rage needs 400x300 for its menus and ended in a black
+  screen; it runs on a t630 now. On an HD 5450 such a picture has a black border
+  ([record](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
 - **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
   Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
   not change. Should help other full-screen DirectX 9 games that start in a window with a

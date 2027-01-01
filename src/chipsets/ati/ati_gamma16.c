@@ -333,6 +333,10 @@ extern unsigned short V9X_LEAF_FAR v9x_cezanne_palette_load(
     const unsigned char *table, unsigned short width, unsigned short height,
     unsigned short pitch);
 
+/* A small 16 bpp row's part of the plane (cezanne_palette16.c). */
+extern void V9X_LEAF_FAR v9x_cezanne_small16(unsigned short width,
+                                             unsigned short height);
+
 /* Whether this card's 256-colour rows are carried by 16 bpp modes. */
 static unsigned short v9x_ati_carried = 0u;
 
@@ -358,13 +362,56 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
         v9x_ati_carried = 1u;
         rows = v9x_vbe_small_rows(table, masks, publication, rows, capacity);
     }
-    return rows;
+    return v9x_vbe_small16_rows(table, masks, publication, rows, capacity);
 }
 
 /* ddi.c's: the mode being shown. */
 extern unsigned long v9x_active_visible_bytes;
 extern unsigned short v9x_active_width;
 extern unsigned short v9x_active_pitch;
+extern unsigned short v9x_active_small;
+extern unsigned short v9x_palettized;
+
+/* The plane's corner and the part the scaler stretches: the first
+ * controller's. */
+static void v9x_ati_dce_part(unsigned short height)
+{
+    V9xEngineWrite(V9X_DCE_GRPH_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
+    V9xEngineWrite(V9X_DCE_GRPH_X_END, (unsigned long)v9x_active_width);
+    V9xEngineWrite(V9X_DCE_GRPH_Y_END, (unsigned long)height);
+    V9xEngineWrite(V9X_DCE_GRPH_UPDATE, 0ul);
+    V9xEngineWrite(V9X_DCE_SCL_UPDATE, V9X_DCE_GRPH_UPDATE_LOCK);
+    V9xEngineWrite(V9X_DCE_VIEWPORT_SIZE,
+                   ((unsigned long)v9x_active_width << 16) | height);
+    V9xEngineWrite(V9X_DCE_SCL_UPDATE, 0ul);
+}
+
+/*
+ * After every mode set (cezanne_audio16.c): a small 16 bpp row's BIOS mode is
+ * 640x480, and the scaler is given the row's part of it to stretch over the
+ * same picture. The line stays the mode's. A 256-colour row does this with
+ * its first palette instead.
+ */
+void V9X_LEAF_FAR v9x_ati_small_after_mode_set(const V9X_HW16_DEVICE *device)
+{
+    unsigned short height;
+
+    if (v9x_active_small == 0u || v9x_palettized != 0u) {
+        return;
+    }
+    height = v9x_vbe_small16_height(v9x_active_width, v9x_active_pitch,
+                                    v9x_active_visible_bytes);
+    if (height == 0u) {
+        return;
+    }
+    if (device == &v9x_soc15_cezanne_device) {
+        v9x_cezanne_small16(v9x_active_width, height);
+    } else if (v9x_ati_dce_row(device) &&
+               v9x_dce_register_window(device) != 0u &&
+               v9x_ati_dce_live() != 0u) {
+        v9x_ati_dce_part(height);
+    }
+}
 
 /*
  * The palette of a carried row. GDI's first one after the mode set finds the

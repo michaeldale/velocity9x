@@ -373,6 +373,68 @@ static void test_small_rows(void)
               10u);
 }
 
+/* 16 bpp sizes the BIOS lacks, over its 640x480. */
+static void test_small_16bpp_rows(void)
+{
+    static const v9x_u16 sizes[5][2] = {
+        { 640u, 400u }, { 320u, 240u }, { 320u, 200u }, { 512u, 384u },
+        { 400u, 300u }
+    };
+    V9X_HW16_MODE table[16];
+    struct v9x_mode_masks masks[16];
+    v9x_u8 publication[16];
+    v9x_u16 index;
+    v9x_u16 carrier = 16u;
+
+    memset(masks, 0, sizeof(masks));
+    for (index = 0u; index < BASELINE_SEVEN_COUNT; ++index) {
+        table[index] = baseline_seven[index];
+        publication[index] = V9X_MODE_PUB_PUBLISHED;
+        if (table[index].width == 640u && table[index].height == 480u &&
+            table[index].bits_per_pixel == 16u) {
+            carrier = index;
+        }
+    }
+    MODECHECK(carrier != 16u);
+    /* The Cezanne's line: 1,536 bytes. It stays the carrier's. */
+    table[carrier].pitch = 1536u;
+    masks[carrier].green = 0x07e0ul;
+    /* A size the BIOS has is left to it. */
+    table[7] = table[carrier];
+    table[7].width = 512u;
+    table[7].height = 384u;
+    table[7].vbe_mode = 0x0231u;
+    publication[7] = V9X_MODE_PUB_PUBLISHED;
+    MODECHECK(v9x_vbe_small16_rows(table, masks, publication, 7u, 16u) ==
+              12u);
+    for (index = 0u; index < 5u; ++index) {
+        const V9X_HW16_MODE *row = &table[7u + index];
+
+        MODECHECK(row->width == sizes[index][0] &&
+                  row->height == sizes[index][1] &&
+                  row->bits_per_pixel == 16u && row->pitch == 1536u &&
+                  row->vbe_mode == (0x0111u | V9X_MODE_CARRIED_SMALL));
+        MODECHECK(publication[7u + index] == V9X_MODE_PUB_PUBLISHED &&
+                  masks[7u + index].green == 0x07e0ul);
+        small_geometry(row, 640u, 480u, 16u, 1536u);
+        MODECHECK(v9x_vbe_small16_height(
+                      row->width, row->pitch,
+                      (v9x_u32)row->pitch * row->height) == row->height);
+    }
+    /* Not twice; no further than there is room; not without a 640x480. */
+    MODECHECK(v9x_vbe_small16_rows(table, masks, publication, 12u, 16u) ==
+              12u);
+    MODECHECK(v9x_vbe_small16_rows(table, masks, publication, 7u, 9u) == 9u);
+    table[7].width = 512u;
+    table[7].height = 384u;
+    MODECHECK(v9x_vbe_small16_rows(table, masks, publication, 8u, 16u) ==
+              12u);
+    publication[carrier] = V9X_MODE_PUB_HIDE_SCAN;
+    MODECHECK(v9x_vbe_small16_rows(table, masks, publication, 7u, 16u) == 7u);
+    MODECHECK(v9x_vbe_small16_height(640u, 1536u, 737280ul) == 0u);
+    MODECHECK(v9x_vbe_small16_height(800u, 1600u, 960000ul) == 0u);
+}
+
 static void test_panel_rows(void)
 {
     V9X_HW16_MODE table[12];
@@ -1712,6 +1774,7 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_panel_rows();
     test_carried_rows();
     test_small_rows();
+    test_small_16bpp_rows();
     test_display_size();
     return modes_failures;
 }
