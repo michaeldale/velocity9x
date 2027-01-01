@@ -44,7 +44,16 @@ thread, record nothing and pass it on. Then have the owner reproduce it.
 The release checks change no verdict there. The owner has not reproduced the game's crash with it yet, so
 that one stays unexplained.
 
-On M-VEYK4N with `68abe683a` the owner made the game crash again, and the report has its first fault: C0000005 at
-`56679B97`, not in the HAL, with the game at 1920x1440x32. Which module that is was not looked up.
+On M-VEYK4N with `68abe683a` the owner made the game crash again. The report names C0000005 at `56679B97`, not in
+the HAL. **That is the second fault, not the first.** Under it on the stack are C0000005 and `005A2263`, and that
+address in the game is the one behind its call of `ExitProcess`: its start-up code had caught a crash and was ending
+the program with the crash's code, and a library faulted as it was taken down. The recorder began its file anew for
+it.
+
+## The first report stays (`ce1bf6109`)
+
+A program's later faults now go below its first, as `[Velocity9xLaterFault]`. `DEADFLT /twic` faults twice: one
+report before, both after, the first on top. The other three cases are as in the table. No release check verdict
+changed on the HD 5450 and the t630. The owner is to make the game crash once more with it.
 
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).

@@ -23,6 +23,15 @@ static LONG WINAPI live(struct _EXCEPTION_POINTERS *e)
     wsprintfA(l, "the program's filter was called, time %d, for %08lX at %08lX", ++g_calls, e->ExceptionRecord->ExceptionCode, (DWORD)e->ExceptionRecord->ExceptionAddress); put(l);
     return EXCEPTION_EXECUTE_HANDLER;
 }
+static DWORD second(void) { return *(volatile DWORD *)0x20; }
+static LONG WINAPI again(struct _EXCEPTION_POINTERS *e)
+{
+    char l[100];
+    wsprintfA(l, "the program's filter was called, time %d, for %08lX at %08lX", ++g_calls, e->ExceptionRecord->ExceptionCode, (DWORD)e->ExceptionRecord->ExceptionAddress); put(l);
+    if (g_calls > 1) return EXCEPTION_EXECUTE_HANDLER;
+    e->ContextRecord->Eip = (DWORD)second;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
 /* The faulting read on its own, so that its address can be named. */
 static DWORD peek(volatile DWORD *at) { return *at; }
 static DWORD (* volatile g_peek)(volatile DWORD *at) = peek;
@@ -39,6 +48,7 @@ void __stdcall DeadFltMain(void)
     if (lstrcmpiA(c, "/dead") == 0) {
         page = (BYTE *)VirtualAlloc(0, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); page[0] = 0x33; page[1] = 0xc0; page[2] = 0xc2; page[3] = 4; page[4] = 0;
         f = (LPTOP_LEVEL_EXCEPTION_FILTER)page; SetUnhandledExceptionFilter(f); VirtualFree(page, 0, MEM_RELEASE);
+    } else if (lstrcmpiA(c, "/twic") == 0) { f = again; SetUnhandledExceptionFilter(f);
     } else if (lstrcmpiA(c, "/live") == 0) { f = live; SetUnhandledExceptionFilter(f); }
     wsprintfA(l, "filter %08lX, the fault will be near %08lX", (DWORD)f, (DWORD)peek); put(l);
     g_peek((volatile DWORD *)0x10);

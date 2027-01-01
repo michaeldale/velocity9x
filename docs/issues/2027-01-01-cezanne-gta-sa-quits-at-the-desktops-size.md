@@ -1,7 +1,8 @@
 # Cezanne: GTA San Andreas quits at its start when its resolution is the desktop's
 
 Date: 2027-01-01. Status: fixed in `8492fa2a5`, measured in the game on M-VEYK4N, a
-Ryzen 9 5900HX, `1002:1638`, desktop 1024x768x16. Not played.
+Ryzen 9 5900HX, `1002:1638`, desktop 1024x768x16.
+Its owner has played it since: "looks good", "Everything is working".
 
 ## Reported
 
@@ -80,7 +81,7 @@ changed.
   first settings file. 800x600 runs as before.
 - Release checks: no verdict changed on the HD 5450 and the t630. `run-checks` passed.
 
-Not tried: playing it, Alt+Tab, any other game, and programs on Direct3D 8 or older, which the fix leaves
+Not tried: Alt+Tab, any other game, and programs on Direct3D 8 or older, which the fix leaves
 alone.
 
 Files: [`../probe/cezanne-gta-sa-quits-2027-01-01/`](../probe/cezanne-gta-sa-quits-2027-01-01/).
