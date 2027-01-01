@@ -2012,8 +2012,9 @@ static v9x_status v9x_hsw_ps_simd8(struct v9x_hsw_batch *batch,
          * single port dispatch (hsw_wa.c) drew it clean at 204, where
          * 102 and 204 then score alike in 3DMark 2001 SE (28553, 28502;
          * 2026-12-21). */
-        payload[3] = ((v9x_hsw_ps_threads_204 ? 203ul :
-                                                V9X_HSW_PS_MAX_THREADS_FIELD)
+        payload[3] = (((v9x_hsw_ps_threads_204 && !v9x_hsw_3d_gt1) ?
+                           203ul :
+                           V9X_HSW_PS_MAX_THREADS_FIELD)
                       << 23) |
                      V9X_HSW_PS_SAMPLE_MASK_ONE | V9X_HSW_PS_SIMD8;
     }
