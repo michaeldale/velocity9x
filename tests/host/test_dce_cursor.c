@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "velocity9x/dce_cursor.h"
+#include "velocity9x/dcn21_cursor.h"
 
 static unsigned int dcecur_failures = 0u;
 
@@ -82,6 +83,36 @@ static void test_dce_cursor_colour(void)
     DCCHECK(v9x_dce_cursor_can_show(&dcecur_shape) == 0u);
 }
 
+/* The Cezanne's 256 colours: palette entries, one less from 80h on. */
+static void test_dcn21_cursor_palette(void)
+{
+    static const v9x_u8 mono[4] = { 0x3f, 0xff, 0x50, 0x00 };
+    /* 5 x 1: entries 7, 7Fh, 80h, F9h and FFh, the last inverting. */
+    static const v9x_u8 at8[2 + 6] = {
+        0x0f, 0xff, 0x07, 0x7f, 0x80, 0xf9, 0xff, 0x00
+    };
+    static const v9x_u8 at16[2 + 2] = { 0x7f, 0xff, 0x00, 0xf8 };
+
+    DCCHECK(v9x_flip_cursor_take(&dcecur_shape, 0, 0, 4, 1, 2, 1u, 1u,
+                                 mono) == V9X_STATUS_OK);
+    DCCHECK(v9x_dcn21_cursor_can_show(&dcecur_shape) == 1u);
+    v9x_dcn21_cursor_row(&dcecur_shape, 0u, dcecur_row);
+    DCCHECK(dcecur_row[0] == 0ul && dcecur_row[1] == 0x00fefefeul &&
+            dcecur_row[2] == CLEAR && dcecur_row[3] == 0x80fefefeul);
+    DCCHECK(v9x_flip_cursor_take(&dcecur_shape, 0, 0, 5, 1, 2, 1u, 8u,
+                                 at8) == V9X_STATUS_OK);
+    DCCHECK(v9x_dcn21_cursor_can_show(&dcecur_shape) == 1u);
+    v9x_dcn21_cursor_row(&dcecur_shape, 0u, dcecur_row);
+    DCCHECK(dcecur_row[0] == 0x00070707ul && dcecur_row[1] == 0x007f7f7ful &&
+            dcecur_row[2] == 0x007f7f7ful && dcecur_row[3] == 0x00f8f8f8ul &&
+            dcecur_row[4] == 0x80fefefeul && dcecur_row[5] == CLEAR);
+    v9x_dcn21_cursor_row(&dcecur_shape, 1u, dcecur_row);
+    DCCHECK(dcecur_row[0] == CLEAR && dcecur_row[63] == CLEAR);
+    DCCHECK(v9x_flip_cursor_take(&dcecur_shape, 0, 0, 1, 1, 2, 1u, 16u,
+                                 at16) == V9X_STATUS_OK);
+    DCCHECK(v9x_dcn21_cursor_can_show(&dcecur_shape) == 0u);
+}
+
 static void test_dce_cursor_place(void)
 {
     v9x_u32 position;
@@ -107,6 +138,7 @@ unsigned int v9x_run_dce_cursor_tests(void)
     dcecur_failures = 0u;
     test_dce_cursor_mono();
     test_dce_cursor_colour();
+    test_dcn21_cursor_palette();
     test_dce_cursor_place();
     if (dcecur_failures == 0u) {
         printf("dce_cursor: ok\n");

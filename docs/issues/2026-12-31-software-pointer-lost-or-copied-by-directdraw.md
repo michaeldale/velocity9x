@@ -75,4 +75,9 @@ keeps both faults.
 - **Inverting is wrong in both depths**, and that may be the test's doing: it cleared
   `CUR0_PIX_INV_MODE` (`CNVC_CUR0_CONTROL` bit 2), which the BIOS has set and Linux leaves alone.
 
-Not in the driver. Needed first: one more run with that bit kept and the values corrected.
+Needed: one more run with that bit kept and the values corrected (`DCNCUR3`).
+
+**In the driver since later that day, not run on a Cezanne yet.** `dce_cursor16.c` has DCN 2.1's registers
+beside DCE's; in 256 colours the image holds palette entries, one less from 80h on. The bit is kept. Only by
+arithmetic so far: FEh shows entry FFh, and entry 80h cannot be asked for. The t630, which shares the file, is as
+before: `PTRSUM` 77 of 77 at 32 and 16 bpp, 58 at 800x600x8, no release check verdict changed.
