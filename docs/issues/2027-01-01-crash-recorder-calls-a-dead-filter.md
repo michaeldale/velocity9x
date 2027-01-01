@@ -44,4 +44,7 @@ thread, record nothing and pass it on. Then have the owner reproduce it.
 The release checks change no verdict there. The owner has not reproduced the game's crash with it yet, so
 that one stays unexplained.
 
+On M-VEYK4N with `68abe683a` the owner made the game crash again, and the report has its first fault: C0000005 at
+`56679B97`, not in the HAL, with the game at 1920x1440x32. Which module that is was not looked up.
+
 Files: [`../probe/nfs-porsche-veyk4n-2027-01-01/`](../probe/nfs-porsche-veyk4n-2027-01-01/).

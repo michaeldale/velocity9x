@@ -24,6 +24,11 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
+  Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
+  not change. Should help other full-screen DirectX 9 games that start in a window with a
+  title bar; none tried
+  ([record](docs/issues/2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)).
 - **Games are offered every resolution the card has.** On cards with more than 32 display
   modes the driver left the rest out of the list DirectDraw games choose from, the large
   32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit

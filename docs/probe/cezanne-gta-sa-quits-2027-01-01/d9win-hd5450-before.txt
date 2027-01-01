@@ -1,0 +1,20 @@
+desktop 1024 x 768 x 16
+format 23: 16 modes 640x480@0 800x600@0 1024x768@0 320x200@0 320x240@0 512x384@0 640x350@0 720x400@0 1152x864@0 1280x960@0 1280x1024@0 1400x1050@0 1600x1200@0 1792x1344@0 1856x1392@0 1920x1440@0
+format 22: 16 modes 320x200@0 320x240@0 512x384@0 640x350@0 640x480@0 720x400@0 800x600@0 1024x768@0 1152x864@0 1280x960@0 1280x1024@0 1400x1050@0 1600x1200@0 1792x1344@0 1856x1392@0 1920x1440@0
+style 90000000, 640 x 480: 00000000, window (0,0)-(640,480) client 640 x 480 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(640,480,32)
+    after its messages: client 640 x 480
+style 90000000, 800 x 600: 00000000, window (0,0)-(800,600) client 800 x 600 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(800,600,32)
+    after its messages: client 800 x 600
+style 90000000, 1024 x 768: 00000000, window (0,0)-(1024,768) client 1024 x 768 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(1024,768,32)
+    after its messages: client 1024 x 768
+style 90000000, 1280 x 1024: 00000000, window (0,0)-(1280,1024) client 1280 x 1024 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(1280,1024,32)
+    after its messages: client 1280 x 1024
+style 00CF0000, 640 x 480: 00000000, window (0,0)-(640,480) client 640 x 480 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(640,480,32)
+    after its messages: client 640 x 480
+style 00CF0000, 800 x 600: 00000000, window (0,0)-(800,600) client 800 x 600 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(800,600,32)
+    after its messages: client 800 x 600
+style 00CF0000, 1024 x 768: 00000000, window (0,0)-(1024,768) client 1016 x 741 NOT FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(1024,768,32)
+    after its messages: client 1016 x 741
+style 00CF0000, 1280 x 1024: 00000000, window (0,0)-(1280,1024) client 1280 x 1024 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(1280,1024,32)
+    after its messages: client 1280 x 1024
+RESULT DONE
