@@ -938,7 +938,7 @@ static void test_state_funcs_capacity(void)
 
     /* One never created. */
     rec_used = 0u;
-    put32(5000u);
+    put32(9000u);
     VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
     VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
     VCHECK(v9x_vp_func_unkept(&vp_state));
@@ -947,6 +947,41 @@ static void test_state_funcs_capacity(void)
     put32(0u);
     VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
     VCHECK(!v9x_vp_func_unkept(&vp_state));
+}
+
+/* Half-Life 2: Episode One makes at least 4,903 on one device, 220 DWORDs
+ * each on average (M-Y594FB, 2027-01-01): of 2,048 kept, those past them
+ * lost their draws. */
+static void test_state_funcs_episode(void)
+{
+    const v9x_u32 *tokens = 0;
+    v9x_u32 dwords = 0u;
+    v9x_u32 serial = 0u;
+    v9x_u32 lost = 0u;
+    v9x_u32 i;
+    v9x_u32 n;
+
+    v9x_vp_state_init(&vp_state);
+    for (i = 1u; i <= 5200u; ++i) {
+        rec_used = 0u;
+        put32(i); put32(880u);
+        for (n = 0u; n < 220u; ++n) {
+            put32(i * 1000u + n);
+        }
+        VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+    }
+    for (i = 1u; i <= 5200u; ++i) {
+        rec_used = 0u;
+        put32(i);
+        VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+        if (!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial) ||
+            dwords != 220u || tokens[219] != i * 1000u + 219u) {
+            ++lost;
+        }
+    }
+    VCHECK(lost == 0u && vp_state.func_full == 0u);
 }
 
 static void test_state_funcs(void)
@@ -1834,6 +1869,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_state_dx8();
     test_state_funcs();
     test_state_funcs_capacity();
+    test_state_funcs_episode();
     test_state_tnl();
     test_ff_ortho();
     test_ff_layout();

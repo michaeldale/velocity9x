@@ -50,6 +50,7 @@
 /* DirectX 7's bump maps, as d3d_nv50.c has it. */
 #define V9X_D3D_GA102_DDPF_BUMPDUDV  0x00080000ul
 #define V9X_D3D_GA102_DDPF_LUMINANCE 0x00020000ul
+#define V9X_D3D_GA102_DDPF_ALPHA     0x00000002ul
 
 /* Two stages and the guard band, as d3d_nv50.c has them: the core neither
  * clips nor moves the vertices. A target is at most what a slot holds, or,
@@ -102,7 +103,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     0ul,            /* float_four_channel */
     0ul,            /* max_anisotropy */
     0ul,            /* fog_per_pixel */
-    1ul             /* srgb */
+    1ul,            /* srgb */
+    V9X_D3D_GREY_ALL /* grey_textures */
 };
 #endif
 
@@ -242,7 +244,36 @@ static DWORD v9x_d3d_ga102_format_of(const V9X_DD_SURFACE_LCL *surface,
                 *bytes_out = 2ul;
                 return V9X_GA102_D3D_TEX_L16;
             }
+            /* And L8, A8L8 and A8, whose dwRGBBitCount is the alpha's. */
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_LUMINANCE) != 0ul &&
+                format->dwRBitMask == 0xfful) {
+                alpha = (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul ?
+                        1ul : 0ul;
+                if (format->dwRGBBitCount == 8ul && alpha == 0ul) {
+                    *bytes_out = 1ul;
+                    return V9X_GA102_D3D_TEX_L8;
+                }
+                if (format->dwRGBBitCount == 16ul && alpha != 0ul) {
+                    *bytes_out = 2ul;
+                    return V9X_GA102_D3D_TEX_A8L8;
+                }
+            }
+            if ((format->dwFlags & V9X_D3D_GA102_DDPF_ALPHA) != 0ul &&
+                format->dwRGBBitCount == 8ul) {
+                *bytes_out = 1ul;
+                return V9X_GA102_D3D_TEX_A8;
+            }
             return V9X_GA102_D3D_TEX_NONE;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_L8 ||
+            format->dwFourCC == V9X_D3DFMT_A8) {
+            *bytes_out = 1ul;
+            return format->dwFourCC == V9X_D3DFMT_L8 ?
+                   V9X_GA102_D3D_TEX_L8 : V9X_GA102_D3D_TEX_A8;
+        }
+        if (format->dwFourCC == V9X_D3DFMT_A8L8) {
+            *bytes_out = 2ul;
+            return V9X_GA102_D3D_TEX_A8L8;
         }
         if (format->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
             *bytes_out = 4ul;

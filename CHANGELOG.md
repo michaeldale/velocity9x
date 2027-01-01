@@ -85,6 +85,16 @@ build identifier so exact guest-tested binaries remain traceable.
   reflections there as on the RTX 3080 above. The cutting is exact on a Radeon HD 5450
   and an HP t630; no such game has been run on a Radeon
   ([record](docs/issues/2027-01-01-episode-two-water-invisible.md#the-radeons)).
+- **DirectX 9, every card: textures in the signed format `Q8W8V8U8` arrive, and games may
+  make 8,192 vertex shaders.** Such textures read as zero and locking part of one gave a
+  wrong address. Half-Life 2: Episode One drew its bumped models black for it, and lost
+  others past its 2,048th shader. Seen right on an RTX 3080; the format is tested on two
+  Radeons as well. With HDR on that game is still black
+  ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
+- **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
+  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
+  starts now but still ends after about 50 seconds
+  ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

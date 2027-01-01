@@ -12201,6 +12201,20 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
         /* By its code alone, with no bit count (3DMark03's volumes;
          * V9XD9 Volume9L16 read them black). */
         *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8 ||
+               pf->dwFourCC == V9X_D3DFMT_L8) {
+        *bytes = 1ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_A8L8) {
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_L6V5U5) {
+        /* The signed ones, likewise: with no size their uploads were
+         * refused, and Half-Life 2: Episode One's bumped models, lit
+         * through a Q8W8V8U8 cube, were black (M-Y594FB, 2027-01-01). */
+        *bytes = 2ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_X8L8V8U8 ||
+               pf->dwFourCC == V9X_D3DFMT_Q8W8V8U8) {
+        *bytes = 4ul;
     } else if (pf->dwFourCC >= V9X_D3DFMT_R16F &&
                pf->dwFourCC <= V9X_D3DFMT_A32B32G32R32F) {
         /* The float formats, likewise by code: 2, 4, 8, 4, 8, 16. */
@@ -12238,6 +12252,11 @@ DWORD v9x_d3d_lock_address(const V9X_DD_SURFACE_LCL *surface,
         }
         row = ((DWORD)surface->lpGbl->wWidth + edge - 1ul) / edge * bytes;
     } else if (format->dwFourCC != V9X_D3DFMT_L16 &&
+               format->dwFourCC != V9X_D3DFMT_A8 &&
+               format->dwFourCC != V9X_D3DFMT_L8 &&
+               format->dwFourCC != V9X_D3DFMT_A8L8 &&
+               (format->dwFourCC < V9X_D3DFMT_V8U8 ||
+                format->dwFourCC > V9X_D3DFMT_Q8W8V8U8) &&
                (format->dwFourCC < V9X_D3DFMT_R16F ||
                 format->dwFourCC > V9X_D3DFMT_A32B32G32R32F)) {
         return 0ul;
@@ -21486,12 +21505,12 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 29ul
+#define V9X_D3D_FORMATS8_ROOM 32ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-    DWORD textures[19];
+    DWORD textures[22];
     DWORD count = v9x_hal->d3d_global.dwNumTextureFormats;
     DWORD depths = v9x_hal->d3d_global.hwCaps.dwDeviceRenderBitDepth;
     DWORD renders = 0ul;
@@ -21539,6 +21558,17 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
      * and it stops at "Unable to create volume texture" without it. */
     if (ops != 0 && ops->limits != 0 && ops->limits->luminance16 != 0ul) {
         textures[count++] = V9X_D3DFMT_L16;
+    }
+    if (ops != 0 && ops->limits != 0) {
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_L8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8;
+        }
+        if ((ops->limits->grey_textures & V9X_D3D_GREY_A8L8) != 0ul) {
+            textures[count++] = V9X_D3DFMT_A8L8;
+        }
     }
     /* Direct3D 9's float textures where the engine samples them
      * (limits->float_textures): HDR and shadow-map paths of DirectX 9
