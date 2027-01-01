@@ -75,9 +75,12 @@ keeps both faults.
 - **Inverting is wrong in both depths**, and that may be the test's doing: it cleared
   `CUR0_PIX_INV_MODE` (`CNVC_CUR0_CONTROL` bit 2), which the BIOS has set and Linux leaves alone.
 
-Needed: one more run with that bit kept and the values corrected (`DCNCUR3`).
+The run with that bit kept and the values corrected (`DCNCUR3`, `DCNCUR4`, same day): **256 colours equal GDI's
+drawing** at 640x480 and 320x240, three places each, by either correction. Inverting at 32 bpp is
+right: greys 00h, 40h, C0h, FFh show FFh, BFh, 3Fh, 00h. **In 256 colours it is not**: the palette entry
+is inverted, one too far. Over entry 0 the pointer is black, over entry 7 it is F9h, red.
 
 **In the driver since later that day, not run on a Cezanne yet.** `dce_cursor16.c` has DCN 2.1's registers
-beside DCE's; in 256 colours the image holds palette entries, one less from 80h on. The bit is kept. Only by
-arithmetic so far: FEh shows entry FFh, and entry 80h cannot be asked for. The t630, which shares the file, is as
+beside DCE's; in 256 colours the image holds palette entries, one less from 80h on. The bit is kept. A
+shape that inverts, as the text pointer does, stays with the DIB Engine in 256 colours. The t630, which shares the file, is as
 before: `PTRSUM` 77 of 77 at 32 and 16 bpp, 58 at 800x600x8, no release check verdict changed.

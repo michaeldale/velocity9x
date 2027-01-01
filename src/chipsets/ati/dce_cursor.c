@@ -43,8 +43,29 @@ static v9x_u32 v9x_dce_cursor_565(v9x_u16 pixel)
 v9x_u16 V9X_LEAF_FAR v9x_dcn21_cursor_can_show(
     const struct v9x_flip_cursor *shape)
 {
-    return shape->shown != 0u &&
-           (shape->bits_pixel == 1u || shape->bits_pixel == 8u) ? 1u : 0u;
+    v9x_u16 row;
+    v9x_u16 col;
+    v9x_u16 at;
+    v9x_u16 image;
+
+    if (shape->shown == 0u ||
+        (shape->bits_pixel != 1u && shape->bits_pixel != 8u)) {
+        return 0u;
+    }
+    for (row = 0u; row < shape->height && row < V9X_FLIP_CURSOR_SIDE; ++row) {
+        at = (v9x_u16)(row * V9X_FLIP_CURSOR_ROW_BYTES);
+        image = (v9x_u16)(row * V9X_FLIP_CURSOR_COLOR_ROW_BYTES);
+        for (col = 0u; col < shape->width && col < V9X_FLIP_CURSOR_SIDE;
+             ++col) {
+            if (V9X_DCE_CURSOR_BIT(shape->and_mask, at, col) != 0u &&
+                (shape->bits_pixel == 1u
+                     ? V9X_DCE_CURSOR_BIT(shape->xor_mask, at, col)
+                     : shape->color[image + col]) != 0u) {
+                return 0u;
+            }
+        }
+    }
+    return 1u;
 }
 
 /* The pixel that looks up a palette entry (dcn21_cursor.h). */

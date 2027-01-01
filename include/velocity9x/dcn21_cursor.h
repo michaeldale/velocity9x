@@ -3,10 +3,11 @@
  * Linux v6.12's hubp2_cursor_set_attributes, hubp2_cursor_set_position and
  * dpp2_set_cursor_attributes; offsets as dcn21_scanout.h's.
  *
- * MEASURED by hand on M-VEYK4N (2027-01-01, DCNCUR and DCNCUR2): at 32 bpp
- * the controller's picture sum with the pointer equals the one with the same
- * shape drawn by GDI, in the middle and cut off at the edges, with a pixel
- * as DCE has it (dce_cursor.h) and lines of 64. The image is in both units:
+ * MEASURED by hand on M-VEYK4N (2027-01-01, DCNCUR to DCNCUR4): at 32 bpp
+ * and, with the values v9x_dcn21_cursor_row makes, in 256 colours at
+ * 640x480 and 320x240, the controller's picture sum with the pointer equals
+ * the one with the same shape drawn by GDI, in the middle and cut off at
+ * the edges, with a pixel as DCE has it (dce_cursor.h) and lines of 64. It is set in both units:
  * HUBP fetches it, the converter lays it over the plane, in front of the
  * table that makes colours of a 256-colour plane (dcn21_palette.h).
  */
@@ -49,7 +50,10 @@
 
 /*
  * For a 256-colour screen: whether the pointer can show this shape, a
- * monochrome one or one of palette entries, as GDI passes them there.
+ * monochrome one or one of palette entries, as GDI passes them there, with
+ * no pixel that inverts the screen. MEASURED: the entry is inverted there,
+ * one too far: over entry 0 it runs off the table and shows black, over 7
+ * it shows F9h, red. The DIB Engine draws those as before.
  */
 v9x_u16 V9X_LEAF_FAR v9x_dcn21_cursor_can_show(
     const struct v9x_flip_cursor *shape);
@@ -58,7 +62,7 @@ v9x_u16 V9X_LEAF_FAR v9x_dcn21_cursor_can_show(
  * v9x_dce_cursor_row for a 256-colour screen, whose table the pointer's
  * pixels go through, a byte a channel. MEASURED: the value V looks up entry
  * V * 256 / 255, rounded, and FFh is past the end. So entries from 80h on are
- * asked for with one less (80h itself cannot be, and shows as 7Fh).
+ * asked for with one less (80h itself cannot be, and is asked for as 7Fh).
  */
 void V9X_LEAF_FAR v9x_dcn21_cursor_row(const struct v9x_flip_cursor *shape,
                                        v9x_u16 row, v9x_u32 *pixels);

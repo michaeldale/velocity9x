@@ -1,0 +1,46 @@
+== 1024 x 768 x 32: set 0
+  before 0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+  image at 00300000 of the frame buffer, 000000F400300000 to the chip
+  controllers 1 to 4: 80010301 80000300 80000300 80000300
+  values 0, scale 3C00
+  middle                 way 0: none E3ECD29A, drawn 881AB674, chip 881AB674 EQUAL, gone again yes
+  cut at left and top    way 0: none E3ECD29A, drawn E5425CA8, chip E5425CA8 EQUAL, gone again yes
+  cut at right and bottom way 0: none E3ECD29A, drawn 066D2F09, chip 066D2F09 EQUAL, gone again yes
+  inverting patches      way 0: none E3ECD29A, drawn E15F6388, chip 1FA2D1FD different, gone again yes
+  after  0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+== 640 x 480 x 8: set 0
+  before 0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+  image at 0005A000 of the frame buffer, 000000F40005A000 to the chip
+  controllers 1 to 4: 80010301 80000300 80000300 80000300
+  values 1, scale 3C00
+  middle                 way 0: none 561884FC, drawn 906F4714, chip 906F4714 EQUAL, gone again yes
+  cut at left and top    way 0: none 561884FC, drawn BC62204A, chip BC62204A EQUAL, gone again yes
+  cut at right and bottom way 0: none 561884FC, drawn ABA49E34, chip ABA49E34 EQUAL, gone again yes
+  inverting patches      way 0: none 561884FC, drawn 90B8BA23, chip 2DCF8F40 different, gone again yes
+  values 2, scale 3BF8
+  middle                 way 0: none 561884FC, drawn 906F4714, chip 906F4714 EQUAL, gone again yes
+  cut at left and top    way 0: none 561884FC, drawn BC62204A, chip BC62204A EQUAL, gone again yes
+  cut at right and bottom way 0: none 561884FC, drawn ABA49E34, chip ABA49E34 EQUAL, gone again yes
+  inverting patches      way 0: none 561884FC, drawn 90B8BA23, chip 2DCF8F40 different, gone again yes
+  values 3, scale 3C00
+  inverting patches      way 0: none 561884FC, drawn 90B8BA23, chip 2DCF8F40 different, gone again yes
+  after  0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+== 320 x 240 x 8: set 0
+  before 0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+  image at 0001E000 of the frame buffer, 000000F40001E000 to the chip
+  controllers 1 to 4: 80010301 80000300 80000300 80000300
+  values 1, scale 3C00
+  middle                 way 0: none 53786119, drawn 348A2EB2, chip 348A2EB2 EQUAL, gone again yes
+  cut at left and top    way 0: none 53786119, drawn 2FBA31E9, chip 2FBA31E9 EQUAL, gone again yes
+  cut at right and bottom way 0: none 53786119, drawn 32169D2A, chip 32169D2A EQUAL, gone again yes
+  inverting patches      way 0: none 53786119, drawn 119988BE, chip D098A5B1 different, gone again yes
+  values 2, scale 3BF8
+  middle                 way 0: none 53786119, drawn 348A2EB2, chip 348A2EB2 EQUAL, gone again yes
+  cut at left and top    way 0: none 53786119, drawn 2FBA31E9, chip 2FBA31E9 EQUAL, gone again yes
+  cut at right and bottom way 0: none 53786119, drawn 32169D2A, chip 32169D2A EQUAL, gone again yes
+  inverting patches      way 0: none 53786119, drawn 119988BE, chip D098A5B1 different, gone again yes
+  values 3, scale 3C00
+  inverting patches      way 0: none 53786119, drawn 119988BE, chip D098A5B1 different, gone again yes
+  after  0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+15 equal, 0 not
+RESULT DONE
