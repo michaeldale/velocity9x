@@ -1,0 +1,9 @@
+mode hr=00000000
+mouse present 75, ShowCursor count 0, foreground is ours 1
+driver block 827D4000
+flips, 2 pages               165 frames: 151 right, 0 without a pointer, 0 other (still EED1EED1 FDB6FDB6 D026D026, none CE15CE15)
+flips, 3 pages               164 frames: 150 right, 0 without a pointer, 0 other (still EED1EED1 FDB6FDB6 D026D026, none CE15CE15)
+copied from video memory     39380 frames: 35833 right, 0 without a pointer, 0 other (still EED1EED1 FDB6FDB6 D026D026, none CE15CE15)
+copied from memory           3350 frames: 3050 right, 0 without a pointer, 0 other (still EED1EED1 FDB6FDB6 D026D026, none CE15CE15)
+written by Lock              3350 frames: 3046 right, 0 without a pointer, 0 other (still EED1EED1 FDB6FDB6 D026D026, none CE15CE15)
+RESULT DONE

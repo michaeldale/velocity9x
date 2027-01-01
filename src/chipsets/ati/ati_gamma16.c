@@ -240,6 +240,14 @@ static unsigned short v9x_ati_load_gamma_avivo(
 /* The active chip, once the panel_rows hook has been asked at load, when it
  * has one of these display engines. */
 static const V9X_HW16_DEVICE *v9x_ati_dce_active = 0;
+/* The active chip is the Cezanne. */
+static unsigned short v9x_ati_dcn_active = 0u;
+
+/* For the hardware pointer (dce_cursor16.c). */
+unsigned short V9X_LEAF_FAR v9x_ati_dcn_display(void)
+{
+    return v9x_ati_dcn_active;
+}
 
 /* For the hardware pointer (dce_cursor16.c): that chip or 0; how far on
  * its second controller's registers are: evergreen_reg.h's
@@ -341,6 +349,7 @@ unsigned short V9X_LEAF_FAR v9x_ati_carried_rows(
     unsigned short rows;
 
     v9x_ati_dce_active = v9x_ati_dce_row(device) ? device : 0;
+    v9x_ati_dcn_active = device == &v9x_soc15_cezanne_device ? 1u : 0u;
     if (!v9x_ati_dce_row(device) && device != &v9x_soc15_cezanne_device) {
         return count;
     }
