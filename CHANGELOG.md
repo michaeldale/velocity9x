@@ -37,9 +37,9 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): a speed-up of 1.14.0
   is turned off.** One HD 5450 stopped drawing anything 3D until a restart, in
-  3DMark 2001 SE. It finishes the benchmark with each draw sending all its settings to
-  the card again, in the one run made; that this is the whole cause is not proven. Far Cry
-  is likely to lose about 1 frame a second in 28
+  3DMark 2001 SE. With each draw sending all its settings to the card again it finished
+  the one run made. It is not a whole cure: in 3DMark03 the same card still stops within a
+  minute, and the cause is not known. Far Cry is likely to lose about 1 frame a second in 28
   ([record](docs/issues/2026-12-31-hd5450-cp-stall-3dmark2001.md)).
 - **`nvidia` package, GeForce GT 630 (GF108): DirectDraw's fills and copies run on the
   card.** The CPU did them before and reads this card's memory at under 1 MB a second: a
