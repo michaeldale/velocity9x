@@ -2349,6 +2349,20 @@ static void test_ivb_variant(void)
               V9X_STATUS_OK &&
           surface[7] == 0x09770000ul);
 
+    /* The tuned path requests 204 PS threads on GT2. GT1 keeps 64. */
+    v9x_intel_hsw_set_omit(V9X_HSW_TUNED_HASWELL);
+    v9x_intel_hsw_3d_set_gt1(1);
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_ps_simd8(&batch, 0x00004000ul, 1u, 0u, 1u, 4u) ==
+          V9X_STATUS_OK);
+    CHECK(dw[4] == 0x1f801402ul);
+    v9x_intel_hsw_3d_set_gt1(0);
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_ps_simd8(&batch, 0x00004000ul, 1u, 0u, 1u, 4u) ==
+          V9X_STATUS_OK);
+    CHECK(dw[4] == 0x65801402ul);
+    v9x_intel_hsw_set_omit(0ul);
+
     /* Haswell GT1 (0A0E): 70 VS threads (Vol 2b 3DSTATE_VS, "[0,69]
      * DevHSW:GT1"), 69 at 31:23, 22800401h. The PS word keeps its 64
      * threads, inside GT1's 102. Clearing GT1 gives GT2's 280 back. */
