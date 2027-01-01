@@ -11621,8 +11621,12 @@ static V9X_D3D_SURFACE_HANDLE *v9x_d3d_held_set(V9X_D3D_HANDLES *table,
     return entry;
 }
 
-/* Retire a handle; a copy goes with it, and no texture record may still
- * name the copy. */
+/* Retire a handle; a copy goes with it, and no texture record or context may
+ * still name the copy. DestroySurface forgets a target by the runtime's own
+ * surface, which is never the copy: Half-Life 2: Episode Two retires a
+ * render-target texture while it is the target, and the next DrawPrimitives2
+ * read the target's address from the freed copy and faulted
+ * (docs\issues\2027-01-01-episode-two-dies-while-loading.md). */
 static void v9x_d3d_held_drop(V9X_D3D_HANDLES *table, const void *local,
                               DWORD handle)
 {
@@ -11636,6 +11640,7 @@ static void v9x_d3d_held_drop(V9X_D3D_HANDLES *table, const void *local,
     }
     held = entry->surface;
     v9x_d3d_textures_forget_surface((const V9X_DD_SURFACE_LCL *)held);
+    v9x_d3d_contexts_forget_surface((const V9X_DD_SURFACE_LCL *)held);
     (void)v9x_d3d_handles_drop(table, local, handle);
     (void)HeapFree(GetProcessHeap(), 0ul, held);
 }
