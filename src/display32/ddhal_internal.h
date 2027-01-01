@@ -1008,6 +1008,29 @@ int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address);
  * not usable. Marks the engine as having drawn, so the next idle wait
  * flushes. */
 int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset);
+/* The RS690's command processor, in engines/rs690_cp.c. settle: the CP off,
+ * a ring of ours finished and stopped, before validation writes the engine;
+ * zero for a CP that is somebody else's. start: the CP on, or left off for
+ * register writes; the engine is idle. While running, every engine write
+ * goes through put_writes (at most V9X_RS690_3D_WRITES) or put_draw, and
+ * kick gives them to the CP; those two answer zero when nothing was
+ * written. drain: finished and flushed, zero while busy; a timeout in it or
+ * in a put clears V9X_DD_ENGINE_VALID. desktop_gpu is the mapped frame
+ * buffer's GPU address. */
+int v9x_rs690_cp_settle(DWORD desktop_gpu);
+void v9x_rs690_cp_start(DWORD desktop_gpu);
+int v9x_rs690_cp_running(void);
+int v9x_rs690_cp_put_writes(const v9x_u32 *offsets, const v9x_u32 *values,
+                            DWORD count);
+int v9x_rs690_cp_put_draw(DWORD vf_cntl, const DWORD *vertices,
+                          const DWORD *uv1, DWORD vertex_count);
+void v9x_rs690_cp_kick(void);
+int v9x_rs690_cp_drain(int wait);
+/* The CP off when a Direct3D context ends, everything drained; the next
+ * draw starts it again. Nothing on another engine. In eng_rs690.c. */
+void v9x_rs690_cp_rest(void);
+/* The CP off, after a drain. */
+void v9x_rs690_cp_stop(void);
 /* The Radeon 9250's (RV280) legacy CRTC, in engines/rv280_scanout.c:
  * active only for ATI_RV280 or ATI_RV380 stamped with
  * V9X_DD_ENGINE_CAP_FLIP. Written

@@ -47,3 +47,10 @@ No game is known to show it.
 
 Evidence: dispbench `docs/results/w9qi5a83-hd4600-v9x`, runs `20261231-150345` (C3) and
 `-150313` (C2), the `.JNL` files.
+
+## 2027-01-01: it is not the test forgetting the projection
+
+Read in dispbench at `d0a299b`: every case of C3 sends its projection again before it draws
+(`db_projection`, `tools/db3d/db3d_case.c`). Only the sequences of C4 leave out what has not
+changed. Whether the runtime passes the same matrix on to the driver a second time was not
+checked.

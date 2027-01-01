@@ -248,6 +248,11 @@ $sources = @(
     # flips on its AVIVO controller D1.
     "src\display32\engines\eng_rs690.c",
     "src\display32\engines\rs690_scanout.c",
+    # Its command processor: Direct3D through a ring in video memory, the
+    # packets host-tested, the microcode from linux-firmware.
+    "src\display32\engines\rs690_cp.c",
+    "src\chipsets\ati\rs690\rs690_ring.c",
+    "src\chipsets\ati\rs690\rs690_cp_microcode.c",
     # The Cezanne's DCN 2.1 flips, and their host-tested arithmetic.
     "src\display32\engines\soc15_scanout.c",
     "src\chipsets\ati\soc15\dcn21_scanout.c",
