@@ -46,8 +46,11 @@
 #define v9x_d3d_ga102_target_written v9x_d3d_gf108_target_written
 #define v9x_ga102_3d_code v9x_gf108_3d_code
 #define v9x_ga102_3d_idle v9x_gf108_3d_idle
+#define v9x_ga102_3d_last v9x_gf108_3d_last
 #define v9x_ga102_3d_possible v9x_gf108_3d_possible
+#define v9x_ga102_3d_reached v9x_gf108_3d_reached
 #define v9x_ga102_3d_ready v9x_gf108_3d_ready
+#define v9x_ga102_3d_reports v9x_gf108_3d_reports
 #define v9x_ga102_3d_submit v9x_gf108_3d_submit
 #define v9x_ga102_3d_take v9x_gf108_3d_take
 #define v9x_ga102_attribute_bytes v9x_gf108_attribute_bytes

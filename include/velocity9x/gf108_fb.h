@@ -51,6 +51,9 @@
 #define V9X_GF108_REGION_CODE        0x00400000ul
 #define V9X_GF108_CODE_BYTES         0x00080000ul
 #define V9X_GF108_REGION_TABLES      0x00480000ul
+/* What Direct3D 9's queries are answered with; the tables are seven of
+ * 128 KiB. */
+#define V9X_GF108_REGION_REPORTS     0x00560000ul
 
 /* V9X_GF108_REGION_START, or 0 when less than the whole span is mapped or
  * the screen needs part of the region: then no engine. */

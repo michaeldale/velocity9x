@@ -607,6 +607,9 @@ int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
                         struct v9x_ga102_push *push, int settle);
 int v9x_gf108_3d_idle(void);
 volatile DWORD *v9x_gf108_3d_code(DWORD *address);
+DWORD v9x_gf108_3d_last(void);
+int v9x_gf108_3d_reached(DWORD number);
+volatile DWORD *v9x_gf108_3d_reports(DWORD *address);
 int v9x_gf108_copies_done(void);
 /* d3d\d3d_gf108.c, for eng_gf108.c and d3d_core.c, likewise. resolve
  * leaves its copies queued. */

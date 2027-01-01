@@ -6,7 +6,8 @@ param(
     # plain memory (tools\diag\gf108_channel_vxdtest.c).
     [switch]$VxdTest,
     # Also run the driver's engine module for this chip against the model of
-    # the card (tools\diag\gf108_engine_test.c).
+    # the card (tools\diag\gf108_engine_test.c), and DirectX 9's draws against
+    # the model of the shaders (gf108_draw9_test.c).
     [switch]$EngineTest
 )
 
@@ -159,6 +160,50 @@ if ($EngineTest) {
     & $testProgram
     if ($LASTEXITCODE -ne 0) {
         throw 'The engine test failed.'
+    }
+
+    # DirectX 9's draws by d3d_gf108.c, before a channel that is only memory
+    # (tools\diag\gf108_draw9_test.c).
+    $testProgram = Join-Path $outputDir 'gfdraw9.exe'
+    $testObjects = @()
+    foreach ($source in @('tools\diag\gf108_draw9_test.c',
+                          'tests\host\gf108_sh_sim.c',
+                          'src\display32\d3d\d3d_gf108_map.c',
+                          'src\display32\d3d\d3d_ffvs.c',
+                          'src\display32\d3d\d3d_vs11_sm.c',
+                          'src\display32\d3d\d3d_shader9.c',
+                          'src\display32\r3d\r3d_tnl.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr_lists.c',
+                          'src\chipsets\nvidia\gf108\gf108_gr_fw.c',
+                          'src\chipsets\nvidia\gf108\gf108_2d.c',
+                          'src\chipsets\nvidia\gf108\gf108_shader.c',
+                          'src\chipsets\nvidia\gf108\gf108_3d.c',
+                          'src\chipsets\nvidia\gf108\gf108_d3d.c',
+                          'src\chipsets\nvidia\gf108\gf108_ps11.c',
+                          'src\chipsets\nvidia\gf108\gf108_vs.c')) {
+        $object = Join-Path $outputDir ('draw9_' +
+            [IO.Path]::GetFileNameWithoutExtension($source) + '.obj')
+        & $compiler '-bt=nt' '-5r' '-ox' '-zq' '-wx' '-we' `
+            "-i=$(Join-Path $repoRoot 'include')" `
+            "-i=$(Join-Path $repoRoot 'src\display32')" `
+            "-i=$(Join-Path $repoRoot 'src\display32\d3d')" `
+            "-i=$(Join-Path $repoRoot 'src\display32\r3d')" `
+            "-i=$(Join-Path $repoRoot 'src')" `
+            "-i=$(Join-Path $repoRoot 'tests\host')" `
+            "-fo=$object" (Join-Path $repoRoot $source)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Open Watcom failed to compile $source for the draw test."
+        }
+        $testObjects += @('file', $object)
+    }
+    & $linker 'system' 'nt' 'option' 'quiet' 'name' $testProgram @testObjects
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Open Watcom failed to link the draw test.'
+    }
+    & $testProgram
+    if ($LASTEXITCODE -ne 0) {
+        throw 'The draw test failed.'
     }
 }
 

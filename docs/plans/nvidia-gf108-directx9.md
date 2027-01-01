@@ -1,8 +1,9 @@
 # GeForce GT 630 (GF108): DirectX 9
 
-Date: 2027-01-01. Status: **slice 1 is done, on the host**
-([record](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md)). Slice 2 needs no
-card either. The rest needs M-WR8B90 back: it has been offline since 2026-12-31
+Date: 2027-01-01. Status: **slices 1 and 2 are done, on the host**
+([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
+[draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest needs
+M-WR8B90 back: it has been offline since 2026-12-31
 while its owner reinstalls Windows, and may return under another ID.
 
 Follows [nvidia-gf108-gt630.md](nvidia-gf108-gt630.md), which is done and left DirectX 9
@@ -94,6 +95,10 @@ the overflow and leaving those out, with the count in hand.
 
 ### 2. The DirectX 9 draws, on the host
 
+**Done 2027-01-01, gate met**
+([record](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)): built and not
+offered. Whole draws run on the host with both programs in the model.
+
 - The blocks left out of `d3d_ga102.c` and `ga102_d3d.c`, on this chip's terms: textures
   and samplers bound by number, sixteen of them; constant buffers in whole 256 bytes.
 - Volume and mipmapped headers in the older layout.
@@ -106,7 +111,8 @@ Gate: run-checks green; the RTX 3080's objects the same as before, by disassembl
 
 ### 3. On the card: pixel shaders 2.0
 
-Claim 2.0 with blends, depth bias, samplers, sizes, stencil, volumes and points
+Set `V9X_D3D_GF108_DX9` to 1 in `d3d_gf108.c`; for this boot, take `draw_shader9_vs`,
+`query_mark` and the float formats out of its table. Claim 2.0 with blends, depth bias, samplers, sizes, stencil, volumes and points
 (`V9X_D3D_DX9_*` less PS30). Vertices on the processor for this boot, so that a fault has
 one place to be.
 
