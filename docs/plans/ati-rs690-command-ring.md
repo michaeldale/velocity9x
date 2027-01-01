@@ -4,7 +4,8 @@ Date: 2026-12-28. Status: **Phase 1 passed on the t5730's X1200 on 2026-12-28,
 read 2026-12-30: the ring works from video memory and sending costs less than a
 quarter. By Phase 2's rule, go on.** **Phase 3, the driver, runs on the same PC since
 2026-12-31: small triangles cost about half the CPU time, and no picture check
-changed. No game has been run on it.**
+changed. 3DMark 2001 SE goes from 543 to 687 there, by the owner's run of
+2027-01-01. No game has been run on it.**
 
 Asked for by the owner of the HP t5730 on
 [GitHub 94](../issues/2026-12-28-github-94-t5730-x1200-no-engine.md). The
@@ -143,7 +144,33 @@ A flush and a wait for the 3D engine follow every draw (`build_3d_finish`), and
 they are the first suspect; not measured. Clears are 9% slower, cause not looked
 for.
 
-**Not done.** No game or 3DMark: neither is on this PC now. A full-screen DOS box,
+**3DMark 2001 SE, 2027-01-01.** The owner installed DirectX 8.1 and ran it on this
+driver at the settings of the 543 run, 1024x768x16
+([GitHub 94](https://github.com/michaeldale/velocity9x/issues/94), posted 04:10 UTC).
+It finished with no freeze and, by their account, no artifacts or stripes: **687,
+from 543**, 26.5% more.
+
+| | Low detail | High detail |
+|---|---|---|
+| Car Chase, fps | 10.8 | 3.5 |
+| Dragothic, fps | 10.3 | 3.2 |
+| Lobby, fps | 17.9 | 8.2 |
+
+| | |
+|---|---|
+| Fill rate, single and multi-texture | 165.3 and 163.5 MTexels/s |
+| High polygon count, 1 and 8 lights | 0.8 and 0.6 MTriangles/s |
+| Vertex shader | 5.8 fps |
+| Point sprites | 0.3 MSprites/s |
+
+- One run each. The 543 was scored on `9b78a497e`, so the two builds differ by more
+  than the ring: the 64-byte texture starts of `4c50ac4ad` and what main had merged
+  by then are in the 687 as well.
+- The estimate above, about a quarter faster at best, was for the length of the
+  whole run, not for the score, so this does not test it.
+- No files came with it: the driver's counters after the run were not read.
+
+**Not done.** No game. A full-screen DOS box,
 a mode change while a 3D program runs, and two 3D programs at once were not tried.
 M-GB8KRE, the other X1200, is offline, and whether its BIOS turns PCI bus
 mastering on is not known; without it the ring test fails and the driver writes
