@@ -42,6 +42,7 @@ the two formats and a cube with a colour a face; `LockRect9` takes both formats.
 | t630, GCN 3 | 11 rows fail | 221 pass, boot 147 |
 | HD 5450, TeraScale 2 | 11 rows fail | 217 pass, boot 249 |
 | RTX 3080 | not run | passes, boot 157 |
+| i5-4570, HD 4600 | 10 of these rows fail | they pass, boot 728 |
 
 In the game the hand and the gun are lit and no draw is lost
 ([after](../probe/episode-one-2027-01-01/after.png)).

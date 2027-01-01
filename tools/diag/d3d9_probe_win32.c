@@ -7151,6 +7151,94 @@ static int d9_query9(D9_OBJECT *device)
 }
 
 /*
+ * Validate9: ValidateDevice under a pixel shader, which takes the texture
+ * stages' place: whatever they are left at, the draw is one pass. D3DX asks
+ * it of every technique of an effect, and F.E.A.R. draws no material whose
+ * technique is refused: its rooms were black (2027-01-01). Every operation
+ * in stage 0 beside every one in stage 1 (D3DTOP 1 to 26), with two more
+ * stages that modulate and textures in all four, then in none. How many of
+ * them are refused without a shader is only noted.
+ */
+#define DEV9_VALIDATE_DEVICE 70
+
+typedef HRESULT (WINAPI *d9_validate_fn)(D9_OBJECT *, DWORD *);
+
+static int d9_validate9(D9_OBJECT *device)
+{
+    d9_sampler_fn stage =
+        (d9_sampler_fn)device->vtbl[67 /* SetTextureStageState */];
+    d9_validate_fn validate =
+        (d9_validate_fn)device->vtbl[DEV9_VALIDATE_DEVICE];
+    D9_OBJECT *texture;
+    D9_OBJECT *shader = 0;
+    DWORD passes = 0ul;
+    DWORD round;
+    DWORD i;
+    char key[40];
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Validate9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "validate9");
+    ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &shader);
+    texture = d9_srgb_texture(device, D9_FMT_A8R8G8B8);
+    pass = shader != 0 && texture != 0;
+    for (i = 0ul; i < 4ul; ++i) {
+        stage(device, i, 1ul /* COLOROP */, 4ul /* MODULATE */);
+        stage(device, i, 2ul /* COLORARG1 */, 2ul /* TEXTURE */);
+        stage(device, i, 3ul /* COLORARG2 */, 1ul /* CURRENT */);
+    }
+    for (round = 0ul; round < 4ul; ++round) {
+        DWORD refused = 0ul;
+        DWORD first = 0ul;
+        DWORD first_hr = 0ul;
+        DWORD op;
+
+        for (i = 0ul; i < 4ul; ++i) {
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(
+                device, i, (round & 1ul) == 0ul ? texture : 0);
+        }
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
+            device, round < 2ul ? shader : 0);
+        for (op = 0ul; op < 26ul * 26ul; ++op) {
+            stage(device, 0ul, 1ul, op / 26ul + 1ul);
+            stage(device, 1ul, 1ul, op % 26ul + 1ul);
+            passes = 0ul;
+            hr = validate(device, &passes);
+            if (hr != 0 || passes != 1ul) {
+                if (refused++ == 0ul) {
+                    first = ((op / 26ul + 1ul) << 16) | (op % 26ul + 1ul);
+                    first_hr = (DWORD)hr;
+                }
+            }
+        }
+        wsprintfA(key, "Validate9%s%sRefused", round < 2ul ? "Shader"
+                                                           : "Stages",
+                  (round & 1ul) == 0ul ? "" : "Bare");
+        d9_hx(key, refused);
+        if (refused != 0ul) {
+            d9_hx("Validate9FirstOps", first);
+            d9_hx("Validate9FirstHr", first_hr);
+        }
+        if (round < 2ul && refused != 0ul) {
+            pass = 0;
+        }
+    }
+    for (i = 0ul; i < 4ul; ++i) {
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, i, 0);
+        stage(device, i, 1ul, i == 0ul ? 4ul : 1ul /* DISABLE */);
+    }
+    d9_release(texture);
+    d9_release(shader);
+    d9_line("Validate9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * FloatWide9: an A16B16G16R16F target of 1920 x 1080, what a game with
  * high dynamic range draws its frame in, 16 MB. Cleared to FF408020h, the
  * constant (2, 0.25, 0.5, 1) drawn over its top left 64 x 64, then a
@@ -12033,6 +12121,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_signed9(device) && pass;
     pass = d9_grey9(device) && pass;
     pass = d9_query9(device) && pass;
+    pass = d9_validate9(device) && pass;
     pass = d9_kill9(device) && pass;
 
     d9_line("Stage", "present");
