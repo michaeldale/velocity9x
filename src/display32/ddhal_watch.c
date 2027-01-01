@@ -82,6 +82,7 @@ typedef struct v9x_watch_local {
     char name[V9X_WATCH_NAME_BYTES];
     DWORD image;
     LPTOP_LEVEL_EXCEPTION_FILTER chained;
+    DWORD faulting;          /* the thread v9x_watch_filter is at work in */
     DWORD slot_count;
     DWORD slot_address[V9X_WATCH_SLOT_COUNT];
     DWORD slot_original[V9X_WATCH_SLOT_COUNT];
@@ -256,14 +257,25 @@ static int WINAPI v9x_watch_message_box(HWND owner, LPCSTR text,
 }
 
 /* The HAL's fault filter: the trace ring to V9XTRACE.INI, the fault into
- * the watch, then the program's own filter if it set one. */
+ * the watch, then the program's own filter if it set one.
+ *
+ * That filter may be gone: Need for Speed Porsche's was (M-VEYK4N,
+ * docs\issues\2027-01-01-crash-recorder-calls-a-dead-filter.md). The call
+ * then faults in here, Windows comes back with that fault, and so on until
+ * the stack is full, each round writing over the report of the first. So it
+ * is asked for before it is called, and a fault of the filter itself is not
+ * recorded: the first one is what the report is for. */
 static LONG WINAPI v9x_watch_filter(struct _EXCEPTION_POINTERS *exception)
 {
     V9X_WATCH *watch = v9x_watch_shared();
     V9X_WATCH_LOCAL *local = v9x_watch_find(GetCurrentProcessId());
     DWORD code = 0ul;
     DWORD address = 0ul;
+    LONG answer = EXCEPTION_CONTINUE_SEARCH;
 
+    if (local != 0 && local->faulting == GetCurrentThreadId()) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (exception != 0 && exception->ExceptionRecord != 0) {
         code = exception->ExceptionRecord->ExceptionCode;
         address = (DWORD)exception->ExceptionRecord->ExceptionAddress;
@@ -275,12 +287,20 @@ static LONG WINAPI v9x_watch_filter(struct _EXCEPTION_POINTERS *exception)
         watch->fault_module = v9x_watch_module_of(address);
         watch->fault_tick = GetTickCount();
     }
+    if (local != 0) {
+        local->faulting = GetCurrentThreadId();
+    }
     v9x_trace_flush_fault(code, address);
     v9x_trace_flush_context(exception != 0 ? exception->ContextRecord : 0);
-    if (local != 0 && local->chained != 0) {
-        return local->chained(exception);
+    if (local != 0) {
+        if (local->chained != 0 &&
+            !IsBadCodePtr((FARPROC)local->chained)) {
+            answer = local->chained(exception);
+        }
+        /* A filter may mend the fault and go on; the next one is new. */
+        local->faulting = 0ul;
     }
-    return EXCEPTION_CONTINUE_SEARCH;
+    return answer;
 }
 
 static LPTOP_LEVEL_EXCEPTION_FILTER WINAPI v9x_watch_set_filter(
@@ -439,6 +459,7 @@ void v9x_watch_attach(HINSTANCE instance)
     local->record = 0ul;
     local->attach_tick = GetTickCount();
     local->chained = 0;
+    local->faulting = 0ul;
     local->slot_count = 0ul;
     local->memory.dwLength = sizeof(local->memory);
     GlobalMemoryStatus(&local->memory);
