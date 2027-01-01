@@ -292,6 +292,12 @@ static void v9x_rdtsc_pair(DWORD *pair);
  * makes the engine read them. A few cycles; harmless where nothing is
  * write-combined.
  */
+/* DirectDraw's own mapping of the frame buffer (ddhal_alias.c): typed
+ * write-combining where the driver's is, before a program is given an
+ * address in it; and forgotten at DriverInit. */
+void v9x_alias_cover(DWORD direct_draw);
+void v9x_alias_new_session(void);
+
 static void v9x_wc_drain(void);
 #pragma aux v9x_wc_drain = 0xf0 0x83 0x0c 0x24 0x00 modify exact [];
 

@@ -24,6 +24,12 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
+  DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
+  textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200
+  times faster. Measured on an HD 4600 with test programs; no game timed. Other PCs of
+  the kind (Ivy Bridge, Sandy Bridge, GeForce GT 630) should gain too; none has been
+  tried ([record](docs/issues/2027-01-01-hd4600-dx9-dynamic-texture-writes-slow.md)).
 - **Games are offered every resolution the card has.** On cards with more than 32 display
   modes the driver left the rest out of the list DirectDraw games choose from, the large
   32-bit ones first: an HD 5450 offered only 640x480, 800x600 and 1024x768 in 32-bit
@@ -103,6 +109,10 @@ build identifier so exact guest-tested binaries remain traceable.
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
   Counts are exact in every case tested. Other cards have none yet
   ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: a texture without mipmaps is drawn as fast as one
+  with them.** A 256x256 one was 48 times slower in a speed test, and two at once 100
+  times. No game has been compared yet. The GeForce GT 630 has the same change, not run
+  ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
   `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
   starts now but still ends after about 50 seconds
