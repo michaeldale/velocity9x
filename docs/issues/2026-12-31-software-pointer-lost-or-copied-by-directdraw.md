@@ -1,6 +1,6 @@
 # The software pointer is wiped out, or copied along, by DirectDraw on the page shown
 
-Date: 2026-12-31. Status: open; both faults reproduced on the HP t630 at 8 and 16 bpp, no fix.
+Date: 2026-12-31. Status: fixed on Radeons with DCE 4 to 11 and on the Cezanne (DCN 2.1); open on every other card.
 Split off from [the pointer over flipped pages](2026-12-30-pointer-over-flipped-pages-square-and-missing.md),
 which is about programs that flip.
 
@@ -93,4 +93,8 @@ before: `PTRSUM` 77 of 77 at 32 and 16 bpp, 58 at 800x600x8, no release check ve
 | `PTRSUMC`, 1024x768x32 | 63 of 77; the other 14 are shapes that invert, over a pattern with 80h in it, which the chip inverts to a neighbouring shade |
 | `PTRCC`, 640x480x8, flips of 2 and 3 pages, copies from video and system memory, writes through Lock | 42,230 samples, each with the pointer as it stands still |
 
-Its owner was asked to play Anno 1602 and Lucky Luke; no answer yet.
+Its owner, the same day: "Yeesssssssss fixed. Anno works perfectly", and of Lucky Luke and other Infogrames
+games "The menu bug in 256colors is also fixed". Other windows, the Explorer's for one, still flicker while
+such a game runs in a window; the owner needs no fix. Probably Windows' one palette for all; not looked into.
+
+Still open for every card where the DIB Engine draws the pointer.

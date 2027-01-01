@@ -51,6 +51,11 @@ build identifier so exact guest-tested binaries remain traceable.
   colours, pointers that invert what is under them, such as the text bar, can look
   different from before. With a second monitor on, the pointer is drawn as before
   ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
+- **`ati` package, Ryzen with Radeon Vega (Cezanne): the chip draws the mouse pointer itself
+  too, in 256 colours as well.** Anno 1602's pointer no longer flickers and Lucky Luke's is
+  no longer repeated over its menu, by the owner of a 5900HX. In 256 colours, pointers that
+  invert what is under them are drawn as before
+  ([record](docs/issues/2026-12-31-software-pointer-lost-or-copied-by-directdraw.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): a speed-up of 1.14.0
   is turned off.** One HD 5450 stopped drawing anything 3D until a restart, in
   3DMark 2001 SE. With each draw sending all its settings to the card again it finished
