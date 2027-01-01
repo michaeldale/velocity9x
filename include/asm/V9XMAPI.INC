@@ -752,6 +752,20 @@ V9XMINI_FN_GA102_3D_MAP     EQU 0036h
 ; reader's to check. Only the nvidia family image implements it.
 V9XMINI_FN_GA102_PAGES      EQU 0037h
 
+; Readable memory in front of DirectDraw's own mapping of video memory, for a
+; program that reads just above a picture at offset 0
+; (docs\issues\2027-01-01-nfs-porsche-reads-above-the-back-buffer.md).
+;
+; DirectDraw makes that mapping in shared address space once the driver has
+; described its video memory, in the first free range that holds it. Called
+; before that, this puts 64 KiB of zeroed memory at the start of the range,
+; so that the mapping begins right behind it. Nothing promises that: where it
+; lands elsewhere, all is as it was without the call.
+;
+; In: nothing. Out: AX=1, EBX = the memory's linear address; AX=0 leaves EBX
+; zero. Called again it moves the memory, unless a mapping stands behind it.
+V9XMINI_FN_HEADROOM         EQU 0038h
+
 ; ATI Radeon X1200 IGP (RS690): map the 64 KiB register BAR (BAR2) for the
 ; 2D engine (Phase 3 of docs\plans\ati-rs690-x1200.md).
 ;

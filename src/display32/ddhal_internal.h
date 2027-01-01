@@ -416,6 +416,8 @@ void v9x_trace_enter(WORD id, DWORD detail);
 void v9x_trace_exit(WORD id, DWORD result);
 void v9x_trace_flush_fault(DWORD code, DWORD address);
 /* Registers, stack words and EBP frames of a fault, after the dump above. */
+/* A program's second and later faults, added below its first. */
+void v9x_trace_flush_later(DWORD code, DWORD address);
 void v9x_trace_flush_context(const CONTEXT *context);
 /* One key of an engine's own section appended to that dump: `name`, then
  * `index` in hex when `indexed`, then the value. */
@@ -454,6 +456,10 @@ void v9x_hsw_trace_hang(void);
 void v9x_watch_attach(HINSTANCE instance);
 void v9x_watch_detach(int terminating);
 void v9x_watch_note(void);
+/* ddhal_core.c: a program holds the full screen. */
+int v9x_present_is_exclusive(void);
+/* ddhal_window.c: the inside of a full screen Direct3D 9 window. */
+void v9x_window_frame_refresh(void);
 /* d3d_core.c: whether the HAL has been seen loaded in the calling process;
  * seen records that it is. */
 int v9x_d3d_program_hal_loaded(int seen);
@@ -607,6 +613,9 @@ int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
                         struct v9x_ga102_push *push, int settle);
 int v9x_gf108_3d_idle(void);
 volatile DWORD *v9x_gf108_3d_code(DWORD *address);
+DWORD v9x_gf108_3d_last(void);
+int v9x_gf108_3d_reached(DWORD number);
+volatile DWORD *v9x_gf108_3d_reports(DWORD *address);
 int v9x_gf108_copies_done(void);
 /* d3d\d3d_gf108.c, for eng_gf108.c and d3d_core.c, likewise. resolve
  * leaves its copies queued. */

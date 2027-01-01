@@ -480,6 +480,24 @@ void v9x_trace_flush_keys(const char *section, const V9X_TRACE_KEY *keys,
     CloseHandle(file);
 }
 
+void v9x_trace_flush_later(DWORD code, DWORD address)
+{
+    HANDLE file = v9x_debug_file(V9X_TRACE_PATH,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 OPEN_ALWAYS,
+                                 FILE_ATTRIBUTE_NORMAL |
+                                     FILE_FLAG_WRITE_THROUGH);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    SetFilePointer(file, 0l, 0, FILE_END);
+    v9x_file_text(file, "[Velocity9xLaterFault]\r\n");
+    v9x_fault_key(file, "FaultCode", 0ul, 0, code);
+    v9x_fault_key(file, "FaultAddress", 0ul, 0, address);
+    CloseHandle(file);
+}
+
 void v9x_trace_flush_context(const CONTEXT *context)
 {
     HANDLE file;
@@ -2533,6 +2551,11 @@ typedef struct v9x_ddhal_setexclusivemodedata {
     DWORD ddRVal;
     DWORD SetExclusiveMode;
 } V9X_DDHAL_SETEXCLUSIVEMODEDATA;
+
+int v9x_present_is_exclusive(void)
+{
+    return v9x_present_exclusive;
+}
 
 DWORD __stdcall V9xHalSetExclusiveMode(
     V9X_DDHAL_SETEXCLUSIVEMODEDATA *data)

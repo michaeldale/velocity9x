@@ -471,6 +471,22 @@ int gf108_sim_run(struct ga102_sim *sim, const v9x_u32 *words, v9x_u32 count,
     return stop(sim, "no exit");
 }
 
+/* No branches here, so each pixel runs by itself. */
+int gf108_sim_run_quad(struct ga102_sim quad[4], const v9x_u32 *words,
+                       v9x_u32 count, ga102_sim_texel_fn texel)
+{
+    v9x_u32 lane;
+
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        if (!gf108_sim_run(&quad[lane], words, count, texel)) {
+            quad[0].error = quad[lane].error;
+            quad[0].error_at = quad[lane].error_at;
+            return 0;
+        }
+    }
+    return 1;
+}
+
 v9x_u32 gf108_sh_hazard(const v9x_u32 *words, v9x_u32 count)
 {
     if (count < 2ul || (count & 1ul) != 0ul) {

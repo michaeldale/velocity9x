@@ -570,9 +570,22 @@ static void test_texture(void)
     sampler.mip = V9X_GA102_D3D_MIP_NEAREST;
     v9x_ga102_d3d_sampler_words(words, &sampler);
     CHECK(memcmp(words, samplers, sizeof(words)) == 0);
-    /* A plain filter goes back to the linear level. */
+    /* A plain filter reads the copy too, its top level alone: the linear
+     * one may be system memory, over the bus a texel at a time. */
     draw.texture.min_filter = V9X_R3D_FILTER_NEAREST;
-    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && headers[1] == 0x04200000ul);
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE && headers[1] == 0x09000000ul);
+    sampler.mip = V9X_GA102_D3D_MIP_NONE;
+    v9x_ga102_d3d_sampler_words(words, &sampler);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0 && samplers[2] == 0ul);
+    /* A copy of one level is sampled as the linear texture was, whatever
+     * the mip filter. */
+    texture[0].tiled_levels = 1ul;
+    want.levels = 1ul;
+    draw.texture.min_filter = V9X_R3D_FILTER_MIPNEAREST;
+    CHECK(map() == V9X_D3D_GA102_REFUSE_NONE);
+    CHECK(memcmp(words, samplers, sizeof(words)) == 0);
+    CHECK(v9x_ga102_d3d_header(words, &want));
+    CHECK(memcmp(words, headers, sizeof(words)) == 0);
 
     /* DXT comes from its copy or not at all. */
     texture[0].format = V9X_GA102_D3D_TEX_DXT1;

@@ -29,6 +29,16 @@ build identifier so exact guest-tested binaries remain traceable.
   up. AquaMark 3 on an HD 4600 goes from 26 to 29 frames a second, its terrain scene from
   12 to 19. No other card or game tried
   ([record](docs/issues/2027-01-01-aquamark3-terrain-destroy-scans.md)).
+- **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
+  the picture, and DirectDraw's own view of video memory had nothing there. Every package now
+  puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
+  the map that had always crashed. Cards other than Radeons have not been tried
+  ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
+- **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
+  Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
+  not change. Should help other full-screen DirectX 9 games that start in a window with a
+  title bar; none tried
+  ([record](docs/issues/2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)).
 - **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
   DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
   textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200
@@ -103,13 +113,21 @@ build identifier so exact guest-tested binaries remain traceable.
   Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
 - **DirectX 8 and 9, every card: a draw under a pixel shader is no longer called
   impossible for what the texture stages were left at.** Programs that ask first
-  (`ValidateDevice`) may leave such things out. It is likely what made F.E.A.R.'s rooms
-  black, which has not been checked in the game yet
+  (`ValidateDevice`) may leave such things out
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
+  lamps. The driver did not say it accepts dithering, and Direct3D then refused every
+  material the game checked with dithering on. Seen right on an RTX 3080, where the scene
+  after the briefing is still very slow; no other card tried
   ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
 - **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
   Counts are exact in every case tested. Other cards have none yet
   ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: a texture without mipmaps is drawn as fast as one
+  with them.** A 256x256 one was 48 times slower in a speed test, and two at once 100
+  times. No game has been compared yet. The GeForce GT 630 has the same change, not run
+  ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
   `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
   starts now but still ends after about 50 seconds

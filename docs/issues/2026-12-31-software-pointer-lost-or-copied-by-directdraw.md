@@ -61,3 +61,18 @@ picture by any of the 33 ways above. On the HD 5450 two photographs show it.
 Open: the Cezanne, whose owner reported both games. Its display engine (DCN 2.1) has other
 registers, and nothing has been tried on it. Every other card where the DIB Engine draws the pointer
 keeps both faults.
+
+## 2027-01-01: the Cezanne's display engine can do it too, by hand
+
+`DCNCUR` and `DCNCUR2` on M-VEYK4N, the driver not changed, every register put back:
+
+- **32 bpp: equal to GDI's drawing** in the middle and cut off at all four edges, by Linux's sequence as it
+  is (`hubp2_cursor_set_attributes`, `dpp2_set_cursor_attributes`), image lines of 64 pixels.
+- **256 colours: the pointer's colours go through the palette table**, a byte a channel. A pixel of value
+  `i i i` shows index `i` up to 64h at least; 80h shows 81h, C8h C9h, F9h FAh, and FFh runs off the
+  table's end and shows black. That fits a value read as `i / 255` in a table stepped in 256ths. So the image
+  has to hold palette indices, scaled by 255/256 or one less in the upper half. Neither was tried.
+- **Inverting is wrong in both depths**, and that may be the test's doing: it cleared
+  `CUR0_PIX_INV_MODE` (`CNVC_CUR0_CONTROL` bit 2), which the BIOS has set and Linux leaves alone.
+
+Not in the driver. Needed first: one more run with that bit kept and the values corrected.

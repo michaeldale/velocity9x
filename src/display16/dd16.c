@@ -300,6 +300,7 @@ extern WORD FAR PASCAL V9xDdSharedAlloc(void);
 extern void FAR PASCAL V9xDosClock(DWORD FAR *date_time);
 extern DWORD FAR PASCAL V9xDdSharedLinear(void);
 extern DWORD FAR PASCAL V9xHardwareBase(void);
+extern void FAR PASCAL V9xMiniHeadroom(void);
 
 typedef WORD (FAR PASCAL *V9X_SETINFO_FN)(V9X_DDHALINFO FAR *info,
                                           WORD reset);
@@ -878,6 +879,10 @@ static void v9x_dd_refresh_framebuffer(void)
                                     shared->fb.vram_bytes);
     }
 #endif
+    /* DirectDraw has not mapped it yet; no mapping for system memory. */
+    if (shared->fb.physical_base != 0ul) {
+        V9xMiniHeadroom();
+    }
     shared->fb.flags |= V9X_DD_FB_VALID;
 
     /* V9xHardwareEnable maps the complete 64-MiB ViRGE linear aperture.

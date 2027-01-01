@@ -143,6 +143,9 @@ unsigned int v9x_run_avivo_lut_tests(void);
 /* tests\host\test_flip_cursor.c: GDI's cursor taken from its CURSORSHAPE and
  * drawn into a flipped page. */
 unsigned int v9x_run_flip_cursor_tests(void);
+/* tests\host\test_window_fit.c: a full screen window whose inside is still
+ * that of one with a title bar. */
+unsigned int v9x_run_window_fit_tests(void);
 
 /* tests\host\test_shadow.c: the vbe screen shadow's rectangle arithmetic,
  * same convention. */
@@ -710,6 +713,10 @@ unsigned int v9x_run_ts_vs_tests(void);
 
 /* tests\host\test_ga102_ps20.c: and for the GA102, after both have. */
 unsigned int v9x_run_ga102_ps20_tests(void);
+/* tests\host\test_gf108_ps20.c: the same for the GT 630. */
+unsigned int v9x_run_gf108_ps20_tests(void);
+/* tests\host\test_gf108_tight.c: and with few registers. */
+unsigned int v9x_run_gf108_tight_tests(void);
 
 /* tests\host\test_ga102_vs.c: and vertex shaders, after test_ts_vs.c. */
 unsigned int v9x_run_ga102_vs_tests(void);
@@ -1839,6 +1846,7 @@ int main(int argc, char **argv)
     failures += v9x_run_texfmt_tests();
     failures += v9x_run_avivo_lut_tests();
     failures += v9x_run_flip_cursor_tests();
+    failures += v9x_run_window_fit_tests();
     failures += v9x_run_shadow_tests();
     failures += v9x_run_convert16_tests();
     failures += v9x_run_vbe_crtc_tests();
@@ -2033,6 +2041,8 @@ int main(int argc, char **argv)
     failures += v9x_run_ts_ps20_tests();
     failures += v9x_run_ts_vs_tests();
     failures += v9x_run_ga102_ps20_tests();
+    failures += v9x_run_gf108_ps20_tests();
+    failures += v9x_run_gf108_tight_tests();
     failures += v9x_run_ga102_vs_tests();
     failures += v9x_run_gf108_vs_tests();
     failures += v9x_run_gf108_clk_tests();

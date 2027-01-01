@@ -833,6 +833,10 @@ static int hold(const char *name, v9x_u32 fog, v9x_u32 unbound)
                                   &with);
     failures += v9x_ga102_check_ps20(name, &program, &constants, &quad,
                                      &result, &with);
+    failures += v9x_gf108_check_ps20(name, &program, &constants, &quad,
+                                     &result, &with);
+    failures += v9x_gf108_tight_check_ps20(name, &program, &constants,
+                                     &quad, &result, &with);
     return 1;
 }
 

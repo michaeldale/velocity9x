@@ -1,0 +1,3 @@
+/dead: DirectDrawCreate 00000000
+surface 00000000, the HAL is at B0400000
+filter 00660000, the fault will be near 00401098
