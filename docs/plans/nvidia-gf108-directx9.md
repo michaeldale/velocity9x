@@ -2,8 +2,8 @@
 
 Date: 2027-01-01. Status: **slices 1 and 2 are done, on the host**
 ([shaders](../decisions/2027-01-01-gf108-pixel-shaders-2-on-the-host.md),
-[draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest needs
-M-WR8B90 back: it has been offline since 2026-12-31
+[draws](../decisions/2027-01-01-gf108-directx9-draws-on-the-host.md)). The rest runs on
+M-5F8HGW, the same PC after a reinstall: it has been offline since 2026-12-31
 while its owner reinstalls Windows, and may return under another ID.
 
 Follows [nvidia-gf108-gt630.md](nvidia-gf108-gt630.md), which is done and left DirectX 9
@@ -64,6 +64,9 @@ Each ends in a gate. A gate that fails stops the plan there and is written up in
 `docs/decisions/`.
 
 ### 0. The card as it comes back
+
+**Done but for 3DMark, 2027-01-01**
+([record](../decisions/2027-01-01-gf108-baseline-under-directx-90c.md)): the PC is M-5F8HGW now.
 
 No driver change of ours in it. Needs the owner's word that DirectX 9.0c is installed;
 they install it, not we. `V9XD9` cannot run without it.
