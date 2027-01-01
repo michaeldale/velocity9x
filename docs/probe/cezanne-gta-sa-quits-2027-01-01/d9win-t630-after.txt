@@ -1,0 +1,29 @@
+desktop 1024 x 768 x 32
+format 23: 3 modes 640x480@0 800x600@0 1024x768@0
+format 22: 3 modes 640x480@0 800x600@0 1024x768@0
+style 90000000, 640 x 480: 00000000, window (0,0)-(640,480) client 640 x 480 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(640,480,32)
+    style now 94000000 ex 00000008, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 640 x 480
+style 90000000, 800 x 600: 00000000, window (0,0)-(800,600) client 800 x 600 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) display(800,600,32)
+    style now 94000000 ex 00000008, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 800 x 600
+style 90000000, 1024 x 768: 00000000, window (0,0)-(1024,768) client 1024 x 768 FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13)
+    style now 94000000 ex 00000008, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 1024 x 768
+style 90000000, 1280 x 1024: 8876086C, window (0,0)-(1024,768) client 1024 x 768 NOT FULL | pos(0,0 1024x768 14) size(1024,768) pos(0,0 0x0 13) pos(0,0 0x0 13)
+    style now 94000000 ex 00000000, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 1024 x 768
+style 00CF0000, 640 x 480: 00000000, window (0,0)-(640,480) client 640 x 480 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(640,480,32)
+    style now 14CF0000 ex 00000108, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 640 x 480
+style 00CF0000, 800 x 600: 00000000, window (0,0)-(800,600) client 800 x 600 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) display(800,600,32)
+    style now 14CF0000 ex 00000108, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 800 x 600
+style 00CF0000, 1024 x 768: 00000000, window (0,0)-(1024,768) client 1024 x 768 FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) pos(0,0 0x0 37) size(1024,768)
+    style now 14CF0000 ex 00000108, active is it: 1, foreground is it: 1, its thread is this: 1
+    after its messages: client 1024 x 768
+style 00CF0000, 1280 x 1024: 8876086C, window (0,0)-(1024,768) client 1016 x 741 NOT FULL | pos(0,0 1024x768 14) size(1016,741) pos(0,0 0x0 13) pos(0,0 0x0 13)
+    style now 14CF0000 ex 00000100, active is it: 1, foreground is it: 1, its thread is this: 1
+    after the style trick: style 14CF0000 window (0,0)-(1024,768) client 1024 x 768 | pos(0,0 0x0 37) size(1024,768)
+    after its messages: client 1024 x 768
+RESULT DONE

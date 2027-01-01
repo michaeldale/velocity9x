@@ -487,6 +487,8 @@ typedef char v9x_gf108_3d_fits[
     V9X_GF108_REGION_CODE + V9X_GF108_CODE_BYTES <=
         V9X_GF108_REGION_TABLES &&
     V9X_GF108_REGION_TABLES + V9X_GF108_TABLES * V9X_GF108_TABLE_BYTES <=
+        V9X_GF108_REGION_REPORTS &&
+    V9X_GF108_REGION_REPORTS + V9X_GA102_3D_REPORTS_BYTES <=
         V9X_GF108_REGION_BYTES ? 1 : -1];
 
 /* What the end of the card's memory is left for: its BIOS keeps PRAMIN in
@@ -1569,6 +1571,31 @@ int v9x_gf108_3d_submit(volatile DWORD *memory, DWORD address,
 int v9x_gf108_3d_idle(void)
 {
     return v9x_gf108_up == 0ul || v9x_gf108_drain(1);
+}
+
+DWORD v9x_gf108_3d_last(void)
+{
+    return v9x_gf108_serial;
+}
+
+/* Without waiting. A number this channel has not given out is an earlier
+ * one's and done: its count is lost, and a program that asks until it has it
+ * would never stop. */
+int v9x_gf108_3d_reached(DWORD number)
+{
+    if (v9x_gf108_up == 0ul ||
+        !v9x_ga102_stream_done(number, v9x_gf108_serial) ||
+        v9x_ga102_stream_done(number, v9x_gf108_done)) {
+        return 1;
+    }
+    v9x_gf108_done = v9x_gf108_serial - v9x_gf108_pending();
+    return v9x_ga102_stream_done(number, v9x_gf108_done);
+}
+
+volatile DWORD *v9x_gf108_3d_reports(DWORD *address)
+{
+    *address = V9X_GF108_REGION_START + V9X_GF108_REGION_REPORTS;
+    return v9x_gf108_region(V9X_GF108_REGION_REPORTS);
 }
 
 volatile DWORD *v9x_gf108_3d_code(DWORD *address)

@@ -1,0 +1,90 @@
+== 1024 x 768 x 32: set 0
+  before 0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+  image at 00300000 of the frame buffer, 000000F400300000 to the chip
+  grey 00 under an inverting pointer: sum 00000000 shows grey none near
+  grey 40 under an inverting pointer: sum 7CF07CF0 shows grey none near
+  grey 80 under an inverting pointer: sum 153D153D shows grey none near
+  grey C0 under an inverting pointer: sum 928D928D shows grey none near
+  grey FF under an inverting pointer: sum 0A4B0A4B shows grey none near
+  after  0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+== 640 x 480 x 8: set 0
+  before 0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+  image at 0005A000 of the frame buffer, 000000F40005A000 to the chip
+  index 00 is 000000
+  index 01 is 800000
+  index 02 is 008000
+  index 03 is 808000
+  index 04 is 000080
+  index 05 is 800080
+  index 06 is 008080
+  index 07 is C0C0C0
+  index 08 is C0DCC0
+  index 09 is A6CAF0
+  index 0A is 5F3F3F
+  index 0B is 7F3F3F
+  index 0C is 9F3F3F
+  index 0D is BF3F3F
+  index 0E is DF3F3F
+  index 0F is FF3F3F
+  index 64 is 3FFF5F
+  index 80 is 3F9F7F
+  index C8 is 7FFF9F
+  index F0 is 3FDFBF
+  index F1 is 5FDFBF
+  index F2 is 7FDFBF
+  index F3 is 9FDFBF
+  index F4 is BFDFBF
+  index F5 is DFDFBF
+  index F6 is FFFBF0
+  index F7 is A0A0A4
+  index F8 is 808080
+  index F9 is FF0000
+  index FA is 00FF00
+  index FB is FFFF00
+  index FC is 0000FF
+  index FD is FF00FF
+  index FE is 00FFFF
+  index FF is FFFFFF
+  back 00, pointer 00000000: sum 00000000 shows index 00 04 FC
+  back 00, pointer 00FFFFFF: sum 00000000 shows index 00 04 FC
+  back 00, pointer 00FF0000: sum 00000000 shows index 00 04 FC
+  back 00, pointer 0000FF00: sum 00000000 shows index 00 04 FC
+  back 00, pointer 000000FF: sum 00000000 shows index 00 04 FC
+  back 00, pointer 00010101: sum 0000AC3A shows index 01 05
+  back 00, pointer 00070707: sum 4AE94AE9 shows index 07
+  back 00, pointer 000F0F0F: sum 82C529B5 shows index 0F 40 71 A2 D3
+  back 00, pointer 00646464: sum 29B582C5 shows index 33 64 95 C6
+  back 00, pointer 00808080: sum FEC8D77D shows index 1F 50 81 B2 E3
+  back 00, pointer 00C8C8C8: sum 29B5FEC8 shows index 36 67 98 C9
+  back 00, pointer 00F9F9F9: sum 29B50000 shows index FA FE
+  back 00, pointer 00640000: sum 000082C5 shows index none
+  back 00, pointer 00006400: sum 29B50000 shows index FA FE
+  back 00, pointer 00000064: sum 00000000 shows index 00 04 FC
+  back 00, pointer 80000000: sum 00000000 shows index 00 04 FC
+  back 00, pointer 80FFFFFF: sum 00000000 shows index 00 04 FC
+  back 00, pointer 80FF0000: sum 00000000 shows index 00 04 FC
+  back 00, pointer 800000FF: sum 00000000 shows index 00 04 FC
+  back 00, pointer 800F0F0F: sum 00000000 shows index 00 04 FC
+  back 07, pointer 00000000: sum 495B495B shows index 00 04 FC
+  back 07, pointer 00FFFFFF: sum 495B495B shows index 00 04 FC
+  back 07, pointer 00FF0000: sum 495B495B shows index 00 04 FC
+  back 07, pointer 0000FF00: sum 495B495B shows index 00 04 FC
+  back 07, pointer 000000FF: sum 495B495B shows index 00 04 FC
+  back 07, pointer 00010101: sum 495BE561 shows index 01 05
+  back 07, pointer 00070707: sum 03B203B2 shows index 07
+  back 07, pointer 000F0F0F: sum CB9E60EE shows index 0F 40 71 A2 D3
+  back 07, pointer 00646464: sum 60EECB9E shows index 33 64 95 C6
+  back 07, pointer 00808080: sum B7939E26 shows index 1F 50 81 B2 E3
+  back 07, pointer 00C8C8C8: sum 60EEB793 shows index 36 67 98 C9
+  back 07, pointer 00F9F9F9: sum 60EE495B shows index FA FE
+  back 07, pointer 00640000: sum 495BCB9E shows index none
+  back 07, pointer 00006400: sum 60EE495B shows index FA FE
+  back 07, pointer 00000064: sum 495B495B shows index 00 04 FC
+  back 07, pointer 80000000: sum 03B203B2 shows index 07
+  back 07, pointer 80FFFFFF: sum 495B495B shows index 00 04 FC
+  back 07, pointer 80FF0000: sum 03B2495B shows index none
+  back 07, pointer 800000FF: sum 03B203B2 shows index 07
+  back 07, pointer 800F0F0F: sum 495B495B shows index 00 04 FC
+  after  0ECE0=01000000 10680=00000084 0EC78=00000000 0ECE4=00000000 0ECE8=00000000 0ECEC=00000000 0ECF0=00000000 0ECF4=00000000 0ECFC=00000000 1068C=00003C00 140A8=00000000 140AC=00000000 140B0=00000000 140B4=00000000 140A0=00000000 13404=00000000 power 00000020 00000001
+0 equal, 0 not
+RESULT DONE

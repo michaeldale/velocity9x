@@ -449,6 +449,54 @@ static void test_stream(DWORD count)
     test_random(20ul);
 }
 
+/* Queries: their memory is the region's own and survives drawing, and a
+ * number is done when the channel is, or when it is an earlier channel's. */
+static void test_reports(void)
+{
+    v9x_u32 words[32];
+    struct v9x_ga102_push push;
+    volatile DWORD *reports;
+    volatile DWORD *memory;
+    DWORD address;
+    DWORD index;
+    DWORD last;
+    DWORD generation;
+
+    CHECK(v9x_gf108_3d_ready(&generation) == 1);
+    reports = v9x_gf108_3d_reports(&address);
+    CHECK(reports == v9x_gf108_region(address - V9X_GF108_REGION_START));
+    CHECK(address + V9X_GA102_3D_REPORTS_BYTES <= V9X_GF108_MAP_BYTES &&
+          (address & 15ul) == 0ul);
+    for (index = 0ul; index < V9X_GA102_3D_REPORTS_BYTES / 4ul; ++index) {
+        reports[index] = index ^ 0x5a5a5a5aul;
+    }
+    test_random(50ul);
+    EnterCriticalSection(&card);
+    CHECK(v9x_gf108_3d_take(4096ul, &memory, &address) == 1);
+    v9x_ga102_push_init(&push, words, 32ul);
+    /* settle: the model knows the host's release, not the class's. */
+    CHECK(v9x_gf108_3d_submit(memory, address, &push, 1) == 1);
+    last = v9x_gf108_3d_last();
+    CHECK(last == v9x_gf108_serial);
+    CHECK(v9x_gf108_3d_reached(last) == 0);
+    LeaveCriticalSection(&card);
+    CHECK(v9x_gf108_3d_idle() == 1);
+    CHECK(v9x_gf108_3d_reached(last) == 1);
+    /* More than this channel has counted. */
+    CHECK(v9x_gf108_3d_reached(last + 1000ul) == 1);
+    /* The tables made again, as after a mode set, leave it alone too. */
+    v9x_hal->engine.flags &= ~V9X_DD_ENGINE_STATUS_VALIDATED;
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, V9X_GF108_GR_UNITS);
+    v9x_gf108_write32(V9X_GF108_PMC_ENABLE, ALL_UNITS);
+    test_random(20ul);
+    for (index = 0ul; index < V9X_GA102_3D_REPORTS_BYTES / 4ul; ++index) {
+        if (reports[index] != (index ^ 0x5a5a5a5aul)) {
+            CHECK(!"a report written over");
+            break;
+        }
+    }
+}
+
 /* The tables past the first 64 MiB: each address in a piece to itself, with
  * its kind; the rest to nothing. */
 static void test_tables(void)
@@ -632,6 +680,7 @@ int main(void)
     test_lost_copies();
     test_tables();
     test_stream(3000ul);
+    test_reports();
     test_restarts();
     test_stream(200ul);
     test_failures();

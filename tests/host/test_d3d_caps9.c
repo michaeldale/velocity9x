@@ -127,7 +127,8 @@ static void value_tests(void)
     CHECK(tail.MaxVertexShader30InstructionSlots == 512ul);
     CHECK(tail.VertexTextureFilterCaps == 0x01000100ul);
     CHECK(tail.DevCaps2 == 0x41ul);
-    CHECK((tail.DeclTypes & 0x30ful) == 0x30ful);
+    /* The list's six and USHORT2N and 4N; not UDEC3 and DEC3N (C0h). */
+    CHECK(tail.DeclTypes == 0x33ful);
     CHECK(tail.PS20NumTemps == 0ul && tail.PS20NumInstructionSlots == 0ul);
 
     /* PS 3.0 (slice 5f7): ps_3_0's own limits, the PS 3.0 list's

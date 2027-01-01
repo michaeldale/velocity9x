@@ -1,0 +1,17 @@
+desktop 1024 x 768 x 32, pointer control 03000101 converter 00000095 address 000000F400300000 size 00400040 scale 00003C00
+text at (512,384): pointer D58DE4FB drawn 859AB4EC without E3ECD29A DIFFERENT
+text at (2,100): pointer 16915E31 drawn 38ED704D without E3ECD29A DIFFERENT
+text at (1019,120): pointer F78BC6FD drawn FF88CEFE without E3ECD29A DIFFERENT
+text at (130,762): pointer C595AB04 drawn 2FF3AB04 without E3ECD29A DIFFERENT
+cross at (2,100): pointer 5BB58CA4 drawn 6C3F8CA4 without E3ECD29A DIFFERENT
+cross at (1019,120): pointer 77F54683 drawn AEB49FC2 without E3ECD29A DIFFERENT
+cross at (130,762): pointer 754879BB drawn 5C5EBACB without E3ECD29A DIFFERENT
+inverting at (512,384): pointer 4CECB4B9 drawn 53349FAA without E3ECD29A DIFFERENT
+inverting at (2,100): pointer D3A10BA8 drawn 6920E78F without E3ECD29A DIFFERENT
+inverting at (100,1): pointer 6E685A97 drawn 85E5BA68 without E3ECD29A DIFFERENT
+inverting at (0,0): pointer 9DFA0E22 drawn 778A195B without E3ECD29A DIFFERENT
+inverting at (1019,120): pointer 89B583A8 drawn 74A87110 without E3ECD29A DIFFERENT
+inverting at (130,762): pointer CCC0FE72 drawn 487813D0 without E3ECD29A DIFFERENT
+inverting at (1023,767): pointer 19C1E85A drawn 4519E85A without E3ECD29A DIFFERENT
+63 of 77 places right, 0 without a pointer, control now 03000100
+RESULT DONE

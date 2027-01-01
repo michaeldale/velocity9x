@@ -5080,6 +5080,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             data->ddrval = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.context_creates;
             v9x_trace_exit(V9X_TRACE_D3D_CTXCREATE, data->ddrval);
+            v9x_window_frame_refresh();
             return V9X_DDHAL_DRIVER_HANDLED;
         }
     }
@@ -11622,8 +11623,12 @@ static V9X_D3D_SURFACE_HANDLE *v9x_d3d_held_set(V9X_D3D_HANDLES *table,
     return entry;
 }
 
-/* Retire a handle; a copy goes with it, and no texture record may still
- * name the copy. */
+/* Retire a handle; a copy goes with it, and no texture record or context may
+ * still name the copy. DestroySurface forgets a target by the runtime's own
+ * surface, which is never the copy: Half-Life 2: Episode Two retires a
+ * render-target texture while it is the target, and the next DrawPrimitives2
+ * read the target's address from the freed copy and faulted
+ * (docs\issues\2027-01-01-episode-two-dies-while-loading.md). */
 static void v9x_d3d_held_drop(V9X_D3D_HANDLES *table, const void *local,
                               DWORD handle)
 {
@@ -11637,6 +11642,7 @@ static void v9x_d3d_held_drop(V9X_D3D_HANDLES *table, const void *local,
     }
     held = entry->surface;
     v9x_d3d_textures_forget_surface((const V9X_DD_SURFACE_LCL *)held);
+    v9x_d3d_contexts_forget_surface((const V9X_DD_SURFACE_LCL *)held);
     (void)v9x_d3d_handles_drop(table, local, handle);
     (void)HeapFree(GetProcessHeap(), 0ul, held);
 }
@@ -20187,6 +20193,113 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
     return 1;
 }
 
+/* A D3DCOLOR as a pixel of an RGB surface; 0 for a surface of any other
+ * format. */
+static int v9x_d3d_ddi9_fill_pixel(const V9X_DD_SURFACE_LCL *surface,
+                                   DWORD color, DWORD *pixel)
+{
+    /* A surface of the mode's format has none of its own. */
+    const V9X_DDPIXELFORMAT *pf =
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul
+            ? &surface->lpGbl->ddpfSurface
+            : &v9x_hal->info.vmiData.ddpfDisplay;
+    DWORD format = (pf->dwFlags & V9X_DDPF_D3DFORMAT) != 0ul
+        ? pf->dwFourCC
+        : v9x_d3d_caps8_format_of(pf->dwFlags, pf->dwRGBBitCount,
+                                  pf->dwRBitMask, pf->dwGBitMask,
+                                  pf->dwBBitMask, pf->dwRGBAlphaBitMask);
+
+    switch (format) {
+    case V9X_D3DFMT_A8R8G8B8:
+    case V9X_D3DFMT_X8R8G8B8:
+        *pixel = color;
+        return 1;
+    case V9X_D3DFMT_R5G6B5:
+        *pixel = ((color >> 8) & 0xf800ul) | ((color >> 5) & 0x07e0ul) |
+                 ((color >> 3) & 0x001ful);
+        return 1;
+    case V9X_D3DFMT_A1R5G5B5:
+    case V9X_D3DFMT_X1R5G5B5:
+        *pixel = ((color >> 16) & 0x8000ul) | ((color >> 9) & 0x7c00ul) |
+                 ((color >> 6) & 0x03e0ul) | ((color >> 3) & 0x001ful);
+        return 1;
+    case V9X_D3DFMT_A4R4G4B4:
+        *pixel = ((color >> 16) & 0xf000ul) | ((color >> 12) & 0x0f00ul) |
+                 ((color >> 8) & 0x00f0ul) | ((color >> 4) & 0x000ful);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * DDI 9's COLORFILL (D3DHAL_DP2COLORFILL, 24 bytes: surface handle, RECTL,
+ * D3DCOLOR): ColorFill, into a plain surface in video memory or a render
+ * target. Handed back it cost the device as an unparsed BLT did: everything
+ * V9XD9 drew after one was black (the VMware guest, 2027-01-01). By the CPU,
+ * with the same care as the copy above, since v9x_hal_color_fill takes its
+ * pixel size from the mode and these surfaces have their own. 0, with nothing
+ * filled, for a surface that is not RGB.
+ */
+#define V9X_D3D_DDI9_FILL_DWORDS 6ul
+
+static int v9x_d3d_ddi9_fill(V9X_D3D_CONTEXT *context, const DWORD *words,
+                             v9x_u32 count)
+{
+    V9X_D3D_DDI9_BLT_SIDE to;
+    DWORD side[V9X_D3D_DDI9_FILL_DWORDS];
+    DWORD bytes;
+    DWORD pixel;
+    v9x_u32 pass;
+    v9x_u32 i;
+    DWORD k;
+
+    /* Every entry checked first, as the copy's are. */
+    for (pass = 0ul; pass < 2ul; ++pass) {
+        for (i = 0ul; i < count; ++i) {
+            const DWORD *e = words + i * V9X_D3D_DDI9_FILL_DWORDS;
+            long x;
+            long y;
+
+            for (k = 0ul; k < 5ul; ++k) {
+                side[k] = e[k];
+            }
+            side[5] = 0ul;      /* its level: a fill has none */
+            /* As a source, a back buffer's handle finds the page being
+             * drawn: that is the one to fill. */
+            if (!v9x_d3d_ddi9_blt_side(context, side, 1, &to, &bytes) ||
+                !v9x_d3d_ddi9_fill_pixel(to.surface, e[5], &pixel) ||
+                (bytes != 2ul && bytes != 4ul)) {
+                v9x_d3d_ddi7_log("dx9-fill-no", e[0], e[5], i, 0ul);
+                return 0;
+            }
+            if (pass == 0ul) {
+                continue;
+            }
+            v9x_d3d_surface_access(to.surface, 1);
+            v9x_d3d_surface_written(to.surface);
+            (void)v9x_render_drain(1);
+            v9x_d3d_cpu_access(to.surface);
+            for (y = to.top; y < to.bottom; ++y) {
+                BYTE *row = (BYTE *)to.surface->lpGbl->fpVidMem +
+                            y * to.surface->lpGbl->lPitch;
+
+                for (x = to.left; x < to.right; ++x) {
+                    if (bytes == 2ul) {
+                        ((WORD *)row)[x] = (WORD)pixel;
+                    } else {
+                        ((DWORD *)row)[x] = pixel;
+                    }
+                }
+            }
+        }
+        if (pass == 0ul) {
+            v9x_d3d_dp2_draw_run();
+        }
+    }
+    return 1;
+}
+
 /* ---- Direct3D 9's queries (d3d_query.h). ---- */
 
 /* CREATEQUERY's and ISSUEQUERY's two words a record, DELETEQUERY's one. What
@@ -20525,8 +20638,10 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         return 1;
 
     case V9X_DP2OP_BLT:
+    case V9X_DP2OP_SURFACEBLT:
         /* StretchRect: arrives, and refused it lost the device
-         * (v9x_d3d_ddi9_blt). */
+         * (v9x_d3d_ddi9_blt). UpdateSurface's record is laid out as BLT's,
+         * its source in system memory, which the CPU copies. */
         if (bytes == count * V9X_D3D_DDI9_BLT_DWORDS * 4ul &&
             v9x_d3d_ddi9_blt(context, words, count)) {
             return 1;
@@ -20534,12 +20649,17 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         v9x_d3d_dp2_draw_run();
         return 0;
 
-    case V9X_DP2OP_SURFACEBLT:
     case V9X_DP2OP_COLORFILL:
+        if (bytes == count * V9X_D3D_DDI9_FILL_DWORDS * 4ul &&
+            v9x_d3d_ddi9_fill(context, words, count)) {
+            return 1;
+        }
+        v9x_d3d_dp2_draw_run();
+        return 0;
+
     case V9X_DP2OP_GENERATEMIPSUBLEVELS:
-        /* UpdateSurface, ColorFill and mip generation are not claimed
-         * (spec question 4): back to the runtime's parser, as DDI 8's
-         * VOLUMEBLT is. */
+        /* Mip generation is not claimed (spec question 4): back to the
+         * runtime's parser, as DDI 8's VOLUMEBLT is. */
         v9x_d3d_dp2_draw_run();
         return 0;
 
@@ -22028,6 +22148,7 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 tail->VS20StaticFlowControlDepth = V9X_D3D_CAPS9_VS20_STATIC;
                 tail->MaxVShaderInstructionsExecuted =
                     V9X_D3D_CAPS9_VS20_EXECUTED;
+                tail->DeclTypes |= V9X_D3D_CAPS9_DECLTYPES;
             }
         }
         for (at = 0ul; at < copy; ++at) {

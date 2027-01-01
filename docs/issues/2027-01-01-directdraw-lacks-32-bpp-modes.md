@@ -43,4 +43,11 @@ the HD 5450. `run-checks` passed.
 Not tried: a game, any other family's card, and the owner's PC. Some old programs keep modes in
 a list of fixed length, and up to 64 may be too many for one; none is known.
 
+## On the reporter's PC (2027-01-01)
+
+M-VEYK4N, `DDENUM`: before, on `07b61abbe`, Windows had 42 modes and DirectDraw 32, with 3 at 32 bpp; the 10
+missing were all at 32 bpp, 1280x720 to 2560x1440. With `ae7dc24f5` DirectDraw has all 42, 13 at 32 bpp. That
+confirms the cause. The release checks pass there but for the known `/bpp16` run. The
+owner has not yet said whether the games list them.
+
 Files: [`../probe/directdraw-mode-list-2027-01-01/`](../probe/directdraw-mode-list-2027-01-01/).

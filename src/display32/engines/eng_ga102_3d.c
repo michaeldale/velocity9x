@@ -278,37 +278,52 @@ int v9x_ga102_3d_possible(void)
 /* Reads of about 1 us each, as eng_ga102.c's. */
 #define V9X_GA102_3D_SPINS       3000000ul
 #define V9X_GA102_3D_REG_SPINS   200000ul
-/* In the work area, past what the start uses (ga102_start.h): the window's
- * 32 tables of small pages, and the programs. */
+/* In the work area, past what the start uses (ga102_start.h): the
+ * programs, and where pixel counts are written. */
 #define V9X_GA102_3D_CODE        0x00d00000ul
-#define V9X_GA102_3D_TABLES      0x00d80000ul
-#define V9X_GA102_3D_LARGE       0x00200000ul
-/* Past those tables, 32 pages. */
 #define V9X_GA102_3D_REPORTS     0x00dc0000ul
+#define V9X_GA102_3D_LARGE       0x00200000ul
+/* Behind the work area, where only the CPU and the page walk go: the
+ * directories after the first, 512 MiB each, and the window's tables of
+ * small pages. Offsets from the work area, as its parts have. */
+#define V9X_GA102_3D_DIRECTORY   0x20000000ul
+#define V9X_GA102_3D_DIRECTORIES 0x00e00000ul
+#define V9X_GA102_3D_MORE        2ul
+#define V9X_GA102_3D_TABLES \
+    (V9X_GA102_3D_DIRECTORIES + V9X_GA102_3D_MORE * V9X_GA102_SMALL_PAGE)
+/* A directory's own entry, in the one above: 8 bytes, address >> 4 and the
+ * target, video memory (ga102_chan.c, V9X_GA102_PDE_VRAM). */
+#define V9X_GA102_3D_ENTRY_VIDEO 0x00000002ul
 typedef char v9x_ga102_3d_assert_reports[
-    (V9X_GA102_3D_TABLES + 32ul * V9X_GA102_SMALL_PAGE <=
-         V9X_GA102_3D_REPORTS &&
+    (V9X_GA102_3D_CODE + V9X_GA102_3D_CODE_BYTES <= V9X_GA102_3D_REPORTS &&
      V9X_GA102_3D_REPORTS + V9X_GA102_3D_REPORTS_BYTES <=
-         V9X_GA102_3D_WORK_BYTES) ? 1 : -1];
-/* Nothing over anything else, all in the one directory of 512 MiB
- * (ga102_chan.h), and nothing at address 0. */
+         V9X_GA102_3D_WORK_BYTES &&
+     V9X_GA102_3D_DIRECTORIES >= V9X_GA102_3D_WORK_BYTES &&
+     V9X_GA102_3D_WORK + V9X_GA102_3D_TABLES +
+         V9X_GA102_VM_BLOCK_BYTES / V9X_GA102_3D_LARGE *
+         V9X_GA102_SMALL_TABLE_BYTES <=
+         V9X_GA102_3D_MEMORY + V9X_GA102_3D_MAPPED_BYTES) ? 1 : -1];
+/* Nothing over anything else. The first directory has the work area and the
+ * slots, the second the window, the third the pool, which is video memory of
+ * the same address, as the slots are: past the tables above too. */
 typedef char v9x_ga102_3d_assert_map[
-    (V9X_GA102_VM_WINDOW != 0ul &&
+    (V9X_GA102_VM_WINDOW == V9X_GA102_3D_DIRECTORY &&
      V9X_GA102_MAP_BYTES <= V9X_GA102_VM_WINDOW_BYTES &&
      V9X_GA102_VM_WINDOW + V9X_GA102_VM_BLOCK_BYTES <=
          V9X_GA102_VM_SCREEN &&
      V9X_GA102_VM_SCREEN + V9X_GA102_VM_SCREEN_BYTES ==
          V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES &&
-     V9X_GA102_VM_WINDOW + V9X_GA102_VM_WINDOW_BYTES <=
-         V9X_GA102_3D_MEMORY &&
-     V9X_GA102_3D_MEMORY + V9X_GA102_3D_MEMORY_BYTES <= V9X_GA102_VM_POOL &&
-     V9X_GA102_VM_POOL + V9X_GA102_VM_POOL_BYTES <= V9X_GA102_VM_ZETA16 &&
+     V9X_GA102_VM_WINDOW_BYTES <= V9X_GA102_3D_DIRECTORY &&
+     V9X_GA102_VM_POOL == 2ul * V9X_GA102_3D_DIRECTORY &&
+     V9X_GA102_VM_POOL_BYTES <= V9X_GA102_3D_DIRECTORY &&
+     V9X_GA102_3D_MEMORY + V9X_GA102_3D_MAPPED_BYTES <=
+         V9X_GA102_VM_ZETA16 &&
      V9X_GA102_VM_ZETA16 + V9X_GA102_VM_SLOTS * V9X_GA102_VM_ZETA16_BYTES <=
          V9X_GA102_VM_COLOUR &&
      V9X_GA102_VM_COLOUR + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
          V9X_GA102_VM_ZETA &&
      V9X_GA102_VM_ZETA + V9X_GA102_VM_SLOTS * V9X_GA102_VM_SLOT_BYTES <=
-         0x20000000ul) ? 1 : -1];
+         V9X_GA102_3D_DIRECTORY) ? 1 : -1];
 /* The mini-VDD's page list has room for a whole block. */
 typedef char v9x_ga102_3d_assert_pages[
     V9X_GA102_PAGES + V9X_GA102_VM_BLOCK_BYTES / V9X_GA102_SMALL_PAGE * 4ul <=
@@ -537,11 +552,38 @@ static int v9x_ga102_3d_flush(void)
 
 static void v9x_ga102_3d_page(DWORD address, const v9x_u32 *words)
 {
-    volatile DWORD *entry = v9x_ga102_3d_work(V9X_GA102_PD0_ENTRY(address));
+    DWORD at = V9X_GA102_PD0_ENTRY(address);
+    volatile DWORD *entry;
     DWORD index;
 
+    if (address >= V9X_GA102_3D_DIRECTORY) {
+        at = at - V9X_GA102_PD0 + V9X_GA102_3D_DIRECTORIES +
+             (address / V9X_GA102_3D_DIRECTORY - 1ul) * V9X_GA102_SMALL_PAGE;
+    }
+    entry = v9x_ga102_3d_work(at);
     for (index = 0ul; index < 4ul; ++index) {
         entry[index] = words[index];
+    }
+}
+
+/* The directories after the first, empty, and named in the one above them.
+ * The start (ga102_chan.c) made the first alone. The channel is idle. */
+static void v9x_ga102_3d_directories(void)
+{
+    volatile DWORD *more = v9x_ga102_3d_work(V9X_GA102_3D_DIRECTORIES);
+    volatile DWORD *above;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_GA102_3D_MORE * V9X_GA102_SMALL_PAGE / 4ul;
+         ++index) {
+        more[index] = 0ul;
+    }
+    for (index = 0ul; index < V9X_GA102_3D_MORE; ++index) {
+        above = v9x_ga102_3d_work(V9X_GA102_PD1 + (index + 1ul) * 8ul);
+        above[0] = ((V9X_GA102_3D_WORK + V9X_GA102_3D_DIRECTORIES +
+                     index * V9X_GA102_SMALL_PAGE) >> 4) |
+                   V9X_GA102_3D_ENTRY_VIDEO;
+        above[1] = 0ul;
     }
 }
 
@@ -657,6 +699,7 @@ static int v9x_ga102_3d_attach(void)
     if (!v9x_ga102_3d_wait(number)) {
         return 0;
     }
+    v9x_ga102_3d_directories();
     v9x_ga102_3d_tiled(V9X_GA102_VM_POOL, V9X_GA102_VM_POOL_BYTES,
                        V9X_GA102_KIND_GENERIC);
     v9x_ga102_3d_tiled(V9X_GA102_VM_COLOUR,

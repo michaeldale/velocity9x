@@ -1,5 +1,5 @@
 /*
- * NVIDIA GF108 (GeForce GT 630) Direct3D 7 and 8: d3d_ga102.c compiled for
+ * NVIDIA GF108 (GeForce GT 630) Direct3D: d3d_ga102.c compiled for
  * the Fermi 3D class (include\velocity9x\gf108_d3d.h), on the channel
  * eng_gf108.c keeps. What this chip's build has of its own is here: the
  * memory the tiled surfaces lie in, and what it offers. Phase 5 of docs\
@@ -7,7 +7,11 @@
  *
  * DirectX 7's and 8's vertices are transformed on the chip, by gf108_vs.c's
  * programs; a DirectX 6 program does its own.
+ *
+ * DirectX 9 is here whole but for pixel shaders 3.0 (docs\plans\nvidia-
+ * gf108-directx9.md): their programs need more registers than this chip has.
  */
+
 #include "velocity9x/gf108_d3d.h"
 #include "velocity9x/gf108_fb.h"
 #include "d3d_internal.h"
@@ -36,13 +40,15 @@
 
 #define V9X_D3D_GA102_ENGINE_TYPE    V9X_DD_ENGINE_TYPE_GF100
 
-/* The GeForce 210's (d3d_nv50.c), whose Direct3D is as old, with the
- * shared module's own target and doubled modulation. */
+#define V9X_D3D_GA102_TABLE          v9x_d3d_engine_gf108
+#define V9X_D3D_GA102_TABLE_LIMITS   v9x_d3d_ga102_limits
+
+/* As the RTX 3080 has it (d3d_ga102.c), less pixel shaders 3.0. */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     16ul,           /* target_bits_per_pixel */
     32704ul,        /* target_pitch_max */
-    32ul,           /* target_pitch_align: what the 2D class reads */
-    2048ul,         /* target_dimension_max: what a slot holds */
+    32ul,           /* target_pitch_align */
+    2048ul,         /* target_dimension_max */
     1ul,            /* texture_size_min */
     4096ul,         /* texture_size_max */
     8192.0f,        /* coordinate_limit */
@@ -61,20 +67,28 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ga102_limits = {
     1ul,            /* guard_band_ddi6 */
     1ul,            /* dxt_textures */
     V9X_D3D_MODULATE2X_ONE | V9X_D3D_MODULATE2X_TWO, /* modulate2x */
-    0ul,            /* bump_luminance */
+    0ul,            /* bump_luminance: none, as the RTX 3080 */
     0ul,            /* batch_triangles */
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
     8ul,            /* stencil_bits */
-    0ul,            /* dx9_features */
+    /* dx9_features: everything but pixel shaders 3.0. */
+    (V9X_D3D_DX9_PS30_LIST & ~V9X_D3D_DX9_PS30) | V9X_D3D_DX9_CLIP_PLANES,
     1ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
-    0ul,            /* depth32_shift: the stencil is the top byte */
+    1ul,            /* luminance16 */
+    0ul,            /* depth32_shift: S8Z24, the stencil the top byte */
     1ul,            /* color_input */
     0ul,            /* specular_fog_program */
     0ul,            /* cube_textures_off */
     0ul,            /* pool_targets */
-    1ul             /* flip_waits_itself: draws go to a tiled copy */
+    1ul,            /* flip_waits_itself: draws go to a tiled copy */
+    1ul,            /* float_textures */
+    1ul,            /* float_targets */
+    0ul,            /* float_four_channel */
+    0ul,            /* max_anisotropy */
+    0ul,            /* fog_per_pixel */
+    1ul,            /* srgb */
+    V9X_D3D_GREY_ALL /* grey_textures */
 };
 
 #include "d3d_ga102.c"

@@ -248,7 +248,8 @@ phases: a person's look, games at 1440x900, a full-screen DOS box.
 
 ## Not planned
 
-DirectX 9 on this card (the PC has the 8.1 runtime), compute, video
+DirectX 9 on this card (the PC has the 8.1 runtime; since 2027-01-01 it has
+[a plan of its own](nvidia-gf108-directx9.md)), compute, video
 decoding, other Fermi chips until this one works, memory clock changes.
 
 ## Sources

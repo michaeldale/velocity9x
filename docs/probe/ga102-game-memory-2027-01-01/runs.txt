@@ -1,0 +1,47 @@
+M-Y594FB, GeForce RTX 3080, 2027-01-01. From V9XTRACE /snapshot pairs:
+FlipHandled and TexturePlaced over DumpUptimeMs. vsync as the owner has it.
+
+Hitman: Blood Money, profile menu, 1280x1024x32
+
+  decltypes-1 (boot 176), 2 samples
+    2.4 frames/s, 140 textures placed a frame, pool 9 MiB
+    2.1 frames/s, 160 a frame
+  bigmem-2 (boot 177)
+    8.6 frames/s, 0 textures placed, pool 35 MiB, fault 0x00000000
+    8.7 frames/s, 1 textures placed, pool 35 MiB, fault 0x00000000
+    8.6 frames/s, 1 textures placed, pool 35 MiB, fault 0x00000000
+
+Hitman: Blood Money, profile menu, 1920x1080x32 (the desktop's own mode)
+
+  decltypes-1 (boot 176)
+    3.0, 2.3, 2.1 frames/s, 92 to 144 textures placed a frame
+
+F.E.A.R., +runworld Worlds\Release\Intro, control room, pause menu, 1024x768
+
+  decltypes-1 (boot 178)
+    3.0 frames/s, 8,436 textures placed, 196.2 a frame, pool 23 MiB
+    2.9 frames/s, 18,153 textures placed, 199.5 a frame, pool 17 MiB
+    2.8 frames/s, 22,512 textures placed, 202.8 a frame, pool 20 MiB
+  bigmem-2 (boot 177)
+    45.4 frames/s, 0 textures placed, pool 61 MiB, fault 0x00000000
+    45.8 frames/s, 0 textures placed, pool 61 MiB, fault 0x00000000
+    45.9 frames/s, 0 textures placed, pool 61 MiB, fault 0x00000000
+    46.2 frames/s, 0 textures placed, pool 61 MiB, fault 0x00000000
+
+F.E.A.R., the same start, opening film to the briefing, 1024x768, bigmem-2
+
+    56.5 frames/s, 74 textures placed, pool 49 MiB
+    61.6 frames/s, 120 textures placed, pool 91 MiB
+    91.7 frames/s, 186 textures placed, pool 74 MiB
+    116.9 frames/s, 23 textures placed, pool 87 MiB
+    62.8 frames/s, 97 textures placed, pool 58 MiB
+    40.4 frames/s, 0 textures placed, pool 58 MiB
+    22.7 frames/s, 11,370 textures placed over 66 s, pool 72 MiB
+
+F.E.A.R., the same start, 1920x1080 (the desktop's own mode), bigmem-2
+
+    55.8 frames/s, 16 textures placed, pool 30 MiB
+    23.9 frames/s, 52 textures placed, pool 39 MiB
+    28.0 frames/s, 381 textures placed, pool 38 MiB
+    2.4 frames/s, 7,680 textures placed, 130.2 a frame, pool 30 MiB
+    26.8 frames/s, 1,989 textures placed, 2.8 a frame, pool 33 MiB

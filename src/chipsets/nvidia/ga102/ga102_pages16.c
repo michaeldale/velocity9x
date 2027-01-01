@@ -48,9 +48,9 @@ extern unsigned short __far __pascal V9xMiniPatCover(
 extern unsigned long v9x_dd_heap_start;
 extern unsigned short v9x_map_pages_hi;
 
-/* The mapping at 128 MiB, V9X_GA102_3D_MEMORY_BYTES (ga102_start.h, whose
+/* The mapping at 128 MiB, V9X_GA102_3D_MAPPED_BYTES (ga102_start.h, whose
  * structures are too large for this side). */
-#define V9X_GA102_WINDOW_BYTES    0x01000000ul
+#define V9X_GA102_WINDOW_BYTES    0x01100000ul
 
 /* The 3D memory already covered: every DirectDraw open asks again. */
 static unsigned long v9x_ga102_window_covered;

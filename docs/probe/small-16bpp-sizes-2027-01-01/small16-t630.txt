@@ -1,0 +1,8 @@
+640 x 480 x 16: set 00000000, line 1280, green 07E0; white as 640x480, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+512 x 384 x 16: set 00000000, line 1280, green 07E0; white as 640x480, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+400 x 300 x 16: set 00000000, line 1280, green 07E0; white as 640x480, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+640 x 400 x 16: set 00000000, line 1280, green 07E0; white as 640x480, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+320 x 240 x 16: set 00000000, line 1280, green 07E0; white DIFFERENT, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+320 x 200 x 16: set 00000000, line 1280, green 07E0; white DIFFERENT, black as 640x480, corners seen 1 1 1 1, right of it nothing, below it nothing
+2 wrong
+RESULT DONE

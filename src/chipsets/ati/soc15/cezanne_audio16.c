@@ -120,6 +120,10 @@ static void v9x_dcn21_audio_after_mode_set(void)
     v9x_dcn21_outcome = v9x_dcn21_text;
 }
 
+/* ati_gamma16.c. */
+extern void V9X_LEAF_FAR v9x_ati_small_after_mode_set(
+    const V9X_HW16_DEVICE *device);
+
 /* The ati family's after_mode_set: the Cezanne row here, every other row
  * to the DCE4 hook, which picks its own rows. */
 void V9X_LEAF_FAR v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device)
@@ -127,10 +131,12 @@ void V9X_LEAF_FAR v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device)
     if (device != 0 && device->vendor_id == V9X_CEZANNE_VENDOR &&
         device->device_id == V9X_CEZANNE_DEVICE) {
         v9x_cezanne_palette_mode_set();
+        v9x_ati_small_after_mode_set(device);
         v9x_dcn21_audio_after_mode_set();
         return;
     }
     v9x_eg_audio_after_mode_set(device);
+    v9x_ati_small_after_mode_set(device);
     /* Nothing but where the BIOS is patched for a 4K monitor. */
     (void)v9x_dce_fit_after_mode_set(device);
 }

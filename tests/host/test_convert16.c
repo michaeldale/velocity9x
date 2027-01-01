@@ -211,6 +211,11 @@ static void test_the_block_is_a_quarter_of_ram(void)
             0x04000000ul);
     CVCHECK(v9x_convert_block_limit(0x08000000ul, 0x04000000ul) ==
             0x02000000ul);
+    /* The RTX 3080's 256 MiB, from 1 GiB of RAM up. */
+    CVCHECK(v9x_convert_block_limit(0x40000000ul, 0x10000000ul) ==
+            0x10000000ul);
+    CVCHECK(v9x_convert_block_limit(0x20000000ul, 0x10000000ul) ==
+            0x08000000ul);
     /* A size nobody could read is taken for a small machine's. */
     CVCHECK(v9x_convert_block_limit(0ul, most) == 0x00400000ul);
     CVCHECK(v9x_convert_block_bytes(640ul * 480ul, 0x00400000ul, 1u) ==

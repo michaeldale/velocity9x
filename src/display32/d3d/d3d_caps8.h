@@ -57,6 +57,9 @@
 #define V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET 0x00000100ul
 #define V9X_D3DFORMAT_OP_DISPLAYMODE              0x00000400ul
 #define V9X_D3DFORMAT_OP_3DACCELERATION           0x00000800ul
+/* DirectX 9's: without it d3d9.dll makes no offscreen plain surface of the
+ * format, in system memory either. The DDI 9 headers' value. */
+#define V9X_D3DFORMAT_OP_OFFSCREENPLAIN           0x00004000ul
 #define V9X_D3DFORMAT_OP_SRGBREAD                 0x00008000ul
 #define V9X_D3DFORMAT_OP_SRGBWRITE                0x00100000ul
 
@@ -70,6 +73,14 @@
  * Texture caps: DX8's MIPMAP where the filters name any mip filter.
  * Raster: DX8 has no ROP2, XOR, SUBPIXEL, SUBPIXELX, STIPPLE, the
  * antialias sort bits or TRANSLUCENTSORTINDEPENDENT.
+ * DITHER is claimed for every engine, dithering or not. The DirectX 9
+ * runtime refuses ValidateDevice with E_FAIL, before the driver is asked,
+ * while D3DRS_DITHERENABLE is on and the bit is missing (the code of
+ * d3d9.dll 4.09.00.0904). D3DX validates each technique of an effect that
+ * way, and F.E.A.R., which leaves the state on, then has nothing to draw
+ * its walls with. The state asks for a better picture on a 16-bit target
+ * and changes nothing on a 32-bit one, so what an engine that ignores it
+ * draws is the undithered picture it drew before.
  * Misc: DX8 has no MASKPLANES or CONFORMANT.
  */
 v9x_u32 v9x_d3d_caps8_filter(v9x_u32 dx7);
@@ -106,8 +117,9 @@ void v9x_d3d_caps8_srgb(V9X_D3D_FORMAT8 *list, v9x_u32 count);
  * formats for depth16_bits (16: D16) and depth32_bits (24: D24X8, and
  * D24S8 too with stencil_bits 8), each with the colour depth free, as the
  * DDI 7 description already allows any pairing. One entry per format, its
- * operations merged. Writes at most room entries; returns how many there
- * are.
+ * operations merged. The RGB formats, those v9x_d3d_caps8_format_of names,
+ * are offscreen plain surfaces too. Writes at most room entries; returns how
+ * many there are.
  */
 v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
                               v9x_u32 renders, v9x_u32 depth16_bits,

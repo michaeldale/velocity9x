@@ -24,6 +24,26 @@ build identifier so exact guest-tested binaries remain traceable.
   should get them too; none has been tried. Ryzens with Radeon Vega (Cezanne) get the same
   six sizes in another way, measured on a 5900HX; no game tried on it yet
   ([record](docs/issues/2026-12-31-no-256-colours-on-newer-radeons.md)).
+- **Need for Speed Porsche no longer crashes during races.** It reads a few pixels just above
+  the picture, and DirectDraw's own view of video memory had nothing there. Every package now
+  puts memory in front of it. On a Ryzen with Radeon Vega (Cezanne) its owner raced twice on
+  the map that had always crashed. Cards other than Radeons have not been tried
+  ([record](docs/issues/2027-01-01-nfs-porsche-reads-above-the-back-buffer.md)).
+- **`ati` package, 3DCIF games: strips of rectangles and quadrangles are drawn, and games that
+  ask ATI's way are told the colour layout.** Formula 1's menu is made of such strips and
+  stayed empty; its full-screen pictures had wrong colours. Both are right now, by the
+  owner of a Ryzen with Radeon Vega
+  ([record](docs/issues/2026-10-16-3dcif-games-on-a-testers-rage-pro.md)).
+- **`ati` package, Radeon HD 5000 to HD 8000, the HP t630 and Ryzen with Radeon Vega (Cezanne):
+  small 16-bit sizes.** 320x200, 320x240, 400x300, 512x384 and 640x400 are offered where the card's
+  BIOS has none. Assault Rigs for 3D Rage needs 400x300 for its menus and ended in a black
+  screen; it runs on a t630 now. On an HD 5450 such a picture has a black border
+  ([record](docs/issues/2027-01-01-assault-rigs-needs-400x300.md)).
+- **GTA San Andreas starts at the desktop's own resolution.** It quit there, and only there:
+  Direct3D 9 leaves the game's window with the wrong inner size when the resolution does
+  not change. Should help other full-screen DirectX 9 games that start in a window with a
+  title bar; none tried
+  ([record](docs/issues/2027-01-01-cezanne-gta-sa-quits-at-the-desktops-size.md)).
 - **PCs where the driver speeds up video memory page by page, the HD 4600 among them:
   DirectX 8 and 9 games load textures faster.** DirectX 8 texture uploads and DirectX 9
   textures that a game rewrites went to the card at 33 to 66 MB/s, and now go 40 to 200
@@ -41,6 +61,11 @@ build identifier so exact guest-tested binaries remain traceable.
   colours, pointers that invert what is under them, such as the text bar, can look
   different from before. With a second monitor on, the pointer is drawn as before
   ([record](docs/decisions/2027-01-01-dce-hardware-cursor.md)).
+- **`ati` package, Ryzen with Radeon Vega (Cezanne): the chip draws the mouse pointer itself
+  too, in 256 colours as well.** Anno 1602's pointer no longer flickers and Lucky Luke's is
+  no longer repeated over its menu, by the owner of a 5900HX. In 256 colours, pointers that
+  invert what is under them are drawn as before
+  ([record](docs/issues/2026-12-31-software-pointer-lost-or-copied-by-directdraw.md)).
 - **`ati` package, Radeon HD 5000 to HD 7000 (not GCN or Trinity): a speed-up of 1.14.0
   is turned off.** One HD 5450 stopped drawing anything 3D until a restart, in
   3DMark 2001 SE. With each draw sending all its settings to the card again it finished
@@ -62,6 +87,10 @@ build identifier so exact guest-tested binaries remain traceable.
   The Quake 3 demo draws right too, at 44 fps in 800x600
   ([Direct3D](docs/decisions/2026-12-31-gf108-direct3d.md),
   [OpenGL, Glide and vertices](docs/decisions/2026-12-31-gf108-opengl-glide-and-vertices.md)).
+- **`nvidia` package, GeForce GT 630 (GF108): DirectX 9 with pixel and vertex shaders 2.0
+  runs on the card**, with float textures, clip planes and occlusion queries. Shaders 3.0
+  are not offered. Our tests pass on the card; no DirectX 9 game has been tried yet.
+  DirectX 8 shaders that use five or six textures no longer get black for the last two.
 - **`nvidia` package, GeForce GT 630 (GF108): the 3D core runs at its rated clock.** The
   card starts at half of it, and the driver now takes the level its own BIOS lists for
   full 3D work, 810 MHz core and 1,620 MHz shader at 1.08 V. 3DMark 2001 SE goes from 5002
@@ -98,17 +127,51 @@ build identifier so exact guest-tested binaries remain traceable.
   Radeons as well ([record](docs/issues/2027-01-01-episode-one-black-models.md)).
 - **DirectX 8 and 9, every card: a draw under a pixel shader is no longer called
   impossible for what the texture stages were left at.** Programs that ask first
-  (`ValidateDevice`) may leave such things out. It is likely what made F.E.A.R.'s rooms
-  black, which has not been checked in the game yet
+  (`ValidateDevice`) may leave such things out
   ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **DirectX 8 and 9, every card: a program that throws away the texture it is drawing into
+  no longer crashes.** Half-Life 2: Episode Two stopped at its loading screen for it, on
+  some starts and not on others. Measured on an RTX 3080
+  ([record](docs/issues/2027-01-01-episode-two-dies-while-loading.md)).
+- **DirectX 9, every card: a program can take a screenshot the usual way.** The surface
+  `GetFrontBufferData` copies into was refused. `ColorFill` and `UpdateSurface` work too,
+  where they did nothing and could stop a program's drawing. Measured in VMware only
+  ([record](docs/issues/2027-01-01-dx9-screenshot-surface-refused.md)).
+- **DirectX 8 and 9, every card: F.E.A.R. draws its rooms.** They were black but for the
+  lamps. The driver did not say it accepts dithering, and Direct3D then refused every
+  material the game checked with dithering on. Seen right on an RTX 3080; no other card tried
+  ([record](docs/issues/2027-01-01-fear-black-rooms.md)).
+- **`nvidia` package, GeForce RTX 3080: full-screen games get up to 256 MiB for textures
+  and pictures, from 64**, at most a quarter of the PC's memory. Games that needed more
+  loaded their textures again in every frame. A F.E.A.R. scene at 1024x768 goes from 3 to
+  46 frames a second and Hitman: Blood Money's menu at 1280x1024 from 2 to 8.6. At the
+  desktop's own resolution the limit is still 94 MiB, and F.E.A.R. can still be very slow
+  there ([record](docs/issues/2027-01-01-rtx3080-games-reload-textures-every-frame.md)).
 - **`nvidia` package, GeForce RTX 3080: Direct3D 9's occlusion and event queries.**
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
   Counts are exact in every case tested. Other cards have none yet
   ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: a texture without mipmaps is drawn as fast as one
+  with them.** A 256x256 one was 48 times slower in a speed test, and two at once 100
+  times. No game has been compared yet. The GeForce GT 630 has the same change, not run
+  ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
-  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
-  starts now but still ends after about 50 seconds
+  `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them
   ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md)).
+- **DirectX 9 on the GeForce RTX 3080 and on Radeons from the HD 5000 on: vertices with
+  small whole numbers, normalised bytes and shorts, and 16-bit floats.** Hitman: Blood Money
+  crashed after its films for want of them, and its films were black for want of `ColorFill`.
+  It reaches its menu and first scene now, slowly. Run on the RTX 3080 only
+  ([record](docs/issues/2027-01-01-blood-money-quits-no-l8.md#the-second-end-ubyte4)).
+- **`ati` package, Radeon X1200 (RS690): Direct3D goes to the chip through a command
+  ring**, for a quarter of the processor time a triangle took. 3DMark 2001 SE gives 687
+  on an HP t5730, from 543, one run each by its owner; part of the gain is from other
+  changes since. No game has been run
+  ([record](docs/plans/ati-rs690-command-ring.md)).
+- **Every package: a crash report names a program's first fault.** The driver's recorder
+  could call an exception handler of the program's that was gone, and then recorded its
+  own faults over the real one
+  ([record](docs/issues/2027-01-01-crash-recorder-calls-a-dead-filter.md)).
 - **Every package with Glide: Mortal Kombat 4 is no longer black.** Three Glide calls for
   triangles that run off the screen drew nothing. Run on the RTX 3080 only
   ([record](docs/issues/2026-12-31-glide-clipped-triangles-not-drawn.md)).

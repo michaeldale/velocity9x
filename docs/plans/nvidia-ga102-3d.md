@@ -247,10 +247,10 @@ Michael started it on 2026-12-28. The design:
 - **One window for DirectDraw's surfaces** in the graphics channel's page
   table, 112 MiB since 2026-12-30 (64 from boot 52, 16 before). In the mode
   Windows started in it is video memory. In the copied modes, whose surfaces
-  are in system memory, it is that memory, up to 64 MiB, page by page; the
-  mini-VDD gives the page numbers.
+  are in system memory, it is that memory, up to 256 MiB (64 until
+  2027-01-01), page by page; the mini-VDD gives the page numbers.
 - **Textures** without mipmaps are read where they lie. Mipmapped and DXT
-  ones are copied to tiled chains in a 64 MiB pool.
+  ones are copied to tiled chains in a 256 MiB pool (64 until 2027-01-01).
 - **Commands, vertices, constants and tables** go through a 2 MiB area in
   eight segments, each with a fence, so a draw does not wait for the last.
 - **The chip is offered only when it can draw**: NVIDIA's files are there and
@@ -258,13 +258,13 @@ Michael started it on 2026-12-28. The design:
 
 | Address, as the channel sees it | What |
 |---|---|
-| 01000000h, 112 MiB | DirectDraw's surfaces: video memory, or system memory in its first 64 |
-| 07000000h, 16 MiB | the screen, beside system memory only |
 | 08200000h, 14 MiB | the work area of Step 4 |
-| 09000000h, 64 MiB | tiled textures |
 | 0D000000h, 8 x 6 MiB | 16-bit Z slots |
 | 10000000h, 8 x 16 MiB | colour slots |
 | 18000000h, 8 x 16 MiB | 32-bit Z slots |
+| 20000000h, 272 MiB | DirectDraw's surfaces: video memory, or system memory in its first 256 |
+| 30000000h, 16 MiB | the screen, beside system memory only |
+| 40000000h, 256 MiB | tiled textures |
 
 Gate: `V9XD32`'s rows, 3DMark 99 or 2000, and one game.
 

@@ -117,6 +117,10 @@ $sources = @(
     # GDI's cursor drawn into the pages a full-screen program flips
     # (tests\host\test_flip_cursor.c).
     "src\common\flip_cursor.c",
+    # A Direct3D 9 window left with its frame's inside
+    # (tests\host\test_window_fit.c), and the part that asks Windows.
+    "src\common\window_fit.c",
+    "src\display32\ddhal_window.c",
     "src\common\startup_logo.c",
     "src\display32\ddhal_core.c",
     # The Win16 mutex measurement: resolves _ConfirmWin16Lock through the

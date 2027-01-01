@@ -1,0 +1,3 @@
+DirectDraw: 00000000, 42 modes: 16 at 8 bpp, 13 at 16, 13 at 32
+Windows: 42 modes, DirectDraw lacks 0
+RESULT DONE

@@ -163,6 +163,21 @@ v9x_u32 v9x_cif_prim_triangles(v9x_u32 prim, v9x_u32 form, v9x_u32 count)
         return (count / V9X_CIF_QUAD_VERTICES) * V9X_CIF_QUAD_TRIANGLES;
     }
 
+    /*
+     * A strip of quadrangles or rectangles: each two vertices after the
+     * first two add one. ATI's guide gives no vertex order. Formula 1's own
+     * code does: wherever it was read, four vertices go top left, top right,
+     * bottom left, bottom right, so they are drawn as the triangle strip
+     * they also are (docs\issues\2026-10-16-3dcif-games-on-a-testers-
+     * rage-pro.md). No title with a longer one is known.
+     */
+    if ((prim == V9X_C3D_EPRIM_QUAD || prim == V9X_C3D_EPRIM_RECT) &&
+        form == V9X_CIF_FORM_STRIP) {
+        return count >= V9X_CIF_QUAD_VERTICES
+                   ? (count / 2ul - 1ul) * V9X_CIF_QUAD_TRIANGLES
+                   : 0ul;
+    }
+
     /* Lines: a list takes vertex pairs, a strip is a polyline. Each line
      * is drawn as two triangles (v9x_cif_line_widen). */
     if (prim == V9X_C3D_EPRIM_LINE) {
@@ -194,7 +209,7 @@ v9x_u32 v9x_cif_prim_vertex(v9x_u32 prim, v9x_u32 form, v9x_u32 triangle,
         }
         return first;
     }
-    if (prim == V9X_C3D_EPRIM_QUAD) {
+    if (prim == V9X_C3D_EPRIM_QUAD && form == V9X_CIF_FORM_LIST) {
         /* The fan 0-1-2, 0-2-3 of quadrangle triangle / 2. */
         first = (triangle / V9X_CIF_QUAD_TRIANGLES) * V9X_CIF_QUAD_VERTICES;
         if (corner == 0ul) {

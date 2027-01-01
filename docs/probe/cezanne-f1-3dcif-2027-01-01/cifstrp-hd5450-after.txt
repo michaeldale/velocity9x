@@ -1,0 +1,11 @@
+mode and pages 00000000
+Five6Five (none)
+Init 0
+Five6Five 1
+context 006571B4
+lock 00000000 at 826F1000, pitch 1280, green mask 07E0
+triangle strip           corners F020 07C0 003E F7DE: 0 holes, 0 outside, 0 unlike the triangle strip
+quadrangle strip         corners F020 07C0 003E F7DE: 0 holes, 0 outside, 0 unlike the triangle strip
+rectangle strip          corners F020 07C0 003E F7DE: 0 holes, 0 outside, 0 unlike the triangle strip
+quadrangle strip of six  corners F020 07C0 003E F7DE: 0 holes, 0 outside, 0 unlike the triangle strip
+RESULT DONE

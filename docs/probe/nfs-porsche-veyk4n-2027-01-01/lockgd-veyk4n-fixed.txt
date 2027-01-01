@@ -1,0 +1,32 @@
+== Exited 0
+frame buffer E8D37000, 247463936 bytes; heap E9037000-F7936FFF; depth buffer 00000000
+-- after 0 flips
+front                  flags 811: at E8D37000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+front                  flags 011: at E8D37000, frame buffer +00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+back 1                 flags 811: at 83625000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83625000+FD00000
+back 1                 flags 011: at E9037000, frame buffer +00300000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+back 2                 flags 811: at 83925000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83925000+FA00000
+back 2                 flags 011: at E9337000, frame buffer +00600000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+depth                  flags 811: at 83C25000, NOT the frame buffer, first pixel 00008080; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83C25000+F700000
+depth                  flags 011: at E9637000, frame buffer +00900000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+-- after 1 flips
+front                  flags 811: at E9037000, frame buffer +00300000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+back 1                 flags 811: at 83925000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83925000+FA00000
+back 2                 flags 811: at 83325000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83325000+10000000
+-- after 2 flips
+front                  flags 811: at E9337000, frame buffer +00600000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 00000000+0
+back 1                 flags 811: at 83325000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83325000+10000000
+back 2                 flags 811: at 83625000, NOT the frame buffer, first pixel 00000000; row -1 ok, row -2 ok, -10000h ok, past the end ok; region 83625000+FD00000
+0 locks fault above the picture
+view of the first page at 83325000; before it: 83324000+1000 state 1000 protect 4 allocation 83315000
+  the view itself: allocation 83325000 protect 4
+  -1000: base 83324000+1000 state 1000 protect 4 allocation 83315000, readable
+  -2000: base 83323000+2000 state 1000 protect 4 allocation 83315000, readable
+  -3000: base 83322000+3000 state 1000 protect 4 allocation 83315000, readable
+  -4000: base 83321000+4000 state 1000 protect 4 allocation 83315000, readable
+  -5000: base 83320000+5000 state 1000 protect 4 allocation 83315000, readable
+  -6000: base 8331F000+6000 state 1000 protect 4 allocation 83315000, readable
+  -7000: base 8331E000+7000 state 1000 protect 4 allocation 83315000, readable
+  surface object 83215BF4 lcl 83215AA4 gbl 83215B7C
+    gbl[15] is the view's address
+RESULT DONE

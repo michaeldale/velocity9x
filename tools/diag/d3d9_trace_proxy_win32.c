@@ -31,7 +31,7 @@
 #endif
 
 #define T_LOG_PATH      V9X_DIAG_PATH("V9XD9TR.LOG")
-#define T_LINES_MAX     40000ul
+#define T_LINES_MAX     160000ul
 /* The first device calls, every one with its arguments: what a game draws
  * its first frames with (3DMark03's loading screen under the GPU vertex
  * path, docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md). */
@@ -69,6 +69,43 @@ static HANDLE t_file = INVALID_HANDLE_VALUE;
 static DWORD t_lines;
 static DWORD t_presents;
 static DWORD t_traced;
+/* Set by a dynamic texture in video memory, what a film is played through:
+ * from there every call of every class is written, T_FILM_CALLS of them
+ * (Hitman: Blood Money ends at its first film, long after the first
+ * T_TRACE_CALLS). */
+#define T_FILM_CALLS    8000ul
+#define T_USAGE_DYNAMIC 0x200ul
+static int t_film;
+static DWORD t_filmed;
+/*
+ * The last T_RING_ENTRIES calls, eight words each - a serial from 1, the
+ * thread, class and method, the answer, four arguments - in a mapped file,
+ * which Windows writes out even when the program is ended without a word
+ * (tools\diag\d3d9_ring.py prints it).
+ * The call it died in is not there: an entry is made as a call returns.
+ */
+#define T_RING_PATH     V9X_DIAG_PATH("V9XD9TR.RNG")
+#define T_RING_ENTRIES  16384ul
+static DWORD *t_ring;
+static DWORD t_ring_next;
+
+static void t_ring_open(void)
+{
+    HANDLE file = CreateFileA(T_RING_PATH, GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ, 0, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE map;
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    map = CreateFileMappingA(file, 0, PAGE_READWRITE, 0ul,
+                             T_RING_ENTRIES * 32ul, 0);
+    if (map != 0) {
+        t_ring = (DWORD *)MapViewOfFile(map, FILE_MAP_WRITE, 0ul, 0ul, 0ul);
+    }
+}
+
 /* The live device, whose table the runtime writes again at each state block
  * it records (F.E.A.R.), and how often it was hooked. */
 static void *t_device;
@@ -146,6 +183,7 @@ extern DWORD t_mxcsr(void);
     "pop eax"                       \
     __value [__eax];
 
+#ifdef V9X_TRACE_FPU
 static void t_fpu(unsigned cls, unsigned index)
 {
     static DWORD last = 0xfffffffful;
@@ -163,13 +201,30 @@ static void t_fpu(unsigned cls, unsigned index)
     }
 }
 
+#endif
+
 static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
                    DWORD b, DWORD c, DWORD d)
 {
     char what[24];
 
+#ifdef V9X_TRACE_FPU
+    /* Off unless built in: F.E.A.R.'s PC stopped in the one run that had
+     * it (2027-01-01), for a reason not known. */
     t_fpu(cls, index);
+#endif
+    if (t_ring != 0) {
+        DWORD *entry = t_ring + 8ul * (t_ring_next++ % T_RING_ENTRIES);
 
+        entry[0] = t_ring_next;
+        entry[1] = GetCurrentThreadId();
+        entry[2] = ((DWORD)cls << 16) | index;
+        entry[3] = (DWORD)hr;
+        entry[4] = a;
+        entry[5] = b;
+        entry[6] = c;
+        entry[7] = d;
+    }
     ++t_calls[cls][index];
     if (FAILED(hr)) {
         ++t_fails[cls][index];
@@ -177,9 +232,17 @@ static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
     if (cls != T_DEV && t_device != 0) {
         t_patch(T_DEV, t_device);
     }
+    /* What is made after the film is for the scene behind it: the record
+     * starts again, so that the first draws from it are in it. */
+    if (t_film != 0 && cls == T_DEV &&
+        ((index >= 25u && index <= 29u) || index == 86u || index == 91u ||
+         index == 106u)) {
+        t_filmed = 0ul;
+    }
     /* TestCooperativeLevel answers lost devices: every one that is not OK. */
     if ((cls == T_DEV && index == 3u && hr != 0) || t_always(cls, index) ||
         (FAILED(hr) && t_fails[cls][index] <= T_FAILS_LOGGED) ||
+        (t_film != 0 && t_filmed++ < T_FILM_CALLS) ||
         (cls == T_DEV && t_traced++ < T_TRACE_CALLS)) {
         wsprintfA(what, "%s.%u", t_class_name[cls], index);
         t_line5(what, (DWORD)hr, a, b, c, d);
@@ -369,6 +432,185 @@ static void t_present_params(const char *what, HRESULT hr, const DWORD *p)
     t_write(line);
 }
 
+/*
+ * ValidateDevice, caught in the runtime's own code. D3DX asks it between two
+ * rewrites of the device's table (ID3DXEffect::ValidateTechnique records a
+ * state block first), where a hook in the table is gone. Each answer is a
+ * line: the result, the passes, and the version of the vertex and the pixel
+ * shader it was asked under; a refusal is followed by the code of both, for
+ * the first few.
+ */
+static HRESULT (__stdcall *t_validate_real)(void *, DWORD *);
+static DWORD t_validates;
+static DWORD t_validates_refused;
+
+static void t_shader_code(const char *what, void *shader, DWORD *version,
+                          int whole)
+{
+    static DWORD code[2048];
+    UINT bytes = sizeof(code);
+    DWORD n;
+
+    *version = 0ul;
+    if (shader == 0) {
+        return;
+    }
+    if (FAILED(((HRESULT (__stdcall *)(void *, void *, UINT *))
+                (*(void ***)shader)[4])(shader, code, &bytes))) {
+        *version = 1ul;
+        return;
+    }
+    *version = code[0];
+    if (whole) {
+        for (n = 0ul; n < bytes / 4ul && n < 2040ul; n += 4ul) {
+            t_line5(what, n, code[n], code[n + 1ul], code[n + 2ul],
+                    code[n + 3ul]);
+        }
+    }
+}
+
+/*
+ * Every state the runtime checks itself before it asks the driver: it
+ * compares each render and sampler state with the caps and answers E_FAIL
+ * for one the card does not claim (the code of d3d9.dll 4.09.00.0904).
+ */
+static void t_states(void *s)
+{
+    void **vtable = *(void ***)s;
+    static DWORD caps[80];
+    DWORD fog[3];
+    DWORD stage;
+
+    fog[0] = fog[1] = fog[2] = 0ul;
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 36ul, &fog[0]);
+    (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+        s, 37ul, &fog[1]);
+    (void)((HRESULT (__stdcall *)(void *, void *))vtable[7])(s, caps);
+    t_line5("  fog-caps", caps[19], fog[0], fog[1], caps[16], caps[37]);
+    for (stage = 0ul; stage < 76ul; stage += 4ul) {
+        t_line5("  caps", stage, caps[stage], caps[stage + 1ul],
+                caps[stage + 2ul], caps[stage + 3ul]);
+    }
+    for (stage = 0ul; stage < 212ul; stage += 4ul) {
+        DWORD v[4];
+        DWORD i;
+
+        for (i = 0ul; i < 4ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD *))vtable[58])(
+                s, stage + i, &v[i]);
+        }
+        t_line5("  rs", stage, v[0], v[1], v[2], v[3]);
+    }
+    for (stage = 0ul; stage < 16ul; ++stage) {
+        DWORD v[16];
+        void *texture = 0;
+        DWORD i;
+
+        for (i = 0ul; i < 16ul; ++i) {
+            v[i] = 0xeeeeeeeeul;
+            if (i != 0ul && i < 14ul) {
+                (void)((HRESULT (__stdcall *)(void *, DWORD, DWORD, DWORD *))
+                       vtable[68])(s, stage, i, &v[i]);
+            }
+        }
+        (void)((HRESULT (__stdcall *)(void *, DWORD, void **))vtable[64])(
+            s, stage, &texture);
+        v[15] = (DWORD)texture;
+        if (texture != 0) {
+            (void)((ULONG (__stdcall *)(void *))(*(void ***)texture)[2])(
+                texture);
+        }
+        for (i = 0ul; i < 16ul; i += 4ul) {
+            t_line5("  ss", (stage << 8) | i, v[i], v[i + 1ul], v[i + 2ul],
+                    v[i + 3ul]);
+        }
+    }
+}
+
+static HRESULT __stdcall t_validate(void *s, DWORD *passes)
+{
+    HRESULT r = t_validate_real(s, passes);
+    void **vtable = *(void ***)s;
+    void *vs = 0;
+    void *ps = 0;
+    DWORD vs_version;
+    DWORD ps_version;
+    int refused = FAILED(r);
+    int whole = refused && t_validates_refused < 6ul;
+
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[93])(s, &vs);
+    (void)((HRESULT (__stdcall *)(void *, void **))vtable[108])(s, &ps);
+    t_shader_code("  vs", vs, &vs_version, whole);
+    t_shader_code("  ps", ps, &ps_version, whole);
+    ++t_validates;
+    if (refused) {
+        ++t_validates_refused;
+    }
+    if (t_validates <= 4000ul) {
+        t_line5("ValidateDevice", (DWORD)r, passes != 0 ? *passes : 0ul,
+                vs_version, ps_version, t_validates_refused);
+    }
+    /* Every state at some refusals and some answers given. */
+    if (refused ? (t_validates_refused <= 3ul ||
+                   (t_validates_refused >= 12ul &&
+                    (t_validates_refused % 24ul) == 12ul))
+                : (t_validates - t_validates_refused) % 8ul == 1ul) {
+        t_states(s);
+    }
+    if (vs != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)vs)[2])(vs);
+    }
+    if (ps != 0) {
+        (void)((ULONG (__stdcall *)(void *))(*(void ***)ps)[2])(ps);
+    }
+    return r;
+}
+
+/* As t_detour_create, for a device's ValidateDevice, once. */
+static void t_detour_validate(void *device)
+{
+    static const BYTE prologue[5] = { 0x8b, 0xff, 0x55, 0x8b, 0xec };
+    BYTE *target = (BYTE *)(*(void ***)device)[70];
+    BYTE *trampoline;
+    DWORD old;
+    DWORD i;
+
+    if (t_validate_real != 0) {
+        if (target[0] != 0xe9) {
+            t_line5("validate-other-target", 0ul, (DWORD)target, 0ul, 0ul,
+                    0ul);
+        }
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        if (target[i] != prologue[i]) {
+            t_line5("validate-prologue-differs", target[0], target[1],
+                    target[2], target[3], target[4]);
+            return;
+        }
+    }
+    trampoline = (BYTE *)VirtualAlloc(0, 16ul, MEM_COMMIT | MEM_RESERVE,
+                                      PAGE_EXECUTE_READWRITE);
+    if (trampoline == 0 ||
+        !VirtualProtect(target, 5ul, PAGE_EXECUTE_READWRITE, &old)) {
+        t_line5("validate-not-detoured", GetLastError(), 0ul, 0ul, 0ul, 0ul);
+        return;
+    }
+    for (i = 0ul; i < 5ul; ++i) {
+        trampoline[i] = prologue[i];
+    }
+    trampoline[5] = 0xe9;
+    *(DWORD *)(trampoline + 6) = (DWORD)((target + 5) - (trampoline + 10));
+    t_validate_real = (HRESULT (__stdcall *)(void *, DWORD *))trampoline;
+    target[0] = 0xe9;
+    *(DWORD *)(target + 1) = (DWORD)((BYTE *)t_validate - (target + 5));
+    (void)VirtualProtect(target, 5ul, old, &old);
+    t_line5("validate-detoured", 0ul, (DWORD)target, (DWORD)trampoline, 0ul,
+            0ul);
+}
+
 /* The written-out hooks. */
 static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
                                  DWORD window, DWORD behavior, DWORD *params,
@@ -384,6 +626,7 @@ static HRESULT __stdcall d3d_h16(void *s, DWORD adapter, DWORD type,
     t_present_params("  params", r, params);
     if (SUCCEEDED(r) && device != 0) {
         t_device = *device;
+        t_detour_validate(t_device);
         t_patch(T_DEV, t_device);
     }
     ++t_calls[T_D3D][16];
@@ -498,7 +741,10 @@ static UINT __stdcall dev_h4(void *s)
 {
     UINT r = ((UINT (__stdcall *)(void *))T_ORIG(T_DEV, 4))(s);
 
-    t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    /* F.E.A.R. asks every frame, and filled the log with it. */
+    if (++t_calls[T_DEV][4] <= 50ul) {
+        t_line5("dev.4 AvailableTextureMem", (DWORD)r, 0ul, 0ul, 0ul, 0ul);
+    }
     return r;
 }
 
@@ -565,10 +811,19 @@ static HRESULT __stdcall dev_h23(void *s, DWORD w, DWORD h, DWORD levels,
     if (FAILED(r)) {
         ++t_fails[T_DEV][23];
     }
+    if (t_film != 0) {
+        t_filmed = 0ul;
+    }
     wsprintfA(line, "%lu dev.23 CreateTexture hr=%08lX %lux%lu levels=%lu "
               "usage=%08lX fmt=%08lX pool=%lu\r\n", GetTickCount(), (DWORD)r,
               w, h, levels, usage, format, pool);
     t_write(line);
+    if (SUCCEEDED(r) && (usage & T_USAGE_DYNAMIC) != 0ul && pool == 0ul) {
+        t_film = 1;
+        t_filmed = 0ul;
+        t_line5("film texture by thread", 0ul, GetCurrentThreadId(), 0ul,
+                0ul, 0ul);
+    }
     if (SUCCEEDED(r) && texture != 0) {
         t_patch(T_TEX, *texture);
     }
@@ -979,7 +1234,8 @@ BOOL __stdcall V9xTraceEntry(HINSTANCE instance, DWORD reason, LPVOID unused)
     if (reason == DLL_PROCESS_ATTACH) {
         InitializeCriticalSection(&t_lock);
         CreateDirectoryA(V9X_DIAG_DIR, 0);
-        t_file = CreateFileA(T_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
+        t_ring_open();
+        t_file =CreateFileA(T_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
                              OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
         if (t_file != INVALID_HANDLE_VALUE) {
             (void)SetFilePointer(t_file, 0l, 0, FILE_END);
