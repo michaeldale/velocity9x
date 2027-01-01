@@ -109,6 +109,10 @@ build identifier so exact guest-tested binaries remain traceable.
   Half-Life 2: Episode One sets its exposure by them and was black with HDR on without.
   Counts are exact in every case tested. Other cards have none yet
   ([record](docs/issues/2027-01-01-episode-one-black-models.md#hdr-exposure)).
+- **`nvidia` package, GeForce RTX 3080: a texture without mipmaps is drawn as fast as one
+  with them.** A 256x256 one was 48 times slower in a speed test, and two at once 100
+  times. No game has been compared yet. The GeForce GT 630 has the same change, not run
+  ([record](docs/issues/2027-01-01-rtx3080-one-level-textures-slow.md)).
 - **`nvidia` package, GeForce RTX 3080: 8-bit grey and alpha textures (`L8`, `A8`,
   `A8L8`) for DirectX 8 and 9.** Hitman: Blood Money quit at launch without them. It
   starts now but still ends after about 50 seconds

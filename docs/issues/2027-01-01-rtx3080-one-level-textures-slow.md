@@ -3,8 +3,8 @@
 Date: 2027-01-01. Measured on M-Y594FB (Xeon W3680), 1.14.0, Windows 98 SE, desktop
 1920x1080x32, on 2026-12-31 by dispbench (`05e7114`) at 640x480 at 16 bits. One run.
 
-Status: a fix is written, on branch `ga102-one-level`, and has not run on any card. Cause by
-reading, still not confirmed.
+Status: fixed, measured on M-Y594FB on 2027-01-01 (build `ga102-tex-2`, boot 164). No game has
+been looked at yet, and the GeForce GT 630 has not run it.
 
 ## Measured
 
@@ -37,7 +37,33 @@ did. So each texel would come over the bus. At least where DirectX 9 makes a lig
 fewer than two levels is given no copy. Not checked: the same for DirectX 7, and how fast it is in the
 mode Windows started in.
 
-## The fix, not run
+## Before and after the fix
+
+Both on 2027-01-01, one run each, dispbench `d0a299b`, DirectX 7, 640x480 at 16 bits, every
+picture verified. Before is `nvidia-dither-1` on boot 163, after is `ga102-tex-2` on boot 164, which
+differs by this change. Cycles a pixel, so less is better.
+
+| Fill | Before | After |
+|---|---:|---:|
+| Plain | 0.138 | 0.138 |
+| 256x256, 16-bit, point | 5.90 | 0.243 |
+| 256x256, 16-bit, bilinear | 11.7 | 0.245 |
+| 256x256, 32-bit, bilinear | 21.9 | 0.255 |
+| 256x256, 16-bit, bilinear, full mip chain | 0.240 | 0.240 |
+| 32x32, one level | 1.23 | 0.241 |
+| 1024x1024, one level | 40.9 | 0.372 |
+| Two textures | 26.6 | 0.262 |
+| Light map stage | 36.3 | 0.303 |
+
+A one-level texture is now as fast as a mipmapped one, which is what the cause read below predicts.
+Uploads cost about the same: by Lock 2.12 and 2.13 cycles a byte, by Blt 0.352 and 0.378.
+
+On the same boot V9XD32, V9XD9, V9XD9 `/hwvs` and V9XD9 `/textures` (more textures than a driver
+holds) ran to their ends with no failure. V9XD9's `Volume9Stage` and `Volume9Dynamic` say WRONG, as in
+eight earlier reports from before this change; its `Volume9` row passes. Whether any run dropped copies for want
+of room was not recorded.
+
+## The fix
 
 - A texture of one level gets a tiled copy in the card's memory at the first draw that samples it,
   for every DirectX version, and the copy is renewed after a write, as a mip chain's is.
