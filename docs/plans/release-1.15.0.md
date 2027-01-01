@@ -1,6 +1,6 @@
 # Release 1.15.0: what is in, what waits, what is owed
 
-Started 2027-01-01, as GitLab's main stood at `a124e285c`. Rolling: strike a
+Started 2027-01-01, as GitLab's main stood at `dce4eb70b`. Rolling: strike a
 line when it is done. What users read is `CHANGELOG.md`; this page is for
 whoever makes the release. The steps are `docs/RELEASING.md`.
 
@@ -13,7 +13,8 @@ whoever makes the release. The steps are `docs/RELEASING.md`.
   the card; rated clock; 1440x900.
 - **Radeon HD 5000 to 8000, t630, Cezanne:** the card draws the pointer; games
   in 256 colours; brightness sliders (not Cezanne); clip planes; 4K monitor
-  sizes on AMD PCs and in their right shape.
+  sizes on AMD PCs and in their right shape; small 16-bit sizes, which Assault
+  Rigs needs; Formula 1's menu and colours (3DCIF).
 - **Radeon X1200:** Direct3D through a command ring.
 - **Intel HD 2000 to HD 4600:** pages no longer flash at 800x600; brightness
   sliders; laptop Ivy Bridge GT1 recognised.
@@ -30,7 +31,6 @@ Each belongs to another session. Merge it or leave it out before the freeze.
 | Branch | What | State |
 |---|---|---|
 | `main`, this checkout only | destroyed surfaces looked up, AquaMark 3 26 to 29 frames/s on an HD 4600; a plan for Display Properties pages | committed, not pushed |
-| `eight-bit-modes` | 3DCIF: Formula 1's menu and colours; small 16 bpp sizes, Assault Rigs | owner says F1 is right; a t630 runs Assault Rigs |
 | `rs690-two-stage` | X1200: two textures a pass, Z24S8, 740 in 3DMark 2001 SE | a frame grab takes the PC down |
 | `m92-shaders` | R6xx and R7xx: DirectX 8 and 9 shaders, 24-bit depth | its laptop went offline; DirectX 9 not run |
 

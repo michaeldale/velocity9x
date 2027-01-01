@@ -173,6 +173,9 @@ WORD v9x_active_vbe_mode = 0x0101u;
 DWORD v9x_active_visible_bytes = 307200ul;
 WORD v9x_active_width = 640u;
 WORD v9x_active_pitch = 640u;
+#ifdef V9X_HW16_PANEL_ROWS
+WORD v9x_active_small = 0u;
+#endif
 WORD v9x_palettized = 1u;
 
 /*
@@ -930,6 +933,8 @@ static void v9x_apply_mode(const V9X_HW16_MODE *mode)
     v9x_selected_mode = mode;
     v9x_active_vbe_mode = mode->vbe_mode;
 #ifdef V9X_HW16_PANEL_ROWS
+    /* For the family's after_mode_set: show a part of the mode only. */
+    v9x_active_small = (WORD)(v9x_active_vbe_mode & V9X_MODE_CARRIED_SMALL);
     /* A carried 256-colour row (vbe_modes.h): the carrier's own number. */
     v9x_active_vbe_mode &=
         (WORD)~(V9X_MODE_CARRIED_8BPP | V9X_MODE_CARRIED_SMALL);

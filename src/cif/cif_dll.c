@@ -752,6 +752,76 @@ static int v9x_cif_texture_ready(struct v9x_cif_texture *texture,
     return 1;
 }
 
+/* ---- ATI's layout setting -------------------------------------------- */
+
+/*
+ * ATI's driver keeps the 16 bpp layout in SYSTEM.INI, [display] Five6Five:
+ * 1 for 5:6:5, else 5:5:5, its default. A title may read it there instead of
+ * asking DirectDraw: Formula 1 converts its full-screen pictures by it, after
+ * ATI3DCIF_Init, and showed them banded at 5:6:5 without it (M-VEYK4N,
+ * docs\issues\2026-10-16-3dcif-games-on-a-testers-rage-pro.md).
+ *
+ * So the setting says what the display is for as long as the title runs, and
+ * is put back when it ends: ATI's own driver goes by it at boot, should one
+ * be installed again.
+ */
+#define V9X_CIF_LAYOUT_SECTION "display"
+#define V9X_CIF_LAYOUT_KEY     "Five6Five"
+#define V9X_CIF_LAYOUT_FILE    "SYSTEM.INI"
+
+static char v9x_cif_layout_was[16];
+static int v9x_cif_layout_changed;
+
+/* After Init: the title has set its mode by then. */
+static void v9x_cif_layout_publish(void)
+{
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_u32 pitch;
+    v9x_u32 format;
+    char now[16];
+    const char *want;
+
+    if (!v9x_cif_device_display(&width, &height, &pitch, &format)) {
+        return;
+    }
+    if (format == V9X_R3D_ABI_FORMAT_RGB565) {
+        want = "1";
+    } else if (format == V9X_R3D_ABI_FORMAT_XRGB1555) {
+        want = "0";
+    } else {
+        /* Not a 16 bpp mode: nothing to say. */
+        return;
+    }
+    now[0] = '\0';
+    GetPrivateProfileStringA(V9X_CIF_LAYOUT_SECTION, V9X_CIF_LAYOUT_KEY, "",
+                             now, sizeof(now), V9X_CIF_LAYOUT_FILE);
+    /* No entry means 0. */
+    if (lstrcmpA(now[0] != '\0' ? now : "0", want) == 0) {
+        return;
+    }
+    if (!v9x_cif_layout_changed) {
+        lstrcpyA(v9x_cif_layout_was, now);
+        v9x_cif_layout_changed = 1;
+    }
+    WritePrivateProfileStringA(V9X_CIF_LAYOUT_SECTION, V9X_CIF_LAYOUT_KEY,
+                               want, V9X_CIF_LAYOUT_FILE);
+    v9x_cif_log(want[0] == '1' ? "layout: Five6Five=1 while this runs"
+                               : "layout: Five6Five=0 while this runs");
+}
+
+static void v9x_cif_layout_restore(void)
+{
+    if (v9x_cif_layout_changed) {
+        v9x_cif_layout_changed = 0;
+        /* A null value takes the entry out again. */
+        WritePrivateProfileStringA(V9X_CIF_LAYOUT_SECTION, V9X_CIF_LAYOUT_KEY,
+                                   v9x_cif_layout_was[0] != '\0'
+                                       ? v9x_cif_layout_was : 0,
+                                   V9X_CIF_LAYOUT_FILE);
+    }
+}
+
 /* ---- module ---------------------------------------------------------- */
 
 v9x_u32 __stdcall ATI3DCIF_Init(void);
@@ -760,6 +830,9 @@ v9x_u32 __stdcall ATI3DCIF_Init(void)
     EnterCriticalSection(&v9x_cif_lock);
     v9x_cif_call(V9X_CIF_IX_Init, 0, 0u, 0, 0u);
     v9x_cif_device_ready = v9x_cif_device_open();
+    if (v9x_cif_device_ready) {
+        v9x_cif_layout_publish();
+    }
     LeaveCriticalSection(&v9x_cif_lock);
     /* Without the render interface (ATI's own driver, or none) there is
      * nothing to draw with: say so now rather than at the first draw. */
@@ -1793,6 +1866,7 @@ BOOL __stdcall V9xCifEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         wsprintfA(text, "module %s", path);
         v9x_cif_log(text);
     } else if (reason == DLL_PROCESS_DETACH) {
+        v9x_cif_layout_restore();
         v9x_cif_summary("detach");
         DeleteCriticalSection(&v9x_cif_lock);
     }

@@ -224,7 +224,27 @@ static void test_primitives(void)
     VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_TRI, V9X_CIF_FORM_STRIP, 5ul) == 3ul);
     VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_TRI, V9X_CIF_FORM_STRIP, 2ul) == 0ul);
     VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_LIST, 8ul) == 4ul);
-    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP, 8ul) == 0ul);
+    /* Quadrangle and rectangle strips: two more vertices, one more of them. */
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP, 4ul) == 2ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP, 8ul) == 6ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP, 7ul) == 4ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP, 3ul) == 0ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_RECT, V9X_CIF_FORM_STRIP, 4ul) == 2ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_RECT, V9X_CIF_FORM_STRIP, 0ul) == 0ul);
+    VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_RECT, V9X_CIF_FORM_LIST, 4ul) == 0ul);
+    /* Formula 1's order, top left, top right, bottom left, bottom right:
+     * 0-1-2 and then 2-1-3, as a triangle strip's. */
+    {
+        static const v9x_u32 corners[6] = { 0ul, 1ul, 2ul, 2ul, 1ul, 3ul };
+        v9x_u32 at;
+
+        for (at = 0ul; at < 6ul; ++at) {
+            VCHECK(v9x_cif_prim_vertex(V9X_C3D_EPRIM_QUAD, V9X_CIF_FORM_STRIP,
+                                       at / 3ul, at % 3ul) == corners[at]);
+            VCHECK(v9x_cif_prim_vertex(V9X_C3D_EPRIM_RECT, V9X_CIF_FORM_STRIP,
+                                       at / 3ul, at % 3ul) == corners[at]);
+        }
+    }
     VCHECK(v9x_cif_prim_triangles(V9X_C3D_EPRIM_POINT, V9X_CIF_FORM_LIST, 6ul) == 0ul);
 
     /* Lines: two triangles each. A list takes pairs, a strip a polyline.
